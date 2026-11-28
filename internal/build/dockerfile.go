@@ -125,6 +125,7 @@ var (
 	directiveRe    = regexp.MustCompile(`^#[ \t]*([a-z0-9_-]+)[ \t]*=`)
 	continuationRe = regexp.MustCompile(`\\[ \t]*$`)
 	commentRe      = regexp.MustCompile(`^#.*$`)
+	heredocRe      = regexp.MustCompile(`^[0-9]*<<-?`)
 )
 
 type logicalLine struct {
@@ -265,6 +266,16 @@ func checkInstruction(text string, line int) error {
 			return nil
 		}
 		return checkInstruction(rest, line)
+	}
+	switch cmd {
+	case "run", "copy", "add":
+		// Heredocs: a terminator ending in a backslash would hide the next
+		// line from this check, and Podman 4.3 has none anyway.
+		for _, w := range strings.Fields(rest) {
+			if heredocRe.MatchString(strings.Trim(w, `"'[`)) {
+				return dockerfileErrorf(line, "heredocs (<<) are not supported in builds on this server")
+			}
+		}
 	}
 	switch cmd {
 	case "run":

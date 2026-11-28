@@ -53,6 +53,12 @@ func TestCheckDockerfile(t *testing.T) {
 		"FROM node\nRUN echo a \\\n  --network host\n":                         "--network",
 		"FROM node\nRUN --mount type=bind,source=/,target=/h ls\n":             "--mount",
 		"FROM node\nRUN --NETWORK=host true\n":                                 "--network",
+		"FROM node\nRUN cat <<-EOF\nhi\nEOF\n":                                 "heredoc",
+		"FROM node\nRUN cat 3<<EOF\nhi\nEOF\n":                                 "heredoc",
+		"FROM node\nCOPY <<EOF /x\nhi\nEOF\n":                                  "heredoc",
+		"FROM node\nONBUILD RUN <<EOF\nhi\nEOF\n":                              "heredoc",
+		// A terminator ending in a backslash hid the next line (review 2).
+		"FROM node\nRUN <<EOF\\\nx\nEOF\\\nCOPY --from=oci-archive:x / /\n": "heredoc",
 		// The second review: line ends that hide the next line.
 		"FROM node\r\r\nCOPY --from=oci-archive:x / /\r\n":                "carriage return",
 		"FROM oci-archive:x\r\r\n":                                        "carriage return",
@@ -62,8 +68,8 @@ func TestCheckDockerfile(t *testing.T) {
 		"FROM node\nRUN true \v\\\nx\n":                                   "vertical tab",
 		"FROM node\nRUN true \f\\\nx\n":                                   "form feed",
 		"FROM node\nRUN echo \\\n\nRUN --network=host true\n":             "--network",
-		"FROM node\nRUN <<EOF\necho hi\nEOF\nRUN --network=host true\n":   "--network",
-		"FROM node\nRUN cat <<EOF\nRUN --network=host x\nEOF\n":           "--network", // refused, to stay on the safe side
+		"FROM node\nRUN <<EOF\necho hi\nEOF\nRUN --network=host true\n":   "heredoc",
+		"FROM node\nRUN cat <<EOF\nRUN --network=host x\nEOF\n":           "heredoc",
 		"FROM node\nRUN \\\n--network=host true\n":                        "--network",
 		"FROM node\nRUN \x00\n":                                           "not text",
 		strings.Repeat("#", MaxDockerfileBytes+1):                         "larger",
