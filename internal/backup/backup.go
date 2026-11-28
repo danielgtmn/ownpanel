@@ -13,7 +13,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
+	"github.com/danielgtmn/ownpanel/internal/backup/repo"
 	"github.com/danielgtmn/ownpanel/internal/store"
 	"github.com/danielgtmn/panzerschrank"
 )
@@ -121,7 +123,7 @@ func CreateFrom(dataDir, out string, src Sources) (err error) {
 		if dir == CaddyDir && src.CaddyStorage != "" {
 			root = src.CaddyStorage
 		}
-		if err := addTree(tw, root, dir); err != nil {
+		if err := addTree(tw, root, dir, false); err != nil {
 			return err
 		}
 	}
@@ -184,65 +186,113 @@ func addFile(tw *tar.Writer, path, name string) error {
 	if err != nil {
 		return err
 	}
-	return addEntry(tw, path, name, fi)
+	return addEntry(tw, path, name, fi, false)
+}
+
+// WriteTree writes the directory root to w as an uncompressed tar stream
+// with every entry under the name dir (the sites, Caddy's storage, the mail
+// server's certificates), as the archive holds it, in tree order. Every
+// file carries its change time and inode (repo.IdentityRecords) for the
+// backup cache. Files are opened without following links and copied up to
+// the size they had when opened. A file that cannot be read, disappears,
+// changes while it is read, or is a special file (socket, device) is
+// reported in the stream (repo.PAXSkipped) instead of failing it; a missing
+// root gives an empty stream, an unreadable one fails. Call it as the owner
+// of root.
+func WriteTree(w io.Writer, root, dir string) error {
+	tw := tar.NewWriter(w)
+	if err := addTree(tw, root, dir, true); err != nil {
+		return err
+	}
+	return tw.Close()
 }
 
 // addTree adds the directory root recursively under the name dir; a missing
-// root is skipped.
-func addTree(tw *tar.Writer, root, dir string) error {
+// root is skipped. With stream (the offsite backup), files carry
+// repo.IdentityRecords (left out of the archive: tar programs warn about
+// records they do not know) and what cannot be copied below root is
+// reported (writeSkipped) instead of failing.
+func addTree(tw *tar.Writer, root, dir string, stream bool) error {
 	if _, err := os.Lstat(root); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+		rel, rerr := filepath.Rel(root, path)
+		if rerr != nil {
+			return rerr
 		}
-		rel, err := filepath.Rel(root, path)
+		name := filepath.ToSlash(filepath.Join(dir, rel))
 		if err != nil {
-			return err
+			// The root itself must be readable; below it, a folder that
+			// cannot be read or disappeared is reported.
+			if !stream || path == root {
+				return err
+			}
+			return writeSkipped(tw, name, skipReason(err))
 		}
-		rel = filepath.Join(dir, rel)
 		fi, err := d.Info()
 		if err != nil {
+			if stream && path != root {
+				return writeSkipped(tw, name, skipReason(err))
+			}
 			return err
 		}
-		return addEntry(tw, path, filepath.ToSlash(rel), fi)
+		return addEntry(tw, path, name, fi, stream)
 	})
 }
 
 // addEntry writes directories, regular files and symlinks (the "current"
-// release link); sockets and the like are skipped.
-func addEntry(tw *tar.Writer, path, name string, fi fs.FileInfo) error {
-	var link string
+// release link); sockets and the like are skipped (and reported with
+// stream).
+func addEntry(tw *tar.Writer, path, name string, fi fs.FileInfo, stream bool) error {
 	switch {
-	case fi.Mode().IsRegular(), fi.IsDir():
-	case fi.Mode()&fs.ModeSymlink != 0:
-		var err error
-		if link, err = os.Readlink(path); err != nil {
+	case fi.Mode().IsRegular():
+		return writeRegular(tw, path, name, stream, func(fi fs.FileInfo) (*tar.Header, error) {
+			hdr, err := entryHeader(name, fi, "", stream)
+			if err == nil && stream {
+				hdr.PAXRecords = repo.IdentityRecords(fi)
+			}
+			return hdr, err
+		})
+	case fi.IsDir():
+		hdr, err := entryHeader(name, fi, "", stream)
+		if err != nil {
 			return err
 		}
-	default:
-		return nil
+		hdr.Name += "/"
+		return tw.WriteHeader(hdr)
+	case fi.Mode()&fs.ModeSymlink != 0:
+		link, err := os.Readlink(path)
+		if err != nil {
+			if stream {
+				return writeSkipped(tw, name, skipReason(err))
+			}
+			return err
+		}
+		hdr, err := entryHeader(name, fi, link, stream)
+		if err != nil {
+			return err
+		}
+		return tw.WriteHeader(hdr)
 	}
+	if stream {
+		return writeSkipped(tw, name, skipSpecial)
+	}
+	return nil
+}
+
+func entryHeader(name string, fi fs.FileInfo, link string, stream bool) (*tar.Header, error) {
 	hdr, err := tar.FileInfoHeader(fi, link)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	hdr.Name = name
-	if fi.IsDir() {
-		hdr.Name += "/"
+	if stream {
+		// Keep the times exact, and drop what FileInfoHeader takes from the
+		// system that the backup does not use.
+		hdr.Format = tar.FormatPAX
+		hdr.AccessTime, hdr.ChangeTime = time.Time{}, time.Time{}
+		hdr.Uname, hdr.Gname = "", ""
 	}
-	if err := tw.WriteHeader(hdr); err != nil {
-		return err
-	}
-	if !fi.Mode().IsRegular() {
-		return nil
-	}
-	src, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer src.Close()
-	_, err = io.Copy(tw, src)
-	return err
+	return hdr, nil
 }

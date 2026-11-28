@@ -64,3 +64,26 @@ Notes:
 - Check that the sites and the panel answer, and sign in with an existing account.
 - A backup made with an older version can be restored into a newer one: the database is brought up to date when ownpaneld starts. The other direction is not supported.
 - Every update saves a backup first, in `/var/lib/ownpanel-update/backups/` (`/var/lib/ownpanel/backups/` before the version that moved it). Restore one of those the same way.
+
+## Offsite backups (in progress)
+
+Backups to S3, S3-compatible storage or an SFTP server (such as a Hetzner Storage Box) are being built (see issue #158); there is no command or page for them yet. The format they use is fixed already and is described here, so that a backup can always be read again.
+
+A backup target holds only encrypted data:
+
+| Name | What |
+|---|---|
+| `config` | format version, a random id and the data key, encrypted with the **recovery key** |
+| `objects/<2>/<64 hex>` | file contents, cut into pieces of at most 8 MiB, and the pages of the file lists; each encrypted on its own |
+| `snapshots/<UTC time>-<id>` | one per backup: a short encrypted list of the parts (database, sites, mail, …) and the pages that list their files |
+| `locks/<id>` | present while a backup or a clean-up writes to the target |
+
+- **Recovery key.** A random key, shown once when a target is set up, as 11 groups of 5 letters and digits (with a check sum that catches typos; a mistyped 0, 1 or 8 is read as O, I or B). Without it, nobody can read the target, including you: keep it somewhere other than the server.
+- **Encryption.** A random data key encrypts every piece, every page and every snapshot with AES-256-GCM; each blob is bound to its name, so a blob that was swapped or renamed does not open. The names of the pieces are keyed hashes of their content: the storage provider cannot tell whether a known file is stored.
+- **Incremental.** A piece that is on the target already is not uploaded again. Messages and site versions never change, so each night only new ones are sent; the databases are sent whole. The list of files is stored in pages of a few hundred entries, cut so that unchanged stretches give the same pages: a night with a few new messages stores a few new pages, not the whole list again. A backup writes the pages as the files come and a restore or clean-up reads one page at a time, so even millions of files need little memory.
+- **Local cache.** The server remembers which pieces each file was cut into, with its size, modification time, change time and inode number. A file whose values are all unchanged is still read, but not hashed again. The cache trusts these values: a file changed without any of them changing would be backed up with its old content. Changing a file always sets its change time, so in practice this only happens if the clock or the file system is tampered with. Files changed in the two seconds before a backup starts are not remembered.
+- **Every file name.** Names are kept as the bytes the file system has, also names that are not valid UTF-8 (for example from a zip made on Windows), and paths up to 64 KiB long. A single name can be up to 255 bytes, a link target up to 4096 bytes, and a file up to about 1.7 TiB. Times are kept to the nanosecond between the years 1677 and 2262; a time outside is stored as the nearest of those ends.
+- **What cannot be stored is reported, not fatal.** A file that cannot be read, disappears or changes size while it is read, a special file (socket, device, pipe) or a name beyond the limits above is left out of the snapshot and listed in the backup's result with the reason; everything else is saved. If a whole part cannot be read (for example the sites folder itself), the backup fails and writes no snapshot.
+- **Safe to interrupt.** The list of files is written last, after checking that every piece it needs is on the target. A backup that stops leaves no snapshot, only pieces nobody uses; the next clean-up removes them.
+- **Clean-up.** Old snapshots are removed by a retention rule (for example 7 daily, 4 weekly, 6 monthly), then every piece that no remaining snapshot uses. Only one backup or clean-up writes at a time. A lock left by a crashed run is taken over after it was not renewed for 30 minutes, judged by the storage's own clock. It is taken over at once only by the same installation of ownpanel, in the same boot of the server, under the same host name and in the same process namespace, when its process is gone; another server that happens to have the same name, or a second installation in a container on the same machine, waits the full 30 minutes. A snapshot that can no longer be read stops the clean-up (nothing is deleted then); once you know it is damaged for good, you can forget that one snapshot and the clean-up goes on.
+- **Restore** can take a whole snapshot or only a part, such as one mailbox or one site version, and never overwrites existing files; folders that exist keep their permissions. A restore of a part that is not in the snapshot fails instead of restoring nothing. A snapshot that would place a file below a link is refused, so a restore never writes outside the part you chose.
