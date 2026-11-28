@@ -1440,4 +1440,21 @@ func TestWithoutFilter(t *testing.T) {
 		body, err := httpGetAsCaddy(t, v.in.Upstream, "/")
 		return err == nil && strings.Contains(body, "hello from "+v.id)
 	})
+
+	// Also while the app service is stopped (as during an update): the
+	// runtime notices on its own and kills every app.
+	waitFor(t, "the app to answer", time.Minute, func() bool {
+		body, err := httpGetAsCaddy(t, v.in.Upstream, "/")
+		return err == nil && strings.Contains(body, "hello from "+v.id)
+	})
+	run(t, "systemctl", "stop", "ownpanel-apps")
+	run(t, "nft", "delete", "table", "inet", "ownpanel_apps")
+	waitFor(t, "the runtime to kill the app", 30*time.Second, func() bool { return len(appProcesses(v.id)) == 0 })
+	run(t, "systemctl", "reload", "ownpanel-apps-setup")
+	run(t, "systemctl", "start", "ownpanel-apps")
+	c = client(t)
+	waitFor(t, "the app to run again", 2*time.Minute, func() bool {
+		body, err := httpGetAsCaddy(t, v.in.Upstream, "/")
+		return err == nil && strings.Contains(body, "hello from "+v.id)
+	})
 }

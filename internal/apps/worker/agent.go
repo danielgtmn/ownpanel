@@ -234,6 +234,31 @@ func validContainerName(name string) bool {
 	return ok && strings.HasPrefix(name, "ownpanel-app-") && apps.ValidApp(app) && apps.ValidVersion(ver)
 }
 
+// WatchFilter checks every interval that root's packet filter for apps
+// is in place (as the app service does), and kills every app at once when
+// it is not: so that no app runs without it also while the app service is
+// stopped, restarting or being updated. guard is FilterGuard.Protected.
+func (a *Agent) WatchFilter(ctx context.Context, every time.Duration, guard func() error) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		if a.Cgroups == nil {
+			continue
+		}
+		if err := guard(); err != nil {
+			if len(a.Cgroups.Populated("")) > 0 {
+				a.Log.Error("the packet filter for apps is gone: killing every app", "err", err)
+				a.Cgroups.Kill("")
+			}
+		}
+	}
+}
+
 // SeccompPath is where the agent keeps the containers' system call filter.
 func (a *Agent) SeccompPath() string { return filepath.Join(a.Podman.ConfDir(), "seccomp.json") }
 

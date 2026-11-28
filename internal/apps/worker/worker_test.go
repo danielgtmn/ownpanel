@@ -32,9 +32,13 @@ type fakeRuntime struct {
 	starts     []Start
 	envSeen    map[string]string // env file content at start, by container
 	failStart  error
-	stops      []string
-	resolvers  map[string][]netip.Addr
-	removed    []string
+	// onStart runs after every start (outside the lock); guard is the
+	// service's packet filter.
+	onStart   func()
+	guard     *fakeGuard
+	stops     []string
+	resolvers map[string][]netip.Addr
+	removed   []string
 	// removedImages lists the images RemoveImage removed.
 	removedImages []string
 }
@@ -82,6 +86,11 @@ func (f *fakeRuntime) Start(_ context.Context, s Start) error {
 	f.envSeen[s.Name] = string(data)
 	f.containers[s.Name] = &fakeContainer{start: s, running: true}
 	f.starts = append(f.starts, s)
+	if f.onStart != nil {
+		f.mu.Unlock()
+		f.onStart()
+		f.mu.Lock()
+	}
 	return nil
 }
 
@@ -281,12 +290,23 @@ func testConfig(t *testing.T, work string) Config {
 // start runs a service on work with rt (new ones when nil).
 func start(t *testing.T, work string, rt *fakeRuntime) *env {
 	t.Helper()
+	e := startNoWait(t, work, rt)
+	waitFor(t, "the service to be ready", func() bool { return e.w.Status().Available })
+	return e
+}
+
+// startNoWait is start without waiting until the service is ready.
+func startNoWait(t *testing.T, work string, rt *fakeRuntime) *env {
+	t.Helper()
 	if rt == nil {
 		rt = newFakeRuntime()
 	}
 	cfg := testConfig(t, work)
 	cl := &clock{now: time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)}
 	g := &fakeGuard{}
+	rt.mu.Lock()
+	rt.guard = g
+	rt.mu.Unlock()
 	cfg.Runtime, cfg.Guard, cfg.Now = rt, g, cl.Now
 	// The projects of a disk stay with it, as on a real one.
 	disksMu.Lock()
@@ -311,7 +331,6 @@ func start(t *testing.T, work string, rt *fakeRuntime) *env {
 		close(e.done)
 	}()
 	t.Cleanup(e.close)
-	waitFor(t, "the service to be ready", func() bool { return w.Status().Available })
 	return e
 }
 
@@ -902,5 +921,42 @@ func TestImageBudgetPerApp(t *testing.T) {
 	}
 	if _, err := e.w.RunVersion(ctx, "shop", "v1", s); err != nil {
 		t.Fatalf("replacing the image: %v", err)
+	}
+}
+
+// The filter is checked before every start, not once per pass: when it
+// goes away in the middle of a pass, no further app starts, and the ones
+// that run are stopped (security review M1).
+func TestFilterLostMidPass(t *testing.T) {
+	work := t.TempDir()
+	e := start(t, work, nil)
+	ctx := context.Background()
+	for _, app := range []string{"a1", "a2", "a3"} {
+		if _, err := e.w.RunVersion(ctx, app, "1", spec()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.close()
+	// A new run of the service starts all three again (their containers
+	// are gone); the filter disappears right after the first start.
+	rt := newFakeRuntime()
+	var once sync.Once
+	rt.onStart = func() {
+		once.Do(func() {
+			rt.mu.Lock()
+			g := rt.guard
+			rt.mu.Unlock()
+			g.set(errors.New("the packet filter for apps is not active"))
+		})
+	}
+	e2 := startNoWait(t, work, rt)
+	waitFor(t, "the first start", func() bool { return rt.startCount() > 0 })
+	waitFor(t, "the service to notice", func() bool { return !e2.w.Status().Available })
+	time.Sleep(50 * time.Millisecond)
+	rt.mu.Lock()
+	starts, running := len(rt.starts), len(rt.containers)
+	rt.mu.Unlock()
+	if starts > 1 || running != 0 {
+		t.Errorf("%d apps started and %d run without the filter", starts, running)
 	}
 }

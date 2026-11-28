@@ -580,11 +580,7 @@ func (w *Worker) Reconcile(ctx context.Context) {
 	if !ready {
 		return
 	}
-	if p := w.protected(); p != nil {
-		w.log.Error("apps are unavailable: the limits for apps are gone; stopping every app", "reason", p.Reason, "detail", p.Detail)
-		w.setDown(p)
-		w.pauseAll(ctx, p)
-		go w.prepareLoop(context.WithoutCancel(ctx))
+	if w.unprotected(ctx) {
 		return
 	}
 	cs, err := w.cfg.Runtime.Containers(ctx)
@@ -630,7 +626,8 @@ func (w *Worker) Reconcile(ctx context.Context) {
 	w.mu.Unlock()
 
 	for _, v := range todo {
-		if ctx.Err() != nil {
+		// Every runtime call takes a while; the filter may be gone by now.
+		if ctx.Err() != nil || w.unprotected(ctx) {
 			return
 		}
 		w.reconcileOne(ctx, v, have)
@@ -712,6 +709,21 @@ func (w *Worker) reconcileOne(ctx context.Context, v *version, have map[string]C
 	}
 }
 
+// unprotected checks the packet filter and the disk; when they are gone it
+// marks apps unavailable, stops every app and starts looking for them
+// again, and the pass must end.
+func (w *Worker) unprotected(ctx context.Context) bool {
+	p := w.protected()
+	if p == nil {
+		return false
+	}
+	w.log.Error("apps are unavailable: the limits for apps are gone; stopping every app", "reason", p.Reason, "detail", p.Detail)
+	w.setDown(p)
+	w.pauseAll(ctx, p)
+	go w.prepareLoop(context.WithoutCancel(ctx))
+	return true
+}
+
 // crashed records a crash (or a failed start) and when to try again.
 func (w *Worker) crashed(v *version, now time.Time, msg string) {
 	v.crashes = append(v.crashes, now)
@@ -773,6 +785,10 @@ func (w *Worker) start(ctx context.Context, v *version) {
 	err := w.ensureAppDir(ctx, v.app, slot)
 	if err == nil {
 		err = writeEnvFile(s.EnvFile, spec)
+	}
+	// Right before the start: no app starts without the filter.
+	if err == nil && w.protected() != nil {
+		err = unavailable(apps.UnavailableNetwork, "not started: the packet filter for apps is not in place")
 	}
 	if err == nil {
 		err = w.cfg.Runtime.Start(ctx, s)

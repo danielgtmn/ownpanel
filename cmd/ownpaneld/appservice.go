@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
 	"github.com/danielgtmn/ownpanel/internal/apps/worker"
@@ -162,6 +163,7 @@ func runAppRuntime(ctx context.Context, socket, work, runDir string) error {
 	// The version of the protocol, for install.sh: it restarts this unit
 	// (and every app) only when it changed.
 	_ = os.WriteFile(filepath.Join(filepath.Dir(socket), "protocol"), []byte(strconv.Itoa(worker.AgentProtocol)+"\n"), 0o644)
+	go a.WatchFilter(ctx, 2*time.Second, worker.FilterGuard{}.Protected)
 	slog.Info("app runtime starting", "version", version, "socket", socket, "protocol", worker.AgentProtocol)
 	err = worker.ServeAgent(ctx, a, ln)
 	os.Remove(socket)
