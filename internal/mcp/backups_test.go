@@ -3,8 +3,8 @@ package mcp
 import (
 	"archive/tar"
 	"context"
-	"io"
 	"crypto/rand"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"

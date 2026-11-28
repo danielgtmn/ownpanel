@@ -3,9 +3,9 @@ package api
 import (
 	"archive/tar"
 	"context"
-	"io"
 	"crypto/rand"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
