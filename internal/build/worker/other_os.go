@@ -58,3 +58,11 @@ type FilterGuard struct{}
 
 // Protected implements Guard.
 func (FilterGuard) Protected() error { return errors.New("builds only run on Linux") }
+
+// BuildImage implements ImageBuilder.
+func (p *Podman) BuildImage(context.Context, ImageRun) (ImageResult, error) {
+	return ImageResult{}, errNotLinux
+}
+
+// Isolate is only implemented on Linux.
+func Isolate([]string) error { return errNotLinux }

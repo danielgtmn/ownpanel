@@ -565,18 +565,6 @@ func readEnd(path string, n int64) ([]byte, bool, error) {
 	return buf, start > 0, nil
 }
 
-// Log writes the last n bytes of a version's log to out (lines of "<time>
-// <text>", see apps.MaxLogLine), with the values of its secrets blanked
-// out.
-func (w *Worker) Log(app, ver string, n int, out io.Writer) error {
-	text, _, err := w.logEnd(app, ver, n, false)
-	if err != nil {
-		return err
-	}
-	_, err = io.WriteString(out, text)
-	return err
-}
-
 // logEnd takes over the version's newest output, then returns the end of
 // its log and, with follow, a channel of the lines kept from then on.
 func (w *Worker) logEnd(app, ver string, n int, follow bool) (string, chan string, error) {

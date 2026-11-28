@@ -143,23 +143,25 @@ type Worker struct {
 	cfg Config
 	log *slog.Logger
 
-	mu        sync.Mutex
-	builds    map[uint64]*job
-	queue     []*job // started, waiting for a slot, oldest first
-	slots     []*job // nil: free
-	ready     bool
-	down      *Unavailable // why builds cannot run now; nil when ready
-	info      RuntimeInfo
-	images    []build.ImageStatus
-	defaults  build.Limits
-	maxima    build.Limits
-	clearing  map[string]bool // sites whose cache is being deleted
-	broken    string          // why builds stay off until a restart (a slot could not be emptied)
-	preparing atomic.Bool
-	prepared  atomic.Bool
-	wake      chan struct{}
-	closing   bool
-	running   sync.WaitGroup
+	mu       sync.Mutex
+	builds   map[uint64]*job
+	queue    []*job // started, waiting for a slot, oldest first
+	slots    []*job // nil: free
+	ready    bool
+	down     *Unavailable // why builds cannot run now; nil when ready
+	info     RuntimeInfo
+	images   []build.ImageStatus
+	defaults build.Limits
+	maxima   build.Limits
+	clearing map[string]bool // sites whose cache is being deleted
+	broken   string          // why builds stay off until a restart (a slot could not be emptied)
+	// noIsolation says why image builds cannot be isolated (image.go).
+	noIsolation string
+	preparing   atomic.Bool
+	prepared    atomic.Bool
+	wake        chan struct{}
+	closing     bool
+	running     sync.WaitGroup
 }
 
 // job is one build.
@@ -187,6 +189,15 @@ type job struct {
 	outBytes  int64
 	outFiles  int
 	done      chan struct{}
+
+	// Of an image build (image.go).
+	recipe       string
+	imageID      string
+	imageBytes   int64
+	imageArchive int64
+	imagePorts   []int
+	imageSent    bool // handed over in full; the archive is gone
+	imageServing bool // being handed over
 }
 
 // New returns a worker; Prepare makes it ready.
@@ -357,6 +368,7 @@ func (w *Worker) prepare(ctx context.Context) error {
 	if err := w.checkCaches(ctx); err != nil {
 		return unavailable(build.UnavailableDisk, "checking the caches: %v", err)
 	}
+	w.checkIsolation(ctx)
 	images, err := w.cfg.Runtime.Images(ctx, w.cfg.Images)
 	w.mu.Lock()
 	w.images = images
@@ -680,6 +692,12 @@ func (j *job) view() build.Build {
 		HasSource: j.hasSource, Reason: j.reason, Message: j.message, ExitCode: j.exitCode,
 		Limits: j.limits, CreatedAt: stamp(j.created), StartedAt: stamp(j.started), FinishedAt: stamp(j.finished),
 		LogBytes: j.logSize, LogTruncated: j.logCut, OutputBytes: j.outBytes, OutputFiles: j.outFiles,
+		Recipe: j.recipe, ImageID: j.imageID, ImageBytes: j.imageBytes, ImageArchiveBytes: j.imageArchive,
+		ImagePorts: slices.Clone(j.imagePorts),
+	}
+	b.Kind = build.KindFiles
+	if j.spec.IsImage() {
+		b.Kind = build.KindImage
 	}
 	if j.log != nil {
 		b.LogBytes, b.LogTruncated, _, _ = j.log.state()
@@ -809,6 +827,7 @@ func (w *Worker) Remove(id uint64) error {
 	w.mu.Unlock()
 	os.Remove(w.logPath(id))
 	os.Remove(w.outputPath(id))
+	os.Remove(w.imagePath(id))
 	os.Remove(w.sourcePath(id))
 	return nil
 }

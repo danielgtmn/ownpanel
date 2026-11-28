@@ -69,7 +69,7 @@ func TestRunArgs(t *testing.T) {
 		"--cgroups", "enabled", "--cgroup-parent", "/system.slice/ownpanel-apps-runtime.service/apps/ownpanel-app-shop_20261128T120000.000Z-abc123",
 		"--memory", "536870912", "--memory-swap", "536870912",
 		"--cpus", "1.500", "--pids-limit", "256", "--ulimit", "core=0:0", "--ulimit", "nofile=65536:65536",
-		"--systemd", "false", "--restart", "no", "--stop-timeout", "10",
+		"--systemd", "false", "--restart", "no", "--no-healthcheck", "--stop-timeout", "10",
 		"--log-driver", "k8s-file",
 		"--log-opt", "path=/w/apps/shop/logs/20261128T120000.000Z-abc123.log",
 		"--log-opt", "max-size=1048576",
@@ -85,5 +85,14 @@ func TestRunArgs(t *testing.T) {
 				t.Errorf("the command line has %s", bad)
 			}
 		}
+	}
+}
+
+func TestNoHealthcheck(t *testing.T) {
+	if !noHealthcheck(nil) || !noHealthcheck(&healthcheck{Test: []string{"NONE"}}) || !noHealthcheck(&healthcheck{}) {
+		t.Error("no check refused")
+	}
+	if noHealthcheck(&healthcheck{Test: []string{"CMD-SHELL", "curl -f http://localhost/ || exit 1"}}) {
+		t.Error("an image's check passed")
 	}
 }

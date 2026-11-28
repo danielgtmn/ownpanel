@@ -178,6 +178,7 @@ type Worker struct {
 	logs     *logHub
 	logsOnce sync.Once
 	usage    usageState
+	images   imageKeeper // the images versions keep (images.go)
 }
 
 // New returns a service; Run makes it ready.

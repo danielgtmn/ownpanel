@@ -33,6 +33,26 @@ type fakeRuntime struct {
 	cleaned int
 	// imagesErr is what Images returns (nil: every image is there).
 	imagesErr error
+	// buildImage runs an image build (image_test.go).
+	buildImage func(ctx context.Context, r ImageRun) (ImageResult, error)
+	// isolationErr is what CheckIsolation answers.
+	isolationErr error
+}
+
+func (f *fakeRuntime) CheckIsolation(context.Context, string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.isolationErr
+}
+
+func (f *fakeRuntime) BuildImage(ctx context.Context, r ImageRun) (ImageResult, error) {
+	f.mu.Lock()
+	b := f.buildImage
+	f.mu.Unlock()
+	if b == nil {
+		return ImageResult{}, errors.New("no image builds in this test")
+	}
+	return b(ctx, r)
 }
 
 func (f *fakeRuntime) Check(context.Context) (RuntimeInfo, error) {

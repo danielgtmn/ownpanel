@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/danielgtmn/ownpanel/internal/apps"
 	"github.com/danielgtmn/ownpanel/internal/build"
 	"github.com/danielgtmn/ownpanel/internal/deploy"
 )
@@ -150,6 +151,11 @@ type BuildRequest struct {
 	// not be given the site's variables either: the caller leaves them
 	// out of Settings.
 	Untrusted bool
+	// App, when set, builds an app image (appimages.go) instead of files:
+	// Settings' Command and Output are not used, Image is the base of a
+	// preset, and the image goes to the app service instead of becoming a
+	// version of files.
+	App *AppBuild
 }
 
 // BuildResult is a build after it ended.
@@ -164,6 +170,8 @@ type BuildResult struct {
 	LogTail string `json:"log_tail,omitempty"`
 	// Publication is the published version after success.
 	Publication *Publication `json:"publication,omitempty"`
+	// AppImage is the image of an app build after success.
+	AppImage *AppImage `json:"app_image,omitempty"`
 }
 
 // Error codes of builds (Error.Code).
@@ -295,6 +303,20 @@ func (s *Service) BuildSite(ctx context.Context, a Actor, req BuildRequest) (Bui
 	}
 	if req.Live && req.Tag != "" {
 		return BuildResult{}, errorf(Invalid, "a live version cannot be the preview of a pull request")
+	}
+	if req.App != nil {
+		if req.Untrusted {
+			// Until previews of apps exist (#143), an image built from
+			// a source nobody of the site vouches for is not made.
+			return BuildResult{}, errorf(Invalid, "an app cannot be built from an untrusted source yet")
+		}
+		if !apps.ValidVersion(req.App.Version) {
+			return BuildResult{}, errorf(Invalid, "the version of the app is not valid")
+		}
+		if _, _, err := s.appImageServices(); err != nil {
+			return BuildResult{}, err
+		}
+		spec.Kind, spec.Preset, spec.Command, spec.Output = build.KindImage, req.App.Preset, "", ""
 	}
 	if err := spec.Validate(); err != nil {
 		return BuildResult{}, errorf(Invalid, "%v", err)
@@ -472,6 +494,9 @@ func (r *buildRun) run(ctx context.Context, t *lineTicket) (BuildResult, error) 
 			msg = "reason: " + b.Reason
 		}
 		return r.withLog(r.fail(cleanDetail(b.Reason), msg))
+	}
+	if r.req.App != nil {
+		return r.withLog(r.handOver(ctx))
 	}
 	return r.withLog(r.publish(ctx))
 }

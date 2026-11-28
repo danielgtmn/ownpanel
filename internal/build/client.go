@@ -266,3 +266,18 @@ func (c *Client) ClearCache(ctx context.Context, site string) error {
 	}
 	return c.json(ctx, http.MethodDelete, PathCaches+"/"+site, nil, nil)
 }
+
+// Image streams the app image of a successful KindImage build as an OCI
+// archive. It is untrusted: the app service checks it (internal/appimage)
+// and the caller limits it to MaxImageArchiveBytes. The archive is handed
+// over once: one request at a time gets it (409 while another sends), and
+// once it was sent in full the build service removes it, so a hand-over
+// that failed after that (the app service refused it, say) needs a new
+// build. One that broke off before the end may be tried again.
+func (c *Client) Image(ctx context.Context, id uint64) (io.ReadCloser, error) {
+	resp, err := c.request(ctx, c.stream, http.MethodGet, buildPath(id, "/image"), nil, "")
+	if err != nil {
+		return nil, err
+	}
+	return resp.Body, nil
+}

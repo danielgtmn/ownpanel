@@ -262,7 +262,10 @@ type inspected struct {
 		Pid     int  `json:"Pid"`
 		Running bool `json:"Running"`
 	} `json:"State"`
-	Mounts     []json.RawMessage `json:"Mounts"`
+	Mounts []json.RawMessage `json:"Mounts"`
+	Config struct {
+		Healthcheck *healthcheck `json:"Healthcheck"`
+	} `json:"Config"`
 	HostConfig struct {
 		ReadonlyRootfs bool     `json:"ReadonlyRootfs"`
 		SecurityOpt    []string `json:"SecurityOpt"`
@@ -333,6 +336,7 @@ func (p *Podman) Verify(ctx context.Context, c Container, s Start) error {
 		{hc.Memory == s.Limits.MemoryBytes && hc.MemorySwap == s.Limits.MemoryBytes && hc.PidsLimit == int64(s.Limits.Processes), "other limits"},
 		{len(hc.Devices) == 0, "devices"},
 		{nofile, "another limit of open files"},
+		{noHealthcheck(in.Config.Healthcheck), "a health check of its image"},
 	}
 	for _, c := range checks {
 		if !c.ok {

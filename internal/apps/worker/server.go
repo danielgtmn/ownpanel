@@ -68,6 +68,7 @@ func (w *Worker) Handler() http.Handler {
 		}
 		rw.WriteHeader(http.StatusNoContent)
 	})
+	mux.HandleFunc("PUT "+one+"/image", w.handleImage)
 	w.logRoutes(mux)
 	return mux
 }

@@ -4,7 +4,7 @@ title: Build isolation
 description: Untrusted build code runs in rootless Podman under the ownpanel-build user, behind a narrow socket, a packet filter, a quota disk and a seccomp profile.
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/build
 tags: [builds, podman, isolation, security]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T21:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T12:00:00Z }
 sources:
   - id: wiki-install
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Installation.md
@@ -15,6 +15,9 @@ sources:
   - id: wiki-security
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Security.md
     title: wiki/Security.md
+  - id: pr-176
+    resource: https://github.com/danielgtmn/ownpanel/pull/176
+    title: "PR #176: feat(build): build app images from a repository"
 ---
 
 # Design
@@ -40,6 +43,31 @@ sources:
 
 Host checks shared with the app service live in `internal/sandbox`.
 
+# App images
+
+A build of `Kind: image` makes the container image of an app (#142) from the
+tree's Dockerfile or a preset (Astro with the Node adapter, Next.js).[^pr-176]
+
+* The Dockerfile is read as Buildah's parser reads it and checked before
+  anything runs. Refused: `RUN` options other than secret mounts, heredocs,
+  parser directives, Git sources, stray carriage returns, and any reference
+  to a local "transport" (`oci-archive:`, `dir:`, `containers-storage:`…).
+  A word-level backstop runs on every line.
+* Base images are pulled first into the build's own store. An image with
+  `ONBUILD` triggers is refused. Then `podman build --pull=never` runs.
+* **Why the isolated view:** the runtime reads local transports on the
+  server even with `--pull=never`, and a parser difference could let one
+  through. So every Podman command of an image build runs inside
+  `podman unshare -- ownpaneld build-isolate`. That gives it a mount and
+  process namespace of its own: the build disk is empty except the own
+  slot, the service's runtime folder, home and `/tmp` are empty, and
+  `/proc` shows only the build's own processes. No root, no new setuid
+  helper.
+* The image is handed to the app service as an OCI archive with
+  uncompressed layers, so the 1 GB limit is also the unpacked size. The
+  archive is checked (layout, SHA-256 of every file, diff IDs) on both
+  sides and sent once.
+
 # Known limits
 
 Builds can reach the Internet (package registries need it). Where AppArmor
@@ -55,3 +83,4 @@ the disk, ignore time limits and outlive the service.[^wiki-dev]
 [^wiki-security]: wiki/Security.md
 [^wiki-install]: wiki/Installation.md
 [^wiki-dev]: wiki/Development.md
+[^pr-176]: PR #176: feat(build): build app images from a repository

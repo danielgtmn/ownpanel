@@ -131,6 +131,8 @@ The build service ([[Security|Security#builds]], [[Installation|Installation#bui
 | `OWNPANEL_BUILD_SOURCES_SIZE` | `1G` | Disk space for the source trees of builds that wait for a slot. |
 | `OWNPANEL_BUILD_RESULTS_SIZE` | `1G` | Disk space for logs and outputs of finished builds until the panel fetched them. |
 
+The image build of an app ([[Security|Security#app-images]]) runs in a slot like any build: the source, the base images, the layers and the image itself count against `OWNPANEL_BUILD_WORKSPACE_SIZE`, and the finished image waits in the results area (`OWNPANEL_BUILD_RESULTS_SIZE`) until the panel hands it to the app service. An image may take at most 1 GB; it waits in the results area uncompressed, so `OWNPANEL_BUILD_RESULTS_SIZE` must hold it, and is removed there once it was handed over.
+
 The limits of one build (processor, memory, processes, time, log) are chosen per build by the panel, up to fixed maxima the service lowers to the server: 4 CPUs (at most the server's), 4 GB of memory (at most half the server's), 2048 processes, 1 hour, 4 MB of log. Without a choice a build gets 2 CPUs, 2 GB, 1024 processes, 15 minutes and 2 MB.
 
 ### `ownpaneld build-worker`
@@ -156,7 +158,7 @@ The app service ([[Security|Security#apps]], [[Installation|Installation#running
 | `OWNPANEL_APPS_MAX` | `20` | How many apps may exist (1 to 200). Each gets a disk area of `OWNPANEL_APP_SIZE` and a range of 65536 user ids of its own. |
 | `OWNPANEL_APP_SIZE` | `128M` | Disk space of one app: its logs (and later its data). |
 | `OWNPANEL_APPS_IMAGES_SIZE` | the rest of the disk, less 3 % | Disk space for the apps' images. An image an app runs costs its full size once more for that app (Podman keeps a copy with the app's user ids, see [[Security\|Security#apps]]); an image no version uses any more is removed. |
-| `OWNPANEL_APP_IMAGES_SIZE` | a quarter of `OWNPANEL_APPS_IMAGES_SIZE` | How much of the images area the images of one app's versions may take, so no app can fill it for the others. A version whose image would go beyond it is refused. |
+| `OWNPANEL_APP_IMAGES_SIZE` | a quarter of `OWNPANEL_APPS_IMAGES_SIZE` | How much of the images area the images of one app's versions may take, so no app can fill it for the others: the images its versions run and the ones they keep to run later. A version whose image would go beyond it is refused, and so is an image handed over for it. |
 | `OWNPANEL_APPS_PORTS` | `20000-20999` | Ports on the server's loopback (127.0.0.1) the apps are published on. Only Caddy's user (and the app service's health checks) may connect to them, and only the app runtime may answer on them; nothing else on the server should listen there. |
 
 The images, the state (64 MB) and `OWNPANEL_APPS_MAX` apps of `OWNPANEL_APP_SIZE` must fit on the disk together, so no app can take space another one needs.
@@ -177,7 +179,7 @@ Run by `ownpanel-apps.service` (the app service) and, with `-runtime`, by `ownpa
 | `-run-dir` | `/run/ownpanel-apps-runtime/podman` | With `-runtime`: Podman's private runtime directory. |
 | `-seccomp` | `/run/ownpanel-apps-setup/seccomp.json` | With `-runtime`: the system call filter of the containers; it must belong to root. |
 | `-max-apps`, `-app-size`, `-images-size`, `-app-images-size`, `-ports` | | As in `apps.env`; they must match the quotas and the packet filter `ownpanel-apps-setup` set, or apps are reported unavailable. |
-| `-load-image FILE` | | Only loads an image archive (as `podman save` writes it) into the service's store and exits. For tests, and by hand until images are built on the server ([#142](https://github.com/danielgtmn/ownpanel/issues/142)); run it as the app user: `sudo runuser -u ownpanel-apps -- env HOME=/var/lib/ownpanel-apps/home ownpaneld app-service -load-image /var/lib/ownpanel-apps/home/image.tar` (the file must be readable by `ownpanel-apps`). |
+| `-load-image FILE` | | Only loads an image archive (as `podman save` writes it) into the service's store and exits, without the checks images built on the server go through ([[Security\|Security#app-images]]), and keeps it for no version. For tests and administrators; run it as the app user: `sudo runuser -u ownpanel-apps -- env HOME=/var/lib/ownpanel-apps/home ownpaneld app-service -load-image /var/lib/ownpanel-apps/home/image.tar` (the file must be readable by `ownpanel-apps`). |
 
 ### `ownpaneld seccomp-profile`
 

@@ -274,6 +274,7 @@ func (w *Worker) checkImageBudget(ctx context.Context, app, ver, image string) e
 		}
 	}
 	w.mu.Unlock()
+	w.keptImages(app, used)
 	var total int64
 	for id := range used {
 		total += size[id]
@@ -296,6 +297,9 @@ func (w *Worker) pruneImage(ctx context.Context, id string) {
 		}
 	}
 	w.mu.Unlock()
+	if w.imageKept(id) {
+		return
+	}
 	if err := w.cfg.Runtime.RemoveImage(context.WithoutCancel(ctx), id); err != nil {
 		w.log.Warn("removing an image no version uses", "image", id, "err", err)
 		return
@@ -462,10 +466,20 @@ func (w *Worker) RemoveVersion(ctx context.Context, app, ver string) error {
 	if err := checkNames(app, ver); err != nil {
 		return err
 	}
+	kept, err := w.releaseImage(app, ver)
+	if err != nil {
+		return err
+	}
+	if kept != "" {
+		defer w.pruneImage(context.WithoutCancel(ctx), kept)
+	}
 	w.mu.Lock()
 	v, err := w.getLocked(app, ver)
 	if err != nil {
 		w.mu.Unlock()
+		if kept != "" {
+			return nil // it only kept an image
+		}
 		return err
 	}
 	v.gone, v.desired, v.retryAt = true, apps.DesiredStopped, time.Time{}
@@ -524,5 +538,7 @@ func (w *Worker) RemoveVersion(ctx context.Context, app, ver string) error {
 
 // Images lists the images the service holds.
 func (w *Worker) Images(ctx context.Context) ([]apps.Image, error) {
-	return w.cfg.Runtime.Images(ctx)
+	imgs, err := w.cfg.Runtime.Images(ctx)
+	w.addKept(imgs)
+	return imgs, err
 }

@@ -1,5 +1,8 @@
 # Update Log
 
+## 2026-11-29
+* **Update**: app images (#142) — Dockerfile check, base image pre-pull, the isolated view of each image build and the hand-over to the app service — [Build isolation](/subsystems/build-isolation.md).
+
 ## 2026-11-28
 * **Update**: every concept's `sources` now point to public files, issues, pull requests and commits of the repository, and claims without such a source were removed or reworded to what the code shows — [index](/index.md).
 * **Update**: the `okf` and `okf-validate` skills are vendored in `.claude/skills/` and `AGENTS.md` says when to update this bundle — [Documentation](/conventions/documentation.md), [Component map](/architecture/components.md).

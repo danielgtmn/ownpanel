@@ -436,6 +436,9 @@ type Image struct {
 	ID        string `json:"id"`
 	Bytes     int64  `json:"bytes"`
 	CreatedAt string `json:"created_at,omitempty"`
+	// Kept lists the versions that keep the image ("app/version"), see
+	// Client.LoadImage.
+	Kept []string `json:"kept,omitempty"`
 }
 
 // Status is what the service says about itself.

@@ -27,6 +27,18 @@ type Podman struct {
 	Service string
 	// LogDriver is the default log driver of containers.
 	LogDriver string
+	// Conf and Run, when set, replace ConfDir and RunRoot: a second store
+	// of the same user (e.g. the image store of one build) has
+	// configuration files and a run root of its own.
+	Conf, RunRootDir string
+	// DockerHub lets short image names ("node:24") mean Docker Hub's, as
+	// Dockerfiles expect; otherwise images are always named in full.
+	DockerHub bool
+	// Slirp pins the user-space network of containers that get no
+	// --network of their own (the steps of an image build) to slirp4netns
+	// without the server's loopback: Podman 5 would otherwise use pasta,
+	// which maps an address of its own to the server.
+	Slirp bool
 }
 
 func (p *Podman) bin() string {
@@ -40,10 +52,20 @@ func (p *Podman) bin() string {
 func (p *Podman) Binary() string { return p.bin() }
 
 // ConfDir holds Podman's configuration files.
-func (p *Podman) ConfDir() string { return filepath.Join(p.RunDir, "conf") }
+func (p *Podman) ConfDir() string {
+	if p.Conf != "" {
+		return p.Conf
+	}
+	return filepath.Join(p.RunDir, "conf")
+}
 
 // RunRoot is Podman's state of running containers (in memory, /run).
-func (p *Podman) RunRoot() string { return filepath.Join(p.RunDir, "storage") }
+func (p *Podman) RunRoot() string {
+	if p.RunRootDir != "" {
+		return p.RunRootDir
+	}
+	return filepath.Join(p.RunDir, "storage")
+}
 
 // Env is the whole environment of every podman process: nothing of the
 // service's own is passed on.
@@ -118,7 +140,8 @@ func (e *PodmanError) Unwrap() error { return e.Err }
 
 // WriteConfig writes Podman's configuration files. They are complete files
 // of the service's own: /etc/containers and the user's ~/.config/containers
-// are not read. Images are always named in full (no search registries).
+// are not read. Images are always named in full (no search registries),
+// unless DockerHub is set.
 func (p *Podman) WriteConfig() error {
 	if err := os.MkdirAll(p.ConfDir(), 0o700); err != nil {
 		return err
@@ -126,6 +149,17 @@ func (p *Podman) WriteConfig() error {
 	logDriver := p.LogDriver
 	if logDriver == "" {
 		logDriver = "none"
+	}
+	search := "[]"
+	if p.DockerHub {
+		search = `["docker.io"]`
+	}
+	network := ""
+	if p.Slirp {
+		network = `network_cmd_options = ["allow_host_loopback=false"]
+[network]
+default_rootless_network_cmd = "slirp4netns"
+`
 	}
 	files := map[string]string{
 		"containers.conf": `# Written by the ownpanel ` + p.Service + `; it replaces every other containers.conf.
@@ -139,7 +173,7 @@ events_logger = "none"
 image_copy_tmp_dir = "` + p.TmpDir + `"
 # A VOLUME of an image is memory in the container, never a volume on disk.
 image_volume_mode = "tmpfs"
-`,
+` + network,
 		"storage.conf": `# Written by the ownpanel ` + p.Service + `.
 [storage]
 driver = "overlay"
@@ -148,7 +182,7 @@ runroot = "` + p.RunRoot() + `"
 rootless_storage_path = "` + p.Storage + `"
 `,
 		"registries.conf": `# Written by the ownpanel ` + p.Service + `.
-unqualified-search-registries = []
+unqualified-search-registries = ` + search + `
 short-name-mode = "enforcing"
 `,
 	}

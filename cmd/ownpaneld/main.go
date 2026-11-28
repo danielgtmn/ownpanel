@@ -33,6 +33,7 @@ import (
 	"github.com/danielgtmn/ownpanel/internal/apps"
 	"github.com/danielgtmn/ownpanel/internal/backup"
 	"github.com/danielgtmn/ownpanel/internal/build"
+	"github.com/danielgtmn/ownpanel/internal/build/worker"
 	"github.com/danielgtmn/ownpanel/internal/caddy"
 	"github.com/danielgtmn/ownpanel/internal/deploy"
 	"github.com/danielgtmn/ownpanel/internal/github"
@@ -91,6 +92,9 @@ func main() {
 		err = runMail(args)
 	case "build-worker":
 		err = runBuildWorker(args)
+	case worker.IsolateCommand:
+		// Run by the build service inside podman unshare (image builds).
+		err = worker.Isolate(args)
 	case "app-service":
 		err = runAppService(args)
 	case "seccomp-profile":
