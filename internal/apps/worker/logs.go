@@ -13,6 +13,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
 )
@@ -293,21 +294,31 @@ func (t *logTail) record(raw []byte, secrets []string) (string, bool) {
 	if !t.after.IsZero() && !at.After(t.after) {
 		return "", false // kept before the service restarted
 	}
-	text2 := cleanLine(part, secrets)
-	if cut {
-		text2 = apps.MarkCut(text2)
-	}
-	return at.UTC().Format(time.RFC3339Nano) + " " + text2, true
+	return at.UTC().Format(time.RFC3339Nano) + " " + cleanLine(part, secrets, cut), true
 }
 
 // cleanLine blanks out the secrets of a line of output, cleans it and cuts
 // it. The secrets are blanked out before and after cleaning: an escape
-// sequence inside a secret's value must not keep it visible.
-func cleanLine(text string, secrets []string) string {
+// sequence inside a secret's value must not keep it visible. cut says that
+// the end of the line was left out: a secret that started shortly before
+// that point is there only in part and matches nowhere, so the last
+// longest(secrets)-1 bytes of the cleaned text are dropped (a secret's
+// visible start is never longer, cleaning only removes bytes).
+func cleanLine(text string, secrets []string, cut bool) string {
 	text = apps.MaskSecrets(text, secrets)
 	text = apps.CleanLogText(text)
 	text = apps.MaskSecrets(text, secrets)
-	return apps.CutLogText(text)
+	if !cut {
+		return apps.CutLogText(text)
+	}
+	if n := longest(secrets) - 1; n > 0 {
+		end := max(len(text)-n, 0)
+		for end > 0 && !utf8.RuneStart(text[end]) {
+			end--
+		}
+		text = text[:end]
+	}
+	return apps.MarkCut(text)
 }
 
 func longest(ss []string) int {

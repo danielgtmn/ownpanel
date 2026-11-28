@@ -314,3 +314,28 @@ func TestReadLogLinesLimits(t *testing.T) {
 		t.Errorf("the callback's error: %v", err)
 	}
 }
+
+// A secret cut off at the end of a long line is not left visible in part,
+// also when cleaning removed so much that the cut start is far inside the
+// kept text (review M1).
+func TestLogCutSecretBehindEscapes(t *testing.T) {
+	e := start(t, t.TempDir(), nil)
+	sp := spec()
+	secret := "SUPERSECRET-0123456789"
+	sp.Secrets = map[string]string{"S": secret}
+	if _, err := e.w.RunVersion(context.Background(), "shop", "v1", sp); err != nil {
+		t.Fatal(err)
+	}
+	limit := apps.MaxLogLine + len(secret) // the raw limit of a line
+	escapes := strings.Repeat("\x1b[0m", (limit-10)/4)
+	text := escapes + strings.Repeat("x", limit-10-len(escapes)) + secret + strings.Repeat("y", 1000)
+	appendRaw(t, e, "shop", "v1", "2026-11-28T12:00:00.000000000+00:00 stdout F "+text)
+	e.w.pumpLogs()
+	got := readLogText(t, e, "shop", "v1", apps.MaxLogTail)
+	if strings.Contains(got, "SUPERSE") || strings.Contains(got, "SUPER") {
+		t.Errorf("part of the secret is visible: %q", got[max(0, len(got)-60):])
+	}
+	if !strings.HasSuffix(strings.TrimSuffix(got, "\n"), apps.LogLineCut) {
+		t.Errorf("the line is not marked as cut: %q", got[max(0, len(got)-60):])
+	}
+}
