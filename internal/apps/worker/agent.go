@@ -3,6 +3,8 @@ package worker
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,6 +62,10 @@ type AgentInfo struct {
 	// system call filter of containers.
 	RunRoot string `json:"run_root"`
 	Seccomp string `json:"seccomp"`
+	// SeccompSum is the SHA-256 of the filter's content now: part of the
+	// label of a container (containerHash), so a changed filter makes new
+	// containers.
+	SeccompSum string `json:"seccomp_sum"`
 	// Problem says why the agent cannot run containers (e.g. the control
 	// group is not delegated); empty when it can.
 	Problem       string `json:"problem,omitempty"`
@@ -129,6 +135,11 @@ func (a *Agent) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /info", func(rw http.ResponseWriter, r *http.Request) {
 		info := AgentInfo{Protocol: AgentProtocol, RunRoot: a.Podman.RunRoot(), Seccomp: a.Seccomp, Problem: a.Problem, ProblemReason: a.ProblemReason}
+		sum, err := a.seccompSum()
+		if err != nil && info.Problem == "" {
+			info.Problem, info.ProblemReason = err.Error(), apps.UnavailableRuntime
+		}
+		info.SeccompSum = sum
 		if a.Cgroups != nil {
 			info.CgroupBase, info.CgroupSub, info.CgroupParent = a.Cgroups.Base, a.Cgroups.Sub, a.Cgroups.Parent
 		}
@@ -145,6 +156,12 @@ func (a *Agent) Handler() http.Handler {
 		if req.Args[0] == "run" && a.Cgroups == nil {
 			writeError(rw, errorf(statusUnavailable, "the runtime cannot run containers: %s", a.Problem))
 			return
+		}
+		if req.Args[0] == "run" {
+			if _, err := a.seccompSum(); err != nil {
+				writeError(rw, errorf(statusUnavailable, "%v", err))
+				return
+			}
 		}
 		// In the images area (made by the app service), so what Podman
 		// unpacks counts against its quota.
@@ -221,6 +238,21 @@ func (a *Agent) Handler() http.Handler {
 		writeJSON(rw, struct{}{})
 	})
 	return mux
+}
+
+// seccompSum checks that the system call filter of containers is root's
+// (ownpanel-apps-setup writes it at every start) and returns the SHA-256
+// of its content.
+func (a *Agent) seccompSum() (string, error) {
+	if err := sandbox.CheckRootFile(a.Seccomp); err != nil {
+		return "", fmt.Errorf("the system call filter for apps is not in place: %v (is ownpanel-apps-setup running?)", err)
+	}
+	data, err := os.ReadFile(a.Seccomp)
+	if err != nil {
+		return "", fmt.Errorf("the system call filter for apps is not readable: %v", err)
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // setResolvers writes a running container's resolv.conf (in Podman's state

@@ -153,9 +153,10 @@ func runAppRuntime(ctx context.Context, socket, work, runDir, seccomp string) er
 	if err := a.Podman.WriteConfig(); err != nil {
 		return err
 	}
-	if err := sandbox.CheckRootFile(seccomp); err != nil && a.Problem == "" {
-		a.Problem, a.ProblemReason = "the system call filter for apps is not in place: "+err.Error()+" (is ownpanel-apps-setup running?)", apps.UnavailableRuntime
-		slog.Error("apps cannot run without their system call filter", "err", err)
+	// The filter is checked at every request that needs it (it is
+	// replaced whenever ownpanel-apps-setup starts), not once here.
+	if err := sandbox.CheckRootFile(seccomp); err != nil {
+		slog.Warn("the system call filter for apps is not in place yet", "err", err)
 	}
 	ln, err := worker.ListenAgent(socket)
 	if err != nil {

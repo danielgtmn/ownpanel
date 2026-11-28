@@ -1379,6 +1379,46 @@ func TestAppsSurviveServiceRestarts(t *testing.T) {
 	}
 }
 
+// A container made with another system call filter is not kept: when the
+// filter changes (an update of Podman's default or of ownpanel's changes
+// to it), the app service makes the container again with the new one
+// (security re-review M-a).
+func TestChangedFilterMakesNewContainer(t *testing.T) {
+	c := client(t)
+	v := start(t, c, "iso-newfilter", "serve", nil, apps.Limits{})
+	before := appProcesses(v.id)
+	if len(before) == 0 {
+		t.Fatal("no process of the app")
+	}
+	const filter = "/run/ownpanel-apps-setup/seccomp.json"
+	data, err := os.ReadFile(filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The same rules in another file: root replaces it, as the setup does.
+	if err := os.WriteFile(filter+".new", append(data, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filter+".new", filter); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		exec.Command("systemctl", "restart", "ownpanel-apps-setup").Run()
+		exec.Command("systemctl", "restart", "ownpanel-apps").Run()
+	}()
+	run(t, "systemctl", "restart", "ownpanel-apps")
+	c = client(t)
+	waitFor(t, "the app in a new container", 2*time.Minute, func() bool {
+		after := appProcesses(v.id)
+		in, err := c.Get(context.Background(), v.app, v.ver)
+		return err == nil && in.State == apps.StateRunning && len(after) > 0 && !slices.Equal(after, before)
+	})
+	body, err := httpGetAsCaddy(t, v.get(t).Upstream, "/")
+	if err != nil || !strings.Contains(body, "hello from "+v.id) {
+		t.Errorf("the app in its new container: %q %v", body, err)
+	}
+}
+
 // Stopping the runtime unit (what uninstall and a deliberate stop of
 // every app do) is final: no process of any app, of the app user or of
 // its subordinate ids is left. Started again, the app service makes the

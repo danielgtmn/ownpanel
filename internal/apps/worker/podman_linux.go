@@ -40,6 +40,9 @@ type Podman struct {
 	client  *agentClient
 	parent  string // the control group below which containers run
 	seccomp string // the system call filter of containers
+	// seccompSum is the SHA-256 of the filter's content, as the runtime
+	// read it last.
+	seccompSum string
 	// subStart is the id on the server of id 1 in the app user's
 	// namespace (the first of its subordinate ids).
 	subStart int64
@@ -75,8 +78,8 @@ func (p *Podman) Check(ctx context.Context, maxApps int) (RuntimeInfo, error) {
 		return info, unavailable(reason, "%s", ai.Problem)
 	}
 	p.parent = ai.CgroupParent
-	p.seccomp = ai.Seccomp
-	if !sandbox.InDir("/run", p.seccomp) {
+	p.seccomp, p.seccompSum = ai.Seccomp, ai.SeccompSum
+	if !sandbox.InDir("/run", p.seccomp) || p.seccompSum == "" {
 		return info, unavailable(apps.UnavailableRuntime, "the app runtime names no system call filter for containers")
 	}
 	out, err := p.podman(ctx, 30*time.Second, "version", "--format", "{{.Client.Version}}")
@@ -193,6 +196,16 @@ func (p *Podman) Start(ctx context.Context, s Start) error {
 	if err := p.cgroup(ctx, "kill", s.Name, nil); err != nil {
 		return err
 	}
+	// The filter as it is now: the container's label names it, so a
+	// container made with another filter is not kept (Matches).
+	ai, err := p.client.info(ctx)
+	if err != nil {
+		return err
+	}
+	if ai.Problem != "" || ai.SeccompSum == "" || ai.Seccomp != p.seccomp {
+		return fmt.Errorf("the app runtime cannot start apps: %s", ai.Problem)
+	}
+	p.seccompSum = ai.SeccompSum
 	s.Spec = p.containerHash(s)
 	if _, err := p.podman(ctx, 2*time.Minute, runArgs(s, p.parent+"/"+s.Name, p.seccomp)...); err != nil {
 		p.remove(s.Name)
@@ -213,15 +226,16 @@ func (p *Podman) Start(ctx context.Context, s Start) error {
 }
 
 // containerHash is the label of the container of s: the hash of s's spec
-// hash and of the whole command line the runtime uses for it now, without
-// the name servers (they change without a new container) and the file of
-// variables (its path is the same, its content is in the spec hash).
+// hash, of the content of the system call filter, and of the whole command
+// line the runtime uses for it now, without the name servers (they change
+// without a new container) and the file of variables (its path is the
+// same, its content is in the spec hash).
 func (p *Podman) containerHash(s Start) string {
 	spec := s.Spec
 	s.Spec, s.Resolvers, s.EnvFile = "", nil, ""
 	args := runArgs(s, p.parent+"/"+s.Name, p.seccomp)
 	h := sha256.New()
-	h.Write([]byte("ownpanel container 1\x00" + spec + "\x00"))
+	h.Write([]byte("ownpanel container 2\x00" + spec + "\x00" + p.seccompSum + "\x00"))
 	for _, a := range args {
 		h.Write([]byte(a + "\x00"))
 	}
@@ -230,7 +244,7 @@ func (p *Podman) containerHash(s Start) string {
 
 // Matches implements Runtime.
 func (p *Podman) Matches(c Container, s Start) bool {
-	return c.Spec != "" && p.parent != "" && c.Spec == p.containerHash(s)
+	return c.Spec != "" && p.parent != "" && p.seccompSum != "" && c.Spec == p.containerHash(s)
 }
 
 // inspected is what Verify reads of `podman inspect`.
