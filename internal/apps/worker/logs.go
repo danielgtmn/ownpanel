@@ -77,9 +77,12 @@ type logTail struct {
 	part    []byte
 	partAt  time.Time
 	partCut bool
-	// after: raw lines up to this time were kept before the service
+	// after, skip: raw lines before this time, and the first skip lines at
+	// it (the runtime gives every line of one write the same time), were
+	// kept before the service
 	// restarted.
 	after time.Time
+	skip  int
 	// kept is the kept log, open for appending; keptSize its size.
 	kept     *os.File
 	keptSize int64
@@ -169,7 +172,7 @@ func (w *Worker) tail(k key) *logTail {
 	if t == nil {
 		t = &logTail{subs: map[chan string]struct{}{}}
 		dropForeignLog(w.keptLogPath(k.app, k.version))
-		t.after = lastKeptTime(w.keptLogPath(k.app, k.version))
+		t.after, t.skip = lastKeptTime(w.keptLogPath(k.app, k.version))
 		h.tails[k] = t
 	}
 	return t
@@ -292,8 +295,17 @@ func (t *logTail) record(raw []byte, secrets []string) (string, bool) {
 	}
 	at, part, cut := t.partAt, string(t.part), t.partCut
 	t.part, t.partCut = t.part[:0], false
-	if !t.after.IsZero() && !at.After(t.after) {
-		return "", false // kept before the service restarted
+	if !t.after.IsZero() {
+		// Kept before the service restarted?
+		switch {
+		case at.Before(t.after):
+			return "", false
+		case at.Equal(t.after) && t.skip > 0:
+			t.skip--
+			return "", false
+		case at.After(t.after):
+			t.after, t.skip = time.Time{}, 0
+		}
 	}
 	return at.UTC().Format(time.RFC3339Nano) + " " + cleanLine(part, secrets, cut), true
 }
@@ -446,32 +458,42 @@ func dropForeignLog(path string) {
 	}
 }
 
-// lastKeptTime is the time of the last line of a kept log, or zero.
-func lastKeptTime(path string) time.Time {
+// lastKeptTime is the time of the last line of a kept log and how many
+// lines at its end have that time, or zero.
+func lastKeptTime(path string) (time.Time, int) {
 	f, err := os.Open(path)
 	if err != nil {
-		return time.Time{}
+		return time.Time{}, 0
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil || st.Size() == 0 {
-		return time.Time{}
+		return time.Time{}, 0
 	}
-	n := min(st.Size(), apps.MaxLogLine+128)
+	n := min(st.Size(), 256<<10)
 	buf := make([]byte, n)
 	if _, err := f.ReadAt(buf, st.Size()-n); err != nil && !errors.Is(err, io.EOF) {
-		return time.Time{}
+		return time.Time{}, 0
 	}
-	buf = bytes.TrimRight(buf, "\n")
-	if i := bytes.LastIndexByte(buf, '\n'); i >= 0 {
-		buf = buf[i+1:]
+	lines := strings.Split(strings.TrimRight(string(buf), "\n"), "\n")
+	if n < st.Size() && len(lines) > 0 {
+		lines = lines[1:] // read from the middle of it
 	}
-	at, _, ok := apps.SplitLogLine(string(buf))
-	if !ok {
-		return time.Time{}
+	var last time.Time
+	count := 0
+	for i := len(lines) - 1; i >= 0; i-- {
+		at, _, ok := apps.SplitLogLine(lines[i])
+		if !ok {
+			break
+		}
+		t, err := time.Parse(time.RFC3339Nano, at)
+		if err != nil || (count > 0 && !t.Equal(last)) {
+			break
+		}
+		last = t
+		count++
 	}
-	t, _ := time.Parse(time.RFC3339Nano, at)
-	return t
+	return last, count
 }
 
 // readKept returns the last n bytes of a version's kept log, from a whole

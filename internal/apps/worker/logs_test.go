@@ -368,3 +368,26 @@ func TestLogDropsOldRawLog(t *testing.T) {
 		t.Error("the old file is kept")
 	}
 }
+
+// Lines of one write share their time: after a restart, the ones not kept
+// yet are kept, the others not again (review L4).
+func TestLogResumesWithinOneTime(t *testing.T) {
+	work := t.TempDir()
+	e := start(t, work, nil)
+	if _, err := e.w.RunVersion(context.Background(), "shop", "v1", spec()); err != nil {
+		t.Fatal(err)
+	}
+	const at = "2026-11-28T12:00:00.000000000+00:00 stdout F "
+	appendRaw(t, e, "shop", "v1", at+"one", at+"two")
+	e.w.pumpLogs()
+	rt := e.rt
+	e.close()
+
+	e2 := start(t, work, rt)
+	appendRaw(t, e2, "shop", "v1", at+"three", "2026-11-28T12:00:01.000000000+00:00 stdout F four", at+"late but kept")
+	e2.w.pumpLogs()
+	want := "2026-11-28T12:00:00Z one\n2026-11-28T12:00:00Z two\n2026-11-28T12:00:00Z three\n2026-11-28T12:00:01Z four\n2026-11-28T12:00:00Z late but kept\n"
+	if got := readLogText(t, e2, "shop", "v1", 0); got != want {
+		t.Errorf("log:\n%q\nwant\n%q", got, want)
+	}
+}
