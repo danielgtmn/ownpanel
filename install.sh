@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Installs ownpanel (ownpaneld, its mail service and Caddy as systemd services) on Debian 12+ or
-# Ubuntu 22.04+ (amd64, arm64), and the isolated build environment for sites (rootless
-# Podman, Debian 12+ and Ubuntu 24.04+; see setup_builds). Run it again to upgrade in place.
+# Ubuntu 22.04+ (amd64, arm64), and the isolated build environment and app service for sites
+# (rootless Podman, Debian 12+ and Ubuntu 24.04+; see setup_builds and setup_apps). Run it again
+# to upgrade in place.
 #
 #   curl -fsSL https://raw.githubusercontent.com/danielgtmn/ownpanel/main/install.sh | sudo bash
 #   curl -fsSL https://raw.githubusercontent.com/danielgtmn/ownpanel/main/install.sh \
@@ -58,7 +59,8 @@ MAIL_ADMIN_ARG="-mail-admin unix:///run/ownpanel-mail/admin.sock"
 MAIL_WEB_ARG="-mail-web unix:///run/ownpanel-mail-web/web.sock"
 MAIL_WEB_GROUP=ownpanel-mail-web
 BUILD_WORKER_ARG="-build-worker unix:///run/ownpanel-build/worker.sock"
-DEFAULT_ARGS="-tls acme -caddy-admin unix:///run/ownpanel/caddy-admin.sock $MAIL_ADMIN_ARG $MAIL_WEB_ARG $BUILD_WORKER_ARG"
+APP_SERVICE_ARG="-app-service unix:///run/ownpanel-apps/apps.sock"
+DEFAULT_ARGS="-tls acme -caddy-admin unix:///run/ownpanel/caddy-admin.sock $MAIL_ADMIN_ARG $MAIL_WEB_ARG $BUILD_WORKER_ARG $APP_SERVICE_ARG"
 # Builds (see setup_builds). The build user's directory (root, 0755) holds
 # its home and the build disk; the settings and install.sh's record of what
 # it set up are in $ETC.
@@ -73,6 +75,17 @@ BUILD_ENABLE=(ownpanel-build-setup.service ownpanel-build.service ownpanel-build
 NFT_DROPIN_DIR=$UNITS/nftables.service.d
 NFT_DROPIN=$NFT_DROPIN_DIR/ownpanel-build.conf
 BUILD_PACKAGES=(podman uidmap slirp4netns nftables quota e2fsprogs util-linux)
+# Apps (see setup_apps), laid out like builds; they need the same packages.
+APPS_USER=ownpanel-apps
+APPS_BASE=/var/lib/ownpanel-apps
+APPS_HOME=$APPS_BASE/home
+APPS_ENV=$ETC/apps.env
+APPS_STATE=$ETC/apps
+APPS_UNITS=(ownpanel-apps-setup.service ownpanel-apps.service ownpanel-apps-resolvers.service ownpanel-apps-resolvers.path)
+APPS_ENABLE=(ownpanel-apps-setup.service ownpanel-apps.service ownpanel-apps-resolvers.path)
+NFT_APPS_DROPIN=$NFT_DROPIN_DIR/ownpanel-apps.conf
+# Every app gets 65536 ids of its own; the most apps the service allows.
+APPS_MAX_LIMIT=200
 SERVICES=(ownpanel-caddy ownpanel-mail ownpaneld)
 UPDATE_UNITS=(ownpanel-update.service ownpanel-update.path ownpanel-update.timer)
 # Files of a release, relative to its directory.
@@ -80,7 +93,9 @@ RELEASE_FILES=(ownpaneld caddy VERSION install.sh update.sh
   deploy/ownpaneld.service deploy/ownpanel-caddy.service deploy/ownpanel-mail.service deploy/caddy-bootstrap.json
   deploy/ownpanel-update deploy/ownpanel-update.service deploy/ownpanel-update.path deploy/ownpanel-update.timer
   deploy/ownpanel-build-setup deploy/ownpanel-build-setup.service deploy/ownpanel-build.service
-  deploy/ownpanel-build-resolvers.service deploy/ownpanel-build-resolvers.path deploy/nftables-ownpanel-build.conf)
+  deploy/ownpanel-build-resolvers.service deploy/ownpanel-build-resolvers.path deploy/nftables-ownpanel-build.conf
+  deploy/ownpanel-apps-setup deploy/ownpanel-apps-setup.service deploy/ownpanel-apps.service
+  deploy/ownpanel-apps-resolvers.service deploy/ownpanel-apps-resolvers.path deploy/nftables-ownpanel-apps.conf)
 
 usage() {
   cat <<'EOF'
@@ -102,11 +117,15 @@ Options:
   --builds                  set it up again after --no-builds
   --build-disk SIZE         space reserved for builds, e.g. 20G (default: 15% of the disk,
                             8G to 32G)
+  --no-apps                 do not set up running apps on this server (kept on upgrades)
+  --apps                    set it up again after --no-apps
+  --apps-disk SIZE          space reserved for apps, e.g. 20G (default: 10% of the disk,
+                            6G to 64G); it can grow later, not shrink
   -y, --yes                 do not ask for confirmation (only --purge asks)
   --uninstall               stop and remove services and binaries; keeps data and settings
   --purge                   with --uninstall: also delete /var/lib/ownpanel, /var/lib/ownpanel-mail
                             (all stored mail), /etc/ownpanel, the users ownpanel,
-                            ownpanel-mail, ownpanel-build and caddy and the group
+                            ownpanel-mail, ownpanel-build, ownpanel-apps and caddy and the group
                             ownpanel-mail-web
   -h, --help                show this help
 
@@ -132,6 +151,8 @@ opt_uninstall=0
 opt_purge=0
 opt_builds=""
 opt_build_disk=""
+opt_apps=""
+opt_apps_disk=""
 
 parse_args() {
   while [ $# -gt 0 ]; do
@@ -145,7 +166,10 @@ parse_args() {
       --build-disk) need_value "$@"; opt_build_disk=$2; shift ;;
       --no-builds) opt_builds=off ;;
       --builds) opt_builds=on ;;
-      --channel=* | --version=* | --panel-domain=* | --server-ip=* | --acme-email=* | --from-dir=* | --build-disk=*)
+      --apps-disk) need_value "$@"; opt_apps_disk=$2; shift ;;
+      --no-apps) opt_apps=off ;;
+      --apps) opt_apps=on ;;
+      --channel=* | --version=* | --panel-domain=* | --server-ip=* | --acme-email=* | --from-dir=* | --build-disk=* | --apps-disk=*)
         set -- "${1%%=*}" "${1#*=}" "${@:2}"
         continue ;;
       -y | --yes) opt_yes=1 ;;
@@ -176,6 +200,9 @@ parse_args() {
   [ "$opt_purge" = 0 ] || [ "$opt_uninstall" = 1 ] || die "--purge only works together with --uninstall"
   if [ -n "$opt_build_disk" ]; then
     [[ $opt_build_disk =~ ^[0-9]{1,5}[GT]$ ]] || die "--build-disk '$opt_build_disk' is not a size like 20G"
+  fi
+  if [ -n "$opt_apps_disk" ]; then
+    [[ $opt_apps_disk =~ ^[0-9]{1,5}[GT]$ ]] || die "--apps-disk '$opt_apps_disk' is not a size like 20G"
   fi
   return 0
 }
@@ -599,6 +626,10 @@ choose_settings() {
   if [ -z "$(flag_values "$new_args" build-worker)" ]; then
     new_args="$new_args $BUILD_WORKER_ARG"
   fi
+  # Nor those from before apps the app service's.
+  if [ -z "$(flag_values "$new_args" app-service)" ]; then
+    new_args="$new_args $APP_SERVICE_ARG"
+  fi
   if [ ${#ips[@]} -gt 0 ]; then
     new_args="$(without_flag "$new_args" server-ip) -server-ip $(IFS=,; echo "${ips[*]}")"
   fi
@@ -674,7 +705,7 @@ plan_changes() {
     done
     cmp -s "$src/deploy/caddy-bootstrap.json" "$ETC/caddy-bootstrap.json" || changes+=("Caddy bootstrap file updated")
     [ "$old_args" != "$new_args" ] && changes+=("settings: OWNPANELD_ARGS=$old_args" "       -> OWNPANELD_ARGS=$new_args")
-    for f in "${BUILD_UNITS[@]}"; do
+    for f in "${BUILD_UNITS[@]}" "${APPS_UNITS[@]}"; do
       [ -f "$UNITS/$f" ] && ! cmp -s "$src/deploy/$f" "$UNITS/$f" && changes+=("unit file $f updated")
     done
   fi
@@ -690,6 +721,19 @@ plan_changes() {
     [ -f "$UNITS/ownpanel-build.service" ] && changes+=("building sites on this server: turned off")
   else
     changes+=("building sites on this server: not possible here ($builds_detail)")
+  fi
+  if [ "$apps_ok" = 1 ]; then
+    if [ ! -f "$UNITS/ownpanel-apps.service" ]; then
+      changes+=("set up running apps on this server (installs podman and reserves disk space)")
+    elif ! grep -q '^state=ready$' "$APPS_STATE" 2>/dev/null; then
+      changes+=("running apps on this server: set up again")
+    elif [ -n "$opt_apps_disk" ]; then
+      changes+=("disk space for apps: $opt_apps_disk")
+    fi
+  elif [ "$apps_reason" = off ]; then
+    [ -f "$UNITS/ownpanel-apps.service" ] && changes+=("running apps on this server: turned off")
+  else
+    changes+=("running apps on this server: not possible here ($apps_detail)")
   fi
   return 0
 }
@@ -719,6 +763,13 @@ install_files() {
     id -u "$BUILD_USER" >/dev/null 2>&1 ||
       useradd --system --user-group --home-dir "$BUILD_HOME" --no-create-home --shell /usr/sbin/nologin "$BUILD_USER"
     usermod -a -G "$BUILD_USER" ownpanel
+  fi
+  # Apps run as their own user too; ownpaneld reaches the app service's
+  # socket through the group ownpanel-apps (see ownpanel-apps.service).
+  if [ "$apps_ok" = 1 ]; then
+    id -u "$APPS_USER" >/dev/null 2>&1 ||
+      useradd --system --user-group --home-dir "$APPS_HOME" --no-create-home --shell /usr/sbin/nologin "$APPS_USER"
+    usermod -a -G "$APPS_USER" ownpanel
   fi
 
   [ "$installed" = 1 ] && systemctl stop ownpaneld ownpanel-mail ownpanel-caddy 2>/dev/null || true
@@ -1048,17 +1099,21 @@ podman_version_ok() {
 
 # ensure_subids: a range of 65536 subordinate user and group ids for the
 # build user (the users inside its containers), after every range in use.
-ensure_subids() {
-  local start
-  if grep -q "^$BUILD_USER:" /etc/subuid 2>/dev/null && grep -q "^$BUILD_USER:" /etc/subgid 2>/dev/null; then
+ensure_subids() { add_subids "$BUILD_USER" 65536; }
+
+# add_subids <user> <count>: a range of count subordinate user and group
+# ids for user, after every range in use, so no two users share an id.
+add_subids() {
+  local user=$1 count=$2 start
+  if grep -q "^$user:" /etc/subuid 2>/dev/null && grep -q "^$user:" /etc/subgid 2>/dev/null; then
     return 0
   fi
   touch /etc/subuid /etc/subgid
   start=$(awk -F: '$2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ { e = $2 + $3; if (e > m) m = e } END { print m + 0 }' /etc/subuid /etc/subgid)
   [ "$start" -ge 524288 ] || start=524288
   start=$(((start + 65535) / 65536 * 65536))
-  grep -q "^$BUILD_USER:" /etc/subuid || usermod --add-subuids "$start-$((start + 65535))" "$BUILD_USER"
-  grep -q "^$BUILD_USER:" /etc/subgid || usermod --add-subgids "$start-$((start + 65535))" "$BUILD_USER"
+  grep -q "^$user:" /etc/subuid || usermod --add-subuids "$start-$((start + count - 1))" "$user"
+  grep -q "^$user:" /etc/subgid || usermod --add-subgids "$start-$((start + count - 1))" "$user"
 }
 
 # build_defaults: the settings of a new build environment, from the disk and
@@ -1221,6 +1276,264 @@ remove_builds() {
   fi
 }
 
+# ---------------------------------------------------------------------------
+# Apps. Sites may run a program of their own (#32) that keeps running and
+# answers requests: code nobody reviewed, so every app runs in a container
+# (rootless Podman) as the user ownpanel-apps, never as the panel's user,
+# the build user or root, with a range of user ids of its own. Root's part
+# is done here and by ownpanel-apps-setup.service (the app disk with its
+# quotas, and the packet filter that keeps apps away from the server and
+# lets only Caddy reach them; see deploy/ownpanel-apps-setup). A server that
+# cannot run apps still gets the panel: apps are then reported as
+# unavailable, with the reason in $APPS_STATE, which the panel reads.
+
+# plan_apps decides whether the app service is set up. Sets apps_ok (1 or
+# 0) and, when not, apps_reason (a code the panel knows) and apps_detail.
+plan_apps() {
+  apps_ok=0
+  apps_reason=""
+  apps_detail=""
+  local want=on id version major n
+  if [ -n "$opt_apps" ]; then
+    want=$opt_apps
+  elif [ -f "$APPS_ENV" ] && grep -q '^OWNPANEL_APPS=off$' "$APPS_ENV"; then
+    want=off
+  fi
+  if [ "$want" = off ]; then
+    apps_reason=off
+    apps_detail="turned off with install.sh --no-apps (install.sh --apps turns it on)"
+    return 0
+  fi
+  # shellcheck disable=SC1091
+  id=$(. /etc/os-release && echo "${ID:-}")
+  # shellcheck disable=SC1091
+  version=$(. /etc/os-release && echo "${VERSION_ID:-}")
+  major=${version%%.*}
+  if [ "$id" = ubuntu ] && [ "$major" -lt 24 ]; then
+    apps_reason=system
+    apps_detail="Ubuntu $version ships Podman 3.4; apps need Podman 4.3 or newer (Ubuntu 24.04 or newer, or Debian 12 or newer)"
+    return 0
+  fi
+  if [ "$(stat -fc %T /sys/fs/cgroup 2>/dev/null)" != cgroup2fs ]; then
+    apps_reason=system
+    apps_detail="the system does not use control groups version 2, which the limits of apps need"
+    return 0
+  fi
+  n=$(cat /proc/sys/user/max_user_namespaces 2>/dev/null || echo 0)
+  if ! [[ $n =~ ^[0-9]+$ ]] || [ "$n" -lt 1000 ] ||
+    [ "$(cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null || echo 1)" != 1 ]; then
+    apps_reason=system
+    apps_detail="user namespaces are turned off in this kernel (user.max_user_namespaces / kernel.unprivileged_userns_clone)"
+    return 0
+  fi
+  if [ ! -e /dev/loop-control ] && ! modprobe loop 2>/dev/null; then
+    apps_reason=disk
+    apps_detail="loop devices are not available (is this server itself a container?)"
+    return 0
+  fi
+  apps_ok=1
+}
+
+# write_apps_state <ready|unavailable> [reason] [detail]
+write_apps_state() {
+  install -d -m 0755 "$ETC"
+  {
+    echo "# Written by install.sh: whether running apps was set up on this server."
+    echo "state=$1"
+    echo "reason=${2:-}"
+    echo "detail=$(printf '%s' "${3:-}" | tr -d '\n\r' | cut -c1-300)"
+  } >"$APPS_STATE.new"
+  chmod 0644 "$APPS_STATE.new"
+  mv -f "$APPS_STATE.new" "$APPS_STATE"
+}
+
+# apps_unavailable <reason> <detail>: the app service is stopped and the
+# reason recorded. Never stops the install.
+apps_unavailable() {
+  warn "running apps is not available on this server: $2"
+  if [ -f "$UNITS/ownpanel-apps.service" ]; then
+    systemctl disable --now ownpanel-apps.service 2>&1 | grep -v '^Removed' || true
+  fi
+  write_apps_state unavailable "$1" "$2"
+}
+
+# apps_sizes <disk in GB>: the quotas of an app disk of that size: 20 apps
+# of 128 MB, 64 MB for the state, the rest (less 3 % for the file system)
+# for images. Sets ad_max, ad_app and ad_images (MB).
+apps_sizes() {
+  local disk_mb=$(($1 * 1024))
+  ad_max=20
+  ad_app=128
+  ad_images=$((disk_mb * 97 / 100 - ad_max * ad_app - 64))
+}
+
+# apps_defaults: the settings of a new app disk, from the disk of this
+# server. Sets ad_disk and ad_* or returns 1 with apps_detail set.
+apps_defaults() {
+  local total_kb avail_kb disk_g max_g
+  total_kb=$(df -Pk "$APPS_BASE" | awk 'NR == 2 { print $2 }')
+  avail_kb=$(df -Pk "$APPS_BASE" | awk 'NR == 2 { print $4 }')
+  if [ -n "$opt_apps_disk" ]; then
+    case $opt_apps_disk in
+      *T) disk_g=$((${opt_apps_disk%T} * 1024)) ;;
+      *) disk_g=${opt_apps_disk%G} ;;
+    esac
+  else
+    disk_g=$((total_kb * 10 / 100 / 1024 / 1024))
+    [ "$disk_g" -ge 6 ] || disk_g=6
+    [ "$disk_g" -le 64 ] || disk_g=64
+  fi
+  max_g=$((avail_kb / 1024 / 1024 - 4))
+  if [ -z "$opt_apps_disk" ] && [ "$disk_g" -gt "$max_g" ]; then disk_g=$max_g; fi
+  if [ "$disk_g" -lt 4 ] || [ "$disk_g" -gt "$max_g" ]; then
+    apps_detail="not enough free disk space: apps need ${disk_g} GB (at least 4 GB) and 4 GB more must stay free; $((avail_kb / 1024 / 1024)) GB are free"
+    return 1
+  fi
+  ad_disk=${disk_g}G
+  apps_sizes "$disk_g"
+}
+
+apps_env_content() {
+  cat <<END
+# Settings of the app service; see the Configuration page of the ownpanel
+# wiki. install.sh keeps this file on upgrades. Apply a change with:
+#   systemctl restart ownpanel-apps-setup ownpanel-apps
+# OWNPANEL_APPS_DISK_SIZE can grow (the disk keeps its content), not shrink.
+# The images, the state (64M) and OWNPANEL_APPS_MAX apps of OWNPANEL_APP_SIZE
+# must fit on the disk together.
+OWNPANEL_APPS=on
+OWNPANEL_APPS_DISK_SIZE=$ad_disk
+OWNPANEL_APPS_MAX=$ad_max
+OWNPANEL_APP_SIZE=${ad_app}M
+OWNPANEL_APPS_IMAGES_SIZE=${ad_images}M
+OWNPANEL_APPS_PORTS=20000-20999
+END
+}
+
+# set_apps_env_value <key> <value>: in $APPS_ENV, replaced or added.
+set_apps_env_value() {
+  if grep -q "^$1=" "$APPS_ENV"; then
+    sed -i "s|^$1=.*|$1=$2|" "$APPS_ENV"
+  else
+    printf '%s=%s\n' "$1" "$2" >>"$APPS_ENV"
+  fi
+}
+
+# grow_apps_disk: --apps-disk on an upgrade grows the disk (with the default
+# quotas the images get the new space); a smaller size is refused, the disk
+# holds what should run.
+grow_apps_disk() {
+  local cur new_g cur_g
+  cur=$(sed -n 's/^OWNPANEL_APPS_DISK_SIZE=//p' "$APPS_ENV")
+  case $opt_apps_disk in *T) new_g=$((${opt_apps_disk%T} * 1024)) ;; *) new_g=${opt_apps_disk%G} ;; esac
+  case $cur in *T) cur_g=$((${cur%T} * 1024)) ;; *G) cur_g=${cur%G} ;; *) cur_g=0 ;; esac
+  if [ "$new_g" -lt "$cur_g" ]; then
+    warn "--apps-disk $opt_apps_disk is smaller than the app disk ($cur); it cannot shrink and stays as it is"
+    return 0
+  fi
+  [ "$new_g" -gt "$cur_g" ] || return 0
+  if [ "$(sed -n 's/^OWNPANEL_APPS_MAX=//p' "$APPS_ENV")" = 20 ] && [ "$(sed -n 's/^OWNPANEL_APP_SIZE=//p' "$APPS_ENV")" = 128M ]; then
+    apps_sizes "$new_g"
+    set_apps_env_value OWNPANEL_APPS_IMAGES_SIZE "${ad_images}M"
+  fi
+  set_apps_env_value OWNPANEL_APPS_DISK_SIZE "${new_g}G"
+}
+
+# setup_apps: packages, user, settings, units; then the app disk and the
+# service start. Every failure ends in apps_unavailable, never in die.
+setup_apps() {
+  if [ "$apps_ok" != 1 ]; then
+    if [ "$apps_reason" = off ] && [ -f "$APPS_ENV" ]; then
+      set_apps_env_value OWNPANEL_APPS off
+    elif [ "$apps_reason" = off ]; then
+      install -d -m 0755 "$ETC"
+      printf '%s\n' "# Running apps is turned off (install.sh --apps turns it on)." "OWNPANEL_APPS=off" >"$APPS_ENV"
+    fi
+    apps_unavailable "$apps_reason" "$apps_detail"
+    local s
+    for s in ownpanel-apps-resolvers.path ownpanel-apps-setup.service; do
+      if [ -f "$UNITS/$s" ]; then
+        systemctl disable --now "$s" 2>&1 | grep -v '^Removed' || true
+      fi
+    done
+    return 0
+  fi
+  step "Setting up apps"
+  if ! install_build_packages; then
+    apps_unavailable install "the packages for apps (${BUILD_PACKAGES[*]}) could not be installed; see the output above"
+    return 0
+  fi
+  if ! podman_version_ok; then
+    apps_unavailable runtime "Podman ${podman_version:-is missing}; apps need 4.3 or newer"
+    return 0
+  fi
+  add_subids "$APPS_USER" $((APPS_MAX_LIMIT * 65536))
+  install -d -m 0755 -o root -g root "$APPS_BASE"
+  install -d -m 0700 -o "$APPS_USER" -g "$APPS_USER" "$APPS_HOME"
+  if [ "$(getent passwd "$APPS_USER" | cut -d: -f6)" != "$APPS_HOME" ]; then
+    usermod -d "$APPS_HOME" "$APPS_USER"
+  fi
+  if [ ! -f "$APPS_ENV" ] || ! grep -q '^OWNPANEL_APPS_DISK_SIZE=' "$APPS_ENV"; then
+    if ! apps_defaults; then
+      apps_unavailable disk "$apps_detail"
+      return 0
+    fi
+    apps_env_content >"$APPS_ENV.new" && chmod 0644 "$APPS_ENV.new" && mv -f "$APPS_ENV.new" "$APPS_ENV"
+  else
+    set_apps_env_value OWNPANEL_APPS on
+    if [ -n "$opt_apps_disk" ]; then grow_apps_disk; fi
+  fi
+
+  install -m 0755 "$src/deploy/ownpanel-apps-setup" "$LIB/"
+  local u why
+  for u in "${APPS_UNITS[@]}"; do
+    install -m 0644 "$src/deploy/$u" "$UNITS/"
+  done
+  install -d -m 0755 "$NFT_DROPIN_DIR"
+  install -m 0644 "$src/deploy/nftables-ownpanel-apps.conf" "$NFT_APPS_DROPIN"
+  systemctl daemon-reload
+  systemctl enable "${APPS_ENABLE[@]}" 2>&1 | grep -v '^Created symlink' || true
+  # Restarting the setup stops the app service (it is bound to it); both
+  # start again with the new binary and settings, and the service starts
+  # the apps again.
+  if ! systemctl restart ownpanel-apps-setup.service; then
+    why=$(journalctl --no-pager -o cat -u ownpanel-apps-setup.service -n 20 2>/dev/null | grep 'ownpanel-apps-setup:' | tail -n 1 | sed 's/^ownpanel-apps-setup: //')
+    case $why in
+      *"free space"* | *"loop"* | *"app disk"* | *"fallocate"* | *DISK_SIZE*) apps_unavailable disk "${why:-the app disk could not be set up}" ;;
+      *"packet filter"* | *nft*) apps_unavailable network "${why:-the packet filter for apps could not be set up}" ;;
+      *) apps_unavailable install "${why:-ownpanel-apps-setup failed (journalctl -u ownpanel-apps-setup)}" ;;
+    esac
+    return 0
+  fi
+  if ! systemctl restart ownpanel-apps.service; then
+    apps_unavailable install "the app service did not start (journalctl -u ownpanel-apps)"
+    return 0
+  fi
+  systemctl restart ownpanel-apps-resolvers.path || warn "ownpanel-apps-resolvers.path did not start: changed name servers of this server reach apps only after a restart of ownpanel-apps-setup"
+  write_apps_state ready
+  say "Apps: up to $(sed -n 's/^OWNPANEL_APPS_MAX=//p' "$APPS_ENV"), $(sed -n 's/^OWNPANEL_APPS_DISK_SIZE=//p' "$APPS_ENV") of disk reserved (Podman $podman_version)."
+}
+
+# remove_apps: the app services and their units and the packet filter go,
+# and the app disk is unmounted. The disk (what should run, and the apps'
+# images) is kept for a later install; --purge deletes it with the user.
+remove_apps() {
+  local s
+  for s in ownpanel-apps-resolvers.path ownpanel-apps-resolvers.service ownpanel-apps.service ownpanel-apps-setup.service; do
+    if [ -f "$UNITS/$s" ]; then
+      systemctl disable --now "$s" 2>&1 | grep -v '^Removed' || true
+      rm -f -- "${UNITS:?}/${s:?}"
+      say "Removed $s"
+    fi
+  done
+  if [ -f "$NFT_APPS_DROPIN" ]; then
+    rm -f -- "${NFT_APPS_DROPIN:?}"
+    rmdir "$NFT_DROPIN_DIR" 2>/dev/null || true
+  fi
+  if command -v nft >/dev/null; then nft delete table inet ownpanel_apps 2>/dev/null || true; fi
+  if mountpoint -q "$APPS_BASE/work" 2>/dev/null; then umount "$APPS_BASE/work" || umount -l "$APPS_BASE/work" || true; fi
+}
+
 do_install() {
   check_system
   read_installed
@@ -1234,6 +1547,7 @@ do_install() {
   get_release
   choose_settings
   plan_builds
+  plan_apps
   plan_changes
 
   if [ "$installed" = 1 ] && [ "${#changes[@]}" -eq 0 ]; then
@@ -1241,6 +1555,9 @@ do_install() {
     systemctl enable --now "${SERVICES[@]}" 2>&1 | grep -v '^Created symlink' || true
     if [ "$builds_ok" = 1 ] && [ -f "$UNITS/ownpanel-build.service" ]; then
       systemctl start ownpanel-build-setup.service ownpanel-build.service ownpanel-build-resolvers.path 2>/dev/null || true
+    fi
+    if [ "$apps_ok" = 1 ] && [ -f "$UNITS/ownpanel-apps.service" ]; then
+      systemctl start ownpanel-apps-setup.service ownpanel-apps.service ownpanel-apps-resolvers.path 2>/dev/null || true
     fi
     wait_ready
     print_result
@@ -1256,6 +1573,7 @@ do_install() {
 
   install_files
   setup_builds
+  setup_apps
   open_firewall
   wait_ready
   print_result
@@ -1282,6 +1600,7 @@ do_uninstall() {
     fi
   done
   remove_builds
+  remove_apps
   for s in ownpaneld ownpanel-mail ownpanel-caddy; do
     if [ -f "$UNITS/$s.service" ]; then
       systemctl disable --now "$s" 2>&1 | grep -v '^Removed' || true
@@ -1316,18 +1635,27 @@ do_uninstall() {
       pkill -KILL -u "$BUILD_USER" 2>/dev/null || true
       userdel "$BUILD_USER" && say "Removed user $BUILD_USER"
     fi
+    if mountpoint -q "$APPS_BASE/work" 2>/dev/null; then
+      warn "$APPS_BASE/work is still mounted; $APPS_BASE was kept"
+    elif [ -d "$APPS_BASE" ]; then
+      rm -rf -- "${APPS_BASE:?}" && say "Deleted $APPS_BASE (the app disk)"
+    fi
+    if id -u "$APPS_USER" >/dev/null 2>&1; then
+      pkill -KILL -u "$APPS_USER" 2>/dev/null || true
+      userdel "$APPS_USER" && say "Removed user $APPS_USER"
+    fi
     # userdel of older shadow versions leaves the subordinate ids.
-    sed -i "/^$BUILD_USER:/d" /etc/subuid /etc/subgid 2>/dev/null || true
+    sed -i -e "/^$BUILD_USER:/d" -e "/^$APPS_USER:/d" /etc/subuid /etc/subgid 2>/dev/null || true
     # The caddy user may belong to a Caddy package; only remove ours.
     case $(getent passwd caddy | cut -d: -f6) in
       "$DATA/caddy-home" | "$CADDY_DATA/home") userdel caddy && say "Removed user caddy" ;;
     esac
   else
-    say "Kept your data in $DATA and $MAIL_DATA and the settings in $ETC."
+    say "Kept your data in $DATA and $MAIL_DATA, the app disk in $APPS_BASE and the settings in $ETC."
     say "Installing again picks them up; --uninstall --purge deletes them."
   fi
   if command -v podman >/dev/null; then
-    say "Podman and the other packages installed for builds were kept; remove them with"
+    say "Podman and the other packages installed for builds and apps were kept; remove them with"
     say "apt-get remove if nothing else uses them."
   fi
   say "Firewall rules and DNS records were not changed."

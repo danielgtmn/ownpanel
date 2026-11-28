@@ -195,6 +195,7 @@ release_moved() {
 previous_files() {
   printf '%s\n' "$BIN/ownpaneld" "$BIN/caddy" "$UNITS/ownpaneld.service" "$UNITS/ownpanel-caddy.service" \
     "$UNITS/ownpanel-mail.service" "$UNITS/ownpanel-build.service" "$UNITS/ownpanel-build-setup.service" \
+    "$UNITS/ownpanel-apps.service" "$UNITS/ownpanel-apps-setup.service" \
     "$ETC/caddy-bootstrap.json" "$RELEASE_FILE" "$ENV_FILE"
 }
 
@@ -248,7 +249,7 @@ healthy() {
 rollback() {
   step "Rolling back to ownpanel $old_version"
   report running rolling_back "The new version did not start; going back to $old_version."
-  systemctl stop ownpaneld ownpanel-mail ownpanel-caddy ownpanel-build 2>/dev/null || true
+  systemctl stop ownpaneld ownpanel-mail ownpanel-caddy ownpanel-build ownpanel-apps 2>/dev/null || true
   local f
   while IFS= read -r f; do
     if [ -f "$f.previous" ]; then
@@ -266,10 +267,18 @@ rollback() {
     rm -f -- "${UNITS:?}/ownpanel-build.service" "${UNITS:?}/ownpanel-build-setup.service" "${UNITS:?}/nftables.service.d/ownpanel-build.conf" \
       "${UNITS:?}/ownpanel-build-resolvers.path" "${UNITS:?}/ownpanel-build-resolvers.service"
   fi
+  # Nor a version from before apps an app service. The app disk (with what
+  # should run) stays; installing a version with apps again picks it up.
+  if [ ! -f "$UNITS/ownpanel-apps.service.previous" ] && [ -f "$UNITS/ownpanel-apps.service" ]; then
+    systemctl disable --now ownpanel-apps-resolvers.path ownpanel-apps ownpanel-apps-setup 2>/dev/null || true
+    rm -f -- "${UNITS:?}/ownpanel-apps.service" "${UNITS:?}/ownpanel-apps-setup.service" "${UNITS:?}/nftables.service.d/ownpanel-apps.conf" \
+      "${UNITS:?}/ownpanel-apps-resolvers.path" "${UNITS:?}/ownpanel-apps-resolvers.service"
+  fi
   systemctl daemon-reload
   systemctl start ownpanel-caddy ownpaneld || true
   [ -f "$UNITS/ownpanel-mail.service" ] && { systemctl start ownpanel-mail || true; }
   [ -f "$UNITS/ownpanel-build.service" ] && { systemctl start ownpanel-build-setup ownpanel-build || true; }
+  [ -f "$UNITS/ownpanel-apps.service" ] && { systemctl start ownpanel-apps-setup ownpanel-apps || true; }
   if healthy "$old_version"; then
     say "ownpanel $old_version is running again."
     report rolled_back "" "The update to $target failed, so $old_version was put back. $1"

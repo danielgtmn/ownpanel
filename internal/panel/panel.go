@@ -96,6 +96,12 @@ type Config struct {
 	// Sources fetches the source of a site's commit; nil means the site's
 	// linked GitHub repository (runner.go).
 	Sources SourceFetcher
+	// Apps is the app service's socket (-app-service); nil means apps are
+	// not set up for this panel. *apps.Client satisfies it.
+	Apps AppService
+	// AppsStateFile is install.sh's record of the app service
+	// (apps.StateFile), read when the service does not answer.
+	AppsStateFile string
 	// BuildsStateFile is install.sh's record of the build environment
 	// (build.StateFile); "" means there is none.
 	BuildsStateFile string
@@ -190,6 +196,8 @@ type Service struct {
 
 	builds          BuildService
 	buildsStateFile string
+	apps            AppService
+	appsStateFile   string
 	// build runs builds of sites (sitebuild.go); runner builds runs
 	// (runner.go).
 	build  buildConfig
@@ -244,6 +252,8 @@ func New(cfg Config) (*Service, error) {
 		mail:            cfg.Mail,
 		builds:          cfg.Builds,
 		buildsStateFile: cfg.BuildsStateFile,
+		apps:            cfg.Apps,
+		appsStateFile:   cfg.AppsStateFile,
 		build:           newBuildConfig(cfg.Runs, cfg.Sources, time.Now()),
 		runner:          newBuildRunner(),
 		mx:              cfg.MXResolver,

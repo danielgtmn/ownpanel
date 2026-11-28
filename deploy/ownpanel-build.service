@@ -59,7 +59,7 @@ PrivateTmp=true
 # ownpanel-build-setup writes, with the server's real name servers (the
 # ones the packet filter lets through).
 BindReadOnlyPaths=/run/ownpanel-build-setup/resolv.conf:/etc/resolv.conf
-InaccessiblePaths=-/var/lib/ownpanel -/var/lib/ownpanel-mail -/var/lib/ownpanel-caddy -/var/lib/ownpanel-update -/etc/ownpanel -/run/ownpanel -/run/ownpanel-mail -/run/ownpanel-mail-web -/var/lib/ownpanel-build/disk.img -/var/backups
+InaccessiblePaths=-/var/lib/ownpanel -/var/lib/ownpanel-mail -/var/lib/ownpanel-caddy -/var/lib/ownpanel-update -/var/lib/ownpanel-apps -/etc/ownpanel -/run/ownpanel -/run/ownpanel-mail -/run/ownpanel-mail-web -/run/ownpanel-apps -/run/ownpanel-apps-setup -/var/lib/ownpanel-build/disk.img -/var/backups
 # Devices: the usual pseudo devices, plus what the user-space network
 # (tun) and the terminal of a container need.
 DevicePolicy=closed

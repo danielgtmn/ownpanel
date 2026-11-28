@@ -1,0 +1,28 @@
+[Unit]
+Description=Disk and network limits for ownpanel apps
+Documentation=https://github.com/danielgtmn/ownpanel/wiki/Security#apps
+# After nftables.service: it flushes the whole ruleset when it starts.
+After=local-fs.target network-online.target nftables.service
+Wants=network-online.target
+ConditionPathExists=/etc/ownpanel/apps.env
+
+# Root's part of apps (see /usr/local/lib/ownpanel/ownpanel-apps-setup):
+# mounts the app disk with its quotas and puts the packet filter for the
+# app user in place, including the rule that lets only the web server reach
+# apps. ownpanel-apps.service is bound to this unit, so the app service
+# never runs without it.
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/ownpanel/ownpanel-apps-setup start
+# systemctl reload: the packet filter again (e.g. after the resolvers changed).
+ExecReload=/usr/local/lib/ownpanel/ownpanel-apps-setup firewall
+ExecStop=/usr/local/lib/ownpanel/ownpanel-apps-setup stop
+RuntimeDirectory=ownpanel-apps-setup
+RuntimeDirectoryMode=0755
+# Making the app disk the first time formats a file of several GB.
+TimeoutStartSec=15min
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target

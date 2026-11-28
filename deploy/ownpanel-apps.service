@@ -1,0 +1,71 @@
+[Unit]
+Description=ownpanel app service
+Documentation=https://github.com/danielgtmn/ownpanel/wiki/Security#apps
+# Never without the app disk and the packet filter: stopping or restarting
+# ownpanel-apps-setup stops or restarts this service (and every app) too.
+BindsTo=ownpanel-apps-setup.service
+After=ownpanel-apps-setup.service network-online.target
+Wants=network-online.target
+# Restart=always, but not forever: if the binary cannot run the service at
+# all (e.g. after going back to a version without it), give up.
+StartLimitIntervalSec=10min
+StartLimitBurst=10
+
+# Apps run code nobody reviewed and accept requests. This service runs
+# them, each version in a container of rootless Podman, as the user
+# ownpanel-apps: not the panel's user, not the build user, not root. Every
+# app gets a range of 65536 subordinate ids of its own (/etc/subuid), so
+# root inside an app is neither this user nor another app outside.
+# The panel talks to it through /run/ownpanel-apps/apps.sock: systemd
+# creates /run/ownpanel-apps as ownpanel-apps with mode 0750, the service
+# creates the socket in it with mode 0660, and the user ownpanel is a member
+# of the group ownpanel-apps (install.sh). Everything else of this user (its
+# home, the app disk, Podman's runtime directory) is 0700.
+# What should run is kept on the app disk: after a restart of this service
+# or of the server, the service starts the apps again by itself.
+[Service]
+User=ownpanel-apps
+Group=ownpanel-apps
+EnvironmentFile=/etc/ownpanel/apps.env
+Environment=HOME=/var/lib/ownpanel-apps/home
+ExecStart=/usr/local/bin/ownpaneld app-service -socket /run/ownpanel-apps/apps.sock -work /var/lib/ownpanel-apps/work -resolvers /run/ownpanel-apps-setup/resolvers -run-dir /run/ownpanel-apps/podman -max-apps ${OWNPANEL_APPS_MAX} -app-size ${OWNPANEL_APP_SIZE} -images-size ${OWNPANEL_APPS_IMAGES_SIZE} -ports ${OWNPANEL_APPS_PORTS}
+RuntimeDirectory=ownpanel-apps
+RuntimeDirectoryMode=0750
+UMask=0077
+# The service's control group is handed to it, so every app gets its own
+# processor, memory and process limits from the kernel. All of an app's
+# processes stay below this unit: stopping it (or a crash) stops every app,
+# and the service starts them again when it starts.
+Delegate=yes
+KillMode=control-group
+Restart=always
+RestartSec=5
+TimeoutStopSec=60
+OOMScoreAdjust=200
+TasksMax=65536
+LimitNOFILE=1048576
+
+# Hardening. What the panel, the builds and the other services keep is not
+# even visible to this service and its containers. Rootless Podman needs
+# the set-user-ID helpers newuidmap/newgidmap and user namespaces, so
+# NoNewPrivileges= and every option that implies it are not used here; each
+# container instead gets no-new-privileges, no capabilities and Podman's
+# system call filter.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/ownpanel-apps/home /var/lib/ownpanel-apps/work
+ProtectHome=true
+PrivateTmp=true
+# The packet filter refuses every address of this server to this user, a
+# local name server such as systemd-resolved's 127.0.0.53 included; its
+# /etc/resolv.conf is the one ownpanel-apps-setup writes, with the server's
+# real name servers.
+BindReadOnlyPaths=/run/ownpanel-apps-setup/resolv.conf:/etc/resolv.conf
+InaccessiblePaths=-/var/lib/ownpanel -/var/lib/ownpanel-mail -/var/lib/ownpanel-caddy -/var/lib/ownpanel-update -/var/lib/ownpanel-build -/etc/ownpanel -/run/ownpanel -/run/ownpanel-mail -/run/ownpanel-mail-web -/run/ownpanel-build -/run/ownpanel-build-setup -/var/lib/ownpanel-apps/disk.img -/var/backups
+# Devices: the usual pseudo devices, plus what the user-space network
+# (tun) and the terminal of a container need.
+DevicePolicy=closed
+DeviceAllow=/dev/net/tun rw
+DeviceAllow=char-pts rw
+
+[Install]
+WantedBy=multi-user.target

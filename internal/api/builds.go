@@ -12,12 +12,23 @@ import (
 
 func (s *Server) buildRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/builds/status", s.getBuildStatus)
+	mux.HandleFunc("GET /api/apps/status", s.getAppStatus)
 	mux.HandleFunc("POST /api/sites/{name}/builds", s.buildSite)
 }
 
 // getBuildStatus tells administrators whether this server can build sites.
 func (s *Server) getBuildStatus(w http.ResponseWriter, r *http.Request) {
 	v, err := s.Panel.BuildAvailability(r.Context(), actorOf(r))
+	if err != nil {
+		writeFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+// getAppStatus tells administrators whether this server can run apps.
+func (s *Server) getAppStatus(w http.ResponseWriter, r *http.Request) {
+	v, err := s.Panel.AppAvailability(r.Context(), actorOf(r))
 	if err != nil {
 		writeFailure(w, err)
 		return

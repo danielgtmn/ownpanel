@@ -98,12 +98,16 @@ for arch in "${arches[@]}"; do
     deploy/ownpanel-build-setup deploy/ownpanel-build-setup.service deploy/ownpanel-build.service \
     deploy/ownpanel-build-resolvers.service deploy/ownpanel-build-resolvers.path \
     deploy/nftables-ownpanel-build.conf \
+    deploy/ownpanel-apps-setup deploy/ownpanel-apps-setup.service deploy/ownpanel-apps.service \
+    deploy/ownpanel-apps-resolvers.service deploy/ownpanel-apps-resolvers.path \
+    deploy/nftables-ownpanel-apps.conf \
     "$stage/deploy/"
   cp install.sh update.sh LICENSE README.md "$stage/"
   echo "$version" > "$stage/VERSION"
   chmod 0644 "$stage"/deploy/* "$stage/LICENSE" "$stage/README.md" "$stage/VERSION"
   chmod 0755 "$stage/ownpaneld" "$stage/caddy" "$stage/install.sh" "$stage/update.sh" "$stage/deploy" \
-    "$stage/deploy/ownpanel-update" "$stage/deploy/ownpanel-build-setup"
+    "$stage/deploy/ownpanel-update" "$stage/deploy/ownpanel-build-setup" \
+    "$stage/deploy/ownpanel-apps-setup"
 
   COPYFILE_DISABLE=1 tar "${tar_owner[@]}" -czf "$dist/$name.tar.gz" -C "$dist" "$name"
   rm -rf "$stage"
