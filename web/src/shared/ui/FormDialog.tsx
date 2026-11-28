@@ -1,9 +1,17 @@
-import { Dialog, DialogBackdrop, DialogContent, DialogDescription, DialogTitle } from '@ui-sdk/react/dialog'
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  type DialogOpenChangeDetails,
+} from '@ui-sdk/react/dialog'
 import { useState, type ReactNode } from 'react'
 
 type FormDialogProps = {
   open: boolean
-  onOpenChange: (open: boolean) => void
+  // details.cancel() keeps it as it is, for example open while it saves.
+  onOpenChange: (open: boolean, details: DialogOpenChangeDetails) => void
   title: string
   description: string
   children: ReactNode
@@ -18,7 +26,7 @@ export function FormDialog({ open, onOpenChange, title, description, children }:
   }
 
   return (
-    <Dialog open={open} onOpenChange={(next) => onOpenChange(next)}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogBackdrop />
       <DialogContent>
         <div className="dialog-head">
