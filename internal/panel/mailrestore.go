@@ -517,6 +517,11 @@ func (s *Service) runMailRestore(ctx context.Context, a Actor, m store.Mailbox, 
 	errText := ""
 	if state == RestoreFailed {
 		errText = restoreErrorText(err, c, key)
+		if worker.CodeOf(err) == worker.CodeNoMail {
+			if cur, cerr := s.store.Mailbox(context.WithoutCancel(ctx), m.ID); cerr == nil && cur.BackupExcluded {
+				errText = "this backup holds no mail of this mailbox: the mailbox is left out of backups"
+			}
+		}
 	}
 	job.mu.Lock()
 	jv := &job.view

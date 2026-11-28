@@ -78,12 +78,13 @@ func (s *Server) addBackupTarget(w http.ResponseWriter, r *http.Request) {
 		Settings  panel.BackupTargetSettings `json:"settings"`
 		Schedule  *panel.BackupSchedule      `json:"schedule"`
 		Retention *panel.BackupRetention     `json:"retention"`
+		Parts     []string                   `json:"parts"`
 	}
 	if !decodeJSON(w, r, &body, `{"name": "Storage Box", "settings": `+backupSettingsExample+`}`) {
 		return
 	}
 	v, err := s.Panel.AddBackupTarget(r.Context(), actorOf(r), panel.BackupTargetInput{
-		Name: body.Name, Settings: body.Settings, Schedule: body.Schedule, Retention: body.Retention,
+		Name: body.Name, Settings: body.Settings, Schedule: body.Schedule, Retention: body.Retention, Parts: body.Parts,
 	})
 	if err != nil {
 		writeFailure(w, err)
@@ -105,12 +106,13 @@ func (s *Server) updateBackupTarget(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name     *string                     `json:"name"`
 		Settings *panel.BackupTargetSettings `json:"settings"`
+		Parts    *[]string                   `json:"parts"`
 	}
-	if !decodeJSON(w, r, &body, `{"name": "Storage Box"} or {"settings": {"type": "sftp", "password": "…"}}`) {
+	if !decodeJSON(w, r, &body, `{"name": "Storage Box"} or {"settings": {"type": "sftp", "password": "…"}} or {"parts": ["panel", "mail"]}`) {
 		return
 	}
 	v, err := s.Panel.UpdateBackupTarget(r.Context(), actorOf(r), r.PathValue("id"), panel.BackupTargetChange{
-		Name: body.Name, Settings: body.Settings,
+		Name: body.Name, Settings: body.Settings, Parts: body.Parts,
 	})
 	if err != nil {
 		writeFailure(w, err)

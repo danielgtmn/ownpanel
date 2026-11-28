@@ -83,10 +83,12 @@ type BackupSiteScan struct {
 	Truncated bool
 }
 
-// SiteBackupVersions is what SiteBackupVersions found.
+// SiteBackupVersions is what SiteBackupVersions found. Excluded: the site
+// is left out of backups, so backups made since hold none of its versions.
 type SiteBackupVersions struct {
 	Versions []SiteBackupVersion `json:"versions"`
 	Problems []SiteBackupProblem `json:"problems"`
+	Excluded bool                `json:"excluded"`
 }
 
 // RestoreSiteVersionInput chooses the version to restore.
@@ -193,6 +195,7 @@ func (s *Service) SiteBackupVersions(ctx context.Context, a Actor, name string) 
 		return out, err
 	}
 	site := st.Name
+	out.Excluded = st.BackupExcluded
 	open, since := backupVersionsOpen(a, st)
 	if !open {
 		return out, nil
@@ -237,6 +240,9 @@ func (s *Service) SiteBackupVersions(ctx context.Context, a Actor, name string) 
 			continue
 		}
 		switch {
+		case len(scan.Versions) == 0 && !worker.HasPart(targetParts(t), worker.PartSites):
+			out.Problems = append(out.Problems, SiteBackupProblem{Target: t.ID, TargetName: t.Name,
+				Error: "this target does not back up the files of sites"})
 		case scan.Unread > 0:
 			out.Problems = append(out.Problems, SiteBackupProblem{Target: t.ID, TargetName: t.Name,
 				Error: "some backups on this target could not be read through, so versions in them may be missing"})
@@ -358,6 +364,9 @@ func (s *Service) RestoreSiteVersion(ctx context.Context, a Actor, name string, 
 		return Publication{}, ctx.Err()
 	case childErr != nil && errors.Is(derr, childErr):
 		if worker.CodeOf(childErr) == worker.CodeNotFound {
+			if st.BackupExcluded {
+				return Publication{}, errorf(NotFound, "this version is not in that backup: the site is left out of backups")
+			}
 			return Publication{}, errorf(NotFound, "this version is not in that backup (it may have been removed meanwhile)")
 		}
 		if errors.Is(childErr, context.DeadlineExceeded) || errors.Is(rctx.Err(), context.DeadlineExceeded) {

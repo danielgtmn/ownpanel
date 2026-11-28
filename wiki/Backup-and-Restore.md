@@ -187,6 +187,9 @@ Run as root, like `ownpaneld backup`: the database is copied by a process runnin
 | `-key-file` | `/etc/ownpanel/backup-target.key` | the sealed recovery key |
 | `-data` | `./data` | data directory of the daemon |
 | `-mail-data`, `-caddy-storage`, `-no-mail` | as for `ownpaneld backup` | `run` only |
+| `-parts` | all | `run` only: what to back up, separated by commas: `panel` (the database and `secret.key`, always backed up), `sites`, `mail`, `certificates` (Caddy's storage and `mail-tls`). `-parts mail` backs up the panel and the mail |
+| `-exclude-site` | | `run` only: leave this site's files (`sites/<name>/`) out; repeat it or separate names by commas |
+| `-exclude-mailbox` | | `run` only: leave the messages, calendars and contacts of the mailbox with this storage id out; repeat it or separate ids by commas |
 | `-cache` | `/var/lib/ownpanel-backup/cache` as root | |
 
 ### The format
@@ -247,6 +250,7 @@ What it does:
 - **Never overwrites.** Before it writes anything, it checks from the list of files that none of what the backup holds exists yet: `ownpanel.db`, `secret.key`, `sites` and `mail-tls` in the data directory, the files and folders of Caddy's storage, and those of the mail data. A freshly installed server that ran once has its own database, key, certificates and mail index already, so the restore stops and names them. Remove them yourself, or add `-move-aside`: each one is then renamed to `<name>.before-restore-<UTC time>` next to where it was (a database together with its `-wal` and `-shm` files). Delete those copies once the restored server runs. Other files in these directories stay as they are.
 - **Owners.** Run as root, everything restored belongs to the owner of the directory it goes into (`ownpanel`, `ownpanel-mail`, `caddy`); a directory that does not exist yet is created for that user (mode 0700). Modes and times come from the backup.
 - **Stale journals.** `-wal`, `-shm` and `-journal` files of a database that is no longer there are removed, so SQLite does not apply them to the restored database.
+- **Backups that hold only some parts** (a target that backs up only some, see [What is backed up](#what-is-backed-up)) restore what they hold; the parts they lack are not touched. A site left out of backups comes back without its files, a mailbox left out without its mail, calendars and contacts (the mail service drops what its index lists without a file).
 - **Mail.** It leaves the empty file `restored` in the mail data, as the archive restore does: the mail service renumbers its folders at the next start, so mail programs load them again. Mail that arrived after the backup is lost unless the sending servers deliver it again.
 - **Everything from the target is untrusted,** and so is what the `ownpanel-backup` process passes on. Every piece is checked against its encrypted name before it is passed on; root checks every entry again: files are written only below the directory they belong in, never below a link, only into folders the backup created before them, and only under names the list of files promised. Every link is followed as the file system will follow it, through the other links in the backup; one that leads outside its part (outside `sites`, say), through more than 40 links, or to something that was already there is refused, from the list before anything is written. Journals of a database (`-wal`, `-shm`, `-journal`) are never restored, and those next to a database the restore does not replace stay. A stream that ends before the list is complete is an error.
 - If it stops in the middle (a lost connection, a full disk), what it wrote stays. Remove it (or move it aside again) and run the restore once more.
@@ -266,17 +270,36 @@ The **Backups** page (in the rail, administrators only) does all of it: choose a
 - **Results:** every run is in the activity log (`backup.run`) and in the target's history (the newest 100), with the files it had to leave out (count and the first five by name). A problem is described in plain words (the address cannot be reached, the sign-in was refused, the host key does not match, the bucket or folder does not exist, no permission, the target is full, …); the technical error is only in the server log (`journalctl -u ownpaneld`, without credentials). When a backup fails, the administrators get a mail (at most one per target every 12 hours; a mail not sent yet waits in the database, so a restart of the panel does not lose it); when no backup worked for longer than the set number of days (default 3, 0 turns it off), they get one too, and again after as many days if it stays so. Mails go to every administrator with an e-mail address, from `no-reply@` the panel's domain (or a parent domain of it) when that is an active mail domain of this server, like password reset mails. When no mail can be sent, the activity log says so (`backup.alert_failed`, or in the `backup.overdue` entry).
 - Removing a target from the panel keeps the backups on it.
 
+### What is backed up
+
+Each target has its own choice of parts (like its schedule and retention), so one place can get everything every night and another only the mail:
+
+| Part | What |
+|---|---|
+| `panel` | the panel's database and `secret.key`; always backed up, it cannot be turned off |
+| `sites` | the files of the sites (`sites/` in the data directory) |
+| `mail` | the mail service's data: messages, calendars, contacts and its index |
+| `certificates` | Caddy's certificate storage and the mail host's certificate (`mail-tls`) |
+
+A new target backs up every part unless others are chosen; targets set up before this choice existed back up everything.
+
+**Leaving a site or a mailbox out.** A single site or mailbox can be left out of every backup, for example one that is large and can be built again: on the site's settings (whoever may change them: its owner and administrators, not a read-only token nor one limited to other sites) and on the mailbox (whoever may manage it). A left-out site's files (`sites/<name>/`) and a left-out mailbox's messages, calendars and contacts are not read at all: they do not show among the files a backup had to leave out, but each run records how many sites and mailboxes it left out by choice. The site's or mailbox's settings stay in the panel's database, which is always backed up. Backups made before keep what they hold. Every change is in the activity log (`site.backup_excluded`, `mailbox.backup_excluded`, on or off). Getting a version of a left-out site back from a backup, or restoring a left-out mailbox, says plainly that it is left out of backups when the backup does not hold it.
+
+**Progress.** While a backup runs, the target shows the part being backed up, the parts done, and the files, bytes, new bytes and bytes sent so far (updated at most every two seconds), next to the number of files of the last backup that worked. Each run in the history has the size of each part (files, bytes, new bytes).
+
 ### How the panel hands the work over
 
 The panel runs without root and never backs up itself. Like updates, it leaves files for a root-side worker, `ownpanel-backup.service`, in `/var/lib/ownpanel-backup-worker/requests` (root:ownpanel, mode 1770):
 
 | File | Written by | What |
 |---|---|---|
-| `job` | the panel, mode 0600 | the targets with their settings and credentials, the schedules, the retention rules and the recovery key, **sealed** with the panel's `secret.key`; written again on every change and when the panel starts |
+| `job` | the panel, mode 0600 | the targets with their settings and credentials, the schedules, the retention rules, the parts they back up, the names of the sites and the storage ids of the mailboxes left out of backups, and the recovery key, **sealed** with the panel's `secret.key`; written again on every change and when the panel starts |
 | `request.json` | the panel | "back up now": exactly `{"id":"<32 hex>","target":"<id>"}` |
-| `status.json` | the worker, mode 0640 | the backup under way and the results of the last 50 runs, which the panel takes into its database |
+| `status.json` | the worker, mode 0640 | the backup under way with its progress (written at most every two seconds) and the results of the last 50 runs with the size of each part, which the panel takes into its database |
 
 `ownpanel-backup.timer` starts the worker every five minutes and `ownpanel-backup.path` when a request appears. The worker (`ownpaneld backup-worker`) first renames `request.json` into its own directory (so it cannot be swapped afterwards) and accepts only a small regular file of the panel's user in exactly that form. It reads `job` and `secret.key` through a process running as the panel's user, so root never opens a file in a place the panel controls, and only uses the job after it opened with the key (it was written by the panel, unchanged) and every value passed the same checks as the settings file (unknown fields are refused). Credentials and the recovery key are never on disk in the clear and never in a file anyone else can read. Then it works like `ownpaneld backup-target run` and `prune`: the parts are read by processes running as their owners, and only a process running as `ownpanel-backup` talks to the target. Its own state (when each target was last due, the results) is in `/var/lib/ownpanel-backup-worker/state` (root, 0700).
+
+The progress comes from the process that talks to the target, so the worker checks every line of it before it writes it to `status.json` (known fields only, a part it sent, no negative or absurd numbers; anything else is ignored), and so does the panel when it reads `status.json`: a progress or part sizes that do not make sense are left out. The names of left-out sites and storage ids are checked in the job like everything else (a site name, 32 hex digits) and passed to the processes that read the sites and the mail, which check them again.
 
 Testing a target, setting it up and listing its backups happen in the panel itself, through the same process the worker uses, running as the panel's user.
 

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/backup"
+	"github.com/danielgtmn/ownpanel/internal/backup/worker"
 )
 
 // backupMailCommand is the internal command that writes the mail data as a
@@ -30,11 +31,13 @@ const backupDBCommand = "backup-db"
 func runBackupMail(args []string) error {
 	fs := flag.NewFlagSet(backupMailCommand, flag.ExitOnError)
 	dir := fs.String("mail-data", "", "data directory of the mail service")
+	except := checkedList{valid: worker.ValidStorageID, what: "a mailbox's storage id"}
+	fs.Var(&except, "except-mailbox", "leave out the mail, calendars and contacts of the mailbox with this storage id (repeat it for more)")
 	fs.Parse(args)
 	if *dir == "" {
 		return errors.New("needs -mail-data")
 	}
-	return backup.WriteMail(os.Stdout, *dir)
+	return backup.WriteMailExcept(os.Stdout, *dir, except.values)
 }
 
 func runBackupDB(args []string) error {
@@ -47,10 +50,14 @@ func runBackupDB(args []string) error {
 	return backup.WriteDB(os.Stdout, *dir)
 }
 
-// mailSource returns how the backup gets the mail data in dir: nil if there
-// is none; as a child process running as the directory's owner when we run
+// mailSource returns how the backup gets the mail data in dir, without
+// that of the mailboxes whose storage ids are in except: nil if there is
+// none; as a child process running as the directory's owner when we run
 // as root and someone else owns it; else directly.
-func mailSource(ctx context.Context, dir string) (backup.MailSource, error) {
+func mailSource(ctx context.Context, dir string, except []string) (backup.MailSource, error) {
+	if err := checkExcept(except, worker.ValidStorageID, "mailbox storage id"); err != nil {
+		return nil, err
+	}
 	fi, err := os.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -61,11 +68,15 @@ func mailSource(ctx context.Context, dir string) (backup.MailSource, error) {
 	if !fi.IsDir() {
 		return nil, fmt.Errorf("-mail-data %s is not a directory", dir)
 	}
-	run, err := asOwner(ctx, fi, "reading the mail data as its owner", backupMailCommand, "-mail-data", dir)
+	args := []string{backupMailCommand, "-mail-data", dir}
+	for _, id := range except {
+		args = append(args, "-except-mailbox", id)
+	}
+	run, err := asOwner(ctx, fi, "reading the mail data as its owner", args...)
 	if err != nil || run != nil {
 		return backup.MailSource(run), err
 	}
-	return func(w io.Writer) error { return backup.WriteMail(w, dir) }, nil
+	return func(w io.Writer) error { return backup.WriteMailExcept(w, dir, except) }, nil
 }
 
 // dbSource returns how the backup copies the database in dataDir: as a child
