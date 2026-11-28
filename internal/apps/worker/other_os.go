@@ -48,6 +48,9 @@ func (p *Podman) HasImage(context.Context, string) (bool, error) { return false,
 // PruneVolumes implements Runtime.
 func (p *Podman) PruneVolumes(context.Context) error { return errNotLinux }
 
+// Sweep implements Runtime.
+func (p *Podman) Sweep(context.Context, []string) error { return errNotLinux }
+
 // Matches implements Runtime.
 func (p *Podman) Matches(Container, Start) bool { return false }
 

@@ -31,7 +31,8 @@ type Runtime interface {
 	// Ended says how the container name ended.
 	Ended(ctx context.Context, name string) (Ended, error)
 	// Stop stops the container name (the app gets a moment to finish) and
-	// removes it with every process of it. A missing one is fine.
+	// removes it with every process of it. A missing one is fine. It fails
+	// while a process of it is left.
 	Stop(ctx context.Context, name string) error
 	// Images lists the images the service holds; HasImage tells whether it
 	// holds id (an apps.ValidImage).
@@ -42,6 +43,10 @@ type Runtime interface {
 	RemoveImage(ctx context.Context, id string) error
 	// PruneVolumes removes every volume no container uses.
 	PruneVolumes(ctx context.Context) error
+	// Sweep ends every process of a version that is not one of keep (the
+	// names of the containers the service adopted), also of versions whose
+	// container is gone, and fails while one is left.
+	Sweep(ctx context.Context, keep []string) error
 	// Matches tells whether c was made from s (its label is the hash of s
 	// and of the whole command line the runtime would use for it now: a
 	// container made with older options does not match).

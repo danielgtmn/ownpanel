@@ -322,19 +322,25 @@ func (w *Worker) prepare(ctx context.Context) error {
 	if err != nil {
 		return unavailable(apps.UnavailableRuntime, "%v", err)
 	}
-	adopted := 0
+	var adopted []string
 	ports := map[int]bool{}
 	for _, c := range cs {
 		if w.adopt(ctx, c, ports) {
-			adopted++
+			adopted = append(adopted, c.Name)
 			continue
 		}
 		if err := w.cfg.Runtime.Stop(ctx, c.Name); err != nil {
 			return unavailable(apps.UnavailableRuntime, "removing a container that is not wanted: %v", err)
 		}
 	}
-	if adopted > 0 {
-		w.log.Info("apps kept running", "versions", adopted)
+	// Processes of versions whose container is gone (a stop that did not
+	// finish before the service stopped) end before any id range or port
+	// is given out again.
+	if err := w.cfg.Runtime.Sweep(ctx, adopted); err != nil {
+		return unavailable(apps.UnavailableRuntime, "ending processes of apps that should not run: %v", err)
+	}
+	if len(adopted) > 0 {
+		w.log.Info("apps kept running", "versions", len(adopted))
 	}
 	// Apps whose last version was removed while their container could not
 	// be stopped (the service stopped meanwhile): now that it is gone, their
@@ -694,10 +700,11 @@ func (w *Worker) reconcileOne(ctx context.Context, v *version, have map[string]C
 
 	switch {
 	case gone:
-		// Forgotten only once its container is gone; a stop that fails is
+		// Forgotten (its port and id range free again) only once its
+		// container and every process of it are gone; a stop that fails is
 		// tried again on the next pass.
-		if exists {
-			w.stop(ctx, name)
+		if err := w.cfg.Runtime.Stop(ctx, name); err != nil {
+			w.log.Warn("stopping a removed app", "container", name, "err", err)
 			return
 		}
 		w.mu.Lock()

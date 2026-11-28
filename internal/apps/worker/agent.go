@@ -99,6 +99,12 @@ const (
 	helperProcesses = 64
 )
 
+// sweepRequest kills the processes of every version's control group but
+// those named in Keep (the containers the app service adopted).
+type sweepRequest struct {
+	Keep []string `json:"keep"`
+}
+
 // resolvRequest gives a running container new name servers.
 type resolvRequest struct {
 	Name  string   `json:"name"`
@@ -198,7 +204,12 @@ func (a *Agent) Handler() http.Handler {
 		var ans cgroupAnswer
 		switch req.Op {
 		case "kill":
-			a.Cgroups.KillTree(req.Name)
+			// Fails while a process of the version is left: the app service
+			// keeps the version's port and ids until it is gone.
+			if err := a.Cgroups.KillTree(req.Name); err != nil {
+				writeError(rw, errorf(statusUnavailable, "%v", err))
+				return
+			}
 		case "oom":
 			ans.OOMKills = a.Cgroups.OOMKills(req.Name)
 		case "place":
@@ -213,6 +224,29 @@ func (a *Agent) Handler() http.Handler {
 			return
 		}
 		writeJSON(rw, ans)
+	})
+	mux.HandleFunc("POST /sweep", func(rw http.ResponseWriter, r *http.Request) {
+		var req sweepRequest
+		dec := json.NewDecoder(http.MaxBytesReader(rw, r.Body, 64<<10))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil || a.Cgroups == nil {
+			writeError(rw, errorf(statusBadRequest, "not a request of the app service"))
+			return
+		}
+		var failed []string
+		for _, name := range a.Cgroups.Groups() {
+			if slices.Contains(req.Keep, name) {
+				continue
+			}
+			if err := a.Cgroups.KillTree(name); err != nil {
+				failed = append(failed, err.Error())
+			}
+		}
+		if len(failed) > 0 {
+			writeError(rw, errorf(statusUnavailable, "%s", strings.Join(failed, "; ")))
+			return
+		}
+		writeJSON(rw, struct{}{})
 	})
 	mux.HandleFunc("POST /resolv", func(rw http.ResponseWriter, r *http.Request) {
 		var req resolvRequest

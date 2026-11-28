@@ -43,6 +43,8 @@ type fakeRuntime struct {
 	removedImages []string
 	// badVerify: containers Verify refuses.
 	badVerify map[string]bool
+	// sweeps are the keep lists Sweep was called with.
+	sweeps [][]string
 }
 
 type fakeContainer struct {
@@ -131,6 +133,13 @@ func (f *fakeRuntime) HasImage(_ context.Context, id string) (bool, error) {
 }
 
 func (f *fakeRuntime) PruneVolumes(context.Context) error { return nil }
+
+func (f *fakeRuntime) Sweep(_ context.Context, keep []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sweeps = append(f.sweeps, keep)
+	return nil
+}
 
 func (f *fakeRuntime) Matches(c Container, s Start) bool { return c.Spec != "" && c.Spec == s.Spec }
 
@@ -577,6 +586,13 @@ func TestStateSurvivesRestart(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if rt.startCount() != starts || slices.Contains(rt.stops, containerName("shop", "v1")) || !rt.running(containerName("shop", "v1")) {
 		t.Errorf("v1 was not adopted (%d starts before, %d after, stops %v)", starts, rt.startCount(), rt.stops)
+	}
+	// Every process of a version but the adopted ones was ended.
+	rt.mu.Lock()
+	last := rt.sweeps[len(rt.sweeps)-1]
+	rt.mu.Unlock()
+	if !slices.Equal(last, []string{containerName("shop", "v1")}) {
+		t.Errorf("swept all but %v, want only the adopted v1 kept", last)
 	}
 	in, err = e2.w.Get("shop", "v2")
 	if err != nil || in.State != apps.StateStopped || rt.running(containerName("shop", "v2")) {

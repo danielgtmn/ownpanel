@@ -40,7 +40,10 @@ func DelegateCgroups(string, string) (*Cgroups, error) { return nil, errNotLinux
 func (*Cgroups) Kill(string) {}
 
 // KillTree does nothing.
-func (*Cgroups) KillTree(string) {}
+func (*Cgroups) KillTree(string) error { return nil }
+
+// Groups lists nothing.
+func (*Cgroups) Groups() []string { return nil }
 
 // OOMKills is always 0.
 func (*Cgroups) OOMKills(string) int { return 0 }

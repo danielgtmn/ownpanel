@@ -108,6 +108,14 @@ func (p *Podman) Check(ctx context.Context, maxApps int) (RuntimeInfo, error) {
 	return info, nil
 }
 
+// Sweep implements Runtime.
+func (p *Podman) Sweep(ctx context.Context, keep []string) error {
+	if p.client == nil {
+		p.client = newAgentClient(p.Agent)
+	}
+	return p.client.post(ctx, "/sweep", sweepRequest{Keep: keep}, nil)
+}
+
 // PruneVolumes implements Runtime: volumes no container uses (none should
 // exist: image volumes are memory) go.
 func (p *Podman) PruneVolumes(ctx context.Context) error {

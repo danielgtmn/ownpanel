@@ -310,10 +310,12 @@ func (c *Cgroups) Kill(match string) {
 }
 
 // KillTree kills every process in the control group Sub/name and the
-// groups below it at once, and removes them. name is one path element.
-func (c *Cgroups) KillTree(name string) {
+// groups below it at once, and removes them. name is one path element. It
+// fails when the group is still there after a few seconds: a process of it
+// did not end.
+func (c *Cgroups) KillTree(name string) error {
 	if c == nil || c.Base == "" || name == "" || strings.ContainsAny(name, "/\x00") || name == "." || name == ".." {
-		return
+		return errors.New("not a control group of the service")
 	}
 	root := filepath.Join(c.Base, c.Sub, name)
 	var dirs []string
@@ -324,7 +326,7 @@ func (c *Cgroups) KillTree(name string) {
 		return nil
 	})
 	if len(dirs) == 0 {
-		return
+		return nil
 	}
 	_ = os.WriteFile(filepath.Join(root, "cgroup.kill"), []byte("1"), 0)
 	for i := len(dirs) - 1; i >= 0; i-- {
@@ -335,6 +337,25 @@ func (c *Cgroups) KillTree(name string) {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
+	if _, err := os.Lstat(root); err == nil {
+		return fmt.Errorf("processes of %s are still running after they were killed", name)
+	}
+	return nil
+}
+
+// Groups lists the control groups right below Sub (one per version).
+func (c *Cgroups) Groups() []string {
+	if c == nil || c.Base == "" {
+		return nil
+	}
+	entries, _ := os.ReadDir(filepath.Join(c.Base, c.Sub))
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() {
+			out = append(out, e.Name())
+		}
+	}
+	return out
 }
 
 // OOMKills is the number of processes the kernel's OOM killer killed in
