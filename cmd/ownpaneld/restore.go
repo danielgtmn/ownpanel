@@ -61,11 +61,8 @@ func runRestore(args []string) error {
 		return errors.New("restore needs either -list or -snapshot")
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
 	if !*list {
-		if running := runningServices(ctx); len(running) > 0 {
+		if running := runningServices(context.Background()); len(running) > 0 {
 			return fmt.Errorf("restore: stop the services first: systemctl stop %s", strings.Join(running, " "))
 		}
 	}
@@ -73,10 +70,14 @@ func runRestore(args []string) error {
 	if err != nil {
 		return err
 	}
+	// Before Ctrl-C is caught below, so it still ends the program at the
+	// prompt.
 	key, err := readRecoveryKey(*keyFile)
 	if err != nil {
 		return err
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	req := targetRequest{Op: "list", Target: cfg, Key: key.Reveal()}
 	fmt.Fprintf(os.Stderr, "Target: %s\n", cfg)
 	if *list {
@@ -210,12 +211,30 @@ func readRecoveryKey(file string) (backuprepo.RecoveryKey, error) {
 		echo := exec.Command("stty", "-echo")
 		echo.Stdin = os.Stdin
 		hidden := echo.Run() == nil
-		line, err := bufio.NewReader(io.LimitReader(os.Stdin, 4<<10)).ReadString('\n')
-		if hidden {
-			on := exec.Command("stty", "echo")
-			on.Stdin = os.Stdin
-			on.Run()
+		echoOn := func() {
+			if hidden {
+				on := exec.Command("stty", "echo")
+				on.Stdin = os.Stdin
+				on.Run()
+			}
 		}
+		// Ctrl-C at the prompt ends the program, with the echo back on.
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+		done := make(chan struct{})
+		go func() {
+			select {
+			case <-sig:
+				echoOn()
+				fmt.Fprintln(os.Stderr)
+				os.Exit(130)
+			case <-done:
+			}
+		}()
+		line, err := bufio.NewReader(io.LimitReader(os.Stdin, 4<<10)).ReadString('\n')
+		signal.Stop(sig)
+		close(done)
+		echoOn()
 		fmt.Fprintln(os.Stderr)
 		if err != nil && !errors.Is(err, io.EOF) {
 			return backuprepo.RecoveryKey{}, err

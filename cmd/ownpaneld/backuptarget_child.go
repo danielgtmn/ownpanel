@@ -38,6 +38,9 @@ import (
 // frameError with a message when reading the part failed.
 const backupTargetChildCommand = "backup-target-child"
 
+// childArgs start the child; the tests start a misbehaving one.
+var childArgs = []string{backupTargetChildCommand}
+
 const (
 	frameData  = 'd'
 	frameEnd   = 'e'
@@ -122,7 +125,7 @@ func runTargetChildStream(ctx context.Context, req targetRequest, parts []source
 	if err != nil {
 		return targetResponse{}, notStartedError{err}
 	}
-	cmd := exec.CommandContext(ctx, self, backupTargetChildCommand)
+	cmd := exec.CommandContext(ctx, self, childArgs...)
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 30 * time.Second
 	cmd.Dir = "/"
@@ -157,23 +160,23 @@ func runTargetChildStream(ctx context.Context, req targetRequest, parts []source
 	var consumeErr error
 	if consume != nil {
 		br := bufio.NewReaderSize(stdout, 64<<10)
-		if consumeErr = consume(br); consumeErr != nil {
+		if consumeErr = consume(br); consumeErr == nil {
+			if _, err := io.Copy(&limitWriter{w: &out, n: maxResponse}, br); err != nil {
+				consumeErr = fmt.Errorf("read the result of the backup process: %w", err)
+			}
+		}
+		if consumeErr != nil {
+			// Not read to the end: the child could send forever. Stop it and
+			// close our end, so it cannot block on a full pipe either.
+			// (When the child failed first, consume got its message in a
+			// frameError.)
 			cancel()
-			io.Copy(io.Discard, br)
-		} else if _, err := io.Copy(&limitWriter{w: &out, n: maxResponse}, br); err != nil {
-			consumeErr = fmt.Errorf("read the result of the backup process: %w", err)
-			cancel()
-			io.Copy(io.Discard, br)
+			stdout.Close()
 		}
 	}
 	waitErr := cmd.Wait()
 	if consumeErr != nil {
-		var resp targetResponse
-		if json.Unmarshal(out.Bytes(), &resp) == nil && resp.Error != "" && !errors.Is(consumeErr, errFromChild) {
-			// The child failed first; its message says why.
-			return resp, errors.New(clean(resp.Error))
-		}
-		return resp, consumeErr
+		return targetResponse{}, consumeErr
 	}
 
 	var resp targetResponse
@@ -375,11 +378,21 @@ func readRequest(r io.Reader) (targetRequest, error) {
 
 // serveTargetRequest does the work of one request; out gets the sections
 // of a restore (the response is written by the caller).
-func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writer) (targetResponse, error) {
-	var resp targetResponse
+func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writer) (resp targetResponse, err error) {
 	req, err := readRequest(in)
 	if err != nil {
 		return resp, err
+	}
+	if req.Op == "restore" {
+		// The parent reads the sections first: an error before them (a
+		// wrong key, no such backup) goes there.
+		cw := &countWriter{w: out}
+		out = cw
+		defer func() {
+			if err != nil && cw.n == 0 {
+				writeFrame(cw, frameError, []byte(err.Error()))
+			}
+		}()
 	}
 	key, err := backuprepo.ParseRecoveryKey(req.Key)
 	req.Key = ""
@@ -580,6 +593,18 @@ func (p *progressPrinter) check(c backuprepo.CheckProgress) {
 	if p.due() {
 		fmt.Fprintf(p.w, "… read %d of %d pieces\n", c.Read, c.Total)
 	}
+}
+
+// countWriter counts what is written through it.
+type countWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
 }
 
 // cleanWriter passes text on with control characters other than newline

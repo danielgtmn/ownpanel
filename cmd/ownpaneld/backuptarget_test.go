@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -28,12 +29,24 @@ import (
 // command (as backup-target starts its child, or as the tests below start
 // the command line), it runs main.
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == endlessChild {
+		// A backup process that ignores being stopped and sends forever.
+		signal.Ignore(syscall.SIGTERM)
+		buf := make([]byte, 64<<10)
+		for {
+			if _, err := os.Stdout.Write(buf); err != nil {
+				os.Exit(1)
+			}
+		}
+	}
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 		main()
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }
+
+const endlessChild = "test-endless-child"
 
 type cli struct {
 	t   *testing.T
@@ -396,4 +409,28 @@ func keys(m map[string]string) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// When root stops reading (the stream was refused), a backup process that
+// goes on sending does not keep it waiting.
+func TestTargetChildThatSendsForever(t *testing.T) {
+	old := childArgs
+	childArgs = []string{endlessChild}
+	defer func() { childArgs = old }()
+	done := make(chan error, 1)
+	go func() {
+		_, err := runTargetChildStream(context.Background(), targetRequest{Op: "restore"}, nil, func(r io.Reader) error {
+			io.CopyN(io.Discard, r, 1<<20)
+			return errors.New("refused")
+		})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || err.Error() != "refused" {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("still reading from the backup process")
+	}
 }

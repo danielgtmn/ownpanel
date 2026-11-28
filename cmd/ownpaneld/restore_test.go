@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/backup"
 	"github.com/danielgtmn/ownpanel/internal/mail/storage"
@@ -93,6 +95,11 @@ func TestRestoreCommandLine(t *testing.T) {
 		t.Errorf("%d messages restored", n)
 	}
 
+	// The backup process's own error reaches the person restoring.
+	if _, errOut, err := restore("-snapshot", "nope"); err == nil || strings.Contains(errOut, "frame") || !strings.Contains(errOut, "no such snapshot") {
+		t.Errorf("unknown backup: %v\n%s", err, errOut)
+	}
+
 	// Again: everything is in the way now; nothing is overwritten.
 	if _, errOut, err := restore("-snapshot", "latest"); err == nil || !strings.Contains(errOut, "-move-aside") {
 		t.Fatalf("second restore: %v\n%s", err, errOut)
@@ -123,5 +130,37 @@ func TestRestoreCommandLine(t *testing.T) {
 	os.WriteFile(keyIn, []byte(strings.Replace(key, key[:1], map[bool]string{true: "B", false: "A"}[key[:1] == "A"], 1)+"\n"), 0o600)
 	if _, errOut, err := restore("-list"); err == nil {
 		t.Errorf("a wrong key was accepted:\n%s", errOut)
+	}
+}
+
+// Ctrl-C while restore waits for the recovery key ends it.
+func TestRestoreInterruptAtKey(t *testing.T) {
+	etc := t.TempDir()
+	conf := filepath.Join(etc, "backup-target.json")
+	if err := os.WriteFile(conf, []byte(`{"type": "local", "dir": "`+t.TempDir()+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "restore", "-list", "-target", conf)
+	cmd.Env = os.Environ()
+	stdin, err := cmd.StdinPipe() // stays open: no key ever comes
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	time.Sleep(time.Second)
+	cmd.Process.Signal(os.Interrupt)
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("restore succeeded")
+		}
+	case <-time.After(10 * time.Second):
+		cmd.Process.Kill()
+		t.Fatal("Ctrl-C at the recovery key did not end restore")
 	}
 }
