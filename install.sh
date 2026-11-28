@@ -54,9 +54,11 @@ CADDY_DATA=/var/lib/ownpanel-caddy
 MAIL_DATA=/var/lib/ownpanel-mail
 # Backups to a target (ownpaneld backup-target): root reads the parts as
 # their owners and pipes them into a child running as this user, which
-# encrypts and uploads them, so root never talks to the network. Its
-# directory (0700) holds only its cache (backup-target -cache): which files
-# were unchanged, and the id that lets it take over its own stale lock.
+# encrypts and uploads them, so root never talks to the network. Its home
+# belongs to root (0755), so root never works in a directory this user
+# controls; in it, only cache (0700) is the user's (backup-target -cache):
+# which files were unchanged, and the id that lets it take over its own
+# stale lock.
 BACKUP_USER=ownpanel-backup
 BACKUP_HOME=/var/lib/ownpanel-backup
 MAIL_ADMIN_ARG="-mail-admin unix:///run/ownpanel-mail/admin.sock"
@@ -110,12 +112,11 @@ Options:
   --build-disk SIZE         space reserved for builds, e.g. 20G (default: 15% of the disk,
                             8G to 32G)
   -y, --yes                 do not ask for confirmation (only --purge asks)
-  --uninstall               stop and remove services, binaries and the user ownpanel-backup;
-                            keeps data and settings
+  --uninstall               stop and remove services and binaries; keeps data and settings
   --purge                   with --uninstall: also delete /var/lib/ownpanel, /var/lib/ownpanel-mail
                             (all stored mail), /etc/ownpanel, the users ownpanel,
-                            ownpanel-mail, ownpanel-build and caddy and the group
-                            ownpanel-mail-web
+                            ownpanel-mail, ownpanel-build, ownpanel-backup and caddy
+                            and the group ownpanel-mail-web
   -h, --help                show this help
 
 Options given on an upgrade replace the stored ones; everything else in
@@ -704,6 +705,21 @@ plan_changes() {
 
 caddy_version() { "$1" version 2>/dev/null | awk '{print $1}' || echo unknown; }
 
+# backup_home makes the backup user's home: root's (0755), with only cache
+# in it the user's. Root never chowns or chmods through a path that user
+# controls: the home's parent is root's, a link in place of the home is
+# refused (by install_files, before it stops the services) and one in place
+# of cache replaced, and once the home is root's the user can no longer
+# swap cache for a link.
+backup_home() {
+  install -d -m 0755 -o root -g root "$BACKUP_HOME"
+  local cache=$BACKUP_HOME/cache
+  if [ -L "$cache" ] || { [ -e "$cache" ] && [ ! -d "$cache" ]; }; then
+    rm -f -- "$cache"
+  fi
+  install -d -m 0700 -o "$BACKUP_USER" -g "$BACKUP_USER" "$cache"
+}
+
 install_files() {
   step "Installing"
   # Users. ownpaneld reaches Caddy's admin socket through the group caddy
@@ -730,6 +746,7 @@ install_files() {
   fi
   id -u "$BACKUP_USER" >/dev/null 2>&1 ||
     useradd --system --user-group --home-dir "$BACKUP_HOME" --no-create-home --shell /usr/sbin/nologin "$BACKUP_USER"
+  [ -L "$BACKUP_HOME" ] && die "$BACKUP_HOME is a symbolic link; remove it and run this again"
 
   [ "$installed" = 1 ] && systemctl stop ownpaneld ownpanel-mail ownpanel-caddy 2>/dev/null || true
 
@@ -755,8 +772,7 @@ install_files() {
   install -d -m 0755 -o root -g root "$UPDATE_ROOT"
   install -d -m 1770 -o root -g ownpanel "$UPDATE_DIR"
   install -d -m 0700 -o root -g root "$BACKUP_DIR"
-  install -d -m 0700 -o "$BACKUP_USER" -g "$BACKUP_USER" "$BACKUP_HOME"
-  install -d -m 0700 -o "$BACKUP_USER" -g "$BACKUP_USER" "$BACKUP_HOME/cache"
+  backup_home
   migrate_layout
   install -d -m 0755 "$ETC"
   install -m 0644 "$src/deploy/caddy-bootstrap.json" "$ETC/caddy-bootstrap.json"
@@ -1312,21 +1328,10 @@ do_uninstall() {
     rm -rf "$LIB"
     say "Removed $LIB"
   fi
-  # The backup user keeps nothing but a cache; the target settings and the
-  # sealed recovery key stay in $ETC.
-  if id -u "$BACKUP_USER" >/dev/null 2>&1; then
-    pkill -KILL -u "$BACKUP_USER" 2>/dev/null || true
-    userdel "$BACKUP_USER" && say "Removed user $BACKUP_USER"
-  fi
-  if getent group "$BACKUP_USER" >/dev/null; then groupdel "$BACKUP_USER" 2>/dev/null || true; fi
-  if [ -d "$BACKUP_HOME" ]; then
-    rm -rf -- "${BACKUP_HOME:?}"
-    say "Removed $BACKUP_HOME"
-  fi
 
   if [ "$opt_purge" = 1 ]; then
-    rm -rf "$DATA" "$MAIL_DATA" "$ETC" "$UPDATE_ROOT" "$CADDY_DATA"
-    say "Deleted $DATA, $MAIL_DATA, $CADDY_DATA, $UPDATE_ROOT and $ETC"
+    rm -rf "$DATA" "$MAIL_DATA" "$ETC" "$UPDATE_ROOT" "$CADDY_DATA" "$BACKUP_HOME"
+    say "Deleted $DATA, $MAIL_DATA, $CADDY_DATA, $BACKUP_HOME, $UPDATE_ROOT and $ETC"
     if mountpoint -q "$BUILD_BASE/work" 2>/dev/null; then
       warn "$BUILD_BASE/work is still mounted; $BUILD_BASE was kept"
     elif [ -d "$BUILD_BASE" ]; then
@@ -1339,6 +1344,11 @@ do_uninstall() {
       pkill -KILL -u "$BUILD_USER" 2>/dev/null || true
       userdel "$BUILD_USER" && say "Removed user $BUILD_USER"
     fi
+    if id -u "$BACKUP_USER" >/dev/null 2>&1; then
+      pkill -KILL -u "$BACKUP_USER" 2>/dev/null || true
+      userdel "$BACKUP_USER" && say "Removed user $BACKUP_USER"
+    fi
+    if getent group "$BACKUP_USER" >/dev/null; then groupdel "$BACKUP_USER" 2>/dev/null || true; fi
     # userdel of older shadow versions leaves the subordinate ids.
     sed -i "/^$BUILD_USER:/d" /etc/subuid /etc/subgid 2>/dev/null || true
     # The caddy user may belong to a Caddy package; only remove ours.
