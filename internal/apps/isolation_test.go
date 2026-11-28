@@ -1390,17 +1390,32 @@ func TestStoppingRuntimeStopsEverything(t *testing.T) {
 	run(t, "systemctl", "stop", "ownpanel-apps-runtime")
 	appsUID, _, _ := lookupUID(t, appsUser)
 	first, count := subIDs(t, appsUser)
+	leftover := func() []string {
+		var left []string
+		entries, _ := os.ReadDir("/proc")
+		for _, e := range entries {
+			pid, err := strconv.Atoi(e.Name())
+			if err != nil {
+				continue
+			}
+			status, _ := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+			if strings.Contains(string(status), "\nState:\tZ") {
+				continue // exited, only not yet reaped
+			}
+			if u := hostUID(pid); u == appsUID || u >= first && u < first+count {
+				cmdline, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+				left = append(left, fmt.Sprintf("%d uid %d %q", pid, u, cmdline))
+			}
+		}
+		return left
+	}
+	// Processes in their last moment of exiting may still show briefly.
 	var left []string
-	entries, _ := os.ReadDir("/proc")
-	for _, e := range entries {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil {
-			continue
+	for range 10 {
+		if left = leftover(); len(left) == 0 {
+			break
 		}
-		if u := hostUID(pid); u == appsUID || u >= first && u < first+count {
-			cmdline, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
-			left = append(left, fmt.Sprintf("%d uid %d %q", pid, u, cmdline))
-		}
+		time.Sleep(500 * time.Millisecond)
 	}
 	if len(left) > 0 {
 		t.Errorf("processes left after stopping the runtime:\n%s", strings.Join(left, "\n"))
