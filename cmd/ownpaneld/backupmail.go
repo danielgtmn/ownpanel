@@ -96,11 +96,14 @@ func asOwner(ctx context.Context, fi fs.FileInfo, what string, args ...string) (
 	return asUser(ctx, st.Uid, st.Gid, what, args...)
 }
 
-// asUser is asOwner for a given uid and gid (never 0), with no extra
-// groups.
+// asUser is asOwner for a given uid and gid (neither of them 0: no root
+// user and no root group), with no extra groups.
 func asUser(ctx context.Context, uid, gid uint32, what string, args ...string) (func(w io.Writer) error, error) {
 	if uid == 0 {
 		return nil, fmt.Errorf("%s: refusing to run it as root", what)
+	}
+	if gid == 0 {
+		return nil, fmt.Errorf("%s: refusing to run it with the root group", what)
 	}
 	self, err := os.Executable()
 	if err != nil {

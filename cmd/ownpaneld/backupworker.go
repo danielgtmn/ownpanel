@@ -120,8 +120,8 @@ func (w *backupWorker) check(dir string) error {
 	}
 	w.panelUID, w.panelGID = uid, gid
 	root := os.Geteuid() == 0
-	if root && uid == 0 {
-		return fmt.Errorf("%s belongs to root; the panel runs as its own user", w.dataDir)
+	if root && (uid == 0 || gid == 0) {
+		return fmt.Errorf("%s belongs to root (user or group); the panel runs as its own user and group", w.dataDir)
 	}
 	for _, d := range []string{dir, w.requests} {
 		fi, err := os.Lstat(d)
@@ -241,8 +241,10 @@ func (w *backupWorker) backUp(ctx context.Context, key string, it workItem, st *
 	}
 	parts, err := w.parts(ctx)
 	if err != nil {
+		// Reading this server's data is never the target's fault, even
+		// when the error looks like one (a permission denied, a full disk).
 		res := fail(err)
-		if res.Code == "" {
+		if res.Code != worker.CodeStopped {
 			res.Code = worker.CodeReadData
 		}
 		return res

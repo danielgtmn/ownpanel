@@ -321,6 +321,14 @@ func TestBackupRecoveryKeyConfirm(t *testing.T) {
 	}
 	_, err = w.svc.RecoveryKey(ctx, nobody)
 	wantKind(t, err, Unauthenticated)
+	// An admin's write token is no password sign-in: it may not see the key.
+	_, err = w.svc.RecoveryKey(ctx, rootWriteTok)
+	wantKind(t, err, Forbidden)
+	// Each time it was shown is in the activity log, never the key itself.
+	shown := w.activity(t, "backup.recovery_key_shown")
+	if len(shown) != 1 || shown[0].Actor != "root" || strings.Contains(shown[0].Detail, key) {
+		t.Fatalf("%+v", shown)
+	}
 
 	if err := w.svc.ConfirmRecoveryKey(ctx, admin); err != nil {
 		t.Fatal(err)
@@ -589,10 +597,19 @@ func TestBackupRunNowAndResults(t *testing.T) {
 	if _, err := w.svc.BackupRuns(ctx, admin, id, 0); err != nil || len(failMails()) != 0 {
 		t.Fatalf("mail from reading the page: %v %v", failMails(), err)
 	}
+	// The mail waits in the database, so a restart of the panel (here: its
+	// memory starts over) does not lose it.
+	if p, err := w.svc.store.PendingBackupMails(ctx); err != nil || len(p) != 1 || p[0].ID != failed.ID {
+		t.Fatalf("pending mails %+v %v", p, err)
+	}
+	w.svc.backups = newBackups(w.svc.backups.cfg)
 	w.svc.RecordBackupResults(ctx)
 	// The failure went to the admin with an address; once.
 	if to := failMails(); strings.Join(to, ",") != "carol@example.net" {
 		t.Fatalf("mail to %v", to)
+	}
+	if p, err := w.svc.store.PendingBackupMails(ctx); err != nil || len(p) != 0 {
+		t.Fatalf("pending mails after sending %+v %v", p, err)
 	}
 
 	// Taken in once only.

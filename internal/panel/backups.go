@@ -123,12 +123,13 @@ type backups struct {
 	cfg BackupConfig
 	// mu serializes changes to targets, the recovery key and the job.
 	mu sync.Mutex
-	// recordMu serializes taking in results and guards failMailed, when
-	// the last failure mail per target went out.
-	recordMu   sync.Mutex
+	// recordMu serializes taking in results and the overdue check; no
+	// mail is sent while it is held.
+	recordMu sync.Mutex
+	// failMu guards failMailed, when the last failure mail per target
+	// went out.
+	failMu     sync.Mutex
 	failMailed map[string]time.Time
-	// failedRuns were taken in and wait for their mail (recordMu).
-	failedRuns []failedBackupRun
 }
 
 func newBackups(cfg BackupConfig) *backups {
@@ -611,19 +612,27 @@ func (b *backups) readState(now time.Time) backupWorkerState {
 	if b.cfg.Dir == "" {
 		return st
 	}
+	// The request is read and its age taken from the same open file: the
+	// worker may take it away at any moment, and a time from another file
+	// (or none) must not count as a stuck request.
 	var requestedAt time.Time
-	if data, err := os.ReadFile(b.path(worker.RequestFile)); err == nil {
-		if _, t, err := worker.ParseRequest(data); err == nil {
-			st.requested = t
-			if fi, err := os.Lstat(b.path(worker.RequestFile)); err == nil {
-				requestedAt = fi.ModTime()
+	if f, err := os.Open(b.path(worker.RequestFile)); err == nil {
+		data, rerr := io.ReadAll(io.LimitReader(f, worker.MaxRequestSize+1))
+		fi, serr := f.Stat()
+		f.Close()
+		if rerr == nil {
+			if _, t, err := worker.ParseRequest(data); err == nil {
+				st.requested = t
+				if serr == nil {
+					requestedAt = fi.ModTime()
+				}
 			}
 		}
 	}
 	st.status = b.readStatus(now)
 	// A request waits while another backup runs; without one, the worker
 	// takes it within seconds.
-	st.stuck = st.requested != "" && st.status.Running == nil && now.Sub(requestedAt) > backupRequestStale
+	st.stuck = st.requested != "" && !requestedAt.IsZero() && st.status.Running == nil && now.Sub(requestedAt) > backupRequestStale
 	return st
 }
 
@@ -944,8 +953,13 @@ func (s *Service) AddBackupTarget(ctx context.Context, a Actor, in BackupTargetI
 
 // RecoveryKey hands out the recovery key while no admin confirmed that it
 // is kept safe; after that, or for anyone but an admin, it is not found.
+// Only a password sign-in gets it, not an access token, and every time it
+// is handed out the activity log says so (never the key).
 func (s *Service) RecoveryKey(ctx context.Context, a Actor) (string, error) {
 	if err := s.needRecoveryKey(a); err != nil {
+		return "", err
+	}
+	if err := needSession(a, "showing the recovery key"); err != nil {
 		return "", err
 	}
 	k, confirmed, err := s.backupRecoveryKey(ctx, false)
@@ -957,6 +971,7 @@ func (s *Service) RecoveryKey(ctx context.Context, a Actor) (string, error) {
 	case confirmed:
 		return "", errorf(NotFound, "the recovery key was confirmed as kept safe and is not shown again")
 	}
+	s.record(ctx, a, "backup.recovery_key_shown", "recovery key", "shown; nobody confirmed yet that it is kept safe")
 	return k.Reveal(), nil
 }
 
@@ -1369,31 +1384,25 @@ func (s *Service) RecordBackupResults(ctx context.Context) {
 		return
 	}
 	b.recordMu.Lock()
-	defer b.recordMu.Unlock()
 	s.takeBackupResultsLocked(ctx)
-	failed := b.failedRuns
-	b.failedRuns = nil
-	for _, f := range failed {
-		s.mailBackupFailure(ctx, f.target, f.run)
-	}
+	b.recordMu.Unlock()
+	s.sendBackupFailureMails(ctx)
 }
 
 // takeBackupResults takes the worker's results into the database without
-// sending mails: failed runs wait in failedRuns for RecordBackupResults.
-// Reading the backup pages so never sends mail.
+// sending mails: a failed run is stored with MailPending, and
+// RecordBackupResults sends its mail. Reading the backup pages so never
+// sends mail. It goes on when the request that asked ends: the results
+// are taken off the worker's file only once.
 func (s *Service) takeBackupResults(ctx context.Context) {
 	b := s.backups
 	if b.cfg.Dir == "" || s.store == nil || s.secrets == nil {
 		return
 	}
+	ctx = context.WithoutCancel(ctx)
 	b.recordMu.Lock()
 	defer b.recordMu.Unlock()
 	s.takeBackupResultsLocked(ctx)
-}
-
-type failedBackupRun struct {
-	target store.BackupTarget
-	run    store.BackupRun
 }
 
 func (s *Service) takeBackupResultsLocked(ctx context.Context) {
@@ -1428,7 +1437,7 @@ func (s *Service) takeBackupResultsLocked(ctx context.Context) {
 		run := store.BackupRun{ID: r.ID, TargetID: r.Target, Trigger: r.Trigger, Status: r.Status, StartedAt: r.StartedAt,
 			FinishedAt: r.FinishedAt, SnapshotID: scrubBackupError(r.SnapshotID, c, key), Files: r.Files, Bytes: r.Bytes,
 			NewBytes: r.NewBytes, Uploaded: r.Uploaded, Pruned: r.Pruned, Error: backupRunMessage(code, r.Cause),
-			Skipped: max(r.Skipped, 0)}
+			Skipped: max(r.Skipped, 0), MailPending: r.Status == worker.Failed}
 		for i, f := range r.SkippedFirst {
 			if i == worker.MaxSkippedReported {
 				break
@@ -1448,9 +1457,6 @@ func (s *Service) takeBackupResultsLocked(ctx context.Context) {
 			logTargetError("backup run with a problem", r.Code, r.Error, c, key, "run", r.ID, "cause", r.Cause)
 		}
 		s.record(ctx, System, "backup.run", t.Name, backupRunDetail(run))
-		if run.Status == store.BackupFailed && len(b.failedRuns) < worker.KeepResults {
-			b.failedRuns = append(b.failedRuns, failedBackupRun{target: t, run: run})
-		}
 	}
 }
 
@@ -1496,74 +1502,140 @@ func (s *Service) CheckBackupsOverdue(ctx context.Context) {
 	if s.store == nil {
 		return
 	}
+	// Which targets are overdue is decided (and AlertedAt set) under
+	// recordMu; the mails go out after it is released.
+	type alert struct {
+		name, what string
+		days       int
+	}
+	var alerts []alert
 	s.backups.recordMu.Lock()
-	defer s.backups.recordMu.Unlock()
-	list, err := s.store.BackupTargets(ctx)
-	if err != nil || len(list) == 0 {
-		return
-	}
-	ids := make([]string, 0, len(list))
-	for _, t := range list {
-		ids = append(ids, t.ID)
-	}
-	_, lastOK, err := s.store.LastBackupRuns(ctx, ids)
-	if err != nil {
-		slog.Warn("could not read the backup runs", "err", err)
-		return
-	}
-	now := s.now()
-	for _, t := range list {
-		ok := lastOK[t.ID]
-		if !backupOverdue(t, ok, now) {
-			continue
+	func() {
+		defer s.backups.recordMu.Unlock()
+		list, err := s.store.BackupTargets(ctx)
+		if err != nil || len(list) == 0 {
+			return
 		}
-		since := t.CreatedAt
-		if ok != nil {
-			since = ok.FinishedAt
+		ids := make([]string, 0, len(list))
+		for _, t := range list {
+			ids = append(ids, t.ID)
 		}
-		gap := time.Duration(t.AlertDays) * 24 * time.Hour
-		if t.AlertedAt != nil && t.AlertedAt.After(since) && now.Sub(*t.AlertedAt) < gap {
-			continue
+		_, lastOK, err := s.store.LastBackupRuns(ctx, ids)
+		if err != nil {
+			slog.Warn("could not read the backup runs", "err", err)
+			return
 		}
-		if _, err := s.store.UpdateBackupTarget(ctx, t.ID, func(row *store.BackupTarget) error {
-			row.AlertedAt = &now
-			return nil
-		}); err != nil {
-			slog.Warn("could not record a backup alert", "err", err)
-			continue
+		now := s.now()
+		for _, t := range list {
+			ok := lastOK[t.ID]
+			if !backupOverdue(t, ok, now) {
+				continue
+			}
+			since := t.CreatedAt
+			if ok != nil {
+				since = ok.FinishedAt
+			}
+			gap := time.Duration(t.AlertDays) * 24 * time.Hour
+			if t.AlertedAt != nil && t.AlertedAt.After(since) && now.Sub(*t.AlertedAt) < gap {
+				continue
+			}
+			if _, err := s.store.UpdateBackupTarget(ctx, t.ID, func(row *store.BackupTarget) error {
+				row.AlertedAt = &now
+				return nil
+			}); err != nil {
+				slog.Warn("could not record a backup alert", "err", err)
+				continue
+			}
+			what := "no backup was made yet"
+			if ok != nil {
+				what = "the last backup that worked was made " + ok.FinishedAt.UTC().Format("2006-01-02 15:04 UTC")
+			}
+			alerts = append(alerts, alert{name: t.Name, what: what, days: t.AlertDays})
 		}
-		what := "no backup was made yet"
-		if ok != nil {
-			what = "the last backup that worked was made " + ok.FinishedAt.UTC().Format("2006-01-02 15:04 UTC")
-		}
-		detail := fmt.Sprintf("no backup worked for more than %d days (%s)", t.AlertDays, what)
+	}()
+	for _, a := range alerts {
+		detail := fmt.Sprintf("no backup worked for more than %d days (%s)", a.days, a.what)
 		text := fmt.Sprintf("No backup of %s to %q worked for more than %d days: %s.\n\n"+
-			"Check the target on the panel's backup page and the activity log.\n", s.backupServerName(), t.Name, t.AlertDays, what)
+			"Check the target on the panel's backup page and the activity log.\n", s.backupServerName(), a.name, a.days, a.what)
 		if err := s.mailAdmins(ctx, "No recent backup of "+s.backupServerName(), text); err != nil {
 			detail += "; the admins could not be told by mail: " + err.Error()
 		} else {
 			detail += "; the admins were told by mail"
 		}
-		s.record(ctx, System, "backup.overdue", t.Name, detail)
+		s.record(ctx, System, "backup.overdue", a.name, detail)
 	}
 }
 
-// mailBackupFailure tells the admins about a failed run (recordMu held).
-func (s *Service) mailBackupFailure(ctx context.Context, t store.BackupTarget, r store.BackupRun) {
-	b := s.backups
-	now := s.now()
-	if last, ok := b.failMailed[t.ID]; ok && now.Sub(last) < backupFailMailGap {
+// sendBackupFailureMails tells the admins about the failed runs whose mail
+// is pending in the database (so a restart of the panel loses none), at
+// most one mail per target every backupFailMailGap. No lock is held while
+// a mail goes out. A run's mail stays pending when the panel stops before
+// it went out.
+func (s *Service) sendBackupFailureMails(ctx context.Context) {
+	runs, err := s.store.PendingBackupMails(ctx)
+	if err != nil || len(runs) == 0 {
+		if err != nil {
+			slog.Warn("could not read the backup runs", "err", err)
+		}
 		return
 	}
-	b.failMailed[t.ID] = now
+	list, err := s.store.BackupTargets(ctx)
+	if err != nil {
+		slog.Warn("could not read the backup targets", "err", err)
+		return
+	}
+	byID := map[string]store.BackupTarget{}
+	for _, t := range list {
+		byID[t.ID] = t
+	}
+	for _, r := range runs {
+		if ctx.Err() != nil {
+			return
+		}
+		if t, ok := byID[r.TargetID]; ok && s.claimFailMail(t.ID) {
+			if !s.mailBackupFailure(ctx, t, r) {
+				return
+			}
+		}
+		if err := s.store.BackupMailDone(ctx, r.ID); err != nil {
+			slog.Warn("could not record a backup mail", "err", err)
+		}
+	}
+}
+
+// claimFailMail: a failure mail for the target may go out now; it then
+// counts as sent.
+func (s *Service) claimFailMail(targetID string) bool {
+	b := s.backups
+	b.failMu.Lock()
+	defer b.failMu.Unlock()
+	now := s.now()
+	if last, ok := b.failMailed[targetID]; ok && now.Sub(last) < backupFailMailGap {
+		return false
+	}
+	b.failMailed[targetID] = now
+	return true
+}
+
+// mailBackupFailure tells the admins about a failed run. It returns false
+// only when the panel stops meanwhile: the mail then stays pending.
+func (s *Service) mailBackupFailure(ctx context.Context, t store.BackupTarget, r store.BackupRun) bool {
 	text := fmt.Sprintf("The backup of %s to %q that started at %s failed:\n\n    %s\n\n"+
 		"The next scheduled backup tries again. The panel's backup page and activity log tell more.\n",
 		s.backupServerName(), t.Name, r.StartedAt.UTC().Format("2006-01-02 15:04 UTC"), r.Error)
 	if err := s.mailAdmins(ctx, "Backup of "+s.backupServerName()+" failed", text); err != nil {
+		if ctx.Err() != nil {
+			b := s.backups
+			b.failMu.Lock()
+			delete(b.failMailed, t.ID)
+			b.failMu.Unlock()
+			return false
+		}
 		s.record(ctx, System, "backup.alert_failed", t.Name, "the admins could not be told about the failed backup by mail: "+err.Error())
-		return
+		return true
 	}
 	s.record(ctx, System, "backup.alert", t.Name, "the admins were told about the failed backup by mail")
+	return true
 }
 
 func (s *Service) backupServerName() string {

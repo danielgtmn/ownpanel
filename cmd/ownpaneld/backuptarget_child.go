@@ -326,7 +326,7 @@ func backupUserCredential() (*syscall.Credential, string, error) {
 	}
 	uid, err1 := strconv.ParseUint(u.Uid, 10, 32)
 	gid, err2 := strconv.ParseUint(u.Gid, 10, 32)
-	if err1 != nil || err2 != nil || uid == 0 {
+	if err1 != nil || err2 != nil || uid == 0 || gid == 0 {
 		return nil, "", fmt.Errorf("the user %s has unexpected ids", backupUser)
 	}
 	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{}}, u.HomeDir, nil
