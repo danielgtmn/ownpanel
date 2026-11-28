@@ -3,6 +3,8 @@
 //
 //	ownpaneld [serve] [flags]                    run the daemon
 //	ownpaneld backup -data <dir> -out <file>     write a backup archive (with -mail-data, -no-mail)
+//	ownpaneld backup-target init|run|list|prune|check|forget [flags]
+//	                                             back up to S3, SFTP or a directory
 //	ownpaneld mail [flags]                       run the mail service
 //	ownpaneld build-worker [flags]               run the build service
 //	ownpaneld app-service [flags]                run the app service
@@ -69,6 +71,12 @@ func main() {
 		err = serve(args)
 	case "backup":
 		err = runBackup(args)
+	case "backup-target":
+		err = runBackupTarget(args)
+	case backupTargetChildCommand:
+		err = runBackupTargetChild(args)
+	case backupReadCommand:
+		err = runBackupRead(args)
 	case backupMailCommand:
 		err = runBackupMail(args)
 	case backupDBCommand:
@@ -84,7 +92,7 @@ func main() {
 	case "version":
 		fmt.Println(version)
 	default:
-		err = fmt.Errorf("unknown command %q (use serve, backup, mail, build-worker, app-service or version)", cmd)
+		err = fmt.Errorf("unknown command %q (use serve, backup, backup-target, mail, build-worker, app-service or version)", cmd)
 	}
 	if err != nil {
 		slog.Error("fatal", "err", err)
@@ -107,12 +115,14 @@ func runBackup(args []string) error {
 	if fi, err := os.Lstat(*caddyStorage); err == nil && fi.IsDir() {
 		src.CaddyStorage = *caddyStorage
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	var err error
-	if src.DB, err = dbSource(*dataDir); err != nil {
+	if src.DB, err = dbSource(ctx, *dataDir); err != nil {
 		return err
 	}
 	if !*noMail {
-		if src.Mail, err = mailSource(*mailData); err != nil {
+		if src.Mail, err = mailSource(ctx, *mailData); err != nil {
 			return err
 		}
 	}

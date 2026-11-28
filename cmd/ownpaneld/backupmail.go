@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/backup"
 )
@@ -48,7 +50,7 @@ func runBackupDB(args []string) error {
 // mailSource returns how the backup gets the mail data in dir: nil if there
 // is none; as a child process running as the directory's owner when we run
 // as root and someone else owns it; else directly.
-func mailSource(dir string) (backup.MailSource, error) {
+func mailSource(ctx context.Context, dir string) (backup.MailSource, error) {
 	fi, err := os.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -59,7 +61,7 @@ func mailSource(dir string) (backup.MailSource, error) {
 	if !fi.IsDir() {
 		return nil, fmt.Errorf("-mail-data %s is not a directory", dir)
 	}
-	run, err := asOwner(fi, "reading the mail data as its owner", backupMailCommand, "-mail-data", dir)
+	run, err := asOwner(ctx, fi, "reading the mail data as its owner", backupMailCommand, "-mail-data", dir)
 	if err != nil || run != nil {
 		return backup.MailSource(run), err
 	}
@@ -69,7 +71,7 @@ func mailSource(dir string) (backup.MailSource, error) {
 // dbSource returns how the backup copies the database in dataDir: as a child
 // process running as the directory's owner when we run as root and someone
 // else owns it; nil (copied here) otherwise.
-func dbSource(dataDir string) (backup.DBSource, error) {
+func dbSource(ctx context.Context, dataDir string) (backup.DBSource, error) {
 	fi, err := os.Lstat(dataDir)
 	if err != nil {
 		return nil, err
@@ -77,14 +79,16 @@ func dbSource(dataDir string) (backup.DBSource, error) {
 	if !fi.IsDir() {
 		return nil, fmt.Errorf("-data %s is not a directory", dataDir)
 	}
-	run, err := asOwner(fi, "copying the database as the owner of the data directory", backupDBCommand, "-data", dataDir)
+	run, err := asOwner(ctx, fi, "copying the database as the owner of the data directory", backupDBCommand, "-data", dataDir)
 	return backup.DBSource(run), err
 }
 
 // asOwner returns a function that runs ownpaneld with args as the owner of
 // fi, its standard output going to w; nil when we are not root or root owns
-// fi, so the caller does the work itself.
-func asOwner(fi fs.FileInfo, what string, args ...string) (func(w io.Writer) error, error) {
+// fi, so the caller does the work itself. The child runs in a session of its
+// own (childAttr), its error output is cleaned of control characters, and it
+// is killed when ctx ends.
+func asOwner(ctx context.Context, fi fs.FileInfo, what string, args ...string) (func(w io.Writer) error, error) {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok || os.Geteuid() != 0 || st.Uid == 0 {
 		return nil, nil
@@ -94,12 +98,16 @@ func asOwner(fi fs.FileInfo, what string, args ...string) (func(w io.Writer) err
 		return nil, err
 	}
 	return func(w io.Writer) error {
-		cmd := exec.Command(self, args...)
+		cmd := exec.CommandContext(ctx, self, args...)
+		cmd.WaitDelay = 10 * time.Second
 		cmd.Dir = "/"
 		cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "TMPDIR=" + os.TempDir()}
-		cmd.Stdout, cmd.Stderr = w, os.Stderr
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: st.Uid, Gid: st.Gid, NoSetGroups: false, Groups: []uint32{}}}
+		cmd.Stdout, cmd.Stderr = w, &cleanWriter{w: os.Stderr}
+		cmd.SysProcAttr = childAttr(&syscall.Credential{Uid: st.Uid, Gid: st.Gid, Groups: []uint32{}})
 		if err := cmd.Run(); err != nil {
+			if ctx.Err() != nil {
+				return fmt.Errorf("%s: %w", what, ctx.Err())
+			}
 			return fmt.Errorf("%s: %w", what, err)
 		}
 		return nil
