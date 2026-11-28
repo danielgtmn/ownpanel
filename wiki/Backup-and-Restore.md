@@ -67,7 +67,7 @@ Notes:
 
 ## Backup targets
 
-`ownpaneld backup-target` backs the server up to a place off the server: S3 or S3-compatible object storage (AWS, Hetzner Object Storage, Backblaze B2, MinIO), an SFTP server such as a Hetzner Storage Box, or a local directory (a mounted disk). Backups there are encrypted and incremental: after the first run, only new and changed files are sent. Restoring from a target with the command line and scheduled backups in the panel are being built (issue #158).
+`ownpaneld backup-target` backs the server up to a place off the server: S3 or S3-compatible object storage (AWS, Hetzner Object Storage, Backblaze B2, MinIO), an SFTP server such as a Hetzner Storage Box, or a local directory (a mounted disk). Backups there are encrypted and incremental: after the first run, only new and changed files are sent. A server is restored from a target with `ownpaneld restore` (see [below](#restore-from-a-backup-target)); scheduled backups in the panel are being built (issue #158).
 
 ```sh
 sudo ownpaneld backup-target init  -data /var/lib/ownpanel   # once: set up the target, shows the recovery key
@@ -211,3 +211,42 @@ A backup target holds only encrypted data:
 - **Safe to interrupt.** The list of files is written last, after checking that every piece it needs is on the target. A backup that stops leaves no snapshot, only pieces nobody uses; the next clean-up removes them.
 - **Clean-up.** Old snapshots are removed by a retention rule (for example 7 daily, 4 weekly, 6 monthly), then every piece that no remaining snapshot uses. Only one backup or clean-up writes at a time. A lock left by a crashed run is taken over after it was not renewed for 30 minutes, judged by the storage's own clock. It is taken over at once only by the same installation of ownpanel, in the same boot of the server, under the same host name and in the same process namespace, when its process is gone; another server that happens to have the same name, or a second installation in a container on the same machine, waits the full 30 minutes. A snapshot that can no longer be read stops the clean-up (nothing is deleted then); once you know it is damaged for good, you can forget that one snapshot and the clean-up goes on.
 - **Restore** can take a whole snapshot or only a part, such as one mailbox or one site version, and never overwrites existing files; folders that exist keep their permissions. A restore of a part that is not in the snapshot fails instead of restoring nothing. A snapshot that would place a file below a link is refused, so a restore never writes outside the part you chose.
+
+### Restore from a backup target
+
+Restores a whole server from a backup on a backup target. It needs only the target's settings and the recovery key: the old server and its `secret.key` may be gone.
+
+1. Install ownpanel on the new server with `install.sh` (see [[Installation|Installation]]), so the users (`ownpanel-backup` among them), units and directories exist.
+2. Write the target's settings to `/etc/ownpanel/backup-target.json` as described under [Settings](#settings) (root, mode 0600; with an SSH key, that file too). It is the same file the backups were made with; copy it from your notes or the old server.
+3. Stop the services: `systemctl stop ownpaneld ownpanel-mail ownpanel-caddy`. The restore refuses to run while one of them runs.
+4. List the backups and restore one; the command asks for the recovery key:
+
+```sh
+sudo ownpaneld restore -list
+sudo ownpaneld restore -snapshot latest -move-aside
+```
+
+5. Start the services again: `systemctl start ownpanel-caddy ownpanel-mail ownpaneld`, restore your `ownpaneld.env` flags (`-server-ip` in particular if the address changed), and check that you can sign in, the sites answer and the mailboxes are there.
+6. To go on backing up to the same target from the new server, copy `/etc/ownpanel/backup-target.key` from the old server if you still have it (it is sealed with `secret.key`, which the restore brought back), or give the recovery key to each `backup-target` run in `OWNPANEL_BACKUP_RECOVERY_KEY`. `backup-target init` refuses a target that is set up already.
+
+| Flag | Default | |
+|---|---|---|
+| `-target` | `/etc/ownpanel/backup-target.json` | the settings, as for `backup-target`; `OWNPANEL_BACKUP_*` variables override them |
+| `-list` | | show the backups (time in UTC, the server they came from, number of files, size, parts) and stop |
+| `-snapshot` | | the backup to restore: its id from `-list`, or `latest` |
+| `-recovery-key-file` | | read the recovery key from this file. Without it, the key comes from `OWNPANEL_BACKUP_RECOVERY_KEY`, else the command asks for it (it is not shown while you type), or reads the first line of its input when that is not a terminal. There is no flag for the key itself, so it does not end up in the shell history or the process list |
+| `-move-aside` | off | rename data that is in the way instead of stopping (see below) |
+| `-no-mail` | off | leave the stored mail out (it is not downloaded either) |
+| `-data` | `/var/lib/ownpanel` | data directory of the daemon |
+| `-mail-data` | `/var/lib/ownpanel-mail` | data directory of the mail service |
+| `-caddy-storage` | `/var/lib/ownpanel-caddy/storage` | Caddy's certificates; if `/var/lib/ownpanel-caddy` does not exist, `caddy` in the data directory |
+
+What it does:
+
+- **Who does what.** As with a backup, root never connects to the target: downloading and decrypting happen in a process running as the user `ownpanel-backup`, which passes the backup on to root as one stream, first the list of files, then their content. Root only writes that stream below the data directories.
+- **Never overwrites.** Before it writes anything, it checks from the list of files that none of what the backup holds exists yet: `ownpanel.db`, `secret.key`, `sites` and `mail-tls` in the data directory, the files and folders of Caddy's storage, and those of the mail data. A freshly installed server that ran once has its own database, key, certificates and mail index already, so the restore stops and names them. Remove them yourself, or add `-move-aside`: each one is then renamed to `<name>.before-restore-<UTC time>` next to where it was (a database together with its `-wal` and `-shm` files). Delete those copies once the restored server runs. Other files in these directories stay as they are.
+- **Owners.** Run as root, everything restored belongs to the owner of the directory it goes into (`ownpanel`, `ownpanel-mail`, `caddy`); a directory that does not exist yet is created for that user (mode 0700). Modes and times come from the backup.
+- **Stale journals.** `-wal`, `-shm` and `-journal` files of a database that is no longer there are removed, so SQLite does not apply them to the restored database.
+- **Mail.** It leaves the empty file `restored` in the mail data, as the archive restore does: the mail service renumbers its folders at the next start, so mail programs load them again. Mail that arrived after the backup is lost unless the sending servers deliver it again.
+- **Everything from the target is untrusted,** and so is what the `ownpanel-backup` process passes on. Every piece is checked against its encrypted name before it is passed on; root checks every entry again: files are written only below the directory they belong in, never below a link, only into folders the backup created before them, and only under names the list of files promised. Every link is followed as the file system will follow it, through the other links in the backup; one that leads outside its part (outside `sites`, say), through more than 40 links, or to something that was already there is refused, from the list before anything is written. Journals of a database (`-wal`, `-shm`, `-journal`) are never restored, and those next to a database the restore does not replace stay. A stream that ends before the list is complete is an error.
+- If it stops in the middle (a lost connection, a full disk), what it wrote stays. Remove it (or move it aside again) and run the restore once more.
