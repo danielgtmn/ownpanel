@@ -31,12 +31,12 @@ func TestAppAvailability(t *testing.T) {
 	}
 
 	fa := &fakeApps{st: apps.Status{
-		Available: true, Apps: 2, MaxApps: 20, Running: 3, Failing: 1,
+		Available: true, Apps: 2, MaxApps: 20, Running: 3, Failing: 1, Unhealthy: 1,
 		MaxLimits: apps.MaxLimits, DefaultLimits: apps.DefaultLimits, AppBytes: 128 << 20, DiskBytes: 6 << 30, FreeBytes: 5 << 30,
 	}}
 	svc.apps = fa
 	got, _ = svc.AppAvailability(ctx, admin)
-	if !got.Available || got.Apps != 2 || got.MaxApps != 20 || got.Running != 3 || got.Failing != 1 ||
+	if !got.Available || got.Apps != 2 || got.MaxApps != 20 || got.Running != 3 || got.Failing != 1 || got.Unhealthy != 1 ||
 		got.MaxMemoryBytes != apps.MaxLimits.MemoryBytes || got.DefaultCPUMillis != apps.DefaultLimits.CPUMillis || got.AppBytes != 128<<20 {
 		t.Errorf("ready: %+v", got)
 	}

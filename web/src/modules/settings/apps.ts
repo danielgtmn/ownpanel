@@ -11,6 +11,7 @@ export type AppAvailability = {
   max_apps: number
   running: number
   failing: number
+  unhealthy: number
   max_memory_bytes: number
   max_cpu_millis: number
   default_memory_bytes: number
@@ -65,6 +66,7 @@ export function appLimitsText(info: AppAvailability): string {
 export function appActivityText(info: AppAvailability): string {
   if (!info.available || (info.running === 0 && info.failing === 0)) return ''
   const parts = [`${info.running} running`]
+  if (info.unhealthy > 0) parts.push(`${info.unhealthy} not answering properly`)
   if (info.failing > 0) parts.push(`${info.failing} not working`)
   return parts.join(', ')
 }

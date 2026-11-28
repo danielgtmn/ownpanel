@@ -25,12 +25,13 @@ type AppAvailability struct {
 	Reason string `json:"reason,omitempty"`
 	Detail string `json:"detail,omitempty"`
 	// Apps is how many apps there are, MaxApps how many there may be;
-	// Running how many versions run and Failing how many keep crashing or
-	// cannot start.
-	Apps    int `json:"apps"`
-	MaxApps int `json:"max_apps"`
-	Running int `json:"running"`
-	Failing int `json:"failing"`
+	// Running how many versions run, Failing how many keep crashing or
+	// cannot start, Unhealthy how many run but fail their health check.
+	Apps      int `json:"apps"`
+	MaxApps   int `json:"max_apps"`
+	Running   int `json:"running"`
+	Failing   int `json:"failing"`
+	Unhealthy int `json:"unhealthy"`
 	// MaxMemoryBytes and MaxCPUMillis are the most one app may use,
 	// DefaultMemoryBytes and DefaultCPUMillis what it gets without asking;
 	// AppBytes is its disk space.
@@ -87,7 +88,7 @@ func (s *Service) AppAvailability(ctx context.Context, a Actor) (AppAvailability
 	} else if !knownAppReason(out.Reason) {
 		out.Reason = apps.UnavailableWorker
 	}
-	out.Apps, out.MaxApps, out.Running, out.Failing = st.Apps, st.MaxApps, st.Running, st.Failing
+	out.Apps, out.MaxApps, out.Running, out.Failing, out.Unhealthy = st.Apps, st.MaxApps, st.Running, st.Failing, st.Unhealthy
 	out.MaxMemoryBytes, out.MaxCPUMillis = st.MaxLimits.MemoryBytes, st.MaxLimits.CPUMillis
 	out.DefaultMemoryBytes, out.DefaultCPUMillis = st.DefaultLimits.MemoryBytes, st.DefaultLimits.CPUMillis
 	out.AppBytes, out.DiskBytes, out.FreeBytes = st.AppBytes, st.DiskBytes, st.FreeBytes

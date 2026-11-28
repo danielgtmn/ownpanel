@@ -9,6 +9,7 @@ const ready: AppAvailability = {
   max_apps: 20,
   running: 3,
   failing: 0,
+  unhealthy: 0,
   max_memory_bytes: 4 * 1024 ** 3,
   max_cpu_millis: 4000,
   default_memory_bytes: 512 * 1024 ** 2,
@@ -42,6 +43,7 @@ describe('app availability', () => {
   it('says what runs and what does not work', () => {
     expect(appActivityText({ ...ready, running: 0 })).toBe('')
     expect(appActivityText({ ...ready, running: 2, failing: 1 })).toBe('2 running, 1 not working')
+    expect(appActivityText({ ...ready, running: 2, unhealthy: 1 })).toBe('2 running, 1 not answering properly')
     expect(appActivityText({ ...ready, available: false })).toBe('')
   })
 })
