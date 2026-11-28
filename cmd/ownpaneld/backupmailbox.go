@@ -19,6 +19,7 @@ import (
 	"time"
 
 	backuprepo "github.com/danielgtmn/ownpanel/internal/backup/repo"
+	"github.com/danielgtmn/ownpanel/internal/backup/worker"
 	mailconfig "github.com/danielgtmn/ownpanel/internal/mail/config"
 	"github.com/danielgtmn/ownpanel/internal/mail/storage"
 	"github.com/danielgtmn/ownpanel/internal/mail/transfer"
@@ -83,7 +84,7 @@ type mailboxProgress struct {
 }
 
 // errNoMailboxData: the snapshot holds no mail of the mailbox.
-var errNoMailboxData = errors.New("this backup holds no mail of this mailbox")
+var errNoMailboxData = &worker.TargetError{Code: worker.CodeNoMail, Msg: "this backup holds no mail of this mailbox"}
 
 // checkMailboxRequest checks what the panel asks for before anything is
 // read from the target.
@@ -113,7 +114,7 @@ func serveMailbox(ctx context.Context, r *backuprepo.Repo, req targetRequest, pr
 		return nil, err
 	}
 	if !slices.Contains(snap.Parts, "mail") {
-		return nil, errors.New("this backup holds no mail")
+		return nil, &worker.TargetError{Code: worker.CodeNoMail, Msg: "this backup holds no mail"}
 	}
 	work, err := os.MkdirTemp(req.WorkDir, "mailbox-")
 	if err != nil {
@@ -177,7 +178,11 @@ func (b *mailboxBuilder) readIndex(ctx context.Context, r *backuprepo.Repo, snap
 		return err
 	}
 	defer root.Close()
-	if _, err := r.RestoreFiles(ctx, snapshot, root, backuprepo.RestoreOptions{Filter: backuprepo.Under("mail/mail.db"), Strip: "mail"}); err != nil {
+	_, err = r.RestoreFiles(ctx, snapshot, root, backuprepo.RestoreOptions{Filter: backuprepo.Under("mail/mail.db"), Strip: "mail"})
+	if errors.Is(err, backuprepo.ErrNothingSelected) {
+		err = nil // no index in the backup: handled below
+	}
+	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -213,6 +218,11 @@ func (b *mailboxBuilder) readMessages(ctx context.Context, r *backuprepo.Repo, s
 	go func() {
 		defer wg.Done()
 		_, restoreErr = r.RestoreTar(ctx, snapshot, pw, backuprepo.RestoreOptions{Filter: backuprepo.Under(dir)})
+		// A mailbox without messages in the backup selects nothing: no
+		// messages to restore (the caller says so), not a broken stream.
+		if errors.Is(restoreErr, backuprepo.ErrNothingSelected) {
+			restoreErr = nil
+		}
 		pw.CloseWithError(restoreErr)
 	}()
 	err := b.readTar(pr, dir)
@@ -317,7 +327,7 @@ func (b *mailboxBuilder) checkSpace() error {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(b.work, &st); err == nil && int64(st.Bavail)*int64(st.Bsize) < restoreMinFree {
 		free := int64(st.Bavail) * int64(st.Bsize)
-		return fmt.Errorf("not enough free space on the server's disk (%d MB left)", free>>20)
+		return &worker.TargetError{Code: worker.CodeServerFull, Msg: fmt.Sprintf("not enough free space on the server's disk (%d MB left)", free>>20)}
 	}
 	return nil
 }
@@ -401,14 +411,14 @@ func (b *mailboxBuilder) writeZip() error {
 		}
 		b.res.Folders++
 		if cw.n > mailconfig.MaxImportBytes {
-			return fmt.Errorf("the mail of this mailbox is larger than an import takes (%d GB)", mailconfig.MaxImportBytes>>30)
+			return &worker.TargetError{Code: worker.CodeTooLarge, Msg: fmt.Sprintf("the mail of this mailbox is larger than an import takes (%d GB)", mailconfig.MaxImportBytes>>30)}
 		}
 	}
 	if err := z.Close(); err != nil {
 		return err
 	}
 	if cw.n > mailconfig.MaxImportBytes {
-		return fmt.Errorf("the mail of this mailbox is larger than an import takes (%d GB)", mailconfig.MaxImportBytes>>30)
+		return &worker.TargetError{Code: worker.CodeTooLarge, Msg: fmt.Sprintf("the mail of this mailbox is larger than an import takes (%d GB)", mailconfig.MaxImportBytes>>30)}
 	}
 	if err := f.Sync(); err != nil {
 		return err

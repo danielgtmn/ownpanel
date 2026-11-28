@@ -463,17 +463,20 @@ func (s *Service) runMailRestore(ctx context.Context, a Actor, m store.Mailbox, 
 	}
 }
 
-// restoreErrorText explains an error of a restore without secrets.
+// restoreErrorText explains an error of a restore in plain words, without
+// secrets or technical text.
 func restoreErrorText(err error, c target.Config, key string) string {
 	var pe *Error
 	if errors.As(err, &pe) {
 		return pe.Msg
 	}
-	switch worker.CodeOf(err) {
-	case worker.CodeWrongKey, worker.CodeNoRepository, worker.CodeLocked:
+	// Problems with the target in plain words; anything else only in
+	// the server log, as the technical text it is.
+	if code := worker.CodeOf(err); code != "" {
 		return backupFailure(err, c, key).Msg
 	}
-	return scrubBackupError(err.Error(), c, key)
+	logTargetError("a mailbox restore failed", "", err.Error(), c, key)
+	return "the restore stopped; the server log has the details"
 }
 
 func (s *Service) mailRestoreSteps(ctx context.Context, m store.Mailbox, t MailTransfer, bm BackupMailboxes,

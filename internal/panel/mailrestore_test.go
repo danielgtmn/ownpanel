@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/backup/target"
+	"github.com/danielgtmn/ownpanel/internal/backup/worker"
 	"github.com/danielgtmn/ownpanel/internal/mail/config"
 )
 
@@ -217,16 +218,25 @@ func TestMailRestoreFailsAndCancels(t *testing.T) {
 	snap := snapID(m.CreatedAt.Add(time.Hour))
 
 	// The child fails; the target's password never shows.
-	w.targets.mailboxFail = errors.New("could not connect with hunter2-pass: refused")
+	w.targets.mailboxFail = &worker.TargetError{Code: worker.CodeUnreachable, Msg: "sftp: connect: dial tcp with hunter2-pass: connection refused"}
 	if _, err := w.svc.RestoreMailbox(ctx, bob, w.bobBox, MailRestoreInput{Target: w.target, Snapshot: snap}); err != nil {
 		t.Fatal(err)
 	}
 	r := w.wait(t, bob, w.bobBox)
-	if r.State != RestoreFailed || strings.Contains(r.Error, "hunter2") || !strings.Contains(r.Error, "refused") {
+	if r.State != RestoreFailed || strings.Contains(r.Error, "hunter2") || strings.Contains(r.Error, "dial") || !strings.Contains(r.Error, "cannot be reached") {
 		t.Fatalf("restore %+v", r)
 	}
 	if got := w.activity(t, "mail.mailbox.restore-failed"); len(got) != 1 || strings.Contains(got[0], "hunter2") {
 		t.Errorf("activity %v", got)
+	}
+
+	// Technical text the panel cannot sort stays in the log.
+	w.targets.mailboxFail = errors.New("fetch the mail index: sqlite: 0xdeadbeef")
+	if _, err := w.svc.RestoreMailbox(ctx, bob, w.bobBox, MailRestoreInput{Target: w.target, Snapshot: snap}); err != nil {
+		t.Fatal(err)
+	}
+	if r := w.wait(t, bob, w.bobBox); r.State != RestoreFailed || strings.Contains(r.Error, "0xdeadbeef") || !strings.Contains(r.Error, "server log") {
+		t.Fatalf("restore %+v", r)
 	}
 
 	// One restore per mailbox at a time; it can be cancelled.
