@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/danielgtmn/ownpanel/internal/backup/repo"
 	"github.com/danielgtmn/ownpanel/internal/store"
 )
 
@@ -39,7 +40,8 @@ const (
 // except the live index and the scratch folders. Every message the copied
 // index lists therefore has its file in the archive; files of messages that
 // arrive meanwhile are indexed again on restore. Links and other special
-// files are skipped. Call it as the owner of dir.
+// files are skipped. Every file carries its change time and inode
+// (repo.IdentityRecords) for the backup cache. Call it as the owner of dir.
 func WriteMail(w io.Writer, dir string) error {
 	fi, err := os.Lstat(dir)
 	if err != nil {
@@ -144,7 +146,11 @@ func writeFile(tw *tar.Writer, p, name string) error {
 	if !fi.Mode().IsRegular() {
 		return nil
 	}
-	if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: int64(fi.Mode().Perm()), Size: fi.Size(), ModTime: fi.ModTime()}); err != nil {
+	hdr := &tar.Header{
+		Name: name, Typeflag: tar.TypeReg, Mode: int64(fi.Mode().Perm()), Size: fi.Size(), ModTime: fi.ModTime(),
+		PAXRecords: repo.IdentityRecords(fi), Format: tar.FormatPAX,
+	}
+	if err := tw.WriteHeader(hdr); err != nil {
 		return err
 	}
 	// A file that grows while it is copied: the header promised fi.Size().

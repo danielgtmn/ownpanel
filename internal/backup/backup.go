@@ -13,7 +13,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
+	"github.com/danielgtmn/ownpanel/internal/backup/repo"
 	"github.com/danielgtmn/ownpanel/internal/store"
 	"github.com/danielgtmn/panzerschrank"
 )
@@ -121,7 +123,7 @@ func CreateFrom(dataDir, out string, src Sources) (err error) {
 		if dir == CaddyDir && src.CaddyStorage != "" {
 			root = src.CaddyStorage
 		}
-		if err := addTree(tw, root, dir); err != nil {
+		if err := addTree(tw, root, dir, false); err != nil {
 			return err
 		}
 	}
@@ -184,12 +186,26 @@ func addFile(tw *tar.Writer, path, name string) error {
 	if err != nil {
 		return err
 	}
-	return addEntry(tw, path, name, fi)
+	return addEntry(tw, path, name, fi, false)
+}
+
+// WriteTree writes the directory root to w as an uncompressed tar stream
+// with every entry under the name dir (the sites, Caddy's storage, the mail
+// server's certificates), as the archive holds it. Every file carries its
+// change time and inode (repo.IdentityRecords) for the backup cache. A
+// missing root gives an empty stream. Call it as the owner of root.
+func WriteTree(w io.Writer, root, dir string) error {
+	tw := tar.NewWriter(w)
+	if err := addTree(tw, root, dir, true); err != nil {
+		return err
+	}
+	return tw.Close()
 }
 
 // addTree adds the directory root recursively under the name dir; a missing
-// root is skipped.
-func addTree(tw *tar.Writer, root, dir string) error {
+// root is skipped. With identity, files carry repo.IdentityRecords (left
+// out of the archive: tar programs warn about records they do not know).
+func addTree(tw *tar.Writer, root, dir string, identity bool) error {
 	if _, err := os.Lstat(root); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -206,13 +222,13 @@ func addTree(tw *tar.Writer, root, dir string) error {
 		if err != nil {
 			return err
 		}
-		return addEntry(tw, path, filepath.ToSlash(rel), fi)
+		return addEntry(tw, path, filepath.ToSlash(rel), fi, identity)
 	})
 }
 
 // addEntry writes directories, regular files and symlinks (the "current"
 // release link); sockets and the like are skipped.
-func addEntry(tw *tar.Writer, path, name string, fi fs.FileInfo) error {
+func addEntry(tw *tar.Writer, path, name string, fi fs.FileInfo, identity bool) error {
 	var link string
 	switch {
 	case fi.Mode().IsRegular(), fi.IsDir():
@@ -229,6 +245,16 @@ func addEntry(tw *tar.Writer, path, name string, fi fs.FileInfo) error {
 		return err
 	}
 	hdr.Name = name
+	if identity {
+		// Keep the times exact, and drop what FileInfoHeader takes from the
+		// system that the backup does not use.
+		hdr.Format = tar.FormatPAX
+		hdr.AccessTime, hdr.ChangeTime = time.Time{}, time.Time{}
+		hdr.Uname, hdr.Gname = "", ""
+		if fi.Mode().IsRegular() {
+			hdr.PAXRecords = repo.IdentityRecords(fi)
+		}
+	}
 	if fi.IsDir() {
 		hdr.Name += "/"
 	}
