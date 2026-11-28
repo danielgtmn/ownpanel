@@ -196,7 +196,8 @@ previous_files() {
   printf '%s\n' "$BIN/ownpaneld" "$BIN/caddy" "$UNITS/ownpaneld.service" "$UNITS/ownpanel-caddy.service" \
     "$UNITS/ownpanel-mail.service" "$UNITS/ownpanel-build.service" "$UNITS/ownpanel-build-setup.service" \
     "$UNITS/ownpanel-apps.service" "$UNITS/ownpanel-apps-runtime.service" "$UNITS/ownpanel-apps-setup.service" \
-    "$UNITS/ownpanel-backup.service" "$ETC/caddy-bootstrap.json" "$RELEASE_FILE" "$ENV_FILE"
+    "$UNITS/ownpanel-backup.service" "$UNITS/ownpanel-backup.path" "$UNITS/ownpanel-backup.timer" \
+    "$ETC/caddy-bootstrap.json" "$RELEASE_FILE" "$ENV_FILE"
 }
 
 keep_previous() {
@@ -249,7 +250,10 @@ healthy() {
 rollback() {
   step "Rolling back to ownpanel $old_version"
   report running rolling_back "The new version did not start; going back to $old_version."
-  systemctl stop ownpaneld ownpanel-mail ownpanel-caddy ownpanel-build ownpanel-apps 2>/dev/null || true
+  # The backup worker too, with what starts it, so no backup of the new
+  # version runs while the old files are put back.
+  systemctl stop ownpanel-backup.path ownpanel-backup.timer ownpanel-backup \
+    ownpaneld ownpanel-mail ownpanel-caddy ownpanel-build ownpanel-apps 2>/dev/null || true
   local f
   while IFS= read -r f; do
     if [ -f "$f.previous" ]; then
@@ -285,6 +289,7 @@ rollback() {
   [ -f "$UNITS/ownpanel-mail.service" ] && { systemctl start ownpanel-mail || true; }
   [ -f "$UNITS/ownpanel-build.service" ] && { systemctl start ownpanel-build-setup ownpanel-build || true; }
   [ -f "$UNITS/ownpanel-apps.service" ] && { systemctl start ownpanel-apps-setup ownpanel-apps-runtime ownpanel-apps || true; }
+  [ -f "$UNITS/ownpanel-backup.service" ] && { systemctl start ownpanel-backup.path ownpanel-backup.timer || true; }
   if healthy "$old_version"; then
     say "ownpanel $old_version is running again."
     report rolled_back "" "The update to $target failed, so $old_version was put back. $1"
