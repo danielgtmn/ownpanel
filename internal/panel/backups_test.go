@@ -733,6 +733,7 @@ func TestBackupSettingsProblems(t *testing.T) {
 	}{
 		{s3(func(in *BackupTargetSettings) { in.Region = "" }), "enter the region"},
 		{s3(func(in *BackupTargetSettings) { in.Bucket = "" }), "enter the bucket"},
+		{s3(func(in *BackupTargetSettings) { in.Region = "EU Central" }), "the region may only contain"},
 		{s3(func(in *BackupTargetSettings) { in.AccessKeyID = "" }), "enter the access key and the secret key"},
 		{s3(func(in *BackupTargetSettings) { in.SecretAccessKey = "" }), "enter the access key and the secret key"},
 		{s3(func(in *BackupTargetSettings) { in.Prefix = "a b" }), "the folder in the bucket may only contain"},
@@ -754,6 +755,9 @@ func TestBackupSettingsProblems(t *testing.T) {
 		_, err := backupConfigOf(c.in, nil)
 		wantKind(t, err, Invalid)
 		told[err.Error()] = true
+		if strings.HasPrefix(err.Error(), "the settings are not complete") {
+			t.Errorf("%+v: Validate's problem has no wording in backupSettingsProblems", c.in)
+		}
 		if !strings.HasPrefix(err.Error(), c.want) {
 			t.Errorf("%+v: %q, want %q", c.in, err, c.want)
 		}
