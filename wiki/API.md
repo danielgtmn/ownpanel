@@ -342,6 +342,15 @@ Connecting an account is a browser flow with a stop at GitHub ([[GitHub|GitHub]]
 | `DELETE` | `/imports/{id}` | mail write, own | | `204`; cancels an unfinished import (copied mail stays) or removes a finished one from the list |
 | `GET` | `/export` | mail write, own | | `application/zip`, attachment `mail-<address>-<date>.zip`, streamed: `manifest.json` and one mboxrd file per folder. One export per mailbox at a time (`409`), four in the service (`429`). A connection cut before the end means the zip is incomplete |
 
+**Restoring a mailbox from a backup** (see [[Backup and Restore|Backup-and-Restore#restore-one-mailbox]]): mail write and owning the mail domain or being an admin, like importing; another person's mailbox answers `404`. **Mailbox backups:** `{"backups": [{"target", "target_name", "snapshot", "time"}], "unavailable": [{"target", "target_name", "error"}]}`, newest first. **Restore:** `{"id", "address", "state", "target", "target_name", "snapshot", "snapshot_time", "folder", "fetched", "fetched_bytes", "size", "sent", "import", "messages", "copied", "skipped", "failed", "left_out", "no_index", "error", "started_by", "started_at", "finished_at"}`; `state` is `fetching` (from the backup), `handover` (to the mail server, `sent` of `size` bytes), `importing`, `done`, `failed` or `cancelled`; `import` is the mail server's Import once there is one.
+
+| Method | Path below `/api/mail/domains/{domain}/mailboxes/{local_part}` | Who | Body | Answer |
+|---|---|---|---|---|
+| `GET` | `/backups` | mail write, own | | Mailbox backups: the backups with mail made after the mailbox was created. Reads every target |
+| `POST` | `/restore` | mail write, own | `{"target", "snapshot", "folder"}`; `folder` (no `/`, not INBOX, at most 100 characters) defaults to `Restored <date>` | `202` Restore. `409` while one runs for the mailbox or when restoring is not available, `429` when two run on the server already |
+| `GET` | `/restore` | mail read, own | | the Restore under way or the last one, `null` when there was none since the panel started |
+| `DELETE` | `/restore` | mail write, own | | `204`; stops it (mail put back so far stays). `404` when none runs |
+
 A change that is saved but could not be sent to the mail service answers `502` with "saved, but the mail server could not be updated yet"; the panel keeps retrying. Without a mail service (`-mail-admin` not set) everything is stored, and `GET /api/mail/status` says the service is not set up.
 
 The panel settings (`GET`/`PUT /api/settings`, admin) carry `preview_domain` (empty: versions have no preview address; see [[Configuration|Configuration]]). `GET /api/settings/checks` includes `preview_dns`: `{"name": "*.<preview domain>", "state", "found", "expected", "zone": null or {"connection_id", "connection_name", "zone", "record_name"}}`; `zone` is set when the record can be written into a zone of your DNS connections with `POST /api/settings/preview-domain/point` (admin; answers `{"changed": [Record set, …]}`).

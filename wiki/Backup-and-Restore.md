@@ -278,4 +278,14 @@ The panel runs without root and never backs up itself. Like updates, it leaves f
 
 Testing a target, setting it up and listing its backups happen in the panel itself, through the same process the worker uses, running as the panel's user.
 
-Not covered yet: restoring from the panel (one mailbox or one site version, issues #164 and #165).
+### Restore one mailbox
+
+On a mailbox's row (**Mail** → the domain → **Restore from backup**), choose a backup and a name for a new folder (default `Restored <today's date>`). The mail the mailbox had in that backup is put back below the new folder, with its folders (`Restored 2026-11-28/INBOX`, `Restored 2026-11-28/Projects/…`), read and other marks and received dates. Nothing in the mailbox is overwritten or deleted; restoring the same backup into the same folder again adds nothing. Messages that were marked as deleted in the backup are left out. The restore runs in the background with its progress on the mailbox's row, and ends with an entry in the activity log (`mail.mailbox.restored`, or `mail.mailbox.restore-failed`/`-cancelled`).
+
+- **Who:** whoever may import mail into the mailbox: administrators and the owner of the mail domain, signed in or with an unrestricted write token. Others get "not found". Agents can do it too (`restore_mailbox`).
+- **Which backups:** those of every target that hold mail and were made after the mailbox was created (a mailbox's mail is kept under an id that is never used again, so older backups cannot hold it).
+- **How it gets there:** the panel runs the same process as for listing backups, as its own user. It fetches the mailbox's messages and the backup's mail index, reads the index of only this mailbox (read-only, every name and mark checked, at most 5 million messages and 10,000 folders), and writes a file in the form of **Download all mail** into the panel's temporary folder (`/var/lib/ownpanel/tmp`). The panel then hands that file to the mail service through its import of uploaded files, which puts the mail into the mailbox like any import (quota, message size limit, free space). The panel never writes into the mail service's data. Messages larger than 256 MB are left out, the work stops before less than 1 GB is free on the disk, and a mailbox whose mail packs to more than 20 GB cannot be restored this way.
+- Messages that arrived after the backup's copy of the index was taken go to `INBOX (2)` below the new folder, without marks.
+- A restore lives in the panel's memory: after a restart of the panel it is gone from the page, but an import that had started goes on and shows under the mailbox's imports.
+
+Not covered yet: restoring a site version from the panel (issue #165).
