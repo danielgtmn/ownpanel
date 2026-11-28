@@ -83,6 +83,16 @@ func TestSiteSourceOverHTTP(t *testing.T) {
 	if rec := e.as("PUT", "/api/sites/blog/source", link+`,"branch":"../x"}`); rec.Code != 400 {
 		t.Fatalf("bad branch: %d %s", rec.Code, rec.Body)
 	}
+	// A folder of the repository (#146): checked, and it must exist.
+	for _, f := range []string{"../x", "/etc", "apps//web", "-x"} {
+		if rec := e.as("PUT", "/api/sites/blog/source", link+`,"branch":"main","folder":"`+f+`"}`); rec.Code != 400 {
+			t.Fatalf("bad folder %q: %d %s", f, rec.Code, rec.Body)
+		}
+	}
+	if rec := e.as("PUT", "/api/sites/blog/source", link+`,"branch":"main","folder":"apps/web"}`); rec.Code != 400 ||
+		!strings.Contains(rec.Body.String(), "has no folder") {
+		t.Fatalf("missing folder: %d %s", rec.Code, rec.Body)
+	}
 	rec = e.as("PUT", "/api/sites/blog/source", link+`,"branch":"main","publish_on_push":true}`)
 	if rec.Code != 200 {
 		t.Fatalf("link: %d %s", rec.Code, rec.Body)
@@ -94,7 +104,7 @@ func TestSiteSourceOverHTTP(t *testing.T) {
 	bodies := rec.Body.String()
 	rec = e.as("GET", "/api/sites/blog/source", "")
 	bodies += rec.Body.String()
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"branch":"main"`) {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"branch":"main"`) || !strings.Contains(rec.Body.String(), `"folder":""`) {
 		t.Fatalf("shown: %d %s", rec.Code, rec.Body)
 	}
 

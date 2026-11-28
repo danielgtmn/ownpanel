@@ -173,7 +173,7 @@ A site linked to a GitHub repository builds every pull request against its branc
 
 ## Source: repository and branch
 
-A site can be linked to a **repository and branch** its code comes from, with **publish on push** on or off. On the site page, the **Source** section shows the repository (with a link to it), the branch, whether a push publishes, and who linked it; **Link repository** or **Change** opens a dialog to choose the repository and one of its branches, **Unlink** removes the link.
+A site can be linked to a **repository and branch** its code comes from, with **publish on push** on or off, and optionally a **folder** of the repository the site is in. On the site page, the **Source** section shows the repository (with a link to it), the branch, the folder, whether a push publishes, and who linked it; **Link repository** or **Change** opens a dialog to choose the repository, one of its branches and the folder, **Unlink** removes the link.
 
 A push to the linked branch is recorded as a run of the site and built with the site's [build settings](#build-settings) ([above](#building-from-the-linked-repository)). On a server without the build environment, runs wait: the answers of the API and MCP say so with `"publishing_available": false`, and you publish files as before.
 
@@ -182,8 +182,18 @@ A push to the linked branch is recorded as a run of the site and built with the 
 - **Checks:** the panel asks GitHub, as the connection, whether the repository is still shared with the panel and whether the branch exists, and refuses otherwise. Branch names follow Git's rules: at most 255 characters, no spaces or control characters, none of `~ ^ : ? * [ \`, no `..`, `//` or `@{`, no leading `-` or `/`, no part starting with `.` or ending in `.lock`, not `@` or `HEAD`.
 - **Status:** `linked`; `connection_missing` (the GitHub connection or its installation was removed: link again or unlink); `suspended` (access is paused on GitHub); `repository_missing` (the connection no longer sees the repository); `unchecked` (GitHub could not be asked; `problem` says why).
 - **Pull requests** against the branch are built as previews (on by default, see [above](#previews-of-pull-requests)); the Source section shows which ("Pull requests: previews", "…, also from forks", "no previews").
-- A site has at most one source. Deleting the site deletes its link; a new site of the same name starts without one. Linking and unlinking appear in the activity log (repository, branch and publish on push; never a token).
+- A site has at most one source. Deleting the site deletes its link; a new site of the same name starts without one. Linking and unlinking appear in the activity log (repository, branch, folder and publish on push; never a token).
 - **Repositories by address** follow their own rules: anyone who may change the site may link it (members too), the person confirms the server's key, adds the deploy key and the notification address at the Git host, and the status is `linked`, `not_checked`, `access_failed` or `host_key_changed`. See [[Git repositories|Git-Repositories]].
+
+### Sites in a folder of a repository (monorepos)
+
+Several sites can come from one repository, each from its own folder, as in a monorepo with `apps/web` and `apps/docs` next to shared packages in `packages/`. Enter the folder when you link the site (leave it empty when the repository is just this site).
+
+- **Builds run from the top of the repository**, so a workspace installs as a whole (its lock file and the packages the site uses from `packages/` are there). The **folder with the finished site** in the build settings is inside the site's folder: `dist` for a site in `apps/web` publishes `apps/web/dist`, `.` publishes all of `apps/web`.
+- **The suggested settings** look into the folder and at the top of the repository. When the folder is a package of a workspace there (`pnpm-workspace.yaml`, or `workspaces` in the top `package.json` for npm and Yarn), the suggestion installs the whole workspace and builds only the site's package and the workspace packages it depends on: with Turborepo when the repository uses it (`corepack pnpm exec turbo run build --filter=<package>`), else with the package manager (`corepack pnpm --filter <package>... run build`, `npm run build --workspace=<package>`, `yarn workspace <package> run build`). npm and Yarn do not build the packages the site depends on first; the suggestion says so. A folder that is a project of its own (with its own lock file) gets a command that starts with `cd <folder>`. The package manager and its lock file come from the top of the repository; the Node.js version from the folder, else from the top.
+- **pnpm** is taken from Corepack in the build environment, in the version the repository names in `packageManager` (pnpm 11 works), and kept in the site's build cache. Builds have `pnpm` on their search path, so tools that call it themselves, like Turborepo, find it.
+- **Folder names** are checked strictly: a path inside the repository like `apps/web`, made of letters, digits, `.`, `_` and `-` with `/` between folders; no leading `/`, no `.` or `..`, no part starting with `-`, not inside `.git`, at most 8 levels and 200 characters. For a GitHub repository the panel asks GitHub whether the folder exists on the branch when you link; for other Git hosts that shows when settings are suggested (the panel cannot read the repository before its deploy key is added) or with the first build.
+- **Every push builds the site**, also one that changes only other folders: whether a change reaches the site through a shared package cannot be told safely from the files that changed.
 
 ## Recognised kinds of sites
 
@@ -202,7 +212,7 @@ A push to the linked branch is recorded as a run of the site and built with the 
 - **Package manager:** taken from the lock file (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`) or the `packageManager` field of `package.json`. npm, pnpm and Yarn are supported; a site that uses Bun is built with npm, with a note. Without a lock file, packages are installed fresh on every build, and the proposal says so.
 - **Node.js version:** taken from `.nvmrc`, `.node-version` or `engines.node` in `package.json`. If the server does not offer that version, the closest newer one (or else the newest) is proposed, with a note.
 - **When several kinds are found** (an Astro site with an Eleventy configuration, say), the proposal follows the more specific one and names the others so you can check.
-- **What is read:** the panel downloads the commit once (at most 256 MB, within 2 minutes) and keeps only the plain files at the top of it (up to 1 MB each) in a temporary folder, which it removes afterwards. Of those, only a few small ones are read, each up to a size limit. Configuration files are read as text, never run, so a setting that is computed in the configuration is not seen; links are ignored.
+- **What is read:** the panel downloads the commit once (at most 256 MB, within 2 minutes) and keeps only the plain files at the top of it and at the top of the site's folder (up to 1 MB each) in a temporary folder, which it removes afterwards. Of those, only a few small ones are read, each up to a size limit. Configuration files are read as text, never run, so a setting that is computed in the configuration is not seen; links are ignored.
 
 ### Build settings
 
@@ -212,8 +222,8 @@ Each site has its own build settings, kept apart from its link to a repository (
 
 | Setting | Rule |
 |---|---|
-| Build command | Up to 16 KB of text; lines run one after another and the build stops at the first failing one. No control characters except tabs and line breaks. Empty means the folder is published as it is. |
-| Folder with the finished site | A folder inside the source (`dist`, `public/site`, `.`): no absolute path, no `..`, at most 255 characters. |
+| Build command | Up to 16 KB of text; lines run one after another, at the top of the repository (also for a site in a folder), and the build stops at the first failing one. No control characters except tabs and line breaks. Empty means the folder is published as it is. |
+| Folder with the finished site | A folder inside the source (`dist`, `public/site`, `.`), inside the site's folder when it has one: no absolute path, no `..`, at most 255 characters. |
 | Build environment | One of the environments this server offers (Node.js 22 and 24 today). |
 | Environment variables | Up to 100; names of capital letters, digits and `_`, not starting with a digit; values up to 32 KB, 256 KB together. Secret values must be at least 4 characters long and are hidden as `***` in the build log. |
 

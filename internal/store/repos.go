@@ -311,6 +311,9 @@ type siteSourceRow struct {
 	// switched on). Both survive linking anew.
 	PullRequestPreviews *bool
 	ForkPreviews        bool
+	// Folder is where the site is in the repository (#146), e.g. apps/web
+	// in a monorepo; "" for the root. Checked with build.CleanFolder.
+	Folder string
 }
 
 // siteRunRow is one run of a site: one entry per push (later also "Build

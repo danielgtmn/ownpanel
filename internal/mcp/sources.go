@@ -22,6 +22,7 @@ type sourceInfo struct {
 	URL                 string `json:"url,omitempty" jsonschema:"the repository on GitHub"`
 	Branch              string `json:"branch"`
 	PublishOnPush       bool   `json:"publish_on_push" jsonschema:"a push to the branch should publish the site (see publishing_available)"`
+	Folder              string `json:"folder" jsonschema:"folder of the site in the repository (e.g. apps/web); empty for the root. The output folder of the build settings is relative to it"`
 	Status              string `json:"status" jsonschema:"linked; connection_missing (the GitHub connection was removed: link again or unlink); suspended (on GitHub); repository_missing (the connection no longer sees the repository); unchecked (GitHub could not be asked, see problem); for git: not_checked (not reached since linking: add the deploy key, then check_git_site_source), host_key_changed (the server shows new_host_key instead of host_key; a person must check and accept it in the web interface), access_failed (see problem)"`
 	Problem             string `json:"problem,omitempty"`
 	LinkedBy            string `json:"linked_by"`
@@ -101,7 +102,7 @@ func sourceOutput(st panel.SiteSourceState) siteSourceOutput {
 	if s := st.Source; s != nil {
 		out.Source = &sourceInfo{
 			Kind: s.Kind, Repository: s.Repository, RepositoryID: s.RepositoryID, InstallationID: s.InstallationID,
-			Account: s.Account, URL: s.URL, Branch: s.Branch, PublishOnPush: s.PublishOnPush, Status: s.Status,
+			Account: s.Account, URL: s.URL, Branch: s.Branch, PublishOnPush: s.PublishOnPush, Folder: s.Folder, Status: s.Status,
 			Problem: s.Problem, LinkedBy: s.LinkedBy, Server: s.Server, Transport: s.Transport, DeployKey: s.DeployKey,
 			HostKey: s.HostKey, NewHostKey: s.NewHostKey, NotifyURL: s.NotifyURL, NotifyProblem: s.NotifyProblem,
 			PullRequestPreviews: s.PullRequestPreviews, ForkPreviews: s.ForkPreviews,
@@ -123,6 +124,7 @@ type linkGitSourceInput struct {
 	Repository    string `json:"repository" jsonschema:"the address, as for inspect_git_repository"`
 	Branch        string `json:"branch"`
 	PublishOnPush bool   `json:"publish_on_push" jsonschema:"whether a push to the branch should publish the site"`
+	Folder        string `json:"folder,omitempty" jsonschema:"folder of the site in the repository, e.g. apps/web in a monorepo; empty for the root. Builds run from the root of the repository (so a workspace installs as a whole) and the output folder is relative to this folder"`
 	HostKey       string `json:"host_key,omitempty" jsonschema:"for SSH: the fingerprint inspect_git_repository returned, after the person confirmed it matches what the Git host publishes"`
 }
 
@@ -163,6 +165,7 @@ type linkSourceInput struct {
 	RepositoryID   int64  `json:"repository_id" jsonschema:"from list_site_source_repositories"`
 	Branch         string `json:"branch" jsonschema:"an existing branch of the repository, e.g. its default_branch"`
 	PublishOnPush  bool   `json:"publish_on_push" jsonschema:"whether a push to the branch should publish the site"`
+	Folder         string `json:"folder,omitempty" jsonschema:"folder of the site in the repository, e.g. apps/web in a monorepo; empty for the root. It must exist on the branch. Builds run from the root of the repository (so a workspace installs as a whole) and the output folder is relative to this folder"`
 }
 
 type sitePreviewsInput struct {
@@ -228,13 +231,15 @@ func addSourceTools(s *sdk.Server, p *panel.Service) {
 		Name:  "link_site_source",
 		Title: "Link a site to a repository and branch",
 		Description: "Link a site to a GitHub repository and branch, replacing the link it had; also used to change the " +
-			"branch or publish_on_push. GitHub is asked whether the repository and the branch exist. Linking alone " +
+			"branch, folder or publish_on_push. GitHub is asked whether the repository, the branch and the folder exist. " +
+			"For a site in a folder of a monorepo (apps/web), pass folder. Linking alone " +
 			"publishes nothing: the next push (or start_site_build) builds the site with its build settings " +
 			"(set_site_build_settings). Safe to repeat with the same values.",
 		Annotations: reachesGitHub(annotations("Link a site to a repository and branch", false, true, true)),
 	}, func(ctx context.Context, c call, in linkSourceInput) (siteSourceOutput, error) {
 		st, err := p.SetSiteSource(ctx, c.actor, in.Site, panel.SiteSourceInput{
 			InstallationID: in.InstallationID, RepositoryID: in.RepositoryID, Branch: in.Branch, PublishOnPush: in.PublishOnPush,
+			Folder: in.Folder,
 		})
 		return sourceOutput(st), err
 	})
@@ -255,7 +260,8 @@ func addSourceTools(s *sdk.Server, p *panel.Service) {
 		Name:  "link_git_site_source",
 		Title: "Link a site to a Git repository by address",
 		Description: "Link a site to any Git repository (GitLab, Gitea, Forgejo, Codeberg, Bitbucket, …) by its address " +
-			"and branch, replacing the link it had; also used to change the branch or publish_on_push. For SSH, pass the " +
+			"and branch, replacing the link it had; also used to change the branch, folder or publish_on_push. For a site " +
+			"in a folder of a monorepo (apps/web), pass folder; whether it exists shows with propose_site_build_settings. For SSH, pass the " +
 			"confirmed host_key fingerprint from inspect_git_repository; the panel makes a deploy key for the site, " +
 			"whose public half (deploy_key) the person adds to the repository with read access. Pushes are reported to " +
 			"notify_url; its secret is only shown in the web interface, where the person makes one with \"New secret\". " +
@@ -264,6 +270,7 @@ func addSourceTools(s *sdk.Server, p *panel.Service) {
 	}, func(ctx context.Context, c call, in linkGitSourceInput) (siteSourceOutput, error) {
 		st, err := p.SetGitSiteSource(ctx, c.actor, in.Site, panel.GitSourceInput{
 			Repository: in.Repository, Branch: in.Branch, PublishOnPush: in.PublishOnPush, HostKey: in.HostKey,
+			Folder: in.Folder,
 		})
 		return sourceOutput(st), err
 	})

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/danielgtmn/ablage"
+
+	"github.com/danielgtmn/ownpanel/internal/build"
 )
 
 // Kinds of a site's source.
@@ -53,12 +55,18 @@ type SiteSource struct {
 	// link it replaces; SetSourcePreviews changes them.
 	PullRequestPreviews bool
 	ForkPreviews        bool
+	// Folder is where the site is in the repository (#146): "" for the
+	// root, else a path as build.CleanFolder returns it (apps/web).
+	Folder string
 }
 
 var errNoSource = notFoundf("the site has no source")
 
 // checkSource stands for the table constraints from before ablage.
 func checkSource(src SiteSource) error {
+	if f, err := build.CleanFolder(src.Folder); err != nil || f != src.Folder {
+		return invalidf("the folder %q is not a valid folder of the repository", src.Folder)
+	}
 	switch src.Kind {
 	case SourceGitHub:
 		if src.RepositoryID <= 0 {
@@ -107,7 +115,8 @@ func sourcesOf(ctx context.Context, r repos, rows []siteSourceRow) ([]SiteSource
 			NotifySecret: row.NotifySecret, CreatedBy: names[deref(row.CreatedBy)], CreatedAt: row.CreatedAt,
 			UpdatedAt: row.UpdatedAt, DeployPublicKey: row.DeployPublicKey, HostKey: row.HostKey, HostKeyNew: row.HostKeyNew,
 			NotifyID: deref(row.NotifyID), CheckedAt: row.CheckedAt, CheckError: row.CheckError,
-			PullRequestPreviews: row.PullRequestPreviews == nil || *row.PullRequestPreviews, ForkPreviews: row.ForkPreviews}
+			PullRequestPreviews: row.PullRequestPreviews == nil || *row.PullRequestPreviews, ForkPreviews: row.ForkPreviews,
+			Folder: row.Folder}
 	}
 	return out, nil
 }
@@ -166,7 +175,8 @@ func (s *Store) PutSiteSource(ctx context.Context, src SiteSource, by string) (S
 	row := siteSourceRow{SiteName: src.Site, Kind: src.Kind, Repository: src.Repository, Branch: src.Branch,
 		PublishOnPush: src.PublishOnPush, DeployKey: src.DeployKey, NotifySecret: src.NotifySecret,
 		CreatedBy: optional(by), CreatedAt: now, UpdatedAt: now, DeployPublicKey: src.DeployPublicKey, HostKey: src.HostKey,
-		HostKeyNew: src.HostKeyNew, NotifyID: optional(src.NotifyID), CheckedAt: src.CheckedAt, CheckError: src.CheckError}
+		HostKeyNew: src.HostKeyNew, NotifyID: optional(src.NotifyID), CheckedAt: src.CheckedAt, CheckError: src.CheckError,
+		Folder: src.Folder}
 	if src.InstallationID != 0 {
 		row.InstallationID = ptr(installationKey(src.InstallationID))
 	}

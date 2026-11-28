@@ -9,9 +9,11 @@ import { errorMessage } from '../../shared/api/index.ts'
 import { useResource } from '../../shared/hooks/index.ts'
 import { hrefFor } from '../../shared/routing/index.ts'
 import { FormDialog, LoadingState } from '../../shared/ui/index.ts'
+import { FolderField } from './FolderField.tsx'
 import { GitSourceForm } from './GitSourceForm.tsx'
 import {
   branchChoices,
+  cleanFolder,
   initialBranch,
   listLinkableRepositories,
   listSourceBranches,
@@ -95,7 +97,8 @@ function SourceForm({ site, current, publishingAvailable, onLinked }: FormProps)
   const [chosen, setChosen] = useState(current ? repositoryKey(current) : '')
   const [branch, setBranch] = useState(current?.branch ?? '')
   const [publishOnPush, setPublishOnPush] = useState(current?.publish_on_push ?? true)
-  const [errors, setErrors] = useState<{ repository?: string; branch?: string; form?: string }>({})
+  const [folder, setFolder] = useState(current?.kind === 'github' ? current.folder : '')
+  const [errors, setErrors] = useState<{ repository?: string; branch?: string; folder?: string; form?: string }>({})
   const [busy, setBusy] = useState(false)
   const chooseBranch = useCallback((next: string) => {
     setBranch(next)
@@ -151,6 +154,11 @@ function SourceForm({ site, current, publishingAvailable, onLinked }: FormProps)
       setErrors({ branch: 'Choose a branch.' })
       return
     }
+    const checkedFolder = cleanFolder(folder)
+    if ('error' in checkedFolder) {
+      setErrors({ folder: checkedFolder.error })
+      return
+    }
     setErrors({})
     setBusy(true)
     try {
@@ -159,6 +167,7 @@ function SourceForm({ site, current, publishingAvailable, onLinked }: FormProps)
         repository_id: repository.id,
         branch,
         publish_on_push: publishOnPush,
+        folder: checkedFolder.folder,
       })
       await onLinked(state)
     } catch (error) {
@@ -212,6 +221,16 @@ function SourceForm({ site, current, publishingAvailable, onLinked }: FormProps)
           value={branch}
           onChange={chooseBranch}
           error={errors.branch}
+        />
+      ) : null}
+      {repository ? (
+        <FolderField
+          value={folder}
+          onChange={(next) => {
+            setFolder(next)
+            setErrors((e) => ({ ...e, folder: undefined, form: undefined }))
+          }}
+          error={errors.folder}
         />
       ) : null}
       <Field className="switch-field">
@@ -294,7 +313,7 @@ export function SourceDialog({ open, onOpenChange, canUseGitHub, ...form }: Prop
       open={open}
       onOpenChange={onOpenChange}
       title={form.current ? 'Change the source' : 'Link a repository'}
-      description="Choose the repository and branch this site's code comes from."
+      description="Choose the repository and branch this site's code comes from, and its folder if the site is one part of the repository."
     >
       <SourceChoice canUseGitHub={canUseGitHub} {...form} />
     </FormDialog>

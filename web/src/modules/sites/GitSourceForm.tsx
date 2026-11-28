@@ -6,7 +6,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
+import { FolderField } from './FolderField.tsx'
 import {
+  cleanFolder,
   inspectGitRepository,
   setGitSource,
   type GitRepositoryCheck,
@@ -33,7 +35,8 @@ export function GitSourceForm({ site, current, publishingAvailable, onLinked }: 
   const [checked, setChecked] = useState<GitRepositoryCheck | null>(null)
   const [branch, setBranch] = useState(git?.branch ?? 'main')
   const [publishOnPush, setPublishOnPush] = useState(git?.publish_on_push ?? true)
-  const [errors, setErrors] = useState<{ address?: string; branch?: string; form?: string }>({})
+  const [folder, setFolder] = useState(git?.folder ?? '')
+  const [errors, setErrors] = useState<{ address?: string; branch?: string; folder?: string; form?: string }>({})
   const [busy, setBusy] = useState(false)
 
   async function inspect(event: FormEvent<HTMLFormElement>) {
@@ -65,6 +68,11 @@ export function GitSourceForm({ site, current, publishingAvailable, onLinked }: 
       setErrors({ branch: 'Enter the branch.' })
       return
     }
+    const checkedFolder = cleanFolder(folder)
+    if ('error' in checkedFolder) {
+      setErrors({ folder: checkedFolder.error })
+      return
+    }
     setErrors({})
     setBusy(true)
     try {
@@ -73,6 +81,7 @@ export function GitSourceForm({ site, current, publishingAvailable, onLinked }: 
         branch: branch.trim(),
         publish_on_push: publishOnPush,
         host_key: checked.host_key,
+        folder: checkedFolder.folder,
       })
       await onLinked(state)
     } catch (error) {
@@ -168,6 +177,15 @@ export function GitSourceForm({ site, current, publishingAvailable, onLinked }: 
         </FieldDescription>
         {errors.branch ? <FieldError match>{errors.branch}</FieldError> : null}
       </Field>
+      <FolderField
+        value={folder}
+        onChange={(next) => {
+          setFolder(next)
+          setErrors((e) => ({ ...e, folder: undefined, form: undefined }))
+        }}
+        error={errors.folder}
+        checkedLater
+      />
       <Field className="switch-field">
         <Switch checked={publishOnPush} onCheckedChange={(next) => setPublishOnPush(next === true)}>
           <SwitchThumb />

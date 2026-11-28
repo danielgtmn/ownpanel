@@ -327,3 +327,58 @@ func readTarGz(r io.Reader) (map[string]File, error) {
 		}
 	}
 }
+
+// contents answers GET /repos/{owner}/{repo}/contents/{path}?ref={sha} as
+// GitHub does for what IsFolder looks at: a folder is the list of what is
+// in it (names only), a file one object, anything else Not Found.
+func (s *Server) contents(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rp := s.repoOfToken(w, r)
+	if rp == nil {
+		return
+	}
+	ref := r.URL.Query().Get("ref")
+	if sha := s.heads[rp.ID][ref]; sha != "" {
+		ref = sha
+	}
+	c, ok := s.commits[ref]
+	if !ok || c.repoID != rp.ID && s.pullSHAs[ref] != rp.ID {
+		message(w, http.StatusNotFound, "No commit found for the ref "+ref)
+		return
+	}
+	p := strings.Trim(r.PathValue("path"), "/")
+	w.Header().Set("Content-Type", "application/json")
+	if f, ok := c.files[p]; ok {
+		kind := "file"
+		if f.Link != "" {
+			kind = "symlink"
+		}
+		json.NewEncoder(w).Encode(map[string]any{"type": kind, "name": p[strings.LastIndex(p, "/")+1:], "path": p})
+		return
+	}
+	seen := map[string]bool{}
+	var list []map[string]any
+	for n := range c.files {
+		rest, ok := strings.CutPrefix(n, p+"/")
+		if !ok || rest == "" {
+			continue
+		}
+		head, _, deeper := strings.Cut(rest, "/")
+		if seen[head] {
+			continue
+		}
+		seen[head] = true
+		kind := "file"
+		if deeper {
+			kind = "dir"
+		}
+		list = append(list, map[string]any{"type": kind, "name": head, "path": p + "/" + head})
+	}
+	if len(list) == 0 {
+		message(w, http.StatusNotFound, "Not Found")
+		return
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i]["name"].(string) < list[j]["name"].(string) })
+	json.NewEncoder(w).Encode(list)
+}

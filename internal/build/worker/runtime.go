@@ -123,12 +123,24 @@ const (
 // every build. The variables and the command are files of their own, so
 // neither is ever part of a command line (which other users of the server
 // could read in the process list).
+//
+// pnpm comes through Corepack (part of the Node.js images). Its command is
+// put into the home folder in the cache (the image is read-only) and onto
+// PATH, so tools that call pnpm themselves, such as Turborepo in a
+// monorepo (#146), find it; Corepack downloads the version a site names
+// into the cache on first use, without asking. Images without Corepack
+// skip this.
 const initScript = `# Written by the ownpanel build service.
 umask 022
 export HOME=` + containerHome + `
 export TMPDIR=/tmp
 export OWNPANEL_BUILD=1
+export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 mkdir -p "$HOME" || exit 125
+if command -v corepack >/dev/null 2>&1 && mkdir -p "$HOME/.local/bin" &&
+	corepack enable --install-directory "$HOME/.local/bin" pnpm >/dev/null 2>&1; then
+	export PATH="$HOME/.local/bin:$PATH"
+fi
 cd ` + containerWorkspace + ` || exit 125
 . ` + containerControl + `/` + controlEnv + ` || exit 125
 exec /bin/sh -e ` + containerControl + `/` + controlCommand + `

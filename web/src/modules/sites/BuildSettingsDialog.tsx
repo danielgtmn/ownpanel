@@ -12,6 +12,7 @@ import {
   checkVariables,
   confidenceLabel,
   environmentLabel,
+  proposalUsable,
   proposeBuildSettings,
   saveBuildSettings,
   variableRows,
@@ -52,7 +53,13 @@ function ProposalNote({ proposal, onUse }: { proposal: Proposal; onUse: (p: Buil
         {p.preset ? `${confidenceLabel(p.confidence)}: ${p.name}` : 'The kind of site was not recognised'}
         <span className="muted">
           {' '}
-          · branch {p.branch}, commit <code>{p.commit.slice(0, 7)}</code>
+          · branch {p.branch}
+          {p.folder ? (
+            <>
+              , folder <code>{p.folder}</code>
+            </>
+          ) : null}
+          , commit <code>{p.commit.slice(0, 7)}</code>
         </span>
       </p>
       {p.notes?.length ? (
@@ -63,7 +70,7 @@ function ProposalNote({ proposal, onUse }: { proposal: Proposal; onUse: (p: Buil
         </ul>
       ) : null}
       {p.also?.length ? <p className="muted">Also found: {p.also.join(', ')}.</p> : null}
-      {p.preset ? (
+      {proposalUsable(p) ? (
         <Button onClick={() => onUse(p)}>
           Use the suggestion<span className="visually-hidden"> for the commands and the folder</span>
         </Button>
@@ -94,7 +101,7 @@ function SettingsForm({ site, settings, onSaved }: Omit<Props, 'open' | 'onOpenC
     try {
       const data = await proposeBuildSettings(site)
       setProposal({ status: 'ready', data })
-      if (fill && data.preset) applyProposal(data)
+      if (fill && proposalUsable(data)) applyProposal(data)
     } catch (e) {
       setProposal({ status: 'error', message: errorMessage(e) })
     }
@@ -159,8 +166,9 @@ function SettingsForm({ site, settings, onSaved }: Omit<Props, 'open' | 'onOpenC
           }}
         />
         <FieldDescription>
-          Run one after the other in the repository’s files; the build stops at the first that fails. Leave empty to
-          publish the folder as it is.
+          Run one after the other in the repository’s files
+          {settings.folder ? ', starting at the top of the repository (not in the site’s folder)' : ''}; the build
+          stops at the first that fails. Leave empty to publish the folder as it is.
         </FieldDescription>
       </Field>
       <Field name="output">
@@ -176,7 +184,16 @@ function SettingsForm({ site, settings, onSaved }: Omit<Props, 'open' | 'onOpenC
             setError(null)
           }}
         />
-        <FieldDescription>Where the commands leave the finished site, inside the repository. . is all of it.</FieldDescription>
+        <FieldDescription>
+          {settings.folder ? (
+            <>
+              Where the commands leave the finished site, inside the site’s folder <code>{settings.folder}</code>. . is
+              all of that folder.
+            </>
+          ) : (
+            'Where the commands leave the finished site, inside the repository. . is all of it.'
+          )}
+        </FieldDescription>
       </Field>
       {command.trim() && settings.images.length > 0 ? (
         <Field name="image">

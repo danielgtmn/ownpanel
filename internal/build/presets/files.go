@@ -107,6 +107,8 @@ func (t tree) note(format string, args ...any) {
 
 // packageJSON is the part of package.json detection uses.
 type packageJSON struct {
+	Name            string            `json:"name"`
+	Workspaces      json.RawMessage   `json:"workspaces"`
 	Scripts         map[string]string `json:"scripts"`
 	Dependencies    map[string]string `json:"dependencies"`
 	DevDependencies map[string]string `json:"devDependencies"`

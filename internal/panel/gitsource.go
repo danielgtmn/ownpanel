@@ -95,6 +95,11 @@ type GitSourceInput struct {
 	Repository    string `json:"repository"`
 	Branch        string `json:"branch"`
 	PublishOnPush bool   `json:"publish_on_push"`
+	// Folder is where the site is in the repository ("" for the root); see
+	// CleanFolder. Whether it exists shows when settings are proposed and
+	// with the first build: before the deploy key is added, the panel
+	// cannot look into the repository.
+	Folder string `json:"folder"`
 	// HostKey is the fingerprint (SHA256:…) of the SSH server's key the
 	// person confirmed; empty for HTTPS.
 	HostKey string `json:"host_key"`
@@ -394,6 +399,10 @@ func (s *Service) SetGitSiteSource(ctx context.Context, a Actor, site string, in
 	if err := ValidateBranch(in.Branch); err != nil {
 		return SiteSourceState{}, err
 	}
+	folder, err := CleanFolder(in.Folder)
+	if err != nil {
+		return SiteSourceState{}, err
+	}
 	addr, err := gitsource.ParseAddress(strings.TrimSpace(in.Repository))
 	if err != nil {
 		return SiteSourceState{}, gitError(err)
@@ -408,7 +417,7 @@ func (s *Service) SetGitSiteSource(ctx context.Context, a Actor, site string, in
 		return SiteSourceState{}, storeError(err)
 	}
 	src := store.SiteSource{Site: st.Name, Kind: store.SourceGit, Repository: addr.String(), Branch: in.Branch,
-		PublishOnPush: in.PublishOnPush}
+		PublishOnPush: in.PublishOnPush, Folder: folder}
 	if cur != nil && cur.Repository == src.Repository {
 		// The same repository: what the panel learnt about it still holds.
 		src.CheckedAt, src.CheckError, src.HostKeyNew = cur.CheckedAt, cur.CheckError, cur.HostKeyNew
@@ -479,11 +488,7 @@ func (s *Service) SetGitSiteSource(ctx context.Context, a Actor, site string, in
 	if err != nil {
 		return SiteSourceState{}, storeError(err)
 	}
-	push := "off"
-	if in.PublishOnPush {
-		push = "on"
-	}
-	detail := fmt.Sprintf("%s, branch %s, publish on push %s", saved.Repository, in.Branch, push)
+	detail := sourceDetail(saved.Repository, in.Branch, folder, in.PublishOnPush)
 	if saved.HostKey != "" {
 		if k, ok := parseKeyLine(saved.HostKey); ok {
 			detail += ", server key " + ssh.FingerprintSHA256(k)

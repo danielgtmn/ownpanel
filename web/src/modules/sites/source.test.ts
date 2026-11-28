@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   branchChoices,
+  cleanFolder,
   gitHostSteps,
   initialBranch,
   previewsSummary,
@@ -17,6 +18,7 @@ const source = (patch: Partial<SiteSource>): SiteSource => ({
   repository: 'acme/site',
   branch: 'main',
   publish_on_push: true,
+  folder: '',
   status: 'linked',
   linked_by: 'root',
   linked_at: '2026-11-26T10:00:00Z',
@@ -116,6 +118,7 @@ describe('previews of pull requests', () => {
     repository: 'acme/website',
     branch: 'main',
     publish_on_push: true,
+    folder: '',
     status: 'linked',
     linked_by: 'root',
     linked_at: '2026-11-26T10:00:00Z',
@@ -127,5 +130,21 @@ describe('previews of pull requests', () => {
     expect(previewsSummary(linked)).toBe('Pull requests: previews')
     expect(previewsSummary({ ...linked, fork_previews: true })).toBe('Pull requests: previews, also from forks')
     expect(previewsSummary({ ...linked, pull_request_previews: false })).toBe('Pull requests: no previews')
+  })
+})
+
+describe('cleanFolder', () => {
+  it('accepts folders inside the repository in their plain form', () => {
+    expect(cleanFolder('')).toEqual({ folder: '' })
+    expect(cleanFolder(' . ')).toEqual({ folder: '' })
+    expect(cleanFolder('apps/web')).toEqual({ folder: 'apps/web' })
+    expect(cleanFolder('./apps/web/')).toEqual({ folder: 'apps/web' })
+    expect(cleanFolder('packages/my.app_v2')).toEqual({ folder: 'packages/my.app_v2' })
+  })
+  it('refuses folders the panel would refuse', () => {
+    const bad = ['/etc', '../x', 'apps/../x', 'apps//web', '-rf', 'apps/-x', 'a b', 'apps/$(id)', '.git', 'ä']
+    for (const folder of [...bad, 'a/'.repeat(8) + 'a']) {
+      expect(cleanFolder(folder)).toHaveProperty('error')
+    }
   })
 })
