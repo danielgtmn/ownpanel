@@ -224,8 +224,10 @@ func checkImage(layout, index []byte, blobs map[string]int64, small map[string][
 	}
 	used := map[string]bool{md.Digest: true, man.Config.Digest: true}
 	for _, l := range man.Layers {
-		if l.MediaType != mediaLayer && l.MediaType != mediaLayerGz {
-			return Info{}, refuse("a layer of the image is of a kind that is not accepted")
+		// Only plain tar streams, so the archive's size is what the
+		// layers unpack to (the build service writes them so, Uncompress).
+		if l.MediaType != mediaLayer {
+			return Info{}, refuse("a layer of the image is compressed or of a kind that is not accepted")
 		}
 		if size, ok := blobs[l.Digest]; !ok || size != l.Size {
 			return Info{}, refuse("a layer of the image is missing")
@@ -263,6 +265,11 @@ func checkImage(layout, index []byte, blobs map[string]int64, small map[string][
 		return Info{}, refuse("the image is for another processor type than this server's")
 	case cfg.RootFS.Type != "layers" || len(cfg.RootFS.DiffIDs) != len(man.Layers):
 		return Info{}, refuse("the layers of the image do not match its configuration")
+	}
+	for i, l := range man.Layers {
+		if l.Digest != cfg.RootFS.DiffIDs[i] {
+			return Info{}, refuse("the layers of the image do not match its configuration")
+		}
 	}
 	info := Info{ID: man.Config.Digest, Layers: len(man.Layers)}
 	for p := range cfg.Config.ExposedPorts {

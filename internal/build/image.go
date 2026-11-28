@@ -53,10 +53,10 @@ const ReasonImage = "image"
 
 // Limits of app images.
 const (
-	// MaxImageBytes bounds an image as it is unpacked (all its layers).
-	MaxImageBytes int64 = 2 << 30
-	// MaxImageArchiveBytes bounds the archive the image is handed over in
-	// (its layers compressed).
+	// MaxImageBytes bounds an image as it is unpacked (all its layers),
+	// and MaxImageArchiveBytes the archive it is handed over in. The
+	// layers travel uncompressed, so both are the same.
+	MaxImageBytes        int64 = 1 << 30
 	MaxImageArchiveBytes int64 = 1 << 30
 	// MaxImageLayers bounds the layers of an image.
 	MaxImageLayers = 127

@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/danielgtmn/ownpanel/internal/appimage"
 	"github.com/danielgtmn/ownpanel/internal/build"
 	"github.com/danielgtmn/ownpanel/internal/sandbox"
 )
@@ -186,7 +187,11 @@ func (p *Podman) BuildImage(ctx context.Context, r ImageRun) (ImageResult, error
 		return res, nil
 	}
 	fmt.Fprintf(r.Output, "\nownpanel: the image is %d MB; writing it for the app service.\n", res.ImageBytes>>20)
-	save := exec.Command(store.Binary(), append(store.Global(), "save", "--quiet", "--format", "oci-archive", "--output", r.Archive, res.ImageID)...)
+	// Podman writes the archive with compressed layers into the build's
+	// slot; the archive for the app service gets them uncompressed
+	// (appimage.Uncompress), so its size is the image's.
+	podmanArchive := filepath.Join(r.Store, "podman-archive.tar")
+	save := exec.Command(store.Binary(), append(store.Global(), "save", "--quiet", "--format", "oci-archive", "--output", podmanArchive, res.ImageID)...)
 	sres, err := p.runInGroup(ctx, save, store, procs, r)
 	if err != nil {
 		return res, err
@@ -196,15 +201,36 @@ func (p *Podman) BuildImage(ctx context.Context, r ImageRun) (ImageResult, error
 		if res.ExitCode == 0 && !res.Killed {
 			res.ExitCode = 1
 		}
-		if !res.Killed && isFullDir(r.Archive) {
-			return res, syscall.EDQUOT
-		}
 		return res, nil
 	}
-	if fi, err := os.Stat(r.Archive); err != nil {
+	src, err := os.Open(podmanArchive)
+	if err != nil {
 		return res, err
-	} else if fi.Size() > build.MaxImageArchiveBytes {
+	}
+	defer src.Close()
+	fi, err := src.Stat()
+	if err != nil {
+		return res, err
+	}
+	dst, err := os.OpenFile(r.Archive, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return res, err
+	}
+	_, err = appimage.Uncompress(dst, src, fi.Size(), appimage.Limits{MaxBytes: build.MaxImageArchiveBytes, MaxLayers: build.MaxImageLayers})
+	if cerr := dst.Close(); err == nil {
+		err = cerr
+	}
+	switch {
+	case errors.Is(err, appimage.ErrTooLarge):
+		os.Remove(r.Archive)
 		res.TooLarge = true
+		return res, nil
+	case err != nil:
+		os.Remove(r.Archive)
+		if isFullDir(r.Archive) {
+			return res, syscall.EDQUOT
+		}
+		return res, err
 	}
 	return res, nil
 }

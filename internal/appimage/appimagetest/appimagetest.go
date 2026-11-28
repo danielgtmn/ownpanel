@@ -5,6 +5,7 @@ package appimagetest
 import (
 	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -21,6 +22,10 @@ type Image struct {
 	Ports []int
 	// Architecture defaults to runtime.GOARCH.
 	Architecture string
+	// Gzip compresses the layers, as Podman writes them.
+	Gzip bool
+	// DiffIDs, when set, replace the layers' digests in the configuration.
+	DiffIDs []string
 	// Mutate changes the files (name → content) before they are packed;
 	// Extra adds raw tar entries after them.
 	Mutate func(files map[string][]byte, order *[]string)
@@ -54,9 +59,21 @@ func Archive(img Image) ([]byte, string) {
 	var layers []map[string]any
 	var diffs []string
 	for _, l := range img.Layers {
+		diffs = append(diffs, digest(l))
+		media := "application/vnd.oci.image.layer.v1.tar"
+		if img.Gzip {
+			var z bytes.Buffer
+			zw := gzip.NewWriter(&z)
+			zw.Write(l)
+			zw.Close()
+			l = z.Bytes()
+			media += "+gzip"
+		}
 		d := add(l)
-		layers = append(layers, map[string]any{"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip", "digest": d, "size": len(l)})
-		diffs = append(diffs, d)
+		layers = append(layers, map[string]any{"mediaType": media, "digest": d, "size": len(l)})
+	}
+	if img.DiffIDs != nil {
+		diffs = img.DiffIDs
 	}
 	ports := map[string]struct{}{}
 	for _, p := range img.Ports {

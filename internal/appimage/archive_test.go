@@ -144,3 +144,42 @@ func TestHandOver(t *testing.T) {
 		}
 	}
 }
+
+func TestUncompress(t *testing.T) {
+	layers := [][]byte{bytes.Repeat([]byte("acme layer one "), 1000), []byte("two")}
+	podman, id := appimagetest.Archive(appimagetest.Image{Layers: layers, Gzip: true, Ports: []int{8080}})
+	// The app service takes no compressed layers.
+	if _, err := appimage.Copy(io.Discard, bytes.NewReader(podman), lim); !appimage.IsInvalid(err) {
+		t.Fatalf("compressed layers accepted: %v", err)
+	}
+	var out bytes.Buffer
+	info, err := appimage.Uncompress(&out, bytes.NewReader(podman), int64(len(podman)), appimage.Limits{MaxBytes: 1 << 20, MaxLayers: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := appimage.Copy(io.Discard, bytes.NewReader(out.Bytes()), lim)
+	if err != nil {
+		t.Fatalf("the uncompressed archive is refused: %v", err)
+	}
+	if got.ID != id || info.ID != id || got.Bytes != int64(out.Len()) || got.Bytes < int64(len(layers[0])) || len(got.Ports) != 1 {
+		t.Errorf("%+v %+v", info, got)
+	}
+	// The unpacked size counts against the limit, not the compressed one.
+	if _, err := appimage.Uncompress(io.Discard, bytes.NewReader(podman), int64(len(podman)), appimage.Limits{MaxBytes: 8 << 10, MaxLayers: 4}); !errors.Is(err, appimage.ErrTooLarge) {
+		t.Errorf("too large: %v", err)
+	}
+	// A layer that does not unpack to its diff ID.
+	bad, _ := appimagetest.Archive(appimagetest.Image{Layers: layers, Gzip: true, DiffIDs: []string{"sha256:" + strings.Repeat("1", 64), "sha256:" + strings.Repeat("1", 64)}})
+	if _, err := appimage.Uncompress(io.Discard, bytes.NewReader(bad), int64(len(bad)), appimage.Limits{MaxBytes: 1 << 20, MaxLayers: 4}); err == nil {
+		t.Error("a layer that does not match its configuration was rewritten")
+	}
+}
+
+func TestCopyChecksDiffIDs(t *testing.T) {
+	// A plain layer whose name is its content's digest but not the one
+	// the configuration names.
+	archive, _ := appimagetest.Archive(appimagetest.Image{DiffIDs: []string{"sha256:" + strings.Repeat("1", 64)}})
+	if _, err := appimage.Copy(io.Discard, bytes.NewReader(archive), lim); !appimage.IsInvalid(err) || !strings.Contains(err.Error(), "configuration") {
+		t.Errorf("%v", err)
+	}
+}
