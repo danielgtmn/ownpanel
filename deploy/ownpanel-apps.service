@@ -7,8 +7,10 @@ Documentation=https://github.com/danielgtmn/ownpanel/wiki/Security#apps
 Requires=ownpanel-apps-runtime.service
 After=ownpanel-apps-runtime.service ownpanel-apps-setup.service network-online.target
 Wants=ownpanel-apps-setup.service network-online.target
+# Restarting this service stops no app and is cheap; an update or a test
+# may do it often.
 StartLimitIntervalSec=10min
-StartLimitBurst=10
+StartLimitBurst=60
 
 # The control plane of apps, as the user ownpanel-apps: it keeps what should
 # run (on the app disk, so apps come back after a restart of the server

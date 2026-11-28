@@ -1348,11 +1348,13 @@ write_apps_state() {
 }
 
 # apps_unavailable <reason> <detail>: the app service is stopped and the
-# reason recorded. Never stops the install.
+# reason recorded. Never stops the install, and never the apps that run:
+# only --no-apps, a system that cannot run them and --uninstall do that
+# (ownpanel-apps-setup teardown); the runtime keeps checking the filter.
 apps_unavailable() {
   warn "running apps is not available on this server: $2"
   if [ -f "$UNITS/ownpanel-apps.service" ]; then
-    systemctl disable --now ownpanel-apps.service ownpanel-apps-runtime.service 2>&1 | grep -v '^Removed' || true
+    systemctl disable --now ownpanel-apps.service 2>&1 | grep -v '^Removed' || true
   fi
   write_apps_state unavailable "$1" "$2"
 }
@@ -1504,6 +1506,8 @@ setup_apps() {
   install -m 0644 "$src/deploy/nftables-ownpanel-apps.conf" "$NFT_APPS_DROPIN"
   systemctl daemon-reload
   systemctl enable "${APPS_ENABLE[@]}" 2>&1 | grep -v '^Created symlink' || true
+  # A start limit hit earlier (many restarts) must not keep the units down.
+  systemctl reset-failed ownpanel-apps.service ownpanel-apps-runtime.service ownpanel-apps-setup.service 2>/dev/null || true
   # Starting the setup again re-applies the filter (in one transaction) and
   # the quotas while the apps keep running.
   if ! systemctl restart ownpanel-apps-setup.service; then
