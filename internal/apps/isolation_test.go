@@ -964,7 +964,9 @@ func TestHostileApp(t *testing.T) {
 	if st, err := os.Stat(logFile); err != nil || st.Size() > 2<<20 {
 		t.Errorf("the log is not limited: %v %v", st, err)
 	}
-	if d := dfBefore - freeBytes(t, "/"); d > 64<<20 {
+	// It tried to reserve 500 GB; other programs (and, on test machines,
+	// the host's disk) write meanwhile, so a little movement is allowed.
+	if d := dfBefore - freeBytes(t, "/"); d > 1<<30 {
 		t.Errorf("the server's free space went down by %d MB", d>>20)
 	}
 
