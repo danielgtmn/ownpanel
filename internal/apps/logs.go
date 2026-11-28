@@ -45,10 +45,12 @@ type Usage struct {
 }
 
 // CleanLogText makes a line of an app's output safe to keep and show: it
-// replaces invalid UTF-8 with U+FFFD and removes terminal escape sequences,
-// control characters (but tab) and the characters that change the
-// direction of text. A carriage return (progress bars) and other line
-// breaks are removed too: a line stays one line.
+// replaces invalid UTF-8 with U+FFFD and removes terminal escape sequences
+// (ESC and the 8-bit CSI, OSC, DCS, SOS, PM and APC introducers with what
+// they introduce), control characters but tab (carriage returns of
+// progress bars and line breaks included, so a line stays one line), the
+// characters that change the direction of text, the line and paragraph
+// separators and the characters of no width.
 func CleanLogText(s string) string {
 	if isPlain(s) {
 		return s
@@ -69,7 +71,7 @@ func CleanLogText(s string) string {
 		case r == '\t':
 			b.WriteByte('\t')
 		case r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f):
-		case isBidiControl(r):
+		case isBidiControl(r), isInvisible(r):
 		default:
 			b.WriteRune(r)
 		}
@@ -86,6 +88,16 @@ func isPlain(s string) bool {
 		}
 	}
 	return true
+}
+
+// isInvisible: line and paragraph separators (they break a line where it
+// is shown) and characters of no width (they hide text or split words).
+func isInvisible(r rune) bool {
+	switch r {
+	case 0x2028, 0x2029, 0x200b, 0x200c, 0x200d, 0xfeff:
+		return true
+	}
+	return false
 }
 
 func isBidiControl(r rune) bool {
