@@ -72,7 +72,7 @@ func TestRunArgs(t *testing.T) {
 		"--systemd", "false", "--restart", "no", "--stop-timeout", "10",
 		"--log-driver", "k8s-file",
 		"--log-opt", "path=/w/apps/shop/logs/20261128T120000.000Z-abc123.log",
-		"--log-opt", "max-size=10485760",
+		"--log-opt", "max-size=1048576",
 		"--env-file", "/w/state/env/shop_v.env",
 		strings.Repeat("1", 64),
 	}

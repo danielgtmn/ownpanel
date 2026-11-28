@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"strconv"
 	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
@@ -69,25 +68,7 @@ func (w *Worker) Handler() http.Handler {
 		}
 		rw.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("GET "+one+"/log", func(rw http.ResponseWriter, r *http.Request) {
-		n := 0
-		if v := r.URL.Query().Get("bytes"); v != "" {
-			var err error
-			if n, err = strconv.Atoi(v); err != nil || n < 0 {
-				writeError(rw, errorf(statusBadRequest, "bytes must be a number"))
-				return
-			}
-		}
-		if _, err := w.Get(r.PathValue("app"), r.PathValue("version")); err != nil {
-			writeError(rw, err)
-			return
-		}
-		rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		rw.Header().Set("X-Content-Type-Options", "nosniff")
-		if err := w.Log(r.PathValue("app"), r.PathValue("version"), n, rw); err != nil {
-			w.log.Warn("reading an app's log", "app", r.PathValue("app"), "err", err)
-		}
-	})
+	w.logRoutes(mux)
 	return mux
 }
 
