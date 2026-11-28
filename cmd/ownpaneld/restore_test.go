@@ -1,0 +1,127 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/danielgtmn/ownpanel/internal/backup"
+	"github.com/danielgtmn/ownpanel/internal/mail/storage"
+	"github.com/danielgtmn/ownpanel/internal/store"
+	"github.com/danielgtmn/panzerschrank"
+)
+
+// A server backed up with backup-target comes back with restore, which
+// reads the same settings; the download runs in the backup process and
+// only the stream reaches the restore.
+func TestRestoreCommandLine(t *testing.T) {
+	ctx := context.Background()
+	data, mailDir, caddyDir, targetDir, etc := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	st, err := store.Open(filepath.Join(data, backup.DBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	panelKey, err := panzerschrank.LoadOrCreateKey(filepath.Join(data, panzerschrank.KeyFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(data, "sites", "blog", "releases", "1", "index.html"), "<h1>blog</h1>")
+	if err := os.Symlink("releases/1", filepath.Join(data, "sites", "blog", "current")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(caddyDir, "certificates", "a.crt"), "CADDY CERT")
+	ms, err := storage.Open(mailDir, storage.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ms.Append(ctx, "0123456789abcdef0123456789abcdef", storage.Inbox, strings.NewReader("Subject: hi\r\n\r\nbody\r\n"), storage.AppendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ms.Close()
+
+	conf := filepath.Join(etc, "backup-target.json")
+	if err := os.WriteFile(conf, []byte(`{"type": "local", "dir": "`+targetDir+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keyFile := filepath.Join(etc, "backup-target.key")
+	c := cli{t: t}
+	common := []string{"-target", conf, "-key-file", keyFile, "-data", data}
+	out, _ := c.must(append([]string{"backup-target", "init"}, common...)...)
+	key := recoveryKeyPattern.FindString(out)
+	if key == "" {
+		t.Fatalf("no recovery key:\n%s", out)
+	}
+	c.must(append([]string{"backup-target", "run", "-mail-data", mailDir, "-caddy-storage", caddyDir, "-cache", ""}, common...)...)
+
+	// A new server: other directories, and the recovery key as typed in.
+	base := t.TempDir()
+	nd, nm, nc := filepath.Join(base, "data"), filepath.Join(base, "mail"), filepath.Join(base, "caddy", "storage")
+	os.MkdirAll(filepath.Dir(nc), 0o755)
+	keyIn := filepath.Join(etc, "typed-key")
+	os.WriteFile(keyIn, []byte(strings.ToLower(key)+"\n"), 0o600)
+	restore := func(extra ...string) (string, string, error) {
+		args := append([]string{"restore", "-target", conf, "-recovery-key-file", keyIn,
+			"-data", nd, "-mail-data", nm, "-caddy-storage", nc}, extra...)
+		return c.run(args...)
+	}
+
+	list, errOut, err := restore("-list")
+	if err != nil || !strings.Contains(list, "sites") || !strings.Contains(list, "mail") {
+		t.Fatalf("list: %v\n%s\n%s", err, list, errOut)
+	}
+	if _, errOut, err := restore("-snapshot", "latest"); err != nil {
+		t.Fatalf("restore: %v\n%s", err, errOut)
+	}
+	for p, want := range map[string]string{
+		filepath.Join(nd, "secret.key"):                    string(panelKey),
+		filepath.Join(nd, "sites/blog/current/index.html"): "<h1>blog</h1>",
+		filepath.Join(nc, "certificates/a.crt"):            "CADDY CERT",
+		filepath.Join(nm, backup.RestoredMarker):           "",
+	} {
+		b, err := os.ReadFile(p)
+		if err != nil || string(b) != want {
+			t.Errorf("%s: %q, %v", p, b, err)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(nd, backup.DBFile)); !strings.HasPrefix(string(b), "SQLite format 3\x00") {
+		t.Error("no database restored")
+	}
+	if n := countFiles(t, filepath.Join(nm, "messages")); n != 1 {
+		t.Errorf("%d messages restored", n)
+	}
+
+	// Again: everything is in the way now; nothing is overwritten.
+	if _, errOut, err := restore("-snapshot", "latest"); err == nil || !strings.Contains(errOut, "-move-aside") {
+		t.Fatalf("second restore: %v\n%s", err, errOut)
+	}
+	_, errOut, err = restore("-snapshot", "latest", "-move-aside", "-no-mail")
+	if err != nil {
+		t.Fatalf("restore -move-aside: %v\n%s", err, errOut)
+	}
+	if !strings.Contains(errOut, "Moved aside: "+filepath.Join(nd, "secret.key.before-restore-")) {
+		t.Errorf("not moved aside:\n%s", errOut)
+	}
+	if strings.Contains(errOut, "Moved aside: "+nm) {
+		t.Errorf("-no-mail moved the mail:\n%s", errOut)
+	}
+
+	// The same rules for the settings as the backup: a file others can
+	// read is refused, and so is a plain folder.
+	if _, errOut, err := c.run("restore", "-target", targetDir, "-list", "-recovery-key-file", keyIn); err == nil {
+		t.Errorf("a folder as the target was accepted:\n%s", errOut)
+	}
+	os.Chmod(conf, 0o644)
+	if _, errOut, err := restore("-list"); err == nil || !strings.Contains(errOut, "chmod 600") {
+		t.Errorf("readable settings: %v\n%s", err, errOut)
+	}
+	os.Chmod(conf, 0o600)
+
+	// A wrong key does not open the target.
+	os.WriteFile(keyIn, []byte(strings.Replace(key, key[:1], map[bool]string{true: "B", false: "A"}[key[:1] == "A"], 1)+"\n"), 0o600)
+	if _, errOut, err := restore("-list"); err == nil {
+		t.Errorf("a wrong key was accepted:\n%s", errOut)
+	}
+}

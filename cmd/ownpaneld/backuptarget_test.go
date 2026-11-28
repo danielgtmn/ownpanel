@@ -289,7 +289,7 @@ func TestBackupTargetChildStream(t *testing.T) {
 			pw.CloseWithError(err)
 			sendErr <- err
 		}()
-		resp, err := serveTargetRequest(ctx, pr, io.Discard)
+		resp, err := serveTargetRequest(ctx, pr, io.Discard, io.Discard)
 		pr.CloseWithError(errors.New("done"))
 		return resp, err, <-sendErr
 	}

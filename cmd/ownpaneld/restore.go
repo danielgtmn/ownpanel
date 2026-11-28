@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,32 +15,37 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
-	"text/tabwriter"
 	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/backup"
 	backuprepo "github.com/danielgtmn/ownpanel/internal/backup/repo"
+	"github.com/danielgtmn/ownpanel/internal/backup/target"
 )
 
 // services are the units that must not run while a restore writes their data.
 var services = []string{"ownpaneld", "ownpanel-mail", "ownpanel-caddy"}
 
-const restoreUsage = `usage: ownpaneld restore -target <folder|settings file> -list
-       ownpaneld restore -target <folder|settings file> -snapshot <id|latest> [flags]
+const restoreUsage = `usage: ownpaneld restore -list [flags]
+       ownpaneld restore -snapshot <id|latest> [flags]
 
-Restores a whole server from a backup target. Asks for the recovery key
-(or reads it from -recovery-key-file, or from standard input when that is
-not a terminal). The services must be stopped:
+Restores a whole server from a backup target, described as for
+"ownpaneld backup-target" (-target). Asks for the recovery key (or reads it
+from -recovery-key-file, from ` + recoveryKeyEnv + `, or from standard input
+when that is not a terminal). The services must be stopped:
   systemctl stop ownpaneld ownpanel-mail ownpanel-caddy
+
+As root, downloading and decrypting happen in a process running as the
+user ` + backupUser + `; root only writes what it passes on, below the
+data directories, and never talks to the network.
 
 `
 
 func runRestore(args []string) error {
 	fs := flag.NewFlagSet("restore", flag.ExitOnError)
 	fs.Usage = func() { fmt.Fprint(fs.Output(), restoreUsage); fs.PrintDefaults() }
-	target := fs.String("target", "", "the backup target: a local folder, or a file with the target settings")
-	list := fs.Bool("list", false, "list the snapshots on the target and stop")
-	snapshot := fs.String("snapshot", "", "the snapshot to restore: its id (see -list) or latest")
+	targetFile := fs.String("target", target.DefaultFile, "settings of the target (mode 0600); "+target.EnvPrefix+"* variables override them")
+	list := fs.Bool("list", false, "list the backups on the target and stop")
+	snapshot := fs.String("snapshot", "", "the backup to restore: its id (see -list) or latest")
 	keyFile := fs.String("recovery-key-file", "", "read the recovery key from this file instead of asking for it")
 	dataDir := fs.String("data", "/var/lib/ownpanel", "data directory of the daemon")
 	mailData := fs.String("mail-data", "/var/lib/ownpanel-mail", "data directory of the mail service")
@@ -50,9 +56,9 @@ func runRestore(args []string) error {
 	if fs.NArg() > 0 {
 		return fmt.Errorf("restore: unexpected argument %q", fs.Arg(0))
 	}
-	if *target == "" || (*list == (*snapshot != "")) {
+	if *list == (*snapshot != "") {
 		fs.Usage()
-		return errors.New("restore needs -target and either -list or -snapshot")
+		return errors.New("restore needs either -list or -snapshot")
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -63,34 +69,24 @@ func runRestore(args []string) error {
 			return fmt.Errorf("restore: stop the services first: systemctl stop %s", strings.Join(running, " "))
 		}
 	}
+	cfg, err := loadTarget(*targetFile)
+	if err != nil {
+		return err
+	}
 	key, err := readRecoveryKey(*keyFile)
 	if err != nil {
 		return err
 	}
-	store, closeStore, err := openTarget(ctx, *target)
-	if err != nil {
-		return err
-	}
-	defer closeStore()
-	r, err := backuprepo.Open(ctx, store, key, backuprepo.Options{})
-	if err != nil {
-		return err
-	}
+	req := targetRequest{Op: "list", Target: cfg, Key: key.Reveal()}
+	fmt.Fprintf(os.Stderr, "Target: %s\n", cfg)
 	if *list {
-		return listSnapshots(ctx, os.Stdout, r)
-	}
-
-	id := *snapshot
-	if id == "latest" {
-		snaps, err := r.Snapshots(ctx)
+		resp, err := runTargetChild(ctx, req, nil)
 		if err != nil {
 			return err
 		}
-		if len(snaps) == 0 {
-			return errors.New("restore: the target holds no snapshots")
-		}
-		id = snaps[0].ID
+		return printResponse(os.Stdout, "list", resp)
 	}
+
 	layout := backup.Layout{
 		Data: *dataDir, Mail: *mailData, CaddyStorage: *caddyStorage,
 		DataUser: "ownpanel", MailUser: "ownpanel-mail", CaddyUser: "caddy",
@@ -101,10 +97,13 @@ func runRestore(args []string) error {
 		layout.CaddyStorage = filepath.Join(*dataDir, backup.CaddyDir)
 		layout.CaddyUser = layout.DataUser
 	}
-	fmt.Fprintf(os.Stderr, "Restoring snapshot %s\n", id)
+	req.Op, req.Snapshot = "restore", *snapshot
+	if *noMail {
+		req.Exclude = []string{backup.MailDir}
+	}
 	start := time.Now()
 	last := start
-	rep, err := backup.RestoreTarget(ctx, r, id, layout, backup.TargetRestoreOptions{
+	opts := backup.TargetRestoreOptions{
 		MoveAside: *moveAside,
 		NoMail:    *noMail,
 		Chown:     os.Geteuid() == 0,
@@ -114,6 +113,33 @@ func runRestore(args []string) error {
 				fmt.Fprintf(os.Stderr, "  %d files, %s\n", p.Files, size(p.Bytes))
 			}
 		},
+	}
+	var rep backup.TargetRestoreReport
+	_, err = runTargetChildStream(ctx, req, nil, func(r io.Reader) error {
+		var head restoreHead
+		hr := &frameReader{r: r}
+		dec := json.NewDecoder(io.LimitReader(hr, maxRestoreHead))
+		if err := dec.Decode(&head); err != nil {
+			if errors.Is(err, errFromChild) {
+				return err
+			}
+			return fmt.Errorf("restore: the backup process sent no valid start: %w", err)
+		}
+		if _, err := io.Copy(io.Discard, hr); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "Restoring backup %s\n", clean(head.ID))
+		content := &frameReader{r: r}
+		var err error
+		rep, err = backup.RestoreTarget(ctx, backup.RestoreSource{
+			Parts: head.Parts, Listing: &frameReader{r: r}, Content: content,
+		}, layout, opts)
+		if err != nil {
+			return err
+		}
+		// The end of the section, after the tar stream's own end.
+		_, err = io.Copy(io.Discard, content)
+		return err
 	})
 	for _, p := range rep.Moved {
 		fmt.Fprintf(os.Stderr, "Moved aside: %s\n", p)
@@ -128,35 +154,12 @@ func runRestore(args []string) error {
 		return err
 	}
 	if len(rep.Skipped) > 0 {
-		fmt.Fprintf(os.Stderr, "Not restored: %s\n", strings.Join(rep.Skipped, ", "))
+		fmt.Fprintf(os.Stderr, "Not restored: %s\n", clean(strings.Join(rep.Skipped, ", ")))
 	}
 	fmt.Fprintf(os.Stderr, "Restored %s: %d files, %d folders, %d links, %s in %s.\n",
 		strings.Join(rep.Parts, ", "), rep.Files, rep.Dirs, rep.Links, size(rep.Bytes), time.Since(start).Round(time.Second))
 	fmt.Fprintf(os.Stderr, "Start the services: systemctl start %s\n", strings.Join(reversed(services), " "))
 	return nil
-}
-
-func listSnapshots(ctx context.Context, w io.Writer, r *backuprepo.Repo) error {
-	snaps, err := r.Snapshots(ctx)
-	if err != nil {
-		return err
-	}
-	if len(snaps) == 0 {
-		fmt.Fprintln(w, "The target holds no snapshots.")
-		return nil
-	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "SNAPSHOT\tTIME (UTC)\tHOST\tPARTS\tFILES\tSIZE")
-	for _, si := range snaps {
-		s, err := r.Snapshot(ctx, si.ID)
-		if err != nil {
-			fmt.Fprintf(tw, "%s\t%s\t\tcannot be read: %v\t\t\n", si.ID, si.Time.Format(time.DateTime), err)
-			continue
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\n", s.ID, s.Time.UTC().Format(time.DateTime), s.Host,
-			strings.Join(s.Parts, ","), s.Files, size(s.Bytes))
-	}
-	return tw.Flush()
 }
 
 // runningServices returns the services systemd runs; none without systemd.
@@ -176,12 +179,14 @@ func runningServices(ctx context.Context) []string {
 	return running
 }
 
-// readRecoveryKey reads the key from file, else from the terminal without
-// echo, else the first line of standard input. Never from a flag: flags end
+// readRecoveryKey reads the key from file, else from recoveryKeyEnv, else
+// from the terminal without echo, else the first line of standard input. Never from a flag: flags end
 // up in the shell history and the process list.
 func readRecoveryKey(file string) (backuprepo.RecoveryKey, error) {
 	var text string
 	switch {
+	case file == "" && os.Getenv(recoveryKeyEnv) != "":
+		text = os.Getenv(recoveryKeyEnv)
 	case file != "":
 		f, err := os.Open(file)
 		if err != nil {

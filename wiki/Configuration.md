@@ -5,7 +5,7 @@ ownpaneld has these commands:
 ```
 ownpaneld [serve] [flags]                    run the daemon
 ownpaneld backup -data <dir> -out <file>     write a backup archive
-ownpaneld restore -target <t> -snapshot <id> restore a server from a backup target (-list shows the snapshots)
+ownpaneld restore -snapshot <id|latest>      restore a server from a backup target (-list shows the backups)
 ownpaneld mail [flags]                       run the mail service
 ownpaneld build-worker [flags]               run the build service
 ownpaneld app-service [flags]                run the app service
@@ -81,13 +81,13 @@ See [[Backup and Restore|Backup-and-Restore]].
 
 ## `ownpaneld restore`
 
-Restores a whole server from a backup target; the services must be stopped. The recovery key is asked for (or read from `-recovery-key-file`, or from the input), never given as a flag.
+Restores a whole server from a backup target; the services must be stopped. The target is described by the same settings file as for `ownpaneld backup-target`. The recovery key is asked for (or read from `-recovery-key-file`, from `OWNPANEL_BACKUP_RECOVERY_KEY`, or from the input), never given as a flag.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `-target` | none (required) | A local folder holding a target, or a file with the target settings (mode 0600). |
-| `-list` | off | Show the snapshots and stop. |
-| `-snapshot` | none | The snapshot to restore, or `latest`. |
+| `-target` | `/etc/ownpanel/backup-target.json` | The target settings ([[Backup and Restore\|Backup-and-Restore#settings]]); `OWNPANEL_BACKUP_*` variables override them. |
+| `-list` | off | Show the backups on the target and stop. |
+| `-snapshot` | none | The backup to restore (its id from `-list`), or `latest`. |
 | `-recovery-key-file` | none | Read the recovery key from this file. |
 | `-move-aside` | off | Rename data that is in the way to `<name>.before-restore-<UTC time>` instead of stopping. |
 | `-no-mail` | off | Leave the stored mail out. |

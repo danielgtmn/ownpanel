@@ -2,6 +2,7 @@ package backup
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -96,6 +97,30 @@ func backupTo(t *testing.T, parts []repo.Part) (*repo.Repo, string) {
 	return r, sum.SnapshotID
 }
 
+// restoreFrom restores the snapshot id of r as ownpaneld restore does: the
+// listing and the content come as streams (from the backup user's process
+// there), mail left out of both with NoMail.
+func restoreFrom(t *testing.T, r *repo.Repo, id string, l Layout, o TargetRestoreOptions) (TargetRestoreReport, error) {
+	t.Helper()
+	ctx := context.Background()
+	s, err := r.Snapshot(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var filter func(string) bool
+	if o.NoMail {
+		filter = Without(MailDir)
+	}
+	var listing, content bytes.Buffer
+	if err := WriteListing(ctx, &listing, s, filter); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.RestoreTar(ctx, id, &content, repo.RestoreOptions{Filter: filter}); err != nil {
+		t.Fatal(err)
+	}
+	return RestoreTarget(ctx, RestoreSource{Parts: s.Parts, Listing: &listing, Content: &content}, l, o)
+}
+
 func testLayout(t *testing.T) Layout {
 	base := t.TempDir()
 	return Layout{
@@ -122,7 +147,7 @@ func TestRestoreTargetIntoEmptyLayout(t *testing.T) {
 	}
 	// Journals of a database that is gone are stale.
 	os.WriteFile(filepath.Join(l.Data, "ownpanel.db-wal"), []byte("old"), 0o600)
-	rep, err := RestoreTarget(context.Background(), r, id, l, TargetRestoreOptions{})
+	rep, err := restoreFrom(t, r, id, l, TargetRestoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,6 +167,9 @@ func TestRestoreTargetIntoEmptyLayout(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(l.Data, "ownpanel.db-wal")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("stale -wal still there: %v", err)
+	}
+	if rep.Links != 1 || rep.Files != 7 {
+		t.Errorf("summary %+v", rep.RestoreSummary)
 	}
 	if len(rep.Removed) != 1 || len(rep.Moved) != 0 {
 		t.Errorf("removed %v, moved %v", rep.Removed, rep.Moved)
@@ -165,7 +193,7 @@ func TestRestoreTargetRefusesDataInTheWay(t *testing.T) {
 	l := testLayout(t)
 	os.MkdirAll(l.Mail, 0o700)
 	os.WriteFile(filepath.Join(l.Mail, "mail.db"), []byte("new server"), 0o600)
-	_, err := RestoreTarget(context.Background(), r, id, l, TargetRestoreOptions{})
+	_, err := restoreFrom(t, r, id, l, TargetRestoreOptions{})
 	if !errors.Is(err, ErrInTheWay) || !strings.Contains(err.Error(), filepath.Join(l.Mail, "mail.db")) {
 		t.Fatalf("err = %v", err)
 	}
@@ -188,7 +216,7 @@ func TestRestoreTargetMovesAside(t *testing.T) {
 	os.MkdirAll(l.Mail, 0o700)
 	os.WriteFile(filepath.Join(l.Mail, RestoredMarker), nil, 0o600)
 	now := func() time.Time { return time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC) }
-	rep, err := RestoreTarget(context.Background(), r, id, l, TargetRestoreOptions{MoveAside: true, Now: now})
+	rep, err := restoreFrom(t, r, id, l, TargetRestoreOptions{MoveAside: true, Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +250,7 @@ func TestRestoreTargetRejectsLinksOutside(t *testing.T) {
 	for _, link := range []string{"/etc", "../../../../etc", "../../.."} {
 		r, id := backupTo(t, serverParts(tfile{name: "sites/evil", link: link}))
 		l := testLayout(t)
-		_, err := RestoreTarget(context.Background(), r, id, l, TargetRestoreOptions{})
+		_, err := restoreFrom(t, r, id, l, TargetRestoreOptions{})
 		if err == nil || !strings.Contains(err.Error(), "outside") {
 			t.Errorf("link %q: err = %v", link, err)
 		}
@@ -235,7 +263,7 @@ func TestRestoreTargetRejectsLinksOutside(t *testing.T) {
 func TestRestoreTargetNoMail(t *testing.T) {
 	r, id := backupTo(t, serverParts())
 	l := testLayout(t)
-	rep, err := RestoreTarget(context.Background(), r, id, l, TargetRestoreOptions{NoMail: true})
+	rep, err := restoreFrom(t, r, id, l, TargetRestoreOptions{NoMail: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,5 +290,85 @@ func TestLinkInside(t *testing.T) {
 		if got := linkInside(c.p, c.link); got != c.ok {
 			t.Errorf("linkInside(%q, %q) = %v", c.p, c.link, got)
 		}
+	}
+}
+
+// tarStream is a listing or content stream as the backup user's process
+// could send it.
+func tarStream(t *testing.T, files ...tfile) *bytes.Buffer {
+	t.Helper()
+	var b bytes.Buffer
+	if err := tarPart(files...)(&b); err != nil {
+		t.Fatal(err)
+	}
+	return &b
+}
+
+// The content stream is checked again entry by entry: a process that lies
+// in the listing still cannot write outside the parts, below a link, or
+// anything the listing did not name.
+func TestRestoreTargetChecksContent(t *testing.T) {
+	listing := []tfile{
+		{name: "sites", dir: true},
+		{name: "sites/blog", dir: true},
+		{name: "sites/blog/current", link: "releases/r1"},
+		{name: "caddy", dir: true},
+	}
+	for _, c := range []struct {
+		name    string
+		content []tfile
+		want    string
+	}{
+		{"link outside", []tfile{{name: "sites", dir: true}, {name: "sites/blog", link: "../secret.key"}}, "outside"},
+		{"not listed", []tfile{{name: "caddy", dir: true}, {name: "caddy/evil", body: "x"}}, "not in the list"},
+		// A part the snapshot does not have is not restored at all, and a
+		// stream that holds less than the list stops the restore.
+		{"not a part", []tfile{{name: "secret.key", body: "x"}}, "ended early"},
+		{"below a link", []tfile{{name: "sites", dir: true}, {name: "sites/blog", dir: true}, {name: "sites/blog/current", link: "releases/r1"}, {name: "sites/blog/current/x", body: "x"}}, "below a link"},
+		{"dot dot", []tfile{{name: "sites/../secret.key", body: "x"}}, "bad name"},
+		{"absolute", []tfile{{name: "/etc/passwd", body: "x"}}, "bad name"},
+		{"database is a folder", []tfile{{name: "ownpanel.db", dir: true}}, "not a file"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l := testLayout(t)
+			src := RestoreSource{
+				Parts:   []string{SitesDir, DBFile, CaddyDir},
+				Listing: tarStream(t, listing...),
+				Content: tarStream(t, c.content...),
+			}
+			_, err := RestoreTarget(context.Background(), src, l, TargetRestoreOptions{})
+			if c.want == "" && err != nil {
+				t.Fatal(err)
+			}
+			if c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+				t.Fatalf("err = %v, want %q", err, c.want)
+			}
+			if _, err := os.Lstat(filepath.Join(l.CaddyStorage, "evil")); !errors.Is(err, os.ErrNotExist) {
+				t.Error("caddy/evil was written")
+			}
+			if _, err := os.Lstat(filepath.Join(l.Data, "secret.key")); !errors.Is(err, os.ErrNotExist) {
+				t.Error("secret.key was written")
+			}
+			if _, err := os.Lstat(filepath.Join(l.Data, "mail-tls")); !errors.Is(err, os.ErrNotExist) {
+				t.Error("mail-tls was written")
+			}
+		})
+	}
+}
+
+// A listing that lies about a part's shape stops the restore before
+// anything is written.
+func TestRestoreTargetChecksListing(t *testing.T) {
+	l := testLayout(t)
+	src := RestoreSource{
+		Parts:   []string{SitesDir},
+		Listing: tarStream(t, tfile{name: "sites", dir: true}, tfile{name: "sites/a", link: "/etc"}),
+		Content: tarStream(t),
+	}
+	if _, err := RestoreTarget(context.Background(), src, l, TargetRestoreOptions{}); err == nil || !strings.Contains(err.Error(), "outside") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Lstat(l.Data); !errors.Is(err, os.ErrNotExist) {
+		t.Error("something was written")
 	}
 }

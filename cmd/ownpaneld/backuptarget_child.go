@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/danielgtmn/ownpanel/internal/backup"
 	backuprepo "github.com/danielgtmn/ownpanel/internal/backup/repo"
 	"github.com/danielgtmn/ownpanel/internal/backup/target"
 )
@@ -26,7 +27,10 @@ import (
 // backupTargetChildCommand is the internal command that talks to the target.
 // The parent (root, or the same user when not run as root) writes a
 // targetRequest and then the parts on its stdin, and reads one
-// targetResponse from its stdout; progress goes to stderr.
+// targetResponse from its stdout; progress goes to stderr. For a restore,
+// the response follows three sections in the same frames on stdout: a
+// restoreHead in JSON, the listing (backup.WriteListing) and the content
+// (repo.RestoreTar), which root writes to disk itself.
 //
 // The stream on stdin: the request as a 4-byte big-endian length and JSON,
 // then for each part, in the order of the request, frames of one type byte
@@ -54,7 +58,19 @@ type targetRequest struct {
 	DryRun   bool              `json:"dry_run,omitempty"`
 	ReadData bool              `json:"read_data,omitempty"`
 	ID       string            `json:"id,omitempty"`
+	// Snapshot (an id or "latest") and Exclude (parts to leave out) are
+	// for "restore".
+	Snapshot string   `json:"snapshot,omitempty"`
+	Exclude  []string `json:"exclude,omitempty"`
 }
+
+// restoreHead opens the stream of a restore.
+type restoreHead struct {
+	ID    string   `json:"id"`
+	Parts []string `json:"parts"`
+}
+
+const maxRestoreHead = 64 << 10
 
 type partSpec struct {
 	Name string `json:"name"`
@@ -62,14 +78,15 @@ type partSpec struct {
 }
 
 type targetResponse struct {
-	Error     string                    `json:"error,omitempty"`
-	TargetID  string                    `json:"target_id,omitempty"`
-	Backup    *backuprepo.BackupSummary `json:"backup,omitempty"`
-	Snapshots []snapshotRow             `json:"snapshots,omitempty"`
-	Prune     *backuprepo.PruneSummary  `json:"prune,omitempty"`
-	DryRun    bool                      `json:"dry_run,omitempty"`
-	Check     *backuprepo.CheckResult   `json:"check,omitempty"`
-	Forgot    string                    `json:"forgot,omitempty"`
+	Error     string                     `json:"error,omitempty"`
+	TargetID  string                     `json:"target_id,omitempty"`
+	Backup    *backuprepo.BackupSummary  `json:"backup,omitempty"`
+	Snapshots []snapshotRow              `json:"snapshots,omitempty"`
+	Prune     *backuprepo.PruneSummary   `json:"prune,omitempty"`
+	DryRun    bool                       `json:"dry_run,omitempty"`
+	Check     *backuprepo.CheckResult    `json:"check,omitempty"`
+	Restore   *backuprepo.RestoreSummary `json:"restore,omitempty"`
+	Forgot    string                     `json:"forgot,omitempty"`
 }
 
 type snapshotRow struct {
@@ -92,6 +109,15 @@ func (e notStartedError) Unwrap() error { return e.err }
 // runTargetChild starts the child (as backupUser when we are root), sends
 // it req and the parts, and returns its response.
 func runTargetChild(ctx context.Context, req targetRequest, parts []sourcePart) (targetResponse, error) {
+	return runTargetChildStream(ctx, req, parts, nil)
+}
+
+// runTargetChildStream is runTargetChild for operations whose child sends
+// sections before its response (a restore): consume reads them from the
+// child's stdout. If consume fails, the child is stopped.
+func runTargetChildStream(ctx context.Context, req targetRequest, parts []sourcePart, consume func(io.Reader) error) (targetResponse, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	self, err := os.Executable()
 	if err != nil {
 		return targetResponse{}, notStartedError{err}
@@ -112,7 +138,12 @@ func runTargetChild(ctx context.Context, req targetRequest, parts []sourcePart) 
 	// A session of its own: no terminal to write to past cleanWriter.
 	cmd.SysProcAttr = childAttr(cred)
 	var out bytes.Buffer
-	cmd.Stdout = &limitWriter{w: &out, n: maxResponse}
+	var stdout io.ReadCloser
+	if consume == nil {
+		cmd.Stdout = &limitWriter{w: &out, n: maxResponse}
+	} else if stdout, err = cmd.StdoutPipe(); err != nil {
+		return targetResponse{}, err
+	}
 	cmd.Stderr = &cleanWriter{w: os.Stderr}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -123,7 +154,27 @@ func runTargetChild(ctx context.Context, req targetRequest, parts []sourcePart) 
 	}
 	sendErr := sendRequest(stdin, req, parts)
 	stdin.Close()
+	var consumeErr error
+	if consume != nil {
+		br := bufio.NewReaderSize(stdout, 64<<10)
+		if consumeErr = consume(br); consumeErr != nil {
+			cancel()
+			io.Copy(io.Discard, br)
+		} else if _, err := io.Copy(&limitWriter{w: &out, n: maxResponse}, br); err != nil {
+			consumeErr = fmt.Errorf("read the result of the backup process: %w", err)
+			cancel()
+			io.Copy(io.Discard, br)
+		}
+	}
 	waitErr := cmd.Wait()
+	if consumeErr != nil {
+		var resp targetResponse
+		if json.Unmarshal(out.Bytes(), &resp) == nil && resp.Error != "" && !errors.Is(consumeErr, errFromChild) {
+			// The child failed first; its message says why.
+			return resp, errors.New(clean(resp.Error))
+		}
+		return resp, consumeErr
+	}
 
 	var resp targetResponse
 	if jerr := json.Unmarshal(out.Bytes(), &resp); jerr != nil {
@@ -226,6 +277,10 @@ func (f *frameWriter) Write(p []byte) (int, error) {
 	return written, nil
 }
 
+// errFromChild marks an error the other side sent in a frameError; its
+// text is empty, the message follows it.
+var errFromChild = errors.New("")
+
 // frameReader reads the data frames of one part, up to its end.
 type frameReader struct {
 	r    io.Reader
@@ -259,7 +314,7 @@ func (f *frameReader) Read(p []byte) (int, error) {
 			if _, err := io.ReadFull(f.r, msg); err != nil {
 				return 0, err
 			}
-			return 0, errors.New(clean(string(msg)))
+			return 0, fmt.Errorf("%w%s", errFromChild, clean(string(msg)))
 		default:
 			return 0, errors.New("stream from the parent: bad frame")
 		}
@@ -282,7 +337,7 @@ func runBackupTargetChild(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	in := bufio.NewReaderSize(os.Stdin, 64<<10)
-	resp, err := serveTargetRequest(ctx, in, os.Stderr)
+	resp, err := serveTargetRequest(ctx, in, os.Stdout, os.Stderr)
 	if err != nil {
 		resp.Error = err.Error()
 	}
@@ -318,7 +373,9 @@ func readRequest(r io.Reader) (targetRequest, error) {
 	return req, nil
 }
 
-func serveTargetRequest(ctx context.Context, in io.Reader, progress io.Writer) (targetResponse, error) {
+// serveTargetRequest does the work of one request; out gets the sections
+// of a restore (the response is written by the caller).
+func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writer) (targetResponse, error) {
 	var resp targetResponse
 	req, err := readRequest(in)
 	if err != nil {
@@ -426,10 +483,68 @@ func serveTargetRequest(ctx context.Context, in io.Reader, progress io.Writer) (
 		if err != nil && !errors.Is(err, backuprepo.ErrCheckFailed) {
 			return resp, err
 		}
+	case "restore":
+		sum, err := sendRestore(ctx, out, r, req)
+		if err != nil {
+			return resp, err
+		}
+		resp.Restore = &sum
 	default:
 		return resp, fmt.Errorf("unknown operation %q", clean(req.Op))
 	}
 	return resp, nil
+}
+
+// sendRestore writes the sections of a restore to out: the snapshot's id
+// and parts, its listing and its content. A section that fails ends in a
+// frameError, so root stops reading.
+func sendRestore(ctx context.Context, out io.Writer, r *backuprepo.Repo, req targetRequest) (backuprepo.RestoreSummary, error) {
+	var sum backuprepo.RestoreSummary
+	id := req.Snapshot
+	if id == "latest" {
+		snaps, err := r.Snapshots(ctx)
+		if err != nil {
+			return sum, err
+		}
+		if len(snaps) == 0 {
+			return sum, errors.New("the target holds no backups")
+		}
+		id = snaps[0].ID
+	}
+	s, err := r.Snapshot(ctx, id)
+	if err != nil {
+		return sum, err
+	}
+	filter := backup.Without(req.Exclude...)
+	bw := bufio.NewWriterSize(out, 64<<10)
+	section := func(write func(io.Writer) error) error {
+		fw := &frameWriter{w: bw}
+		if err := write(fw); err != nil {
+			if fw.err == nil {
+				writeFrame(bw, frameError, []byte(err.Error()))
+				bw.Flush()
+			}
+			return err
+		}
+		return writeFrame(bw, frameEnd, nil)
+	}
+	err = section(func(w io.Writer) error {
+		return json.NewEncoder(w).Encode(restoreHead{ID: s.ID, Parts: s.Parts})
+	})
+	if err == nil {
+		err = section(func(w io.Writer) error { return backup.WriteListing(ctx, w, s, filter) })
+	}
+	if err == nil {
+		err = section(func(w io.Writer) error {
+			var err error
+			sum, err = r.RestoreTar(ctx, s.ID, w, backuprepo.RestoreOptions{Filter: filter})
+			return err
+		})
+	}
+	if ferr := bw.Flush(); err == nil {
+		err = ferr
+	}
+	return sum, err
 }
 
 // progressPrinter writes a progress line at most every so often.
