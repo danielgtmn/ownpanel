@@ -11,8 +11,11 @@ ConditionPathExists=/etc/ownpanel/apps.env
 # app user in place, including the rule that lets only the web server reach
 # apps. Starting it again (an update does) re-applies both while apps keep
 # running: the filter is replaced in one transaction, the disk stays
-# mounted. Stopping it changes nothing; `ownpanel-apps-setup teardown`
-# (uninstall) stops every app first, then removes the filter and the mount.
+# mounted, and the files in /run/ownpanel-apps-setup (the system call
+# filter of containers, the name servers) are replaced, never removed.
+# Stopping it changes nothing (its folder in /run stays, see
+# RuntimeDirectoryPreserve); `ownpanel-apps-setup teardown` (uninstall)
+# stops every app first, then removes the filter and the mount.
 # The app service checks the filter and the disk itself and runs no app
 # without them.
 [Service]
@@ -23,6 +26,10 @@ ExecStart=/usr/local/lib/ownpanel/ownpanel-apps-setup start
 ExecReload=/usr/local/lib/ownpanel/ownpanel-apps-setup firewall
 RuntimeDirectory=ownpanel-apps-setup
 RuntimeDirectoryMode=0755
+# Kept when the unit stops or restarts (an update restarts it): the
+# runtime has resolv.conf from here bound as its /etc/resolv.conf, and
+# Podman reads seccomp.json from here at every start of a container.
+RuntimeDirectoryPreserve=yes
 # Making the app disk the first time formats a file of several GB.
 TimeoutStartSec=15min
 UMask=0022

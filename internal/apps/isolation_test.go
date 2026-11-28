@@ -1393,6 +1393,36 @@ func TestAppsSurviveServiceRestarts(t *testing.T) {
 	}
 }
 
+// Stopping or restarting the setup (an update restarts it) keeps its files
+// in /run: the system call filter apps start with, and the resolv.conf the
+// runtime has bound as its /etc/resolv.conf (security re-review L-b).
+func TestSetupRestartKeepsItsFiles(t *testing.T) {
+	c := client(t)
+	const dir = "/run/ownpanel-apps-setup"
+	run(t, "systemctl", "stop", "ownpanel-apps-setup")
+	for _, f := range []string{"seccomp.json", "resolv.conf"} {
+		if _, err := os.Stat(dir + "/" + f); err != nil {
+			t.Errorf("with the setup stopped: %v", err)
+		}
+	}
+	run(t, "systemctl", "start", "ownpanel-apps-setup")
+	run(t, "systemctl", "restart", "ownpanel-apps-setup")
+	pid := strings.TrimSpace(run(t, "systemctl", "show", "-p", "MainPID", "--value", "ownpanel-apps-runtime"))
+	mounts, err := os.ReadFile("/proc/" + pid + "/mountinfo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(mounts), "\n") {
+		if strings.Contains(line, " /etc/resolv.conf ") && strings.Contains(line, "deleted") {
+			t.Errorf("the runtime's /etc/resolv.conf is a deleted file: %s", line)
+		}
+	}
+	v := start(t, c, "iso-setup", "serve", nil, apps.Limits{})
+	if body, err := httpGetAsCaddy(t, v.in.Upstream, "/"); err != nil || !strings.Contains(body, "hello from "+v.id) {
+		t.Errorf("an app started after the setup restarted: %q %v", body, err)
+	}
+}
+
 // A container made with another system call filter is not kept: when the
 // filter changes (an update of Podman's default or of ownpanel's changes
 // to it), the app service makes the container again with the new one

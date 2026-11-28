@@ -1270,6 +1270,8 @@ remove_builds() {
   fi
   if command -v nft >/dev/null; then nft delete table inet ownpanel_build 2>/dev/null || true; fi
   if mountpoint -q "$BUILD_BASE/work" 2>/dev/null; then umount "$BUILD_BASE/work" || umount -l "$BUILD_BASE/work" || true; fi
+  # The setup's folder in /run outlives the unit (RuntimeDirectoryPreserve).
+  rm -rf -- /run/ownpanel-build-setup
   if [ -e "$BUILD_BASE/disk.img" ]; then
     rm -f -- "${BUILD_BASE:?}/disk.img"
     say "Removed the build disk $BUILD_BASE/disk.img (it only held build caches and images)"
@@ -1560,6 +1562,8 @@ remove_apps() {
   fi
   if command -v nft >/dev/null; then nft delete table inet ownpanel_apps 2>/dev/null || true; fi
   if mountpoint -q "$APPS_BASE/work" 2>/dev/null; then umount "$APPS_BASE/work" || umount -l "$APPS_BASE/work" || true; fi
+  # The setup's folder in /run outlives the unit (RuntimeDirectoryPreserve).
+  rm -rf -- /run/ownpanel-apps-setup
 }
 
 do_install() {
