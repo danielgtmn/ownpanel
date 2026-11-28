@@ -473,7 +473,8 @@ func (s *stages) add(text string, line int) error {
 				return dockerfileErrorf(line, "ADD --from is not supported; use COPY --from")
 			}
 			if n, err := strconv.Atoi(value); err == nil {
-				if n >= 0 && n < s.count {
+				// s.count includes the stage this COPY is in.
+				if n >= 0 && n < s.count-1 {
 					continue
 				}
 				return dockerfileErrorf(line, "COPY --from=%d names no earlier stage", n)

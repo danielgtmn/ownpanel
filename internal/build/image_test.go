@@ -118,6 +118,8 @@ func TestDockerfileImages(t *testing.T) {
 		"FROM node\nCOPY --from=oci-archive:/x.tar / /\n",
 		"FROM node\nCOPY --from=$X / /\n",
 		"FROM node\nCOPY --from=5 / /\n",
+		"FROM node\nCOPY --from=0 / /\n", // its own stage (review 2)
+		"FROM node\nFROM node\nCOPY --from=1 / /\n",
 		"FROM node\nADD --from=node / /\n",
 		"FROM --platform=$BUILDPLATFORM node\n",
 		"FROM node AS a b\n",
