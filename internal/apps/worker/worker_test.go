@@ -34,6 +34,8 @@ type fakeRuntime struct {
 	stops      []string
 	resolvers  map[string][]netip.Addr
 	removed    []string
+	// removedImages lists the images RemoveImage removed.
+	removedImages []string
 }
 
 type fakeContainer struct {
@@ -55,7 +57,7 @@ func (f *fakeRuntime) Containers(context.Context) ([]Container, error) {
 	defer f.mu.Unlock()
 	var out []Container
 	for name, c := range f.containers {
-		out = append(out, Container{Name: name, ID: "id-" + name, App: c.start.App, Version: c.start.Version, Running: c.running})
+		out = append(out, Container{Name: name, ID: "id-" + name, App: c.start.App, Version: c.start.Version, Spec: c.start.Spec, Running: c.running})
 	}
 	return out, nil
 }
@@ -114,6 +116,19 @@ func (f *fakeRuntime) HasImage(_ context.Context, id string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.images[id], nil
+}
+
+func (f *fakeRuntime) RemoveImage(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.containers {
+		if c.start.Image == id {
+			return errors.New("the image is in use")
+		}
+	}
+	delete(f.images, id)
+	f.removedImages = append(f.removedImages, id)
+	return nil
 }
 
 func (f *fakeRuntime) SetResolvers(_ context.Context, name string, addrs []netip.Addr) error {
@@ -500,24 +515,44 @@ func TestStateSurvivesRestart(t *testing.T) {
 	}
 	e.close()
 
-	// A new run of the service (the containers survived, as after a crash
-	// of the service): it removes them and makes again what should run.
+	// A new run of the service, as after an update, a restart or a crash of
+	// it: the running container is what should run, so it is adopted and
+	// keeps running; nothing is made again, and v2 stays stopped.
 	rt := e.rt
+	starts := rt.startCount()
 	e2 := start(t, work, rt)
-	waitFor(t, "v1 to run again", func() bool { in, _ := e2.w.Get("shop", "v1"); return in.State == apps.StateRunning })
-	in, err := e2.w.Get("shop", "v2")
+	in, err := e2.w.Get("shop", "v1")
+	if err != nil || in.State != apps.StateRunning || in.Upstream != "127.0.0.1:20000" {
+		t.Fatalf("v1 after the restart: %+v %v", in, err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if rt.startCount() != starts || slices.Contains(rt.stops, containerName("shop", "v1")) || !rt.running(containerName("shop", "v1")) {
+		t.Errorf("v1 was not adopted (%d starts before, %d after, stops %v)", starts, rt.startCount(), rt.stops)
+	}
+	in, err = e2.w.Get("shop", "v2")
 	if err != nil || in.State != apps.StateStopped || rt.running(containerName("shop", "v2")) {
 		t.Fatalf("v2 after the restart: %+v %v", in, err)
 	}
-	in, _ = e2.w.Get("shop", "v1")
-	if in.Upstream != "127.0.0.1:20000" {
-		t.Errorf("the port changed: %s", in.Upstream)
-	}
-	if !slices.Contains(rt.stops, containerName("shop", "v1")) {
-		t.Error("the container of the earlier run was not removed first")
-	}
 	if got := rt.envSeen[containerName("shop", "v1")]; !strings.Contains(got, "API_KEY=s3cr3t-value") {
 		t.Error("the variables did not survive the restart")
+	}
+	e2.close()
+
+	// A container that is not what should run (another spec, as when the
+	// state changed while the service was away, or one not made by the
+	// service) is removed and made again.
+	rt.mu.Lock()
+	rt.containers[containerName("shop", "v1")].start.Spec = "something else"
+	rt.containers["ownpanel-app-ghost_1"] = &fakeContainer{running: true}
+	rt.mu.Unlock()
+	starts = rt.startCount()
+	e3 := start(t, work, rt)
+	waitFor(t, "v1 to be made again", func() bool {
+		in, _ := e3.w.Get("shop", "v1")
+		return rt.startCount() == starts+1 && in.State == apps.StateRunning
+	})
+	if rt.running("ownpanel-app-ghost_1") {
+		t.Error("a container nobody wants kept running")
 	}
 }
 

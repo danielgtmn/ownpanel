@@ -98,7 +98,7 @@ for arch in "${arches[@]}"; do
     deploy/ownpanel-build-setup deploy/ownpanel-build-setup.service deploy/ownpanel-build.service \
     deploy/ownpanel-build-resolvers.service deploy/ownpanel-build-resolvers.path \
     deploy/nftables-ownpanel-build.conf \
-    deploy/ownpanel-apps-setup deploy/ownpanel-apps-setup.service deploy/ownpanel-apps.service \
+    deploy/ownpanel-apps-setup deploy/ownpanel-apps-setup.service deploy/ownpanel-apps-runtime.service deploy/ownpanel-apps.service \
     deploy/ownpanel-apps-resolvers.service deploy/ownpanel-apps-resolvers.path \
     deploy/nftables-ownpanel-apps.conf \
     "$stage/deploy/"

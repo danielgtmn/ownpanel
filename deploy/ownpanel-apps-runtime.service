@@ -1,0 +1,63 @@
+[Unit]
+Description=ownpanel app runtime (every app runs below this unit)
+Documentation=https://github.com/danielgtmn/ownpanel/wiki/Security#apps
+# Wants=, not BindsTo=: restarting the setup (an update does) must not
+# stop the apps. The app service checks the filter and the disk itself and
+# runs no app without them; this unit checks the filter too and kills
+# every app when it is gone.
+Wants=ownpanel-apps-setup.service network-online.target
+After=ownpanel-apps-setup.service network-online.target
+StartLimitIntervalSec=10min
+StartLimitBurst=10
+
+# Apps run code nobody reviewed and accept requests. Every process of every
+# app (the app, conmon, its user-space network and port forwarder, Podman's
+# keeper of the user namespace) runs below this unit's control group, which
+# systemd delegates to the user ownpanel-apps: not the panel's user, not the
+# build user, not root. It runs `ownpaneld app-service -runtime`, which only
+# runs the Podman commands the app service (ownpanel-apps.service) sends
+# through /run/ownpanel-apps-runtime/agent.sock (0600, this user only).
+#
+# The app service can be restarted, killed or replaced by an update while
+# the apps keep running and answering. Stopping THIS unit stops every app
+# at once (KillMode=control-group): uninstall, install.sh --no-apps, or
+# deliberately: systemctl stop ownpanel-apps-runtime. An update restarts it
+# only when the protocol between the two changed.
+[Service]
+User=ownpanel-apps
+Group=ownpanel-apps
+Environment=HOME=/var/lib/ownpanel-apps/home
+ExecStart=/usr/local/bin/ownpaneld app-service -runtime -agent /run/ownpanel-apps-runtime/agent.sock -work /var/lib/ownpanel-apps/work -run-dir /run/ownpanel-apps-runtime/podman -resolvers /run/ownpanel-apps-setup/resolvers
+# The packet filter for inbound connections names this unit's control
+# group (only sockets in it may receive connections on the apps' ports);
+# the group is new at every start, so the filter is set again.
+ExecStartPost=-+/usr/local/lib/ownpanel/ownpanel-apps-setup firewall
+RuntimeDirectory=ownpanel-apps-runtime
+RuntimeDirectoryMode=0700
+UMask=0077
+Delegate=yes
+KillMode=control-group
+Restart=always
+RestartSec=5
+TimeoutStopSec=60
+OOMScoreAdjust=200
+TasksMax=65536
+LimitNOFILE=1048576
+
+# Hardening (as for the build service): rootless Podman needs the
+# set-user-ID helpers newuidmap/newgidmap and user namespaces, so
+# NoNewPrivileges= and every option that implies it are not used here;
+# each container instead gets no-new-privileges, no capabilities and a
+# system call filter of its own.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/ownpanel-apps/home /var/lib/ownpanel-apps/work
+ProtectHome=true
+PrivateTmp=true
+BindReadOnlyPaths=/run/ownpanel-apps-setup/resolv.conf:/etc/resolv.conf
+InaccessiblePaths=-/var/lib/ownpanel -/var/lib/ownpanel-mail -/var/lib/ownpanel-caddy -/var/lib/ownpanel-update -/var/lib/ownpanel-build -/etc/ownpanel -/run/ownpanel -/run/ownpanel-mail -/run/ownpanel-mail-web -/run/ownpanel-build -/run/ownpanel-build-setup -/run/ownpanel-apps -/var/lib/ownpanel-apps/disk.img -/var/backups
+DevicePolicy=closed
+DeviceAllow=/dev/net/tun rw
+DeviceAllow=char-pts rw
+
+[Install]
+WantedBy=multi-user.target

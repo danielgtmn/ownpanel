@@ -15,51 +15,57 @@ import (
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
 	"github.com/danielgtmn/ownpanel/internal/apps/worker"
+	"github.com/danielgtmn/ownpanel/internal/sandbox"
 )
 
 // runAppService runs the app service (ownpanel-apps.service, as the user
 // ownpanel-apps) until SIGTERM or SIGINT. It never logs environment
-// variables or what apps print.
+// variables or what apps print. Stopping it stops no app.
 //
-// With -load-image FILE it only loads an image archive into the service's
-// store and exits: for tests, and for administrators until images are
-// built on the server (#142). Run it as the app user.
+// With -runtime it runs the runtime agent instead
+// (ownpanel-apps-runtime.service): the long-lived process every container
+// runs below, which runs Podman for the app service (see
+// internal/apps/worker/agent.go).
+//
+// With -load-image FILE it only loads an image archive into the store and
+// exits: for tests, and for administrators until images are built on the
+// server (#142). Run it as the app user.
 func runAppService(args []string) error {
 	fs := flag.NewFlagSet("app-service", flag.ExitOnError)
 	socket := fs.String("socket", apps.DefaultSocket, "Unix socket the panel talks to the app service through")
+	agent := fs.String("agent", "/run/ownpanel-apps-runtime/agent.sock", "Unix socket of the runtime agent (with -runtime: the one it listens on)")
 	work := fs.String("work", "/var/lib/ownpanel-apps/work", "mount point of the app disk (set up by ownpanel-apps-setup)")
 	resolvers := fs.String("resolvers", "/run/ownpanel-apps-setup/resolvers", "file with the name servers for apps (written by ownpanel-apps-setup)")
-	runDir := fs.String("run-dir", "/run/ownpanel-apps/podman", "private runtime directory of the container runtime")
+	runDir := fs.String("run-dir", "/run/ownpanel-apps-runtime/podman", "with -runtime: private runtime directory of the container runtime")
 	maxApps := fs.Int("max-apps", 20, "how many apps may exist (the quotas ownpanel-apps-setup sets)")
 	appSize := fs.String("app-size", "256M", "disk space of one app (the quota ownpanel-apps-setup sets)")
 	imagesSize := fs.String("images-size", "4G", "disk space of the images (the quota ownpanel-apps-setup sets)")
 	ports := fs.String("ports", "20000-20999", "ports on the server's loopback apps are published on (the range of ownpanel-apps-setup's packet filter)")
+	runtimeMode := fs.Bool("runtime", false, "run the runtime agent")
+	protocol := fs.Bool("runtime-protocol", false, "print the version of the runtime agent's protocol and exit")
 	load := fs.String("load-image", "", "load this image archive into the app service's store and exit")
 	fs.Parse(args)
 
+	if *protocol {
+		fmt.Println(worker.AgentProtocol)
+		return nil
+	}
 	if os.Geteuid() == 0 {
 		return errors.New("the app service must not run as root (see ownpanel-apps.service)")
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if *runtimeMode {
+		return runAppRuntime(ctx, *agent, *work, *runDir)
 	}
-	if !filepath.IsAbs(*runDir) {
-		return errors.New("-run-dir must be an absolute path")
-	}
-	if err := os.MkdirAll(*runDir, 0o700); err != nil {
-		return err
-	}
-	if err := os.Chmod(*runDir, 0o700); err != nil {
-		return err
-	}
-	rt := &worker.Podman{Home: home, RunDir: *runDir, Work: *work, Log: slog.Default()}
+
+	rt := &worker.Podman{Agent: *agent, Work: *work, Log: slog.Default()}
 	if *load != "" {
 		abs, err := filepath.Abs(*load)
 		if err != nil {
 			return err
 		}
-		out, err := rt.LoadImage(context.Background(), abs)
+		out, err := rt.LoadImage(ctx, abs)
 		if out != "" {
 			fmt.Println(out)
 		}
@@ -98,12 +104,55 @@ func runAppService(args []string) error {
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	slog.Info("app service starting", "version", version, "socket", *socket, "work", *work, "max_apps", *maxApps)
 	err = worker.Serve(ctx, w, ln)
 	os.Remove(*socket)
-	slog.Info("app service stopped")
+	slog.Info("app service stopped; the apps keep running")
+	return err
+}
+
+// runAppRuntime runs the runtime agent until ctx ends.
+func runAppRuntime(ctx context.Context, socket, work, runDir string) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	if !filepath.IsAbs(runDir) || !filepath.IsAbs(work) {
+		return errors.New("-run-dir and -work must be absolute paths")
+	}
+	a := &worker.Agent{Log: slog.Default(), Podman: &sandbox.Podman{
+		Home: home, RunDir: runDir,
+		Storage: filepath.Join(work, "images", "storage"),
+		TmpDir:  filepath.Join(work, "images", "tmp"),
+		Service: "app runtime", LogDriver: "k8s-file",
+	}}
+	// First, before Podman starts a process of its own (its namespace
+	// keeper), which would land in the unit's control group.
+	cg, err := sandbox.DelegateCgroups("app runtime", "apps")
+	if err != nil {
+		a.Problem, a.ProblemReason = err.Error(), apps.UnavailableLimits
+		slog.Error("apps cannot run: the control group is not delegated", "err", err)
+	}
+	a.Cgroups = cg
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(runDir, 0o700); err != nil {
+		return err
+	}
+	if err := a.Podman.WriteConfig(); err != nil {
+		return err
+	}
+	ln, err := worker.ListenAgent(socket)
+	if err != nil {
+		return err
+	}
+	// The version of the protocol, for install.sh: it restarts this unit
+	// (and every app) only when it changed.
+	_ = os.WriteFile(filepath.Join(filepath.Dir(socket), "protocol"), []byte(strconv.Itoa(worker.AgentProtocol)+"\n"), 0o644)
+	slog.Info("app runtime starting", "version", version, "socket", socket, "protocol", worker.AgentProtocol)
+	err = worker.ServeAgent(ctx, a, ln)
+	os.Remove(socket)
 	return err
 }
 

@@ -1,0 +1,361 @@
+package worker
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/danielgtmn/ownpanel/internal/apps"
+	"github.com/danielgtmn/ownpanel/internal/sandbox"
+)
+
+// The runtime agent. Apps must keep running while the app service (the
+// control plane: the panel's socket, what should run, restarts, health
+// checks) is restarted or replaced by an update. Everything a running
+// container needs besides itself is a process Podman starts: conmon, the
+// user-space network (slirp4netns), the port forwarder (rootlessport) and
+// Podman's keeper of the user namespace. Those land in the control group
+// of whoever runs Podman, and stopping a unit kills its control group.
+//
+// So the app service never runs Podman itself. A second, long-lived unit,
+// ownpanel-apps-runtime.service (same user), runs `ownpaneld app-service
+// -runtime`: it takes over the control group systemd delegates to it, and
+// runs the Podman commands the app service sends over a socket only their
+// user can open. Every process of every app lives below that unit:
+// restarting the app service touches none of them, and stopping the
+// runtime unit (uninstall, `install.sh --no-apps`, a deliberate stop of
+// every app) kills all of them at once.
+//
+// Both run as ownpanel-apps; the socket is not a boundary between them,
+// but the agent still runs only the Podman commands the service uses, with
+// its own fixed options and environment.
+
+// AgentProtocol changes when the agent's requests or answers change; an
+// update restarts the runtime unit (and with it every app) only then.
+const AgentProtocol = 1
+
+// AgentInfo is what the agent says about itself.
+type AgentInfo struct {
+	Protocol int `json:"protocol"`
+	// Cgroups is the control group delegated to the runtime unit, below
+	// which every container runs.
+	CgroupBase   string `json:"cgroup_base"`
+	CgroupSub    string `json:"cgroup_sub"`
+	CgroupParent string `json:"cgroup_parent"`
+	// RunRoot is Podman's state of running containers.
+	RunRoot string `json:"run_root"`
+	// Problem says why the agent cannot run containers (e.g. the control
+	// group is not delegated); empty when it can.
+	Problem       string `json:"problem,omitempty"`
+	ProblemReason string `json:"problem_reason,omitempty"`
+}
+
+type agentRequest struct {
+	Args    []string `json:"args"`
+	Seconds int      `json:"seconds"`
+}
+
+// cgroupRequest is an operation on the control group of one version
+// (Sub/Name, Name a container name of the service).
+type cgroupRequest struct {
+	Op   string `json:"op"` // "kill" or "oom"
+	Name string `json:"name"`
+}
+
+type cgroupAnswer struct {
+	OOMKills int `json:"oom_kills"`
+}
+
+// resolvRequest gives a running container new name servers.
+type resolvRequest struct {
+	Name  string   `json:"name"`
+	Addrs []string `json:"addrs"`
+}
+
+type agentAnswer struct {
+	Stdout []byte `json:"stdout"`
+	// Stderr is the first line of what Podman printed on standard error.
+	Stderr string `json:"stderr,omitempty"`
+	// Exit is Podman's exit code: 0 for success, -1 when it did not run.
+	Exit int `json:"exit"`
+}
+
+// agentCommands are the Podman commands the agent runs.
+var agentCommands = []string{"version", "unshare", "ps", "inspect", "run", "stop", "rm", "images", "image", "load", "rmi"}
+
+// Agent runs Podman for the app service.
+type Agent struct {
+	Podman *sandbox.Podman
+	Log    *slog.Logger
+	// Cgroups is set up by the caller (DelegateCgroups) before anything
+	// else runs; nil when that failed (Info says why).
+	Cgroups       *sandbox.Cgroups
+	Problem       string
+	ProblemReason string
+}
+
+// Handler is the agent's side of its socket.
+func (a *Agent) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /info", func(rw http.ResponseWriter, r *http.Request) {
+		info := AgentInfo{Protocol: AgentProtocol, RunRoot: a.Podman.RunRoot(), Problem: a.Problem, ProblemReason: a.ProblemReason}
+		if a.Cgroups != nil {
+			info.CgroupBase, info.CgroupSub, info.CgroupParent = a.Cgroups.Base, a.Cgroups.Sub, a.Cgroups.Parent
+		}
+		writeJSON(rw, info)
+	})
+	mux.HandleFunc("POST /podman", func(rw http.ResponseWriter, r *http.Request) {
+		var req agentRequest
+		dec := json.NewDecoder(http.MaxBytesReader(rw, r.Body, 1<<20))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil || len(req.Args) == 0 || !slices.Contains(agentCommands, req.Args[0]) {
+			writeError(rw, errorf(statusBadRequest, "not a podman command of the app service"))
+			return
+		}
+		if req.Args[0] == "run" && a.Cgroups == nil {
+			writeError(rw, errorf(statusUnavailable, "the runtime cannot run containers: %s", a.Problem))
+			return
+		}
+		// In the images area (made by the app service), so what Podman
+		// unpacks counts against its quota.
+		if _, err := os.Stat(filepath.Dir(a.Podman.TmpDir)); err == nil {
+			_ = os.MkdirAll(a.Podman.TmpDir, 0o700)
+		}
+		timeout := time.Duration(min(max(req.Seconds, 1), 3600)) * time.Second
+		// Not the request's context: a container that is being made must
+		// not be left half made because the app service went away.
+		out, err := a.Podman.Run(context.Background(), timeout, req.Args...)
+		ans := agentAnswer{Stdout: out}
+		if err != nil {
+			ans.Exit = sandbox.ExitCode(err)
+			var pe *sandbox.PodmanError
+			if errors.As(err, &pe) {
+				ans.Stderr = pe.Msg
+			} else {
+				ans.Stderr = err.Error()
+			}
+			if ans.Exit == 0 {
+				ans.Exit = -1
+			}
+		}
+		writeJSON(rw, ans)
+	})
+	mux.HandleFunc("POST /cgroup", func(rw http.ResponseWriter, r *http.Request) {
+		var req cgroupRequest
+		dec := json.NewDecoder(http.MaxBytesReader(rw, r.Body, 4<<10))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil || !validContainerName(req.Name) || a.Cgroups == nil {
+			writeError(rw, errorf(statusBadRequest, "not a control group of the app service"))
+			return
+		}
+		var ans cgroupAnswer
+		switch req.Op {
+		case "kill":
+			a.Cgroups.KillTree(req.Name)
+		case "oom":
+			ans.OOMKills = a.Cgroups.OOMKills(req.Name)
+		default:
+			writeError(rw, errorf(statusBadRequest, "unknown operation"))
+			return
+		}
+		writeJSON(rw, ans)
+	})
+	mux.HandleFunc("POST /resolv", func(rw http.ResponseWriter, r *http.Request) {
+		var req resolvRequest
+		dec := json.NewDecoder(http.MaxBytesReader(rw, r.Body, 4<<10))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil || !validContainerName(req.Name) || len(req.Addrs) == 0 || len(req.Addrs) > 3 {
+			writeError(rw, errorf(statusBadRequest, "not a container of the app service"))
+			return
+		}
+		var addrs []netip.Addr
+		for _, s := range req.Addrs {
+			ad, err := netip.ParseAddr(s)
+			if err != nil {
+				writeError(rw, errorf(statusBadRequest, "not an address"))
+				return
+			}
+			addrs = append(addrs, ad)
+		}
+		if err := a.setResolvers(r.Context(), req.Name, addrs); err != nil {
+			writeError(rw, err)
+			return
+		}
+		writeJSON(rw, struct{}{})
+	})
+	return mux
+}
+
+// setResolvers writes a running container's resolv.conf (in Podman's state
+// of the container, bound into it) in place.
+func (a *Agent) setResolvers(ctx context.Context, name string, addrs []netip.Addr) error {
+	out, err := a.Podman.Run(ctx, time.Minute, "inspect", "--type", "container", "--format", "{{.ResolvConfPath}}", "--", name)
+	if err != nil {
+		return err
+	}
+	path := strings.TrimSpace(string(out))
+	if !sandbox.InDir(a.Podman.RunRoot(), path) && !sandbox.InDir(a.Podman.Storage, path) {
+		return fmt.Errorf("the container's resolv.conf is not where it should be: %s", path)
+	}
+	var text strings.Builder
+	text.WriteString("search .\n")
+	for _, ad := range addrs {
+		text.WriteString("nameserver " + ad.String() + "\n")
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(text.String()); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// validContainerName: a name the service gives containers.
+func validContainerName(name string) bool {
+	app, ver, ok := strings.Cut(strings.TrimPrefix(name, "ownpanel-app-"), "_")
+	return ok && strings.HasPrefix(name, "ownpanel-app-") && apps.ValidApp(app) && apps.ValidVersion(ver)
+}
+
+// ServeAgent answers on ln until ctx ends. Stopping the agent stops
+// nothing by itself: systemd kills the unit's control group, and with it
+// every app.
+func ServeAgent(ctx context.Context, a *Agent, ln net.Listener) error {
+	srv := &http.Server{Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
+	go func() {
+		<-ctx.Done()
+		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shut); err != nil {
+			srv.Close()
+		}
+	}()
+	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// ListenAgent opens the agent's socket, mode 0600: only the app user.
+func ListenAgent(path string) (net.Listener, error) {
+	ln, err := Listen(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		ln.Close()
+		return nil, err
+	}
+	return ln, nil
+}
+
+// agentClient is the app service's side of the agent's socket.
+type agentClient struct {
+	hc *http.Client
+}
+
+func newAgentClient(path string) *agentClient {
+	return &agentClient{hc: &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			d := net.Dialer{Timeout: 3 * time.Second}
+			return d.DialContext(ctx, "unix", path)
+		},
+		MaxIdleConns:    4,
+		IdleConnTimeout: 30 * time.Second,
+	}}}
+}
+
+// post sends a JSON request to the agent and decodes its answer into out.
+func (c *agentClient) post(ctx context.Context, path string, in, out any) error {
+	body, _ := json.Marshal(in)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://agent"+path, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return fmt.Errorf("the app runtime does not answer (systemctl status ownpanel-apps-runtime): %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		text, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return fmt.Errorf("the app runtime: %s", strings.TrimSpace(string(text)))
+	}
+	if out == nil {
+		return nil
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(out)
+}
+
+func (c *agentClient) info(ctx context.Context) (AgentInfo, error) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://agent/info", nil)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	resp, err := c.hc.Do(req.WithContext(ctx))
+	if err != nil {
+		return AgentInfo{}, fmt.Errorf("the app runtime does not answer (systemctl status ownpanel-apps-runtime): %w", err)
+	}
+	defer resp.Body.Close()
+	var info AgentInfo
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&info); err != nil {
+		return AgentInfo{}, fmt.Errorf("the app runtime: unreadable answer: %w", err)
+	}
+	return info, nil
+}
+
+// podman runs a Podman command through the agent. Errors look like those
+// of sandbox.Podman.Run: a *sandbox.PodmanError with the first line of
+// Podman's output, wrapping an exitError with Podman's exit code.
+func (c *agentClient) podman(ctx context.Context, timeout time.Duration, args ...string) ([]byte, error) {
+	body, _ := json.Marshal(agentRequest{Args: args, Seconds: int(timeout / time.Second)})
+	ctx, cancel := context.WithTimeout(ctx, timeout+30*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://agent/podman", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("the app runtime does not answer (systemctl status ownpanel-apps-runtime): %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		text, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return nil, &sandbox.PodmanError{Command: args[0], Msg: string(text), Err: exitError(-1)}
+	}
+	var ans agentAnswer
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&ans); err != nil {
+		return nil, fmt.Errorf("the app runtime: unreadable answer: %w", err)
+	}
+	if ans.Exit != 0 {
+		return ans.Stdout, &sandbox.PodmanError{Command: args[0], Msg: ans.Stderr, Err: exitError(ans.Exit)}
+	}
+	return ans.Stdout, nil
+}
+
+// exitError is Podman's exit code, as the agent reported it.
+type exitError int
+
+func (e exitError) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+
+// ExitCode is the code of err (from the agent), or -1.
+func agentExitCode(err error) int {
+	var e exitError
+	if errors.As(err, &e) {
+		return int(e)
+	}
+	return -1
+}

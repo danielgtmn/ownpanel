@@ -174,8 +174,14 @@ func (p *Podman) SubordinateIDs(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	return SubordinateCount(string(out)), nil
+}
+
+// SubordinateCount adds up the ranges of a uid_map other than the one of
+// id 0 (the user itself).
+func SubordinateCount(uidMap string) int64 {
 	var total int64
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for _, line := range strings.Split(strings.TrimSpace(uidMap), "\n") {
 		f := strings.Fields(line)
 		if len(f) != 3 || f[0] == "0" {
 			continue
@@ -190,7 +196,7 @@ func (p *Podman) SubordinateIDs(ctx context.Context) (int64, error) {
 		}
 		total += n
 	}
-	return total, nil
+	return total
 }
 
 // InDir tells whether path is a plain path inside dir (not dir itself).

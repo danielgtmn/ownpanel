@@ -13,82 +13,75 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
 	"github.com/danielgtmn/ownpanel/internal/sandbox"
 )
 
-// Podman runs apps with rootless Podman through its command line. Every
-// argument is fixed text, a number, a validated name or ID, or a path the
-// service made itself (runArgs); the variables of an app are in a file the
-// runtime reads, never on a command line. Podman's configuration files are
-// the service's own (written at Check), and it runs without an API socket.
+// Podman runs apps with rootless Podman through the runtime agent (see
+// agent.go): the app service sends the command lines, the agent runs them
+// in the runtime unit's control group. Every argument is fixed text, a
+// number, a validated name or ID, or a path the service made itself
+// (runArgs); the variables of an app are in a file the runtime reads,
+// never on a command line. Podman's configuration files are the agent's
+// own, and Podman runs without an API socket.
 type Podman struct {
-	// Bin is the podman command (default /usr/bin/podman).
-	Bin string
-	// Home is the app user's home, RunDir its XDG_RUNTIME_DIR (0700).
-	Home, RunDir string
+	// Agent is the runtime agent's socket.
+	Agent string
 	// Work is the app disk; images live in its images area.
 	Work string
 	Log  *slog.Logger
 
-	cgroups *sandbox.Cgroups
+	client *agentClient
+	parent string // the control group below which containers run
 }
 
-func (p *Podman) base() *sandbox.Podman {
-	return &sandbox.Podman{
-		Bin: p.Bin, Home: p.Home, RunDir: p.RunDir,
-		Storage: filepath.Join(p.Work, dirImages, "storage"),
-		TmpDir:  filepath.Join(p.Work, dirImages, "tmp"),
-		Service: "app service", LogDriver: "k8s-file",
-	}
-}
+func (p *Podman) storage() string { return filepath.Join(p.Work, dirImages, "storage") }
 
 func (p *Podman) podman(ctx context.Context, timeout time.Duration, args ...string) ([]byte, error) {
-	b := p.base()
-	// In the images area (made by the service after Check), so what
-	// Podman unpacks counts against its quota.
-	if _, err := os.Stat(filepath.Dir(b.TmpDir)); err == nil {
-		_ = os.MkdirAll(b.TmpDir, 0o700)
+	if p.client == nil {
+		p.client = newAgentClient(p.Agent)
 	}
-	return b.Run(ctx, timeout, args...)
+	return p.client.podman(ctx, timeout, args...)
 }
 
 // Check implements Runtime.
 func (p *Podman) Check(ctx context.Context, maxApps int) (RuntimeInfo, error) {
 	info := RuntimeInfo{CPUs: runtime.NumCPU(), MemoryBytes: sandbox.MemTotal()}
-	b := p.base()
-	if _, err := os.Stat(b.Binary()); err != nil {
-		return info, unavailable(apps.UnavailableRuntime, "podman is not installed (%s is missing)", b.Binary())
+	if p.client == nil {
+		p.client = newAgentClient(p.Agent)
 	}
-	// First, before podman starts a process of its own (see
-	// sandbox.DelegateCgroups).
-	if p.cgroups == nil {
-		cg, err := sandbox.DelegateCgroups("app service", "apps")
-		if err != nil {
-			return info, unavailable(apps.UnavailableLimits, "%v", err)
-		}
-		p.cgroups = cg
-	}
-	if err := b.WriteConfig(); err != nil {
-		return info, unavailable(apps.UnavailableRuntime, "writing podman's configuration: %v", err)
-	}
-	version, err := b.Version(ctx)
+	ai, err := p.client.info(ctx)
 	if err != nil {
 		return info, unavailable(apps.UnavailableRuntime, "%v", err)
 	}
+	if ai.Protocol != AgentProtocol {
+		return info, unavailable(apps.UnavailableRuntime, "the app runtime speaks version %d, the app service %d: restart ownpanel-apps-runtime (every app restarts)", ai.Protocol, AgentProtocol)
+	}
+	if ai.Problem != "" {
+		reason := ai.ProblemReason
+		if reason == "" {
+			reason = apps.UnavailableRuntime
+		}
+		return info, unavailable(reason, "%s", ai.Problem)
+	}
+	p.parent = ai.CgroupParent
+	out, err := p.podman(ctx, 30*time.Second, "version", "--format", "{{.Client.Version}}")
+	if err != nil {
+		return info, unavailable(apps.UnavailableRuntime, "%v", err)
+	}
+	version := strings.TrimSpace(string(out))
 	info.Name = "podman " + version
 	if !sandbox.AtLeast(version, apps.MinRuntime) {
 		return info, unavailable(apps.UnavailableRuntime, "podman %s is too old; apps need %d.%d or newer", version, apps.MinRuntime[0], apps.MinRuntime[1])
 	}
 	// Every app gets a range of subordinate ids of its own (runArgs).
-	n, err := b.SubordinateIDs(ctx)
+	out, err = p.podman(ctx, 30*time.Second, "unshare", "cat", "/proc/self/uid_map")
 	if err != nil {
 		return info, unavailable(apps.UnavailableRuntime, "%v", err)
 	}
-	if need := int64(maxApps) * IDsPerApp; n < need {
+	if n, need := sandbox.SubordinateCount(string(out)), int64(maxApps)*IDsPerApp; n < need {
 		return info, unavailable(apps.UnavailableRuntime, "the app user has %d subordinate user ids (/etc/subuid); %d apps need %d", n, maxApps, need)
 	}
 	p.tighten()
@@ -103,7 +96,7 @@ func (p *Podman) Check(ctx context.Context, maxApps int) (RuntimeInfo, error) {
 // themselves must not be readable. The folders of each container and layer
 // are 0700 already.
 func (p *Podman) tighten() {
-	storage := p.base().Storage
+	storage := p.storage()
 	for _, dir := range []string{storage, filepath.Join(storage, "overlay-containers"), filepath.Join(storage, "overlay-images"), filepath.Join(storage, "overlay-layers"), filepath.Join(storage, "libpod")} {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
@@ -123,10 +116,11 @@ func (p *Podman) tighten() {
 
 // psEntry is what the service reads of `podman ps --format json`.
 type psEntry struct {
-	ID     string            `json:"Id"`
-	Names  []string          `json:"Names"`
-	State  string            `json:"State"`
-	Labels map[string]string `json:"Labels"`
+	ID        string            `json:"Id"`
+	Names     []string          `json:"Names"`
+	State     string            `json:"State"`
+	Labels    map[string]string `json:"Labels"`
+	StartedAt int64             `json:"StartedAt"`
 }
 
 // Containers implements Runtime.
@@ -144,17 +138,21 @@ func (p *Podman) Containers(ctx context.Context) ([]Container, error) {
 		if len(e.Names) == 0 {
 			continue
 		}
-		cs = append(cs, Container{
+		c := Container{
 			Name: e.Names[0], ID: e.ID, App: e.Labels[labelApp], Version: e.Labels[labelVersion],
-			Running: e.State == "running",
-		})
+			Spec: e.Labels[labelSpec], Running: e.State == "running",
+		}
+		if e.StartedAt > 0 {
+			c.StartedAt = time.Unix(e.StartedAt, 0)
+		}
+		cs = append(cs, c)
 	}
 	return cs, nil
 }
 
 // Start implements Runtime.
 func (p *Podman) Start(ctx context.Context, s Start) error {
-	if p.cgroups == nil {
+	if p.parent == "" {
 		return errors.New("the control groups for apps are not set up")
 	}
 	for _, f := range []string{s.LogPath, s.EnvFile} {
@@ -168,8 +166,10 @@ func (p *Podman) Start(ctx context.Context, s Start) error {
 	// A control group of its own per version, below the service's: its
 	// memory.events tell whether the kernel stopped it at its memory
 	// limit (Ended), and Stop removes it by its exact name.
-	p.cgroups.KillTree(s.Name)
-	if _, err := p.podman(ctx, 2*time.Minute, runArgs(s, p.cgroups.Parent+"/"+s.Name)...); err != nil {
+	if err := p.cgroup(ctx, "kill", s.Name, nil); err != nil {
+		return err
+	}
+	if _, err := p.podman(ctx, 2*time.Minute, runArgs(s, p.parent+"/"+s.Name)...); err != nil {
 		p.remove(s.Name)
 		var pe *sandbox.PodmanError
 		if errors.As(err, &pe) {
@@ -194,7 +194,9 @@ func (p *Podman) Ended(ctx context.Context, name string) (Ended, error) {
 	}
 	// Podman does not notice the kernel's OOM killer for a container that
 	// runs detached; the version's control group does.
-	e.OutOfMemory = oom == "true" || p.cgroups.OOMKills(name) > 0
+	var cg cgroupAnswer
+	_ = p.cgroup(ctx, "oom", name, &cg)
+	e.OutOfMemory = oom == "true" || cg.OOMKills > 0
 	return e, nil
 }
 
@@ -208,7 +210,22 @@ func (p *Podman) Stop(ctx context.Context, name string) error {
 	if err := p.remove(name); err != nil {
 		return err
 	}
-	p.cgroups.KillTree(name)
+	return p.cgroup(ctx, "kill", name, nil)
+}
+
+// cgroup runs an operation on the control group of a version in the
+// runtime (see agent.go).
+func (p *Podman) cgroup(ctx context.Context, op, name string, out *cgroupAnswer) error {
+	if p.client == nil {
+		p.client = newAgentClient(p.Agent)
+	}
+	var ans cgroupAnswer
+	if err := p.client.post(ctx, "/cgroup", cgroupRequest{Op: op, Name: name}, &ans); err != nil {
+		return err
+	}
+	if out != nil {
+		*out = ans
+	}
 	return nil
 }
 
@@ -257,38 +274,32 @@ func (p *Podman) HasImage(ctx context.Context, id string) (bool, error) {
 	if err == nil {
 		return true, nil
 	}
-	if sandbox.ExitCode(err) == 1 {
+	if agentExitCode(err) == 1 {
 		return false, nil
 	}
 	return false, err
 }
 
-// SetResolvers implements Runtime: the container's resolv.conf (in
-// Podman's state of the container, bound into it) is written in place.
+// RemoveImage implements Runtime. An image a container still uses stays.
+func (p *Podman) RemoveImage(ctx context.Context, id string) error {
+	if !apps.ValidImage(id) {
+		return errors.New("not an image ID")
+	}
+	_, err := p.podman(ctx, 5*time.Minute, "rmi", "--", strings.TrimPrefix(id, "sha256:"))
+	return err
+}
+
+// SetResolvers implements Runtime (the runtime writes the container's
+// resolv.conf in place).
 func (p *Podman) SetResolvers(ctx context.Context, name string, addrs []netip.Addr) error {
-	out, err := p.podman(ctx, time.Minute, "inspect", "--type", "container", "--format", "{{.ResolvConfPath}}", "--", name)
-	if err != nil {
-		return err
+	if p.client == nil {
+		p.client = newAgentClient(p.Agent)
 	}
-	path := strings.TrimSpace(string(out))
-	b := p.base()
-	if !sandbox.InDir(b.RunRoot(), path) && !sandbox.InDir(b.Storage, path) {
-		return fmt.Errorf("the container's resolv.conf is not where it should be: %s", path)
+	list := make([]string, len(addrs))
+	for i, a := range addrs {
+		list[i] = a.String()
 	}
-	var text strings.Builder
-	text.WriteString("search .\n")
-	for _, a := range addrs {
-		text.WriteString("nameserver " + a.String() + "\n")
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		return err
-	}
-	if _, err := f.WriteString(text.String()); err != nil {
-		f.Close()
-		return err
-	}
-	return f.Close()
+	return p.client.post(ctx, "/resolv", resolvRequest{Name: name, Addrs: list}, nil)
 }
 
 // RemoveTree implements Runtime: inside the app user's namespace, where it
@@ -311,14 +322,10 @@ func (p *Podman) RemoveTree(ctx context.Context, dir string) error {
 // LoadImage loads an image archive (as `podman save` writes it) into the
 // service's store and returns what Podman said. It is for tests and for
 // administrators until images are built on the server (#142): it runs as
-// the app user, outside the service, and the panel cannot reach it.
+// the app user, through the runtime agent, and the panel cannot reach it.
 func (p *Podman) LoadImage(ctx context.Context, file string) (string, error) {
 	if _, err := os.Stat(filepath.Join(p.Work, dirImages)); err != nil {
 		return "", fmt.Errorf("the app disk is not ready (%v): is the app service running?", err)
-	}
-	b := p.base()
-	if err := b.WriteConfig(); err != nil {
-		return "", err
 	}
 	out, err := p.podman(ctx, 30*time.Minute, "load", "--quiet", "--input", file)
 	p.tighten()

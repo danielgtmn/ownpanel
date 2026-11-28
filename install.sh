@@ -81,8 +81,8 @@ APPS_BASE=/var/lib/ownpanel-apps
 APPS_HOME=$APPS_BASE/home
 APPS_ENV=$ETC/apps.env
 APPS_STATE=$ETC/apps
-APPS_UNITS=(ownpanel-apps-setup.service ownpanel-apps.service ownpanel-apps-resolvers.service ownpanel-apps-resolvers.path)
-APPS_ENABLE=(ownpanel-apps-setup.service ownpanel-apps.service ownpanel-apps-resolvers.path)
+APPS_UNITS=(ownpanel-apps-setup.service ownpanel-apps-runtime.service ownpanel-apps.service ownpanel-apps-resolvers.service ownpanel-apps-resolvers.path)
+APPS_ENABLE=(ownpanel-apps-setup.service ownpanel-apps-runtime.service ownpanel-apps.service ownpanel-apps-resolvers.path)
 NFT_APPS_DROPIN=$NFT_DROPIN_DIR/ownpanel-apps.conf
 # Every app gets 65536 ids of its own; the most apps the service allows.
 APPS_MAX_LIMIT=200
@@ -94,7 +94,7 @@ RELEASE_FILES=(ownpaneld caddy VERSION install.sh update.sh
   deploy/ownpanel-update deploy/ownpanel-update.service deploy/ownpanel-update.path deploy/ownpanel-update.timer
   deploy/ownpanel-build-setup deploy/ownpanel-build-setup.service deploy/ownpanel-build.service
   deploy/ownpanel-build-resolvers.service deploy/ownpanel-build-resolvers.path deploy/nftables-ownpanel-build.conf
-  deploy/ownpanel-apps-setup deploy/ownpanel-apps-setup.service deploy/ownpanel-apps.service
+  deploy/ownpanel-apps-setup deploy/ownpanel-apps-setup.service deploy/ownpanel-apps-runtime.service deploy/ownpanel-apps.service
   deploy/ownpanel-apps-resolvers.service deploy/ownpanel-apps-resolvers.path deploy/nftables-ownpanel-apps.conf)
 
 usage() {
@@ -1352,7 +1352,7 @@ write_apps_state() {
 apps_unavailable() {
   warn "running apps is not available on this server: $2"
   if [ -f "$UNITS/ownpanel-apps.service" ]; then
-    systemctl disable --now ownpanel-apps.service 2>&1 | grep -v '^Removed' || true
+    systemctl disable --now ownpanel-apps.service ownpanel-apps-runtime.service 2>&1 | grep -v '^Removed' || true
   fi
   write_apps_state unavailable "$1" "$2"
 }
@@ -1450,6 +1450,9 @@ setup_apps() {
       printf '%s\n' "# Running apps is turned off (install.sh --apps turns it on)." "OWNPANEL_APPS=off" >"$APPS_ENV"
     fi
     apps_unavailable "$apps_reason" "$apps_detail"
+    if [ -x "$LIB/ownpanel-apps-setup" ] && [ -f "$UNITS/ownpanel-apps-setup.service" ]; then
+      "$LIB/ownpanel-apps-setup" teardown || true
+    fi
     local s
     for s in ownpanel-apps-resolvers.path ownpanel-apps-setup.service; do
       if [ -f "$UNITS/$s" ]; then
@@ -1485,7 +1488,15 @@ setup_apps() {
   fi
 
   install -m 0755 "$src/deploy/ownpanel-apps-setup" "$LIB/"
-  local u why
+  local u why runtime_restart=0 running_protocol
+  # The runtime unit holds every app: it is restarted (and with it every
+  # app) only when its unit file or the protocol between it and the app
+  # service changed. Everything else is replaced while the apps run.
+  if systemctl is-active --quiet ownpanel-apps-runtime.service; then
+    cmp -s "$src/deploy/ownpanel-apps-runtime.service" "$UNITS/ownpanel-apps-runtime.service" || runtime_restart=1
+    running_protocol=$(cat /run/ownpanel-apps-runtime/protocol 2>/dev/null || true)
+    [ "$running_protocol" = "$("$BIN/ownpaneld" app-service -runtime-protocol 2>/dev/null)" ] || runtime_restart=1
+  fi
   for u in "${APPS_UNITS[@]}"; do
     install -m 0644 "$src/deploy/$u" "$UNITS/"
   done
@@ -1493,9 +1504,8 @@ setup_apps() {
   install -m 0644 "$src/deploy/nftables-ownpanel-apps.conf" "$NFT_APPS_DROPIN"
   systemctl daemon-reload
   systemctl enable "${APPS_ENABLE[@]}" 2>&1 | grep -v '^Created symlink' || true
-  # Restarting the setup stops the app service (it is bound to it); both
-  # start again with the new binary and settings, and the service starts
-  # the apps again.
+  # Starting the setup again re-applies the filter (in one transaction) and
+  # the quotas while the apps keep running.
   if ! systemctl restart ownpanel-apps-setup.service; then
     why=$(journalctl --no-pager -o cat -u ownpanel-apps-setup.service -n 20 2>/dev/null | grep 'ownpanel-apps-setup:' | tail -n 1 | sed 's/^ownpanel-apps-setup: //')
     case $why in
@@ -1505,6 +1515,16 @@ setup_apps() {
     esac
     return 0
   fi
+  if [ "$runtime_restart" = 1 ]; then
+    say "The app runtime changed: every app restarts once."
+    systemctl stop ownpanel-apps.service 2>/dev/null || true
+    systemctl restart ownpanel-apps-runtime.service || true
+  fi
+  if ! systemctl start ownpanel-apps-runtime.service; then
+    apps_unavailable install "the app runtime did not start (journalctl -u ownpanel-apps-runtime)"
+    return 0
+  fi
+  # The app service is replaced; it adopts the running apps.
   if ! systemctl restart ownpanel-apps.service; then
     apps_unavailable install "the app service did not start (journalctl -u ownpanel-apps)"
     return 0
@@ -1514,12 +1534,16 @@ setup_apps() {
   say "Apps: up to $(sed -n 's/^OWNPANEL_APPS_MAX=//p' "$APPS_ENV"), $(sed -n 's/^OWNPANEL_APPS_DISK_SIZE=//p' "$APPS_ENV") of disk reserved (Podman $podman_version)."
 }
 
-# remove_apps: the app services and their units and the packet filter go,
-# and the app disk is unmounted. The disk (what should run, and the apps'
-# images) is kept for a later install; --purge deletes it with the user.
+# remove_apps: every app stops, the packet filter goes and the app disk is
+# unmounted (ownpanel-apps-setup teardown, in that order), then the units.
+# The disk (what should run, and the apps' images) is kept for a later
+# install; --purge deletes it with the user.
 remove_apps() {
   local s
-  for s in ownpanel-apps-resolvers.path ownpanel-apps-resolvers.service ownpanel-apps.service ownpanel-apps-setup.service; do
+  if [ -x "$LIB/ownpanel-apps-setup" ]; then
+    "$LIB/ownpanel-apps-setup" teardown || warn "stopping every app did not finish; see above"
+  fi
+  for s in ownpanel-apps-resolvers.path ownpanel-apps-resolvers.service ownpanel-apps.service ownpanel-apps-runtime.service ownpanel-apps-setup.service; do
     if [ -f "$UNITS/$s" ]; then
       systemctl disable --now "$s" 2>&1 | grep -v '^Removed' || true
       rm -f -- "${UNITS:?}/${s:?}"
@@ -1557,7 +1581,7 @@ do_install() {
       systemctl start ownpanel-build-setup.service ownpanel-build.service ownpanel-build-resolvers.path 2>/dev/null || true
     fi
     if [ "$apps_ok" = 1 ] && [ -f "$UNITS/ownpanel-apps.service" ]; then
-      systemctl start ownpanel-apps-setup.service ownpanel-apps.service ownpanel-apps-resolvers.path 2>/dev/null || true
+      systemctl start ownpanel-apps-setup.service ownpanel-apps-runtime.service ownpanel-apps.service ownpanel-apps-resolvers.path 2>/dev/null || true
     fi
     wait_ready
     print_result

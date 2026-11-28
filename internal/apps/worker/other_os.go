@@ -18,8 +18,8 @@ import (
 
 // Podman is only implemented on Linux.
 type Podman struct {
-	Bin, Home, RunDir, Work string
-	Log                     *slog.Logger
+	Agent, Work string
+	Log         *slog.Logger
 }
 
 var errNotLinux = unavailable(apps.UnavailableSystem, "apps only run on Linux")
@@ -44,6 +44,9 @@ func (p *Podman) Images(context.Context) ([]apps.Image, error) { return nil, err
 
 // HasImage implements Runtime.
 func (p *Podman) HasImage(context.Context, string) (bool, error) { return false, errNotLinux }
+
+// RemoveImage implements Runtime.
+func (p *Podman) RemoveImage(context.Context, string) error { return errNotLinux }
 
 // SetResolvers implements Runtime.
 func (p *Podman) SetResolvers(context.Context, string, []netip.Addr) error { return errNotLinux }

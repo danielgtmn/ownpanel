@@ -279,8 +279,9 @@ func (w *Worker) setDown(u *Unavailable) {
 }
 
 // prepare checks the runtime, the disk and the network limits, reads what
-// should run and removes every container an earlier run left behind (they
-// are made again from the state).
+// should run, adopts the containers that are what should run (they kept
+// running while the service was restarted or replaced) and removes every
+// other container.
 func (w *Worker) prepare(ctx context.Context) error {
 	info, err := w.cfg.Runtime.Check(ctx, w.cfg.MaxApps)
 	if err != nil {
@@ -307,10 +308,18 @@ func (w *Worker) prepare(ctx context.Context) error {
 	if err != nil {
 		return unavailable(apps.UnavailableRuntime, "%v", err)
 	}
+	adopted := 0
 	for _, c := range cs {
-		if err := w.cfg.Runtime.Stop(ctx, c.Name); err != nil {
-			return unavailable(apps.UnavailableRuntime, "removing the containers of an earlier run: %v", err)
+		if w.adopt(c) {
+			adopted++
+			continue
 		}
+		if err := w.cfg.Runtime.Stop(ctx, c.Name); err != nil {
+			return unavailable(apps.UnavailableRuntime, "removing a container that is not wanted: %v", err)
+		}
+	}
+	if adopted > 0 {
+		w.log.Info("apps kept running", "versions", adopted)
 	}
 	// Variables of a start that did not finish.
 	if err := w.emptyDir(w.path(dirState, "env")); err != nil {
@@ -322,6 +331,30 @@ func (w *Worker) prepare(ctx context.Context) error {
 	w.setDown(nil)
 	w.log.Info("apps are available", "runtime", info.Name, "max_apps", w.cfg.MaxApps)
 	return nil
+}
+
+// wantedHash is the spec hash of the container a version should have.
+func (w *Worker) wantedHashLocked(v *version) string {
+	return specHash(v.spec, v.hostPort, 1+int64(w.slots[v.app])*IDsPerApp)
+}
+
+// adopt takes over a running container that is exactly what should run:
+// the version is known, should run, and its container was made from the
+// same image, ports, id range, limits and variables.
+func (w *Worker) adopt(c Container) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	v := w.versions[key{c.App, c.Version}]
+	if v == nil || !c.Running || c.Name != containerName(v.app, v.version) || v.desired != apps.DesiredRunning ||
+		c.Spec == "" || c.Spec != w.wantedHashLocked(v) {
+		return false
+	}
+	v.started = c.StartedAt
+	if v.started.IsZero() {
+		v.started = w.cfg.Now()
+	}
+	w.setState(v, apps.StateRunning, "")
+	return true
 }
 
 // recover makes apps available again once the limits are back; Reconcile
@@ -596,6 +629,11 @@ func (w *Worker) reconcileOne(ctx context.Context, v *version, have map[string]C
 		return // removed meanwhile; the next pass removes its container
 	}
 	desired, replace := v.desired, v.replace
+	// A container made from something else (an older spec, or not by this
+	// service) is replaced.
+	if exists && c.Spec != w.wantedHashLocked(v) {
+		replace = true
+	}
 	w.mu.Unlock()
 
 	switch {
@@ -698,6 +736,7 @@ func (w *Worker) start(ctx context.Context, v *version) {
 		Image: spec.Image, Port: spec.Port, HostPort: v.hostPort,
 		IDBase: 1 + int64(slot)*IDsPerApp, Limits: spec.Limits, Resolvers: resolv,
 		LogPath: w.logPath(v.app, v.version), EnvFile: w.envPath(v.app, v.version),
+		Spec: w.wantedHashLocked(v),
 	}
 	retry := v.state == apps.StateRestarting || v.state == apps.StateCrashLoop || v.state == apps.StateFailed
 	if v.state != apps.StateStarting {
@@ -797,20 +836,11 @@ func (w *Worker) pauseAll(ctx context.Context, why *Unavailable) {
 	wg.Wait()
 }
 
-// shutdown stops every app (each gets a moment to finish).
+// shutdown lets the pass that runs finish. It stops no app: they keep
+// running below the runtime unit while the service is stopped, restarted
+// or replaced, and the next run adopts them. Stopping every app is
+// stopping ownpanel-apps-runtime.service.
 func (w *Worker) shutdown() {
 	w.busy.Lock()
 	defer w.busy.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-	defer cancel()
-	cs, _ := w.cfg.Runtime.Containers(ctx)
-	var wg sync.WaitGroup
-	for _, c := range cs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			w.stop(ctx, c.Name)
-		}()
-	}
-	wg.Wait()
 }

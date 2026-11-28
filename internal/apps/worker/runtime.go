@@ -2,10 +2,14 @@ package worker
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/netip"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
 )
@@ -33,6 +37,9 @@ type Runtime interface {
 	// holds id (an apps.ValidImage).
 	Images(ctx context.Context) ([]apps.Image, error)
 	HasImage(ctx context.Context, id string) (bool, error)
+	// RemoveImage removes an image no container uses any more (with its
+	// copies for the apps' id ranges).
+	RemoveImage(ctx context.Context, id string) error
 	// SetResolvers gives a running container new name servers.
 	SetResolvers(ctx context.Context, name string, addrs []netip.Addr) error
 	// RemoveTree deletes a folder of the service, including files that
@@ -67,7 +74,12 @@ func unavailable(reason, format string, args ...any) *Unavailable {
 type Container struct {
 	Name, ID     string
 	App, Version string
-	Running      bool
+	// Spec is the hash of what the container was made from (specHash);
+	// the service adopts a running container only when it is the one it
+	// wants.
+	Spec      string
+	Running   bool
+	StartedAt time.Time
 }
 
 // Ended is how a container ended.
@@ -98,12 +110,15 @@ type Start struct {
 	// the file with its variables, read when the container is made.
 	LogPath string
 	EnvFile string
+	// Spec is specHash of the version, kept as a label of the container.
+	Spec string
 }
 
 // Labels of the service's containers.
 const (
 	labelApp     = "ownpanel.app"
 	labelVersion = "ownpanel.version"
+	labelSpec    = "ownpanel.spec"
 )
 
 // IDsPerApp is the size of the user and group id range of one app.
@@ -124,6 +139,7 @@ func runArgs(s Start, cgroupParent string) []string {
 		"--name", s.Name,
 		"--label", labelApp + "=" + s.App,
 		"--label", labelVersion + "=" + s.Version,
+		"--label", labelSpec + "=" + s.Spec,
 		"--pull", "never",
 		// Its own network stack in user space, without access to the
 		// server's loopback (allow_host_loopback=false); the packet filter
@@ -173,4 +189,28 @@ func runArgs(s Start, cgroupParent string) []string {
 		strings.TrimPrefix(s.Image, "sha256:"),
 	)
 	return args
+}
+
+// specHash is what makes a container the one the service wants: the image,
+// the ports, the id range, the limits and the variables (secrets included,
+// as a hash only). Name servers are not part of it: they
+// change without a new container.
+func specHash(spec apps.Spec, hostPort int, idBase int64) string {
+	norm := func(m map[string]string) map[string]string {
+		if len(m) == 0 {
+			return nil
+		}
+		return m
+	}
+	data, _ := json.Marshal(struct {
+		Image    string
+		Port     int
+		HostPort int
+		IDBase   int64
+		Limits   apps.Limits
+		Env      map[string]string
+		Secrets  map[string]string
+	}{spec.Image, spec.Port, hostPort, idBase, spec.Limits, norm(spec.Env), norm(spec.Secrets)})
+	sum := sha256.Sum256(append([]byte("ownpanel app spec 1\n"), data...))
+	return hex.EncodeToString(sum[:])
 }

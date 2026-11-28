@@ -1,9 +1,18 @@
 #!/usr/bin/env bash
 # The root side of apps, run by ownpanel-apps-setup.service before the app
-# service (ownpanel-apps.service, user ownpanel-apps) starts, and stopped
-# after it. Apps run code nobody reviewed and keep running; what keeps them
-# in their place and must not be in the hands of the app user is set up
-# here, by root (the same way as ownpanel-build-setup does for builds):
+# runtime (ownpanel-apps-runtime.service, which every app runs below) and
+# the app service (ownpanel-apps.service) start; both run as ownpanel-apps.
+# Apps run code nobody reviewed and keep running; what keeps them in their
+# place and must not be in the hands of the app user is set up here, by
+# root (the same way as ownpanel-build-setup does for builds).
+#
+# "start" can run at any time, also while apps run (an update restarts the
+# unit): it mounts the disk if it is not mounted, sets the quotas and
+# replaces the packet filter in one transaction, so there is never a moment
+# without it, and it never unmounts anything. Stopping the unit changes
+# nothing. "teardown" (install.sh --uninstall and --no-apps) stops every app
+# first, then removes the filter and unmounts the disk.
+#
 #
 # 1. The app disk. Everything apps and their service write (the images,
 #    what should run, every app's logs and later its data) lives on a file
@@ -43,7 +52,7 @@
 #    seconds and stops every app while it is missing, and nftables.service
 #    puts it back after a restart (install.sh adds that to it).
 #
-#   ownpanel-apps-setup start|stop|firewall|status
+#   ownpanel-apps-setup start|firewall|teardown|status
 set -euo pipefail
 
 APPS_USER=${OWNPANEL_APPS_USER:-ownpanel-apps}
@@ -189,20 +198,32 @@ resize_image() {
   resize2fs -- "$IMAGE" >/dev/null 2>&1 || die "the file system of the app disk could not be grown"
 }
 
+# apps_running: the runtime unit (and so maybe an app) is running.
+apps_running() { systemctl is-active --quiet ownpanel-apps-runtime.service 2>/dev/null; }
+
 mount_disk() {
   local want_bytes=$((disk_kb * 1024)) rc=0 dev back have
   root_dir "$BASE"
   if [ -L "$WORK" ] || { [ -e "$WORK" ] && [ ! -d "$WORK" ]; }; then die "$WORK is not a directory"; fi
-  install -d -m 0755 -o root -g root "$WORK"
   if mountpoint -q -- "$WORK"; then
     dev=$(findmnt -n -o SOURCE --target "$WORK")
     back=$(losetup -n -O BACK-FILE -- "$dev" 2>/dev/null | sed 's/ *$//')
-    if [ "$back" != "$IMAGE" ] || [ "$(image_bytes)" != "$want_bytes" ]; then
-      log "remounting the app disk"
-      umount -- "$WORK"
+    [ "$back" = "$IMAGE" ] || die "$WORK is mounted from $back, not from $IMAGE"
+    # Mounted: never unmounted here (apps may be running on it). A larger
+    # size is applied while no app runs: at the next start of the server
+    # (this unit starts before the runtime), or after
+    # systemctl stop ownpanel-apps-runtime.
+    if [ "$(image_bytes)" != "$want_bytes" ]; then
+      if apps_running; then
+        log "the app disk keeps its size while apps run; it grows to $((want_bytes / 1024 / 1024)) MB when they are stopped (systemctl stop ownpanel-apps-runtime, then systemctl restart ownpanel-apps-setup) or at the next start of the server"
+      else
+        log "unmounting the app disk to grow it (no app runs)"
+        umount -- "$WORK"
+      fi
     fi
   fi
   if ! mountpoint -q -- "$WORK"; then
+    install -d -m 0755 -o root -g root "$WORK"
     have=$(image_bytes)
     if [ "$have" = 0 ]; then
       make_image
@@ -219,9 +240,10 @@ mount_disk() {
   fi
   no_discard
   # The root of the mounted file system is the app user's; nothing below
-  # it is touched by root.
+  # it is touched by root. Podman makes it traversable (0711) for the apps'
+  # id ranges; while apps run that is left as it is.
   chown --no-dereference "$uid:$gid" -- "$WORK"
-  chmod 0700 -- "$WORK"
+  apps_running || chmod 0700 -- "$WORK"
 }
 
 set_quotas() {
@@ -357,11 +379,28 @@ start() {
   log "the app disk is in place: $((disk_kb / 1024)) MB, images $((images_kb / 1024)) MB, $max_apps apps of $((app_kb / 1024)) MB"
 }
 
-stop() {
+# teardown: every app is stopped first (the runtime unit, whose control
+# group holds every process of every app, and the app service), and only
+# when nothing of the app user is left the filter goes and the disk is
+# unmounted.
+teardown() {
+  local u n
+  for u in ownpanel-apps.service ownpanel-apps-runtime.service; do
+    systemctl stop "$u" 2>/dev/null || true
+  done
+  if id -u "$APPS_USER" >/dev/null 2>&1; then
+    uid=$(id -u "$APPS_USER")
+    pkill -KILL -U "$uid" 2>/dev/null || true
+    for n in 1 2 3 4 5 6 7 8 9 10; do
+      pgrep -U "$uid" >/dev/null || break
+      sleep 0.5
+    done
+    if pgrep -U "$uid" >/dev/null; then die "processes of $APPS_USER are still running; the filter and the disk stay"; fi
+  fi
   if command -v nft >/dev/null; then nft delete table inet "$TABLE" 2>/dev/null || true; fi
   rm -f "$RUN/resolvers" "$RUN/resolv.conf"
   if mountpoint -q -- "$WORK" 2>/dev/null; then
-    umount -- "$WORK" || log "the app disk is still in use and stays mounted"
+    umount -- "$WORK" || die "the app disk is still in use and stays mounted"
   fi
 }
 
@@ -378,8 +417,8 @@ status() {
 [ "$(id -u)" = 0 ] || die "must run as root"
 case ${1:-} in
   start) start ;;
-  stop) stop ;;
   firewall) firewall ;;
+  teardown) teardown ;;
   status) status ;;
-  *) die "usage: ownpanel-apps-setup start|stop|firewall|status" ;;
+  *) die "usage: ownpanel-apps-setup start|firewall|teardown|status" ;;
 esac
