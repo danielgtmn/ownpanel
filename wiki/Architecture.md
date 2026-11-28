@@ -9,6 +9,7 @@
 | **SQLite** | `ownpanel.db` in the data directory: users, sessions, access tokens, sites and domains, DNS connections, activity log. Sign-in accounts, password hashes, sessions, attempt counts and reset links live in the `auth_*` tables of the same file, managed by the [sesam](https://github.com/danielgtmn/sesam) library on the same [ablage](https://github.com/danielgtmn/ablage) store as the panel's own tables; `users.auth_user_id` references the sign-in account (`auth_users`) of a panel user (id and role), so a sign-in account cannot be removed while a panel user points at it. Stored secrets (DNS tokens, DKIM keys) are encrypted with the [panzerschrank](https://github.com/danielgtmn/panzerschrank) library and the key in `secret.key` next to the database. |
 | **ownpanel-mail** | The mail server (`ownpaneld mail`), its own service and user. Receives, stores and sends mail; ownpaneld pushes its full configuration over a local socket, like Caddy's. See [[E-Mail architecture|E-Mail-Architecture]]. |
 | **ownpanel-build** | The build service (`ownpaneld build-worker`), its own service and user. Runs each build of a site in a rootless Podman container with limits; the panel talks to it over a local socket and only through a narrow interface. Root's part (the build disk and the packet filter for builds) is `ownpanel-build-setup.service`. See [[Security|Security#builds]]. |
+| **ownpanel-apps** | The app service (`ownpaneld app-service`), its own service and user. Runs the apps of sites (programs that keep running and answer requests, [#32](https://github.com/danielgtmn/ownpanel/issues/32)), each version in a rootless Podman container with limits and a user id range of its own, published on a loopback port only Caddy may connect to. It keeps what should run on its own disk and starts it again after a restart; the panel's database stays the source of truth. The panel talks to it over a local socket through a narrow interface. Root's part (the app disk and the packet filter for apps) is `ownpanel-apps-setup.service`. See [[Security|Security#apps]]. |
 | **Web app** | React app built with Vite into `internal/webui/dist`. Embedded into the binary with the `webui` build tag (`make build`, `make build-linux`). A plain `go build` leaves it out and serves only the API. |
 
 Site files are not served by ownpaneld: Caddy reads them from the data directory.
@@ -52,7 +53,7 @@ If a change is saved but the sync fails, the API answers `502` with "saved, but 
 
 | Package | Responsibility |
 |---|---|
-| `cmd/ownpaneld` | Entry point: the `serve`, `backup`, `mail` and `build-worker` commands, flags, wiring, routing of `/api/`, `/mcp` and the web app |
+| `cmd/ownpaneld` | Entry point: the `serve`, `backup`, `mail`, `build-worker` and `app-service` commands, flags, wiring, routing of `/api/`, `/mcp` and the web app |
 | `internal/panel` | All operations and **all permission checks**; actors, tokens, sign-in (through sesam's Go API), password reset by e-mail, upload links, DNS rules. Every front door calls this |
 | `internal/store` | the panel's data in [ablage](https://github.com/danielgtmn/ablage) repositories on SQLite (`repos.go`), the one-time conversion of databases from before (`legacy.go`), validation of names and domains |
 | `internal/caddy` | Caddy config builder and admin API client |
@@ -65,6 +66,9 @@ If a change is saved but the sync fails, the API answers `502` with "saved, but 
 | `internal/backup` | Backup archives |
 | `internal/build` | What the panel and the build service share (requests, limits, the list of build images) and the panel's client of the build service's socket |
 | `internal/build/worker` | The build service: queue and slots, the socket, running a build with Podman, the build disk and its quotas, unpacking sources and packing outputs |
+| `internal/apps` | What the panel and the app service share (requests, limits, states) and the panel's client of the app service's socket |
+| `internal/apps/worker` | The app service: what should run and its state file, the socket, running versions with Podman, restarts with back-off, stopping everything without the packet filter |
+| `internal/sandbox` | What the build and app services need from the server: the quota disk, the test that the packet filter is in place, the delegated control group, Podman with configuration files of its own |
 | `internal/webui` | Serves the web app (embedded with `-tags webui`) |
 
 New API routes: add a file with a method that registers them and list it in `routeGroups` in `internal/api/api.go`.

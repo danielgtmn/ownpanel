@@ -8,6 +8,7 @@ This page installs ownpanel on a Linux server with systemd: one command download
 
 - A server with **Debian 12+ or Ubuntu 22.04+**, systemd, **amd64 or arm64**, and a public IPv4 and/or IPv6 address.
 - To build sites on the server: **Debian 12+ or Ubuntu 24.04+** and at least 12 GB of free disk space (see [Building sites](#building-sites)). On other systems everything else works and the panel says why builds are not available.
+- To run apps on the server (sites with a program of their own): the same systems and at least 10 GB more free disk space (see [Running apps](#running-apps)).
 - Root access.
 - Ports **80/tcp and 443/tcp** reachable from the Internet.
 - A domain you control, for the panel itself (optional) and for your sites.
@@ -49,6 +50,9 @@ The installer never asks questions, except to confirm `--uninstall --purge`.
 | `--no-builds` | Do not set up building sites on this server; upgrades keep it off. Stops the build service if it runs. |
 | `--builds` | Set it up again after `--no-builds`. |
 | `--build-disk SIZE` | Disk space reserved for builds, e.g. `20G`. Default: 15 % of the disk, at least 8 GB, at most 32 GB, and never so much that less than 4 GB stay free. Changing it later makes a new build disk (the build caches are lost). |
+| `--no-apps` | Do not set up running apps on this server; upgrades keep it off. Stops the app service and every app if it runs; the app disk is kept. |
+| `--apps` | Set it up again after `--no-apps`; the apps that should run start again. |
+| `--apps-disk SIZE` | Disk space reserved for apps, e.g. `20G`. Default: 10 % of the disk, at least 6 GB, at most 64 GB, and never so much that less than 4 GB stay free (at least 4 GB when given). Given later, a larger size grows the app disk and keeps what is on it; a smaller one is refused. |
 | `-y`, `--yes` | Do not ask for confirmation (only `--purge` asks). |
 | `--uninstall` | Remove services and binaries, keep data and settings. |
 | `--purge` | With `--uninstall`: also delete all data, settings, the users and the group `ownpanel-mail-web`. |
@@ -116,6 +120,13 @@ Values given as installer options (`--panel-domain`, `--server-ip`, `--acme-emai
 | `/etc/systemd/system/nftables.service.d/ownpanel-build.conf` | puts the packet filter for builds back when nftables restarts |
 | `/etc/ownpanel/build.env` | the build settings ([[Configuration\|Configuration#builds]]) |
 | `/etc/ownpanel/builds` | whether builds were set up, and why not; the panel reads it |
+| User `ownpanel-apps` | system user with its own group and 200 × 65536 subordinate user and group ids (a range of 65536 per app, none shared with the build user), home `/var/lib/ownpanel-apps/home`; `ownpanel` is in its group. Only when apps are set up |
+| `/var/lib/ownpanel-apps` | root (0755): `home` (the app user's, 0700), `disk.img` (the app disk, root 0600) and `work` (its mount point) |
+| `/etc/systemd/system/ownpanel-apps-setup.service`, `ownpanel-apps.service` | the root unit that mounts the app disk and sets the packet filter for apps, and the app service (runs as `ownpanel-apps`), see [Running apps](#running-apps) |
+| `/etc/systemd/system/ownpanel-apps-resolvers.{path,service}` | sets the packet filter and the name servers for apps again when the server's name servers change |
+| `/etc/systemd/system/nftables.service.d/ownpanel-apps.conf` | puts the packet filter for apps back when nftables restarts |
+| `/etc/ownpanel/apps.env` | the app settings ([[Configuration\|Configuration#apps]]) |
+| `/etc/ownpanel/apps` | whether apps were set up, and why not; the panel reads it |
 
 Versions before this layout kept Caddy's directories, the update requests and the backups inside `/var/lib/ownpanel`. The first update or install of a version with this layout moves them to the places above and leaves links at the old names, so a rollback to the previous version still finds them; nothing run as root uses those links.
 
@@ -155,6 +166,25 @@ Check it on the server:
 ```sh
 systemctl status ownpanel-build-setup ownpanel-build
 /usr/local/lib/ownpanel/ownpanel-build-setup status   # packet filter and quotas
+```
+
+## Running apps
+
+Sites will be able to run a program of their own that keeps running and answers requests, such as a Node.js server ([#32](https://github.com/danielgtmn/ownpanel/issues/32)). The installer sets up the service that runs them; how it keeps apps away from the panel, from each other and from the server is described in [[Security|Security#apps]]. Sites that run as an app come in a later version (#143); until then the panel only shows, under **Settings → Running apps**, whether this server can run them.
+
+- It needs what builds need (the same packages, Podman 4.3 or newer, control groups version 2, user namespaces, loop devices). Where these are missing, the panel is installed as usual and apps are reported as unavailable, with the reason.
+- It creates the user `ownpanel-apps` with 200 ranges of 65536 subordinate ids (one per app, after every range already in use), and `/etc/ownpanel/apps.env`: up to 20 apps with 128 MB of disk space each, the rest of the disk for their images, and the ports 20000–20999 on 127.0.0.1.
+- `ownpanel-apps-setup.service` (root) makes the **app disk**: a file in `/var/lib/ownpanel-apps` of 10 % of the server's disk (6 GB to 64 GB, never so much that less than 4 GB stay free; `--apps-disk` chooses), **reserved in full**, formatted and mounted with quotas. Unlike the build disk it holds what should run and the apps' images and logs, so it is kept on upgrades and on `--uninstall`, can grow (`--apps-disk` with a larger size) but never shrinks. It also puts the packet filter for apps in place, which lets only Caddy reach them.
+- `ownpanel-apps.service` (user `ownpanel-apps`) starts the apps that should run. It keeps that list on the app disk, so apps come back after the service or the server restarts, also while the panel is stopped. An update restarts the service, and with it every app (a few seconds, like the web server).
+
+Nothing here can stop the install: if a step fails, the panel is installed and the reason is written to `/etc/ownpanel/apps` and shown in the panel's settings, under **Running apps**. Run the installer again after fixing it.
+
+Check it on the server:
+
+```sh
+systemctl status ownpanel-apps-setup ownpanel-apps
+/usr/local/lib/ownpanel/ownpanel-apps-setup status   # packet filter and quotas
+curl -s --unix-socket /run/ownpanel-apps/apps.sock http://apps/apps   # what runs (as root)
 ```
 
 ## Flags
@@ -286,7 +316,7 @@ Back up before upgrading ([[Backup and Restore|Backup-and-Restore]]).
 curl -fsSL https://raw.githubusercontent.com/danielgtmn/ownpanel/main/install.sh | sudo bash -s -- --uninstall
 ```
 
-This stops and removes the services, the updater (`ownpanel-update.*` units and `/usr/local/lib/ownpanel`) and `/usr/local/bin/ownpaneld` and `/usr/local/bin/caddy`. It also removes the build service, its packet filter and the build disk `/var/lib/ownpanel-build/disk.img` (it only holds build caches and images). It keeps `/var/lib/ownpanel` (sites, database, certificates, secret key), `/etc/ownpanel` and the users, so installing again brings everything back. Podman and the other packages installed for builds are kept; remove them with `apt-get remove` if nothing else uses them.
+This stops and removes the services, the updater (`ownpanel-update.*` units and `/usr/local/lib/ownpanel`) and `/usr/local/bin/ownpaneld` and `/usr/local/bin/caddy`. It also removes the build service, its packet filter and the build disk `/var/lib/ownpanel-build/disk.img` (it only holds build caches and images), and the app service and its packet filter (every app stops); the app disk `/var/lib/ownpanel-apps/disk.img` is kept and unmounted. It keeps `/var/lib/ownpanel` (sites, database, certificates, secret key), `/etc/ownpanel` and the users, so installing again brings everything back. Podman and the other packages installed for builds are kept; remove them with `apt-get remove` if nothing else uses them.
 
 To delete everything, add `--purge`. Run from a terminal it asks for confirmation; piped in (`curl … | sudo bash`) it needs `--yes`:
 
@@ -294,4 +324,4 @@ To delete everything, add `--purge`. Run from a terminal it asks for confirmatio
 curl -fsSL https://raw.githubusercontent.com/danielgtmn/ownpanel/main/install.sh | sudo bash -s -- --uninstall --purge --yes
 ```
 
-This deletes `/var/lib/ownpanel`, `/var/lib/ownpanel-build` and `/etc/ownpanel` and removes the users `ownpanel`, `ownpanel-mail`, `ownpanel-build` (with its subordinate ids) and `caddy` (the latter only if it was created for ownpanel). Back up first. Firewall rules and DNS records are not changed.
+This deletes `/var/lib/ownpanel`, `/var/lib/ownpanel-build`, `/var/lib/ownpanel-apps` (the app disk) and `/etc/ownpanel` and removes the users `ownpanel`, `ownpanel-mail`, `ownpanel-build`, `ownpanel-apps` (both with their subordinate ids) and `caddy` (the latter only if it was created for ownpanel). Back up first. Firewall rules and DNS records are not changed.

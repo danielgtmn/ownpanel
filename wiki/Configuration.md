@@ -7,6 +7,7 @@ ownpaneld [serve] [flags]                    run the daemon
 ownpaneld backup -data <dir> -out <file>     write a backup archive
 ownpaneld mail [flags]                       run the mail service
 ownpaneld build-worker [flags]               run the build service
+ownpaneld app-service [flags]                run the app service
 ownpaneld version                            print the version
 ```
 
@@ -30,6 +31,7 @@ On a server installed with `install.sh`, flags live in `/etc/ownpanel/ownpaneld.
 | `-panel-domain` | empty | Serve the panel itself through Caddy on this domain, with a certificate like any site. The domain cannot also be used by a site. Also makes `/mcp` reachable on that domain and builds upload links on it. Overrides the panel settings (see below). |
 | `-mail-admin` | empty | Admin socket of the mail service (`ownpaneld mail`) as `unix:///absolute/path.sock`; the installer passes `unix:///run/ownpanel-mail/admin.sock`. Empty: no mail service; mail domains and mailboxes are only stored. See [[E-Mail architecture|E-Mail-Architecture]]. |
 | `-mail-web` | empty | Web socket of the mail service (`ownpaneld mail -web`) as `unix:///absolute/path.sock`; the installer passes `unix:///run/ownpanel-mail-web/web.sock`. With it, and a mail server name different from the panel domain, Caddy serves the mail server name over HTTPS for mailbox users (their sign-in page). Empty: no such site. See [[Groupware architecture|Groupware-Architecture]]. |
+| `-app-service` | empty | Socket of the app service (`ownpaneld app-service`) as `unix:///absolute/path.sock`; the installer passes `unix:///run/ownpanel-apps/apps.sock`. The panel asks it whether this server can run apps. Empty: apps are reported as not set up. |
 | `-build-worker` | empty | Socket of the build service (`ownpaneld build-worker`) as `unix:///absolute/path.sock`; the installer passes `unix:///run/ownpanel-build/worker.sock`. The panel asks it whether this server can build sites. Empty: builds are reported as not set up. |
 | `-mail-host` | empty | Name of the mail server (MX target, what mail programs connect to), e.g. `mail.example.com`. It cannot be a site, redirect or mail domain; it may be the panel domain. Overrides the panel settings (see below). |
 | `-reconcile-interval` | `30s` | How often the web server is re-synced in the background (a Go duration such as `30s` or `1m`). |
@@ -123,6 +125,36 @@ Run by `ownpanel-build.service` as `ownpanel-build`; it refuses to run as root. 
 | `-resolvers` | `/run/ownpanel-build-setup/resolvers` | Name servers for builds, written by `ownpanel-build-setup`. |
 | `-run-dir` | `/run/ownpanel-build/podman` | Podman's private runtime directory. |
 | `-slots`, `-workspace-size`, `-cache-size`, `-caches` | | As in `build.env`; they must match the quotas `ownpanel-build-setup` set, or builds are reported unavailable. |
+
+## Apps
+
+The app service ([[Security|Security#apps]], [[Installation|Installation#running-apps]]). `install.sh` writes its settings to `/etc/ownpanel/apps.env` once and keeps them on upgrades. Sizes are numbers with `K`, `M`, `G` or `T` (powers of 1024). Apply a change with `systemctl restart ownpanel-apps-setup ownpanel-apps` (every app restarts).
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `OWNPANEL_APPS` | `on` | `off` after `install.sh --no-apps`; the installer then leaves apps off. |
+| `OWNPANEL_APPS_DISK_SIZE` | 10 % of the disk, 6G to 64G | Size of the app disk, reserved in full on the server's disk. It can grow (`install.sh --apps-disk`, or a larger value here): the disk keeps what is on it. It cannot shrink: the app service refuses to start until the value is at least the disk's size again. To start over with a smaller disk, stop both services and delete `/var/lib/ownpanel-apps/disk.img` (every app's logs and images go; the panel starts its apps again, #143). |
+| `OWNPANEL_APPS_MAX` | `20` | How many apps may exist (1 to 200). Each gets a disk area of `OWNPANEL_APP_SIZE` and a range of 65536 user ids of its own. |
+| `OWNPANEL_APP_SIZE` | `128M` | Disk space of one app: its logs (and later its data). |
+| `OWNPANEL_APPS_IMAGES_SIZE` | the rest of the disk, less 3 % | Disk space for the apps' images. An image an app runs takes about twice its size (Podman keeps a copy with the app's user ids). |
+| `OWNPANEL_APPS_PORTS` | `20000-20999` | Ports on the server's loopback (127.0.0.1) the apps are published on. Only Caddy's user may connect to them; nothing else on the server should listen there. |
+
+The images, the state (64 MB) and `OWNPANEL_APPS_MAX` apps of `OWNPANEL_APP_SIZE` must fit on the disk together, so no app can take space another one needs.
+
+The limits of one app (processor, memory with `/tmp`, processes, log size) are chosen per version by the panel, up to fixed maxima the service lowers to the server: 4 CPUs (at most the server's), 4 GB of memory (at most half the server's), 4096 processes, 100 MB of log. Without a choice an app gets 1 CPU, 512 MB, 512 processes and 10 MB of log.
+
+### `ownpaneld app-service`
+
+Run by `ownpanel-apps.service` as `ownpanel-apps`; it refuses to run as root. Its flags come from `apps.env`:
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-socket` | `/run/ownpanel-apps/apps.sock` | Unix socket the panel uses (`-app-service unix://…` of `serve`). |
+| `-work` | `/var/lib/ownpanel-apps/work` | Mount point of the app disk. |
+| `-resolvers` | `/run/ownpanel-apps-setup/resolvers` | Name servers for apps, written by `ownpanel-apps-setup`. |
+| `-run-dir` | `/run/ownpanel-apps/podman` | Podman's private runtime directory. |
+| `-max-apps`, `-app-size`, `-images-size`, `-ports` | | As in `apps.env`; they must match the quotas and the packet filter `ownpanel-apps-setup` set, or apps are reported unavailable. |
+| `-load-image FILE` | | Only loads an image archive (as `podman save` writes it) into the service's store and exits. For tests, and by hand until images are built on the server ([#142](https://github.com/danielgtmn/ownpanel/issues/142)); run it as the app user: `sudo runuser -u ownpanel-apps -- env HOME=/var/lib/ownpanel-apps/home ownpaneld app-service -load-image /var/lib/ownpanel-apps/home/image.tar` (the file must be readable by `ownpanel-apps`). |
 
 ## Version
 

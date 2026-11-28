@@ -30,10 +30,12 @@ internal/github/      GitHub App client (manifest, JWT, installations) + githubt
 internal/gitsource/   fetching a commit from any Git host (SSH, HTTPS) without running git + gitsourcetest/
 internal/backup/      the backup command
 internal/build/       builds of sites: shared types, the panel's client; worker/ is the build service
+internal/apps/        apps of sites: shared types, the panel's client; worker/ is the app service
+internal/sandbox/     what the build and app services need from the server (quota disk, filter probe, cgroups, Podman)
 internal/webui/       serves the embedded web app
 internal/timeouts/    time limits of the HTTP server (Caddy has its own in caddy/)
 web/                  React app (see web/AGENTS.md)
-deploy/               systemd units, Caddy bootstrap, the root update worker, the root setup of builds
+deploy/               systemd units, Caddy bootstrap, the root update worker, the root setup of builds and apps
 install.sh update.sh  install, upgrade, update and uninstall on a server
 scripts/              dev.sh, smoke.sh, package.sh, commit-type.sh
 actions/publish/      GitHub Action that publishes a folder to a site (bash, tar, curl, jq)
@@ -89,7 +91,9 @@ Live tests run only with a build tag and credentials, e.g.
 `HETZNER_TOKEN=… HETZNER_TEST_ZONE=… go test -tags live ./internal/dns/hetzner`
 and `go test -tags caddy ./internal/caddy` (needs `bin/caddy`). The build
 isolation tests need a server with builds set up: `go test -c -tags podman
-./internal/build`, run as root there (see `wiki/Development.md`).
+./internal/build`, run as root there (see `wiki/Development.md`); the app
+isolation tests likewise need a server with apps set up: `CGO_ENABLED=0 go
+test -c -tags podman ./internal/apps`.
 
 ## Done means tested
 
