@@ -68,10 +68,13 @@ func ParseDockerfile(data []byte) (Dockerfile, error) {
 	}
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	text := strings.ReplaceAll(string(data), "\r\n", "\n")
-	lines := strings.Split(text, "\n")
-	for i := range lines {
-		lines[i] = strings.TrimSuffix(lines[i], "\r")
+	// Line ends other parsers count differently (a carriage return not
+	// right before a line feed, \r\r\n among them, vertical tab, form
+	// feed) could hide a line from this check: they are refused.
+	if i := strings.IndexAny(text, "\r\v\f"); i >= 0 {
+		return Dockerfile{}, dockerfileErrorf(strings.Count(text[:i], "\n")+1, "the Dockerfile has a carriage return, vertical tab or form feed that is not part of a line end")
 	}
+	lines := strings.Split(text, "\n")
 
 	// Parser directives come first; any comment that looks like one before
 	// the first instruction is refused, whatever its key.

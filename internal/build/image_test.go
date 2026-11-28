@@ -12,6 +12,8 @@ func TestCheckDockerfile(t *testing.T) {
 		"# a comment\nFROM node\nRUN echo a \\\n  # inside\n  b\n",
 		"FROM node\nRUN --mount=type=secret,id=T,uid=1000,gid=1000,mode=0400,required=true cat /run/secrets/T\n",
 		"\xef\xbb\xbfFROM node\nRUN true\n",
+		"FROM node\r\nRUN true\r\n",
+		"FROM node\r\nRUN true\r\n",
 		"FROM node\nONBUILD RUN npm ci\n",
 	}
 	for _, df := range ok {
@@ -51,12 +53,20 @@ func TestCheckDockerfile(t *testing.T) {
 		"FROM node\nRUN echo a \\\n  --network host\n":                         "--network",
 		"FROM node\nRUN --mount type=bind,source=/,target=/h ls\n":             "--mount",
 		"FROM node\nRUN --NETWORK=host true\n":                                 "--network",
-		"FROM node\nRUN echo \\\n\nRUN --network=host true\n":                  "--network",
-		"FROM node\nRUN <<EOF\necho hi\nEOF\nRUN --network=host true\n":        "--network",
-		"FROM node\nRUN cat <<EOF\nRUN --network=host x\nEOF\n":                "--network", // refused, to stay on the safe side
-		"FROM node\nRUN \\\n--network=host true\n":                             "--network",
-		"FROM node\nRUN \x00\n":                                                "not text",
-		strings.Repeat("#", MaxDockerfileBytes+1):                              "larger",
+		// The second review: line ends that hide the next line.
+		"FROM node\r\r\nCOPY --from=oci-archive:x / /\r\n":                "carriage return",
+		"FROM oci-archive:x\r\r\n":                                        "carriage return",
+		"FROM node\nRUN true \\\r\r\nADD https://github.com/a/b.git /x\n": "carriage return",
+		"FROM node\nRUN a\rb\n":                                           "carriage return",
+		"FROM node\r\r\r\nRUN true\n":                                     "carriage return",
+		"FROM node\nRUN true \v\\\nx\n":                                   "vertical tab",
+		"FROM node\nRUN true \f\\\nx\n":                                   "form feed",
+		"FROM node\nRUN echo \\\n\nRUN --network=host true\n":             "--network",
+		"FROM node\nRUN <<EOF\necho hi\nEOF\nRUN --network=host true\n":   "--network",
+		"FROM node\nRUN cat <<EOF\nRUN --network=host x\nEOF\n":           "--network", // refused, to stay on the safe side
+		"FROM node\nRUN \\\n--network=host true\n":                        "--network",
+		"FROM node\nRUN \x00\n":                                           "not text",
+		strings.Repeat("#", MaxDockerfileBytes+1):                         "larger",
 	}
 	for df, want := range bad {
 		err := CheckDockerfile([]byte(df))
