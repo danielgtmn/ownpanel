@@ -292,6 +292,24 @@ func TestAstroNodeApp(t *testing.T) {
 	runAndAsk(t, bc, ac, b, "iso-img-astro", "/api/hi", "hi from acme api")
 }
 
+func TestNextStandaloneApp(t *testing.T) {
+	bc, ac := clients(t)
+	b, log := buildImage(t, bc, "iso-img-next", map[string]string{
+		"package.json":    `{"name":"acme-next","private":true,"scripts":{"build":"next build"},"dependencies":{"next":"^15","react":"^19","react-dom":"^19"}}`,
+		"next.config.mjs": "export default { output: 'standalone' };\n",
+		"app/layout.js":   "export default function RootLayout({ children }) { return <html><body>{children}</body></html>; }\n",
+		"app/page.js":     "export const dynamic = 'force-dynamic';\nexport default function Page() { return <h1>acme next {Date.now() > 0 ? 'live' : ''}</h1>; }\n",
+		"public/hi.txt":   "hi from acme public\n",
+	}, "", build.Limits{MemoryBytes: 3 << 30}, nil)
+	if b.State != build.StateSucceeded {
+		t.Fatalf("build: %+v\n%s", b, log)
+	}
+	if b.Recipe != build.PresetNextJS {
+		t.Errorf("recipe %q", b.Recipe)
+	}
+	runAndAsk(t, bc, ac, b, "iso-img-next", "/", "acme next")
+}
+
 // TestHostileDockerfile: steps that reach for the server's network, new
 // namespaces or its disk fail, and the build fails safely.
 func TestHostileDockerfile(t *testing.T) {
