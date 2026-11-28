@@ -38,6 +38,9 @@ import (
 // frameError with a message when reading the part failed.
 const backupTargetChildCommand = "backup-target-child"
 
+// stoppedReadDelay is how long root still reads from a stopped child.
+var stoppedReadDelay = 2 * time.Second
+
 // childArgs start the child; the tests start a misbehaving one.
 var childArgs = []string{backupTargetChildCommand}
 
@@ -154,6 +157,27 @@ func runTargetChildStream(ctx context.Context, req targetRequest, parts []source
 	}
 	if err := cmd.Start(); err != nil {
 		return targetResponse{}, notStartedError{fmt.Errorf("start the backup process: %w", err)}
+	}
+	if consume != nil {
+		// When the run is stopped, the child is too, but a process it
+		// started may hold its stdout open and never send: close our end
+		// after a moment, so consume does not wait for it.
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+			}
+			t := time.NewTimer(stoppedReadDelay)
+			defer t.Stop()
+			select {
+			case <-done:
+			case <-t.C:
+				stdout.Close()
+			}
+		}()
 	}
 	sendErr := sendRequest(stdin, req, parts)
 	stdin.Close()

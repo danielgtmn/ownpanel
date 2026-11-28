@@ -39,6 +39,21 @@ func TestMain(m *testing.M) {
 			}
 		}
 	}
+	if len(os.Args) > 1 && os.Args[1] == holdingChild {
+		// A backup process that leaves a process of its own behind, in a
+		// session of its own, holding stdout open, and sends nothing.
+		hold := exec.Command(os.Args[0], holdingGrandchild)
+		hold.Stdout = os.Stdout
+		hold.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := hold.Start(); err != nil {
+			os.Exit(1)
+		}
+		select {}
+	}
+	if len(os.Args) > 1 && os.Args[1] == holdingGrandchild {
+		time.Sleep(20 * time.Second)
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 		main()
 		os.Exit(0)
@@ -46,7 +61,11 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-const endlessChild = "test-endless-child"
+const (
+	endlessChild      = "test-endless-child"
+	holdingChild      = "test-holding-child"
+	holdingGrandchild = "test-holding-grandchild"
+)
 
 type cli struct {
 	t   *testing.T
@@ -431,6 +450,33 @@ func TestTargetChildThatSendsForever(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	case <-time.After(20 * time.Second):
+		t.Fatal("still reading from the backup process")
+	}
+}
+
+// When the run is stopped, a process the backup process left behind that
+// holds its stdout does not keep root waiting.
+func TestTargetChildWithProcessHoldingStdout(t *testing.T) {
+	old := childArgs
+	childArgs = []string{holdingChild}
+	defer func() { childArgs = old }()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := runTargetChildStream(ctx, targetRequest{Op: "restore"}, nil, func(r io.Reader) error {
+			_, err := io.Copy(io.Discard, r)
+			return err
+		})
+		done <- err
+	}()
+	time.Sleep(500 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("no error")
+		}
+	case <-time.After(15 * time.Second):
 		t.Fatal("still reading from the backup process")
 	}
 }

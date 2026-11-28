@@ -78,6 +78,11 @@ func runRestore(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go func() {
+		// After the first Ctrl-C, a second one ends the program.
+		<-ctx.Done()
+		stop()
+	}()
 	req := targetRequest{Op: "list", Target: cfg, Key: key.Reveal()}
 	fmt.Fprintf(os.Stderr, "Target: %s\n", cfg)
 	if *list {
