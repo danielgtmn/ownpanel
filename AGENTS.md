@@ -3,7 +3,10 @@
 Guidance for AI coding agents (and people) working on ownpanel. The web
 interface has its own rules in [`web/AGENTS.md`](web/AGENTS.md); read both
 when you touch `web/`. User-facing documentation lives in [`wiki/`](wiki/)
-and is copied to the GitHub wiki by a workflow: edit it there.
+and is copied to the GitHub wiki by a workflow: edit it there. Project
+knowledge for maintainers (architecture, vocabulary, conventions and why
+decisions were made) is in [`.okf/`](.okf/index.md); see
+[Project knowledge](#project-knowledge-okf).
 
 ## What this is
 
@@ -41,6 +44,8 @@ scripts/              dev.sh, smoke.sh, package.sh, commit-type.sh
 actions/publish/      GitHub Action that publishes a folder to a site (bash, tar, curl, jq)
 wiki/                 documentation (synced to the GitHub wiki)
 website/              the ownpanel.dev site (static Astro, see website/README.md)
+.okf/                 project knowledge bundle (Open Knowledge Format), see below
+.claude/skills/       agent skills for this repository (okf, okf-validate)
 ```
 
 ## Rules that are easy to break
@@ -82,6 +87,7 @@ actions/publish/publish_test.sh  # the publish action against a real ownpaneld
 cd website && npm ci && npm run build  # the ownpanel.dev site
 make build                     # binary with the web app embedded
 scripts/package.sh <version>   # release archives as CI builds them
+uv run .claude/skills/okf-validate/scripts/okf_validate.py .okf --strict  # the .okf bundle (Python 3.11+, uv)
 ```
 
 Node comes from nvm on the maintainer's machine: load it first
@@ -102,6 +108,29 @@ Run the commands above for what you touched. For UI changes, run the app
 through the flow in a browser, light and dark, desktop and 375 px. For
 install and update changes, test in a systemd container. If something
 could not be tested end to end, say so explicitly.
+
+## Project knowledge (.okf)
+
+[`.okf/`](.okf/index.md) is a knowledge bundle in the
+[Open Knowledge Format](https://github.com/GoogleCloudPlatform/knowledge-catalog/tree/main/okf):
+one markdown file per concept, with YAML frontmatter. It explains the
+architecture, the vocabulary, the conventions and the reasons behind
+decisions, and links to the code, this file and `wiki/`. When the bundle and
+the code disagree, the code and this file win; fix the bundle.
+
+- **Read** `.okf/index.md` first when you start on an unfamiliar area, then
+  follow links only into what the task needs.
+- **Keep it current:** a PR that changes a rule, a decision, a stored format
+  or how a subsystem works updates the matching concept in the same PR (new
+  `generated` date, `sources`, a dated line in `.okf/log.md`). Retired
+  concepts get `status: deprecated` instead of being deleted.
+- **Public repository:** no names of people, customers or private projects,
+  no internal ids or local paths, and no security findings that are not
+  fixed yet.
+- **Tools:** the skills in `.claude/skills/` (`okf` to write and maintain,
+  `okf-validate` to check; see `.claude/skills/README.md`). Before
+  committing changes to the bundle run
+  `uv run .claude/skills/okf-validate/scripts/okf_validate.py .okf --strict`.
 
 ## Git, pull requests, releases
 
