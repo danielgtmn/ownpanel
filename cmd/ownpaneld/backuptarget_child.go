@@ -66,9 +66,13 @@ type targetRequest struct {
 	ReadData bool              `json:"read_data,omitempty"`
 	ID       string            `json:"id,omitempty"`
 	// Snapshot (an id or "latest") and Exclude (parts to leave out) are
-	// for "restore".
-	Snapshot string   `json:"snapshot,omitempty"`
-	Exclude  []string `json:"exclude,omitempty"`
+	// for "restore"; Snapshot, StorageID, Folder and WorkDir for the
+	// "mailbox" operation (backupmailbox.go).
+	Snapshot  string   `json:"snapshot,omitempty"`
+	Exclude   []string `json:"exclude,omitempty"`
+	StorageID string   `json:"storage_id,omitempty"`
+	Folder    string   `json:"folder,omitempty"`
+	WorkDir   string   `json:"work_dir,omitempty"`
 	// Site, Snapshot and Release choose the version of a site that
 	// "site-versions" looks for and "restore-site-version" restores.
 	Site    string `json:"site,omitempty"`
@@ -100,6 +104,7 @@ type targetResponse struct {
 	Check     *backuprepo.CheckResult    `json:"check,omitempty"`
 	Restore   *backuprepo.RestoreSummary `json:"restore,omitempty"`
 	Forgot    string                     `json:"forgot,omitempty"`
+	Mailbox   *mailboxArchive            `json:"mailbox,omitempty"`
 	// SiteVersions: what "site-versions" found, one row per version and
 	// backup that holds it.
 	SiteVersions []siteVersionRow `json:"site_versions,omitempty"`
@@ -138,14 +143,20 @@ func (e notStartedError) Unwrap() error { return e.err }
 // runTargetChild starts the child (as backupUser when we are root), sends
 // it req and the parts, and returns its response.
 func runTargetChild(ctx context.Context, req targetRequest, parts []sourcePart) (targetResponse, error) {
-	return runTargetChildIO(ctx, req, parts, nil, nil)
+	return runTargetChildIO(ctx, req, parts, nil, nil, nil)
 }
 
 // runTargetChildStream is runTargetChild for operations whose child sends
 // sections before its response (a restore): consume reads them from the
 // child's stdout. If consume fails, the child is stopped.
 func runTargetChildStream(ctx context.Context, req targetRequest, parts []sourcePart, consume func(io.Reader) error) (targetResponse, error) {
-	return runTargetChildIO(ctx, req, parts, consume, nil)
+	return runTargetChildIO(ctx, req, parts, consume, nil, nil)
+}
+
+// runTargetChildProgress is runTargetChild, with the child's progress
+// lines (progressPrefix and JSON) passed to onProgress instead of stderr.
+func runTargetChildProgress(ctx context.Context, req targetRequest, parts []sourcePart, onProgress func([]byte)) (targetResponse, error) {
+	return runTargetChildIO(ctx, req, parts, nil, nil, onProgress)
 }
 
 // restoreFD is where the child writes what it restores (a tar stream): a
@@ -156,13 +167,13 @@ const restoreFD = 3
 // writes to restoreFD into restored. What comes through there is from the
 // target: whoever reads it must not trust it.
 func runTargetChildOut(ctx context.Context, req targetRequest, parts []sourcePart, restored io.Writer) (targetResponse, error) {
-	return runTargetChildIO(ctx, req, parts, nil, restored)
+	return runTargetChildIO(ctx, req, parts, nil, restored, nil)
 }
 
 // runTargetChildIO runs the child; consume (when not nil) reads what it
 // sends on stdout before its response, restored (when not nil) gets what it
-// writes to restoreFD.
-func runTargetChildIO(ctx context.Context, req targetRequest, parts []sourcePart, consume func(io.Reader) error, restored io.Writer) (targetResponse, error) {
+// writes to restoreFD, onProgress (when not nil) gets its progress lines.
+func runTargetChildIO(ctx context.Context, req targetRequest, parts []sourcePart, consume func(io.Reader) error, restored io.Writer, onProgress func([]byte)) (targetResponse, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	self, err := os.Executable()
@@ -191,7 +202,11 @@ func runTargetChildIO(ctx context.Context, req targetRequest, parts []sourcePart
 	} else if stdout, err = cmd.StdoutPipe(); err != nil {
 		return targetResponse{}, err
 	}
-	cmd.Stderr = &cleanWriter{w: os.Stderr}
+	var stderr io.Writer = &cleanWriter{w: os.Stderr}
+	if onProgress != nil {
+		stderr = &progressSplitter{onProgress: onProgress, rest: stderr}
+	}
+	cmd.Stderr = stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return targetResponse{}, notStartedError{err}
@@ -593,6 +608,12 @@ func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writ
 			return resp, err
 		}
 		resp.Forgot = req.ID
+	case "mailbox":
+		res, err := serveMailbox(ctx, r, req, progress)
+		if err != nil {
+			return resp, err
+		}
+		resp.Mailbox = res
 	case "site-versions":
 		scan, err := siteVersions(ctx, r, req.Site)
 		if err != nil {
@@ -719,6 +740,41 @@ func (c *countWriter) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
 	c.n += int64(n)
 	return n, err
+}
+
+// progressSplitter passes lines that start with progressPrefix to
+// onProgress (without the prefix) and the rest to rest. Lines longer than
+// maxProgressLine are passed to rest in pieces.
+type progressSplitter struct {
+	onProgress func([]byte)
+	rest       io.Writer
+	buf        []byte
+}
+
+const maxProgressLine = 4096
+
+func (p *progressSplitter) Write(b []byte) (int, error) {
+	n := len(b)
+	for len(b) > 0 {
+		i := bytes.IndexByte(b, '\n')
+		if i < 0 {
+			p.buf = append(p.buf, b...)
+			if len(p.buf) > maxProgressLine {
+				p.rest.Write(p.buf)
+				p.buf = p.buf[:0]
+			}
+			break
+		}
+		line := append(p.buf, b[:i+1]...)
+		p.buf = p.buf[:0]
+		b = b[i+1:]
+		if rest, ok := bytes.CutPrefix(line, []byte(progressPrefix)); ok {
+			p.onProgress(bytes.TrimRight(rest, "\n"))
+			continue
+		}
+		p.rest.Write(line)
+	}
+	return n, nil
 }
 
 // cleanWriter passes text on with control characters other than newline

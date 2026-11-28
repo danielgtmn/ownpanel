@@ -695,6 +695,16 @@ address books (`contacts/<name>.vcf`). Importing the zip into a mailbox
 brings back the mail only; import the calendar and contact files on the
 mailbox's own page.
 
+### Restore from a backup
+
+With backups to a backup target (see [[Backup and Restore|Backup-and-Restore#restore-one-mailbox]]),
+**Restore from backup** on a mailbox puts the mail it had in a backup back
+into a new folder, `Restored <date>` unless you name it otherwise, with the
+folders, marks and dates of then below it. Nothing in the mailbox is
+overwritten or deleted, so it is safe to use when only some messages are
+missing: move what you need back and delete the folder afterwards. The
+owner of the mail domain and administrators can do it.
+
 ## New server address: warm it up
 
 Large providers judge new addresses by their history. For the first weeks,
