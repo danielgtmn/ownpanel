@@ -12,7 +12,7 @@ On the site page, **Source → Link repository** (or **Change**), then **Other G
    - `git@codeberg.org:owner/site.git` or `ssh://git@git.example.org:2222/owner/site.git` for a private (or any) repository, read with the deploy key;
    - `https://codeberg.org/owner/site.git` for a **public** repository, read without a key. The panel never sends a password or token over HTTPS.
 2. **Check the server key.** For an SSH address the panel connects to the server and shows the fingerprint of its key, like `SHA256:mb8qW…`. Compare it with the fingerprint your Git host publishes (in its documentation or settings) and link only if they match: from then on the panel talks only to a server showing exactly this key. For an HTTPS address the panel lists the branches instead.
-3. **Choose the branch** and whether a push publishes the site, and link.
+3. **Choose the branch**, the **folder** if the site is one part of the repository (like `apps/web` in a monorepo, see [[Sites in a folder|Sites-and-Publishing#sites-in-a-folder-of-a-repository-monorepos]]), and whether a push publishes the site, and link. The panel cannot read the repository before its deploy key is added, so a folder that does not exist shows only when settings are suggested or with the first build.
 4. **Add the deploy key** the Source section shows to the repository, with **read access only**:
    - GitHub: the repository's Settings → Deploy keys → Add deploy key (leave "Allow write access" off);
    - GitLab: Settings → Repository → Deploy keys (leave "Grant write permissions" off);
@@ -21,7 +21,7 @@ On the site page, **Source → Link repository** (or **Change**), then **Other G
 5. **Add the notification address.** Right after linking, the panel shows the address and its **secret once**. At the Git host add a webhook with that address and secret, content type `application/json`, for push events (GitLab: the secret goes into "Secret token"). If you lose the secret, make a new address (below).
 6. **Check access.** The panel connects with the deploy key, lists the branches and tells you whether the branch exists.
 
-Changing the branch or "publish on push" later keeps the deploy key and the notification address, so nothing needs to change at the Git host. Linking another repository on the same server keeps the confirmed server key; another server asks for its key again.
+Changing the branch, the folder or "publish on push" later keeps the deploy key and the notification address, so nothing needs to change at the Git host. Linking another repository on the same server keeps the confirmed server key; another server asks for its key again.
 
 ## On the site page
 

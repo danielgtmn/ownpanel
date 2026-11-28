@@ -52,7 +52,7 @@ Asking for permissions now saves you from approving new ones on every installati
 
 GitHub sends a notice to `https://<panel domain>/api/github/webhook` for every push to a repository the app may see. The panel checks it (see [[Security|Security#github]]) and then:
 
-- **A push to the linked branch** of a site with **publish on push** on records a **run** for that site: the commit, its message (first line), its author, who pushed, and the time. Several sites linked to the same repository and branch each get their own run. Sites are found by GitHub's numeric ids of the repository and the installation, never by name.
+- **A push to the linked branch** of a site with **publish on push** on records a **run** for that site: the commit, its message (first line), its author, who pushed, and the time. Several sites linked to the same repository and branch each get their own run, also when each is in its own folder of a monorepo ([[Sites in a folder|Sites-and-Publishing#sites-in-a-folder-of-a-repository-monorepos]]); every push builds each of them, whichever folders it changed. Sites are found by GitHub's numeric ids of the repository and the installation, never by name.
 - A run starts as **waiting** (`queued`). The panel builds one run per site at a time: it downloads the commit from GitHub, builds it in the build environment with the site's build settings, and publishes the output folder as a new version and makes it live, through the same checks and limits as an upload. A newer push replaces a run that has not started (it becomes **replaced by a newer build**, `skipped`); a run that is being built finishes first.
 - **A failed, cancelled or timed-out build changes nothing**: the live version stays. So does a run of a site without build settings: it fails and asks for them.
 - **Build now** on the site page (or the API and MCP) records a run of the newest commit of the linked branch, the same way, started by the person who pressed it.
@@ -139,7 +139,7 @@ See [[Security|Security#github]]: what is stored, how the return from GitHub is 
 
 - HTTP: `/api/github/…` ([[API|API#github]]).
 - MCP: `get_github_status` and `list_github_repositories`, read only ([[MCP|MCP]]). Connecting and removing are done in the web interface.
-- Linking a site: `/api/sites/{name}/source` and the MCP tools `get_site_source`, `list_site_source_repositories`, `list_site_source_branches`, `link_site_source`, `unlink_site_source`.
+- Linking a site: `/api/sites/{name}/source` and the MCP tools `get_site_source`, `list_site_source_repositories`, `list_site_source_branches`, `link_site_source`, `unlink_site_source`. A site in a folder of the repository (`apps/web`) passes `folder`; the panel asks GitHub whether the folder exists on the branch.
 - Previews of pull requests: `PUT /api/sites/{name}/source/previews` and `set_site_pull_request_previews`.
 - Runs: `GET /api/sites/{name}/runs` and the MCP tool `list_site_runs` (read only); the site source also carries the newest run as `last_run`. Build now: `POST /api/sites/{name}/runs` and `start_site_build`; cancel: `POST /api/sites/{name}/runs/{id}/cancel` and `cancel_site_run`; the output: `GET /api/sites/{name}/runs/{id}/log` and `read_site_run_log`.
 - Build settings: `/api/sites/{name}/build-settings` and `get_site_build_settings`, `set_site_build_settings`, `propose_site_build_settings`.
