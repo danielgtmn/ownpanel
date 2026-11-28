@@ -181,6 +181,9 @@ func embedMail(tw *tar.Writer, mail MailSource) error {
 
 func copyMail(tw *tar.Writer, r io.Reader) error {
 	tr := tar.NewReader(r)
+	// lastFile is the name of the file copied last: a report right after
+	// it withdraws it, and the archive already holds what was copied.
+	lastFile := ""
 	for n := 0; ; n++ {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -192,11 +195,21 @@ func copyMail(tw *tar.Writer, r io.Reader) error {
 		if n >= maxMailEntries {
 			return errors.New("too many entries")
 		}
-		if _, ok := hdr.PAXRecords[repo.PAXSkipped]; ok {
-			// A report of something WriteMail left out, not an entry. (A
-			// file it withdrew is in the archive as copied.)
+		if reason, ok := hdr.PAXRecords[repo.PAXSkipped]; ok {
+			// A report of something WriteMail left out, not an entry. The
+			// archive is strict: only files that disappeared or are not
+			// regular files may be missing; anything else (a file that could
+			// not be read, or one withdrawn after it was copied) fails it.
+			if hdr.Name == lastFile {
+				return fmt.Errorf("%q changed while it was copied", hdr.Name)
+			}
+			if reason != skipVanished && reason != skipSpecial {
+				return fmt.Errorf("%q: %s", hdr.Name, reason)
+			}
+			lastFile = ""
 			continue
 		}
+		lastFile = ""
 		name, ok := mailName(hdr.Name)
 		if !ok {
 			return fmt.Errorf("unexpected entry %q", hdr.Name)
@@ -217,6 +230,7 @@ func copyMail(tw *tar.Writer, r io.Reader) error {
 			if _, err := io.Copy(tw, tr); err != nil {
 				return err
 			}
+			lastFile = hdr.Name
 		default:
 			return fmt.Errorf("unexpected entry type of %q", hdr.Name)
 		}

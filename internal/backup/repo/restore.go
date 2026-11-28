@@ -89,8 +89,12 @@ type selection struct {
 }
 
 func (o *RestoreOptions) pickCounted(sel *selection, e *entry) (string, bool) {
-	if sel.strip != "" && e.Path == sel.strip && e.Type != typeDir {
-		sel.notAFolder = true
+	if sel.strip != "" && e.Path == sel.strip {
+		if e.Type != typeDir {
+			sel.notAFolder = true
+		} else {
+			sel.n++ // the folder itself: an empty one is restored as empty
+		}
 	}
 	name, ok := o.pick(sel.strip, e.Path)
 	if ok {

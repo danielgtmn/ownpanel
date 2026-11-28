@@ -281,3 +281,29 @@ func TestArchiveDropsReports(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// The archive is strict: a mail file that could not be read, or one
+// withdrawn after it was copied (padded with zeros), fails it instead of
+// leaving the file out or keeping the padded copy.
+func TestArchiveFailsOnUnreadOrWithdrawnMail(t *testing.T) {
+	for name, write := range map[string]func(mw *tar.Writer){
+		"unread": func(mw *tar.Writer) { writeSkipped(mw, "mail/locked.eml", skipUnread) },
+		"withdrawn": func(mw *tar.Writer) {
+			mw.WriteHeader(&tar.Header{Name: "mail/shrank.eml", Typeflag: tar.TypeReg, Mode: 0o600, Size: 4})
+			mw.Write([]byte("ab\x00\x00"))
+			writeSkipped(mw, "mail/shrank.eml", skipChanged)
+		},
+	} {
+		var out bytes.Buffer
+		w := tar.NewWriter(&out)
+		src := func(o io.Writer) error {
+			mw := tar.NewWriter(o)
+			mw.WriteHeader(&tar.Header{Name: "mail/", Typeflag: tar.TypeDir, Mode: 0o700})
+			write(mw)
+			return mw.Close()
+		}
+		if err := embedMail(w, src); err == nil {
+			t.Errorf("%s: archive accepted it", name)
+		}
+	}
+}

@@ -202,6 +202,9 @@ func Init(ctx context.Context, store depot.Store, key RecoveryKey, opts Options)
 
 // Open opens a target that Init set up.
 func Open(ctx context.Context, store depot.Store, key RecoveryKey, opts Options) (*Repo, error) {
+	if key.isZero() {
+		return nil, ErrWrongKey
+	}
 	data, err := readAll(ctx, store, configName, maxConfigSize)
 	if errors.Is(err, depot.ErrNotFound) {
 		return nil, ErrNoRepository

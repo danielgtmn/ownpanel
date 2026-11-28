@@ -476,13 +476,13 @@ func (b *backupRun) readTar(ctx context.Context, part string, r io.Reader) error
 		}
 		name, verdict := cleanEntryName(part, hdr.Name)
 		if reason, ok := hdr.PAXRecords[PAXSkipped]; ok {
+			if verdict == nameBad {
+				return fmt.Errorf("unexpected report of %q", hdr.Name)
+			}
 			if pending != nil && verdict != nameBad && name == pending.e.Path {
 				pending = nil // withdrawn
 			} else if err := flush(); err != nil {
 				return err
-			}
-			if verdict == nameBad {
-				name = hdr.Name
 			}
 			b.skip(name, reason)
 			continue

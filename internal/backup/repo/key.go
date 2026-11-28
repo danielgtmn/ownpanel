@@ -28,7 +28,14 @@ type RecoveryKey struct {
 
 func keyOfBytes(b *[32]byte) RecoveryKey { return RecoveryKey{k: func() *[32]byte { return b }} }
 
-func (k RecoveryKey) bytes() []byte { return k.k()[:] }
+// bytes returns the key; an empty RecoveryKey gives 32 zero bytes (which no
+// target accepts: Init refuses them and Open checks isZero first).
+func (k RecoveryKey) bytes() []byte {
+	if k.k == nil {
+		return make([]byte, 32)
+	}
+	return k.k()[:]
+}
 
 // ErrRecoveryKeyFormat means a recovery key was mistyped: wrong length,
 // characters that are not part of the encoding, or a wrong check sum.
