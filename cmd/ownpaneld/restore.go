@@ -147,12 +147,7 @@ func runRestore(args []string) error {
 		_, err = io.Copy(io.Discard, content)
 		return err
 	})
-	for _, p := range rep.Moved {
-		fmt.Fprintf(os.Stderr, "Moved aside: %s\n", p)
-	}
-	for _, p := range rep.Removed {
-		fmt.Fprintf(os.Stderr, "Removed stale %s\n", p)
-	}
+	printChanged(os.Stderr, rep)
 	if err != nil {
 		if rep.Files+rep.Dirs+rep.Links > 0 {
 			fmt.Fprintf(os.Stderr, "The restore stopped after %d files; what it wrote is still there.\n", rep.Files)
@@ -166,6 +161,17 @@ func runRestore(args []string) error {
 		strings.Join(rep.Parts, ", "), rep.Files, rep.Dirs, rep.Links, size(rep.Bytes), time.Since(start).Round(time.Second))
 	fmt.Fprintf(os.Stderr, "Start the services: systemctl start %s\n", strings.Join(reversed(services), " "))
 	return nil
+}
+
+// printChanged prints what the restore moved aside or removed. The names
+// come from the backup.
+func printChanged(w io.Writer, rep backup.TargetRestoreReport) {
+	for _, p := range rep.Moved {
+		fmt.Fprintf(w, "Moved aside: %s\n", clean(p))
+	}
+	for _, p := range rep.Removed {
+		fmt.Fprintf(w, "Removed stale %s\n", clean(p))
+	}
 }
 
 // runningServices returns the services systemd runs; none without systemd.

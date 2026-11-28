@@ -164,3 +164,12 @@ func TestRestoreInterruptAtKey(t *testing.T) {
 		t.Fatal("Ctrl-C at the recovery key did not end restore")
 	}
 }
+
+// Names from the backup cannot steer the terminal.
+func TestPrintChangedCleansNames(t *testing.T) {
+	var b strings.Builder
+	printChanged(&b, backup.TargetRestoreReport{Moved: []string{"/data/a\x1b[2Jb"}, Removed: []string{"/data/x\ry"}})
+	if strings.ContainsAny(b.String(), "\x1b\r") {
+		t.Errorf("%q", b.String())
+	}
+}
