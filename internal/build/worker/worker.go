@@ -187,6 +187,13 @@ type job struct {
 	outBytes  int64
 	outFiles  int
 	done      chan struct{}
+
+	// Of an image build (image.go).
+	recipe       string
+	imageID      string
+	imageBytes   int64
+	imageArchive int64
+	imagePorts   []int
 }
 
 // New returns a worker; Prepare makes it ready.
@@ -680,6 +687,12 @@ func (j *job) view() build.Build {
 		HasSource: j.hasSource, Reason: j.reason, Message: j.message, ExitCode: j.exitCode,
 		Limits: j.limits, CreatedAt: stamp(j.created), StartedAt: stamp(j.started), FinishedAt: stamp(j.finished),
 		LogBytes: j.logSize, LogTruncated: j.logCut, OutputBytes: j.outBytes, OutputFiles: j.outFiles,
+		Recipe: j.recipe, ImageID: j.imageID, ImageBytes: j.imageBytes, ImageArchiveBytes: j.imageArchive,
+		ImagePorts: slices.Clone(j.imagePorts),
+	}
+	b.Kind = build.KindFiles
+	if j.spec.IsImage() {
+		b.Kind = build.KindImage
 	}
 	if j.log != nil {
 		b.LogBytes, b.LogTruncated, _, _ = j.log.state()
@@ -809,6 +822,7 @@ func (w *Worker) Remove(id uint64) error {
 	w.mu.Unlock()
 	os.Remove(w.logPath(id))
 	os.Remove(w.outputPath(id))
+	os.Remove(w.imagePath(id))
 	os.Remove(w.sourcePath(id))
 	return nil
 }

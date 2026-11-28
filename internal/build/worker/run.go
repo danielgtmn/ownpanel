@@ -163,7 +163,10 @@ func (w *Worker) execute(ctx context.Context, j *job, logf *logFile) outcome {
 	ws, ctl := filepath.Join(slot, "workspace"), filepath.Join(slot, "control")
 	dirs := []string{ws, ctl}
 	var cache string
-	if spec.Untrusted {
+	if spec.IsImage() {
+		// An image build has no cache: its steps get nothing of earlier
+		// builds.
+	} else if spec.Untrusted {
 		// A cache of its own in the slot (the slot's quota, emptied with
 		// it), never the site's.
 		cache = filepath.Join(slot, "cache")
@@ -200,6 +203,9 @@ func (w *Worker) execute(ctx context.Context, j *job, logf *logFile) outcome {
 	case err != nil:
 		w.log.Error("unpacking the source", "build", spec.ID, "err", err)
 		return failed(build.ReasonInternal, "the source tree could not be unpacked")
+	}
+	if spec.IsImage() {
+		return w.executeImage(ctx, j, ws, ctl, resolvers, img, logf)
 	}
 	if err := writeControl(ctl, spec); err != nil {
 		w.log.Error("control files", "build", spec.ID, "err", err)

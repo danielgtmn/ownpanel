@@ -117,6 +117,20 @@ func (w *Worker) Handler() http.Handler {
 		_ = http.NewResponseController(rw).SetWriteDeadline(time.Time{})
 		_, _ = io.Copy(rw, f)
 	}))
+	mux.HandleFunc("GET "+build.PathBuilds+"/{id}/image", w.withID(func(rw http.ResponseWriter, r *http.Request, id uint64) {
+		f, err := w.ImageArchive(id)
+		if err != nil {
+			writeError(rw, err)
+			return
+		}
+		defer f.Close()
+		rw.Header().Set("Content-Type", "application/x-tar")
+		if st, err := f.Stat(); err == nil {
+			rw.Header().Set("Content-Length", strconv.FormatInt(st.Size(), 10))
+		}
+		_ = http.NewResponseController(rw).SetWriteDeadline(time.Time{})
+		_, _ = io.Copy(rw, f)
+	}))
 	mux.HandleFunc("GET "+build.PathCaches, func(rw http.ResponseWriter, r *http.Request) {
 		cs, err := w.Caches()
 		reply(rw, cs, err)

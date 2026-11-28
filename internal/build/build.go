@@ -56,6 +56,8 @@ const StateFile = "/etc/ownpanel/builds"
 //	GET    /builds/{id}/log        the log as text; ?offset=N skips N bytes,
 //	                               ?follow=1 keeps the answer open until the build ends
 //	GET    /builds/{id}/output     the output folder as tar.gz (after success)
+//	GET    /builds/{id}/image      the app image as an OCI archive (after
+//	                               success of a KindImage build)
 //	DELETE /builds/{id}            204; stops the build and removes everything of it
 //	GET    /caches                 []Cache
 //	DELETE /caches/{site}          204; 409 while a build of the site runs
@@ -325,11 +327,24 @@ type Spec struct {
 	// of their own, in their slot, removed with it, instead of the site's:
 	// what they leave there can never reach a later build of the site.
 	Untrusted bool `json:"untrusted,omitempty"`
+	// Kind is KindFiles ("" too) or KindImage. An image build has no
+	// Command and no Output: it builds the tree's Dockerfile, or, without
+	// one, Preset with Image as the base of its stages. Env are build
+	// arguments of the Dockerfile and Secrets its secrets (RUN
+	// --mount=type=secret,id=NAME); the presets give both to their steps.
+	Kind   string `json:"kind,omitempty"`
+	Preset string `json:"preset,omitempty"`
 }
+
+// IsImage tells whether the build makes an app image.
+func (s Spec) IsImage() bool { return s.Kind == KindImage }
 
 // String and GoString keep the command and the variables out of logs and
 // error messages that print a Spec.
 func (s Spec) String() string {
+	if s.IsImage() {
+		return fmt.Sprintf("app image build %d (site %s, image %s)", s.ID, s.Site, s.Image)
+	}
 	return fmt.Sprintf("build %d (site %s, image %s)", s.ID, s.Site, s.Image)
 }
 
@@ -367,6 +382,22 @@ func (s Spec) Validate() error {
 	if !nameRe.MatchString(s.Image) {
 		return errors.New("the image name is not valid")
 	}
+	switch s.Kind {
+	case "", KindFiles:
+		if s.Preset != "" {
+			return errors.New("only app images have a preset")
+		}
+	case KindImage:
+		if !ValidPreset(s.Preset) {
+			return errors.New("the preset is not known")
+		}
+		if s.Command != "" || s.Output != "" {
+			return errors.New("an app image has no build command and no output folder")
+		}
+		return s.validateEnv()
+	default:
+		return errors.New("the kind of build is not known")
+	}
 	switch {
 	case strings.TrimSpace(s.Command) == "":
 		return errors.New("the build command is empty")
@@ -378,6 +409,11 @@ func (s Spec) Validate() error {
 	if _, err := CleanOutput(s.Output); err != nil {
 		return err
 	}
+	return s.validateEnv()
+}
+
+// validateEnv checks the variables of a Spec.
+func (s Spec) validateEnv() error {
 	if len(s.Env)+len(s.Secrets) > MaxEnvVars {
 		return fmt.Errorf("more than %d environment variables", MaxEnvVars)
 	}
@@ -449,6 +485,19 @@ type Build struct {
 	// OutputBytes and OutputFiles describe the output of a successful build.
 	OutputBytes int64 `json:"output_bytes,omitempty"`
 	OutputFiles int   `json:"output_files,omitempty"`
+	// Kind is the Spec's (KindFiles or KindImage).
+	Kind string `json:"kind,omitempty"`
+	// Of a successful image build: Recipe says how it was made
+	// (RecipeDockerfile or a preset), ImageID is the image's ID,
+	// ImageBytes its unpacked size, ImageArchiveBytes the size of the
+	// archive GET /builds/{id}/image sends, and ImagePorts the ports it
+	// declares (EXPOSE). The worker only reports them; the app service
+	// checks the archive itself.
+	Recipe            string `json:"recipe,omitempty"`
+	ImageID           string `json:"image_id,omitempty"`
+	ImageBytes        int64  `json:"image_bytes,omitempty"`
+	ImageArchiveBytes int64  `json:"image_archive_bytes,omitempty"`
+	ImagePorts        []int  `json:"image_ports,omitempty"`
 }
 
 // ImageStatus is one image of the list and whether the worker has it.

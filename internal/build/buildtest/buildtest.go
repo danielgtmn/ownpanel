@@ -33,6 +33,11 @@ type Result struct {
 	ExitCode int
 	// Output is the output archive after success.
 	Output []byte
+	// Image and ImageID are the image archive of an image build after
+	// success (GET /builds/{id}/image), Recipe how it was made.
+	Image   []byte
+	ImageID string
+	Recipe  string
 	// Log is the build's log. With Hold, Running is what the log holds
 	// while the build runs; Log follows it once the build ended.
 	Log     string
@@ -340,6 +345,22 @@ func (f *Fake) handler() http.Handler {
 		f.mu.Unlock()
 		w.Write(out)
 	})
+	mux.HandleFunc("GET /builds/{id}/image", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		fb := get(w, r)
+		if fb == nil {
+			f.mu.Unlock()
+			return
+		}
+		if fb.b.State != build.StateSucceeded || !fb.spec.IsImage() {
+			f.mu.Unlock()
+			fail(w, http.StatusConflict, "the build has no image")
+			return
+		}
+		out := fb.res.Image
+		f.mu.Unlock()
+		w.Write(out)
+	})
 	mux.HandleFunc("DELETE /builds/{id}", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -365,6 +386,13 @@ func (f *Fake) finish(fb *fakeBuild) {
 	fb.b.State, fb.b.Reason, fb.b.Message, fb.b.ExitCode = res.State, res.Reason, res.Message, res.ExitCode
 	fb.b.FinishedAt = now()
 	fb.b.LogBytes = int64(len(res.Running + res.Log))
+	fb.b.Kind = build.KindFiles
+	if fb.spec.IsImage() {
+		fb.b.Kind = build.KindImage
+		if res.State == build.StateSucceeded {
+			fb.b.ImageID, fb.b.ImageArchiveBytes, fb.b.Recipe = res.ImageID, int64(len(res.Image)), res.Recipe
+		}
+	}
 }
 
 // SiteArchive packs files into a tar.gz.
