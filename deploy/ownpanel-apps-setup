@@ -437,23 +437,41 @@ start() {
   log "the app disk is in place: $((disk_kb / 1024)) MB, images $((images_kb / 1024)) MB, $max_apps apps of $((app_kb / 1024)) MB"
 }
 
+# app_pids: the processes (not those that already ended) whose real or
+# effective user id is the app user's or one of its subordinate ids (the
+# users inside its containers).
+app_pids() {
+  local ranges
+  ranges=$(awk -F: -v u="$APPS_USER" '$1 == u && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ { print $2, $2 + $3 - 1 }' /etc/subuid 2>/dev/null | tr '\n' ' ')
+  ps -e -o pid=,stat=,ruid=,euid= | awk -v uid="$uid" -v r="$ranges" '
+    BEGIN { n = split(r, a, " ") }
+    function ours(x, j) {
+      if (x == uid) return 1
+      for (j = 1; j < n; j += 2) if (x + 0 >= a[j] + 0 && x + 0 <= a[j + 1] + 0) return 1
+      return 0
+    }
+    $2 !~ /^Z/ && (ours($3) || ours($4)) { print $1 }'
+}
+
 # teardown: every app is stopped first (the runtime unit, whose control
 # group holds every process of every app, and the app service), and only
-# when nothing of the app user is left the filter goes and the disk is
-# unmounted.
+# when no process of the app user or of its subordinate ids is left the
+# filter goes and the disk is unmounted.
 teardown() {
-  local u n
+  local u n pids
   for u in ownpanel-apps.service ownpanel-apps-runtime.service; do
     systemctl stop "$u" 2>/dev/null || true
   done
   if id -u "$APPS_USER" >/dev/null 2>&1; then
     uid=$(id -u "$APPS_USER")
-    pkill -KILL -U "$uid" 2>/dev/null || true
     for n in 1 2 3 4 5 6 7 8 9 10; do
-      pgrep -U "$uid" >/dev/null || break
+      pids=$(app_pids)
+      [ -n "$pids" ] || break
+      # shellcheck disable=SC2086 # one process id per word
+      kill -KILL $pids 2>/dev/null || true
       sleep 0.5
     done
-    if pgrep -U "$uid" >/dev/null; then die "processes of $APPS_USER are still running; the filter and the disk stay"; fi
+    if [ -n "$(app_pids)" ]; then die "processes of $APPS_USER or of its subordinate ids are still running; the filter and the disk stay"; fi
   fi
   if command -v nft >/dev/null; then nft delete table inet "$TABLE" 2>/dev/null || true; fi
   rm -f "$RUN/resolvers" "$RUN/resolv.conf"
