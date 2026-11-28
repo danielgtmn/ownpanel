@@ -15,6 +15,7 @@ import {
   scheduleText,
   settingsFromDraft,
   targetState,
+  isBusy,
   mayClose,
   targetChange,
   validateDraft,
@@ -173,6 +174,11 @@ describe('target state', () => {
   it('shows running before failure, failure before success', () => {
     expect(targetState(targetFixture()).label).toBe('No backup yet')
     expect(targetState(targetFixture({ requested: true })).label).toBe('Waiting to start')
+    // A request nobody took up is a problem, and can be asked for again.
+    const stuck = targetFixture({ requested: true, request_stuck: true })
+    expect(targetState(stuck)).toEqual({ tone: 'warning', label: "Didn't start" })
+    expect(isBusy(stuck)).toBe(false)
+    expect(isBusy(targetFixture({ requested: true }))).toBe(true)
     expect(targetState(targetFixture({ last_run: run, last_success: { ...run, status: 'succeeded' } })).label).toBe('Last backup failed')
     expect(targetState(targetFixture({ last_run: run, running: { trigger: 'manual', started_at: run.started_at } })).label).toBe('Backing up')
   })

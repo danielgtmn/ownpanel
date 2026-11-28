@@ -60,6 +60,13 @@
 
 /* Printing while the key is shown prints only the key. Other pages print as usual. */
 @media print {
+  /* The page under the dialog is taken out entirely, not just hidden: a long page would otherwise still print as
+     many empty sheets, with the key on one of them. */
+  body:has(.recovery-key-print) > :not(:has(.recovery-key-print)),
+  body:has(.recovery-key-print) #root > :not(:has(.recovery-key-print)) {
+    display: none;
+  }
+
   body:has(.recovery-key-print) * {
     visibility: hidden;
   }

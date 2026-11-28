@@ -40,6 +40,17 @@ export function Progress({ target }: { target: BackupTarget }) {
       </div>
     )
   }
+  if (target.requested && target.request_stuck) {
+    return (
+      <div className="backup-alert" role="status">
+        <strong>The backup you asked for hasn't started.</strong>
+        <p className="backup-error-summary">
+          It has been waiting for more than 15 minutes, so the server's backup service may not be running. Choose
+          “Back up now” to ask again. If it still doesn't start, the server needs a look.
+        </p>
+      </div>
+    )
+  }
   if (target.requested) {
     return (
       <div className="backup-progress" role="status" aria-live="polite">

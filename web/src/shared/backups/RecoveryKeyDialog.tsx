@@ -6,7 +6,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useEffect, useState } from 'react'
 import { replaceHash } from '../routing/index.ts'
 import { copyText } from '../ui/index.ts'
-import { clearRecoveryKey, hashWhileKeyPending, recoveryKeyGroups, usePendingRecoveryKey } from './recoveryKey.ts'
+import { finishRecoveryKey, getRecoveryKey, hashWhileKeyPending, recoveryKeyGroups, usePendingRecoveryKey } from './recoveryKey.ts'
 
 export function RecoveryKeyView({ recoveryKey }: { recoveryKey: string }) {
   const groups = recoveryKeyGroups(recoveryKey)
@@ -21,6 +21,15 @@ export function RecoveryKeyView({ recoveryKey }: { recoveryKey: string }) {
 
 function RecoveryKeyContent({ recoveryKey, serverName }: { recoveryKey: string; serverName: string }) {
   const [saved, setSaved] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+
+  async function done() {
+    setProblem(null)
+    const result = await finishRecoveryKey()
+    if (result.ok) toast.success('Backups are set up. The first one runs at the next scheduled time, or start one now.')
+    else if (result.signedOut) toast.info('Sign in again to finish setting up backups. The recovery key is shown again then.')
+    else setProblem(result.message)
+  }
 
   return (
     <>
@@ -35,8 +44,9 @@ function RecoveryKeyContent({ recoveryKey, serverName }: { recoveryKey: string; 
         <p className="recovery-key-print-title">Recovery key for the backups of {serverName}</p>
         <RecoveryKeyView recoveryKey={recoveryKey} />
         <p className="muted recovery-key-note">
-          This is the only time it is shown. Keep it somewhere other than this server, like a password manager or a
-          printout in a safe place. Letters and digits are enough: dashes and upper or lower case don't matter.
+          Once you confirm you saved it, it is never shown again. Keep it somewhere other than this server, like a
+          password manager or a printout in a safe place. Letters and digits are enough: dashes and upper or lower case
+          don't matter.
         </p>
       </div>
       <div className="recovery-key-actions">
@@ -49,15 +59,13 @@ function RecoveryKeyContent({ recoveryKey, serverName }: { recoveryKey: string; 
         </Checkbox>
         <FieldLabel>I saved the recovery key somewhere other than this server</FieldLabel>
       </Field>
+      {problem ? (
+        <p className="form-error" role="alert">
+          {problem}
+        </p>
+      ) : null}
       <div className="form-actions">
-        <Button
-          data-variant="solid"
-          disabled={!saved}
-          onClick={() => {
-            clearRecoveryKey()
-            toast.success('Backups are set up. The first one runs at the next scheduled time, or start one now.')
-          }}
-        >
+        <Button data-variant="solid" disabled={!saved} pendingAnnouncement="Saving" onClick={done}>
           Done
         </Button>
       </div>
@@ -79,7 +87,10 @@ export function PendingRecoveryKey({ serverName }: { serverName: string }) {
       const back = hashWhileKeyPending(window.location.hash)
       if (back !== null) replaceHash(back)
     }
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
+    const warn = (event: BeforeUnloadEvent) => {
+      // Asked at the moment of leaving: right after Done the page may reload for a newer panel version.
+      if (getRecoveryKey() !== null) event.preventDefault()
+    }
     stay()
     window.addEventListener('hashchange', stay)
     window.addEventListener('beforeunload', warn)

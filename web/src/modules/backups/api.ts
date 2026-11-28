@@ -64,6 +64,8 @@ export type BackupTarget = {
   overdue: boolean
   running: { trigger: 'schedule' | 'manual'; started_at: string } | null
   requested: boolean
+  /** "Back up now" waited more than 15 minutes while no backup ran; asking again replaces it. */
+  request_stuck?: boolean
   checked_at: string | null
   check_error: string
   created_at: string
@@ -74,6 +76,8 @@ export type BackupStatus = {
   scheduled: boolean
   can_connect: boolean
   recovery_key_set: boolean
+  /** Nobody confirmed yet that the recovery key is kept safe: it can be fetched again. */
+  recovery_key_unconfirmed?: boolean
   targets: BackupTarget[]
 }
 

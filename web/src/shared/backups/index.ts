@@ -1,6 +1,8 @@
 import './recoveryKey.css'
 export {
   clearRecoveryKey,
+  fetchRecoveryKey,
+  finishRecoveryKey,
   getRecoveryKey,
   hashWhileKeyPending,
   recoveryKeyGroups,
@@ -8,5 +10,6 @@ export {
   showRecoveryKey,
   subscribeRecoveryKey,
   usePendingRecoveryKey,
+  type DoneResult,
 } from './recoveryKey.ts'
 export { PendingRecoveryKey, RecoveryKeyView } from './RecoveryKeyDialog.tsx'

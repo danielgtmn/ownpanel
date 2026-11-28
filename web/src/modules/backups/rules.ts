@@ -372,17 +372,18 @@ export function pruneProblem(message: string): string | null {
 export function skippedText(run: BackupRun): string | null {
   if (!run.skipped) return null
   return run.skipped === 1
-    ? "1 file couldn't be read and was left out. Everything else is saved."
-    : `${run.skipped.toLocaleString()} files couldn't be read and were left out. Everything else is saved.`
+    ? "1 file was left out: it couldn't be read or isn't an ordinary file. Everything else is saved."
+    : `${run.skipped.toLocaleString()} files were left out: they couldn't be read or aren't ordinary files. Everything else is saved.`
 }
 
 export type TargetState =
   | { tone: 'neutral'; label: 'Waiting to start' | 'Backing up' | 'No backup yet' }
-  | { tone: 'warning'; label: 'Last backup failed' | 'Overdue' }
+  | { tone: 'warning'; label: 'Last backup failed' | 'Overdue' | "Didn't start" }
   | { tone: 'positive'; label: 'Backed up' }
 
 export function targetState(target: BackupTarget): TargetState {
   if (target.running) return { tone: 'neutral', label: 'Backing up' }
+  if (target.requested && target.request_stuck) return { tone: 'warning', label: "Didn't start" }
   if (target.requested) return { tone: 'neutral', label: 'Waiting to start' }
   if (target.last_run?.status === 'failed') return { tone: 'warning', label: 'Last backup failed' }
   if (target.overdue) return { tone: 'warning', label: 'Overdue' }
@@ -390,8 +391,10 @@ export function targetState(target: BackupTarget): TargetState {
   return { tone: 'neutral', label: 'No backup yet' }
 }
 
+// A backup runs, or "back up now" waits for it to start. A request that
+// waited too long (request_stuck) isn't: it can be asked for again.
 export function isBusy(target: BackupTarget): boolean {
-  return target.running !== null || target.requested
+  return target.running !== null || (target.requested && !target.request_stuck)
 }
 
 export function runSummary(run: BackupRun): string {

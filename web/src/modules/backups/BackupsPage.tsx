@@ -1,9 +1,9 @@
 import { confirm } from '@ui-sdk/react/alert-dialog'
 import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ApiError, errorMessage } from '../../shared/api/index.ts'
-import { showRecoveryKey } from '../../shared/backups/index.ts'
+import { fetchRecoveryKey, showRecoveryKey, usePendingRecoveryKey } from '../../shared/backups/index.ts'
 import { usePageTitle, useResource } from '../../shared/hooks/index.ts'
 import { EmptyState, ErrorState, LoadingState, PageHeader } from '../../shared/ui/index.ts'
 import {
@@ -59,6 +59,43 @@ export function BackupsPage() {
   const reloadFailed = backups.status === 'error' && status !== null
   const anyBusy = status?.targets.some(isBusy) ?? false
   const { reload } = backups
+
+  // A recovery key nobody confirmed as kept safe yet (the page was reloaded,
+  // the answer that carried it got lost, another admin set backups up) is
+  // fetched and shown again, once for each state the page loaded.
+  const pendingKey = usePendingRecoveryKey()
+  const fetchedFor = useRef<BackupStatus | null>(null)
+  const [keyProblem, setKeyProblem] = useState<string | null>(null)
+  useEffect(() => {
+    if (!status?.recovery_key_unconfirmed || fetchedFor.current === status) return
+    fetchedFor.current = status
+    // The key on screen already is the one this state speaks of.
+    if (pendingKey !== null) return
+    let live = true
+    fetchRecoveryKey().then(
+      (key) => {
+        if (!live) return
+        setKeyProblem(null)
+        if (key) showRecoveryKey(key)
+      },
+      () => {
+        if (live) setKeyProblem("The recovery key couldn't be loaded. Reload the page to try again.")
+      },
+    )
+    return () => {
+      live = false
+    }
+  }, [status, pendingKey])
+
+  // Once the key was confirmed, the page shows the state that follows.
+  const hadKey = useRef(false)
+  useEffect(() => {
+    if (pendingKey !== null) hadKey.current = true
+    else if (hadKey.current) {
+      hadKey.current = false
+      void reload()
+    }
+  }, [pendingKey, reload])
 
   // While a backup waits or runs, look again every few seconds.
   useEffect(() => {
@@ -169,6 +206,11 @@ export function BackupsPage() {
             </p>
           ) : null}
           <Notices status={status} />
+          {keyProblem ? (
+            <p className="notice backup-notice" role="alert">
+              {keyProblem}
+            </p>
+          ) : null}
           {hasTargets ? (
             <div className="backup-targets">
               {status.targets.map((target) => (

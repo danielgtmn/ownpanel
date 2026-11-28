@@ -27,7 +27,8 @@ search `node_modules/@ui-sdk/react/docs/core.md` by heading, and read
   the DNS module, Settings and the domain page), `backups/` (a new
   recovery key: kept in memory above the pages and shown by the shell until
   the person confirms they saved it, so going back or being signed out can't
-  lose it).
+  lose it; while it is shown the page doesn't reload for a newer panel
+  version, see `holdReload()` in `api/`).
 - `src/modules/<name>/` is one self-contained area of the panel (for example
   `sites`). A module exports a single `PanelModule` from its `index.ts` and is
   listed in `src/modules/registry.ts`. Modules never import from each other.

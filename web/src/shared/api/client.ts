@@ -2,7 +2,17 @@ import { BUILD_HEADER, createBuildWatch } from './build.ts'
 
 const BASE_PATH = '/api'
 
-const noticeBuild = createBuildWatch()
+const build = createBuildWatch()
+
+// Holds back the reload for a newer panel version until the returned function is called: for something on
+// screen that would be lost by reloading, like a new recovery key. The reload follows then.
+export function holdReload(): () => void {
+  const release = build.hold()
+  return () => {
+    release()
+    setTimeout(() => build.reloadIfDue(), 0)
+  }
+}
 
 export class ApiError extends Error {
   status: number
@@ -97,9 +107,12 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     throw new ApiError(0, OFFLINE_MESSAGE)
   }
 
-  // The panel was updated since this page was loaded: it reloads now, so nothing (no sign-in screen, no error)
-  // should happen on the way.
-  if (noticeBuild(response.headers.get(BUILD_HEADER))) return new Promise<T>(() => {})
+  // The panel was updated since this page was loaded, so the page reloads. A failed answer is dropped on the way
+  // (no sign-in screen, no error): the new version may well have answered it differently. An answer that worked
+  // is handed over first, since it can hold something shown only once (a new recovery key); the reload follows
+  // once the caller had it, unless something holds it back (see holdReload).
+  const outdated = build.notice(response.headers.get(BUILD_HEADER))
+  if (outdated && !response.ok && build.reloadIfDue()) return new Promise<T>(() => {})
 
   if (method !== 'GET' && (response.ok || response.status === 502)) changeListeners.forEach((listener) => listener())
   if (!response.ok) {
@@ -107,12 +120,19 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     if (error.status === 401 && !options.silentUnauthorized) unauthorizedHandler?.()
     throw error
   }
-  if (response.status === 204) return undefined as T
-  try {
-    return (await response.json()) as T
-  } catch {
-    throw new ApiError(response.status, fallbackMessage(500))
+  let data: T
+  if (response.status === 204) {
+    data = undefined as T
+  } else {
+    try {
+      data = (await response.json()) as T
+    } catch {
+      throw new ApiError(response.status, fallbackMessage(500))
+    }
   }
+  // Timers run after the caller's own steps that follow the answer (they wait for no timer themselves).
+  if (outdated) setTimeout(() => build.reloadIfDue(), 0)
+  return data
 }
 
 export function isUnauthorized(error: unknown): boolean {

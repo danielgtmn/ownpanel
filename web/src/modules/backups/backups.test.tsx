@@ -84,7 +84,7 @@ describe('a target', () => {
     const html = renderToStaticMarkup(
       <RunRow run={{ ...run, skipped: 7, skipped_first: [{ path: 'sites/blog/releases/1/sock', reason: 'special file' }] }} />,
     )
-    expect(html).toContain('7 files couldn&#x27;t be read and were left out')
+    expect(html).toContain('7 files were left out: they couldn&#x27;t be read or aren&#x27;t ordinary files')
     expect(html).toContain('sites/blog/releases/1/sock')
     expect(html).toContain('and 6 more')
   })
