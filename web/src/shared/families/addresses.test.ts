@@ -115,6 +115,47 @@ describe('collectAddresses', () => {
     })
     expect(hosts(list)).toEqual(['example.com', 'www.example.com', 'a.b.example.com', 'aa.example.com', 'b.example.com'])
   })
+
+  it('marks the names mail programs set themselves up with as used by e-mail, not as unused', () => {
+    const records = ['autoconfig', 'autodiscover', 'autoconfig.shop', 'autoconfig-test'].map((name) => ({
+      name,
+      type: 'CNAME',
+    }))
+    const list = collectAddresses(
+      'example.com',
+      { ...empty, mailDomains: [{ domain: 'Example.com', active: true }] },
+      [{ zone: 'example.com', records }],
+    )
+    const use = (host: string) => list.find((address) => address.host === host)?.use
+    expect(use('autoconfig.example.com')).toEqual({
+      kind: 'mail-setup',
+      program: 'any',
+      domain: 'example.com',
+      mailHere: true,
+    })
+    expect(use('autodiscover.example.com')).toEqual({
+      kind: 'mail-setup',
+      program: 'outlook',
+      domain: 'example.com',
+      mailHere: true,
+    })
+    // Mail for shop.example.com runs elsewhere: still its setup name, just not served here.
+    expect(use('autoconfig.shop.example.com')).toEqual({
+      kind: 'mail-setup',
+      program: 'any',
+      domain: 'shop.example.com',
+      mailHere: false,
+    })
+    expect(use('autoconfig-test.example.com')).toEqual({ kind: 'none' })
+  })
+
+  it('keeps a website or redirect on a mail setup name', () => {
+    const list = collectAddresses('example.com', {
+      ...empty,
+      redirects: [{ id: '1', source: 'autodiscover.example.com', target: 'https://example.org' }],
+    })
+    expect(list.find((address) => address.host === 'autodiscover.example.com')?.use.kind).toBe('redirect')
+  })
 })
 
 describe('recordHost', () => {
@@ -132,18 +173,25 @@ describe('address states', () => {
   const redirect: Address = { host: 'go.example.com', wildcard: false, use: { kind: 'redirect', id: '1', target: 'https://x.org' } }
   const unused: Address = { host: 'shop.example.com', wildcard: false, use: { kind: 'none' } }
   const wildcard: Address = { host: '*.example.com', wildcard: true, use: { kind: 'none' } }
+  const mailSetup: Address = {
+    host: 'autoconfig.example.com',
+    wildcard: false,
+    use: { kind: 'mail-setup', program: 'any', domain: 'example.com', mailHere: true },
+  }
 
   it('maps what an address serves to its state', () => {
     expect(addressState(site)).toBe('website')
     expect(addressState(redirect)).toBe('redirect')
     expect(addressState(unused)).toBe('unused')
     expect(addressState(wildcard)).toBe('wildcard')
+    expect(addressState(mailSetup)).toBe('mail-setup')
   })
 
   it('offers actions only on unused addresses, and adding to a website only when there is one', () => {
     expect(addressActions(site, 2)).toEqual([])
     expect(addressActions(redirect, 2)).toEqual([])
     expect(addressActions(wildcard, 2)).toEqual([])
+    expect(addressActions(mailSetup, 2)).toEqual([])
     expect(addressActions(unused, 2)).toEqual(['add-website', 'add-redirect', 'add-to-website'])
     expect(addressActions(unused, 0)).toEqual(['add-website', 'add-redirect'])
   })
@@ -153,6 +201,7 @@ describe('address states', () => {
     expect(checksOnLoad(redirect)).toBe(true)
     expect(checksOnLoad(unused)).toBe(false)
     expect(checksOnLoad(wildcard)).toBe(false)
+    expect(checksOnLoad(mailSetup)).toBe(false)
   })
 })
 
