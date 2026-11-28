@@ -11,7 +11,9 @@ import type {
   MailAlias,
   MailDomain,
   Mailbox,
+  MailboxBackups,
   MailboxChange,
+  MailRestore,
   MailboxKind,
   NewMailbox,
   MailboxRules,
@@ -201,6 +203,16 @@ export const getImport = (domain: string, localPart: string, id: string) =>
   request<MailImport>(`${mailboxPath(domain, localPart)}/imports/${encodeSegment(id)}`)
 export const cancelImport = (domain: string, localPart: string, id: string) =>
   request<void>(`${mailboxPath(domain, localPart)}/imports/${encodeSegment(id)}`, { method: 'DELETE' })
+export async function listMailboxBackups(domain: string, localPart: string): Promise<MailboxBackups> {
+  const data = await request<MailboxBackups>(`${mailboxPath(domain, localPart)}/backups`)
+  return { backups: data.backups ?? [], unavailable: data.unavailable ?? [] }
+}
+export const startRestore = (domain: string, localPart: string, target: string, snapshot: string, folder: string) =>
+  request<MailRestore>(`${mailboxPath(domain, localPart)}/restore`, { method: 'POST', body: { target, snapshot, folder } })
+export const getRestore = (domain: string, localPart: string) =>
+  request<MailRestore | null>(`${mailboxPath(domain, localPart)}/restore`)
+export const cancelRestore = (domain: string, localPart: string) =>
+  request<void>(`${mailboxPath(domain, localPart)}/restore`, { method: 'DELETE' })
 // A file download, opened as a link (the session cookie goes along).
 export const exportHref = (domain: string, localPart: string) => `/api${mailboxPath(domain, localPart)}/export`
 

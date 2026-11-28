@@ -190,6 +190,9 @@ type Service struct {
 	setupHosts setupHostsState
 	// importRate limits imports per person (mailtransfer.go).
 	importRate importRate
+	// mailRestores are the restores of mailboxes from backups
+	// (mailrestore.go).
+	mailRestores mailRestores
 	// previewSecret derives the addresses and keys of previews
 	// (previews.go). Set once in New.
 	previewSecret []byte

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,7 +26,10 @@ import (
 // childTargets is the panel's panel.BackupTargets.
 type childTargets struct{}
 
-var _ panel.BackupTargets = childTargets{}
+var (
+	_ panel.BackupTargets   = childTargets{}
+	_ panel.BackupMailboxes = childTargets{}
+)
 
 func (childTargets) Init(ctx context.Context, c target.Config, key string) (string, error) {
 	resp, err := runTargetChild(ctx, targetRequest{Op: "init", Target: c, Key: key}, nil)
@@ -61,6 +65,27 @@ func (childTargets) Snapshots(ctx context.Context, c target.Config, key string) 
 			Files: s.Files, Bytes: s.Bytes, Error: clean(s.Error), Code: s.Code})
 	}
 	return out, nil
+}
+
+func (childTargets) RestoreMailbox(ctx context.Context, c target.Config, key string, req panel.BackupMailboxRequest,
+	progress func(panel.BackupMailboxProgress)) (panel.BackupMailboxArchive, error) {
+	treq := targetRequest{Op: "mailbox", Target: c, Key: key, Snapshot: req.Snapshot, StorageID: req.StorageID,
+		Folder: req.Folder, WorkDir: req.WorkDir}
+	resp, err := runTargetChildProgress(ctx, treq, nil, func(line []byte) {
+		var p mailboxProgress
+		if progress != nil && json.Unmarshal(line, &p) == nil {
+			progress(panel.BackupMailboxProgress{Messages: p.Messages, Bytes: p.Bytes})
+		}
+	})
+	if err != nil {
+		return panel.BackupMailboxArchive{}, err
+	}
+	m := resp.Mailbox
+	if m == nil {
+		return panel.BackupMailboxArchive{}, errors.New("no result from the restore")
+	}
+	return panel.BackupMailboxArchive{Zip: m.Zip, Size: m.Size, Messages: m.Messages, Bytes: m.Bytes, Folders: m.Folders,
+		Deleted: m.Deleted, TooLarge: m.TooLarge, Unindexed: m.Unindexed, NoIndex: m.NoIndex}, nil
 }
 
 // testResult is what the "test" operation found.

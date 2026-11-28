@@ -87,6 +87,7 @@ func Handler(p *panel.Service, version string, opts ...Option) http.Handler {
 	addRedirectTools(srv, p)
 	addBackupTools(srv, p)
 	addMailTools(srv, p)
+	addMailRestoreTools(srv, p)
 	addMailAccountTools(srv, p)
 	addSharingTools(srv, p)
 	addMailRulesTools(srv, p)

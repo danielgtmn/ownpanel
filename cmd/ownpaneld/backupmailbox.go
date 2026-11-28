@@ -1,0 +1,429 @@
+package main
+
+import (
+	"archive/tar"
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	backuprepo "github.com/danielgtmn/ownpanel/internal/backup/repo"
+	mailconfig "github.com/danielgtmn/ownpanel/internal/mail/config"
+	"github.com/danielgtmn/ownpanel/internal/mail/storage"
+	"github.com/danielgtmn/ownpanel/internal/mail/transfer"
+)
+
+// The "mailbox" operation of the backup child (#164): it fetches the mail of
+// one mailbox from a snapshot and writes it as a zip in the form of the mail
+// service's own export, every folder below one new folder ("Restored
+// 2026-11-28/INBOX", …), with the flags and received dates from the
+// snapshot's mail index. The panel hands that zip to the mail service's
+// import; nothing here touches the mail service's data.
+//
+// What comes from the target is untrusted: only plain files directly in
+// mail/messages/<storage id>/ with the name form of a message file are
+// taken, each at most maxRestoreMessage bytes; the index is read read-only
+// for the one mailbox (storage.ReadBackupIndex), its folder names and flags
+// checked like a client's; the zip may not grow past what an import takes;
+// and the work stops before the disk gets full.
+
+const (
+	// maxRestoreMessage: larger messages are left out (the mail service's
+	// own limit is lower).
+	maxRestoreMessage = 256 << 20
+	// restoreMinFree is the free space the work leaves on the disk.
+	restoreMinFree = 1 << 30
+	// restoreSpaceEvery: how often (bytes written) free space is checked.
+	restoreSpaceEvery = 64 << 20
+	// maxRestoreDepth: folders below the new folder keep at most this many
+	// levels (the import takes 20 in all); deeper levels are joined.
+	maxRestoreDepth = 19
+	// restoreArchiveName is the zip's name in its work folder.
+	restoreArchiveName = "restore.zip"
+	// progressPrefix starts a progress line of the child on stderr.
+	progressPrefix = "progress "
+)
+
+// mailboxArchive is the result of the "mailbox" operation.
+type mailboxArchive struct {
+	// Zip is the zip's path; its folder (inside the work folder of the
+	// request) is the caller's to remove.
+	Zip  string `json:"zip"`
+	Size int64  `json:"size"`
+	// Messages went into the zip; Bytes is their size as stored.
+	Messages int   `json:"messages"`
+	Bytes    int64 `json:"bytes"`
+	Folders  int   `json:"folders"`
+	// Deleted were flagged as deleted and left out; TooLarge were left out
+	// for their size; Unindexed had no entry in the index (they go to
+	// INBOX, without flags, with the time of their file).
+	Deleted   int `json:"deleted"`
+	TooLarge  int `json:"too_large"`
+	Unindexed int `json:"unindexed"`
+	// NoIndex: the snapshot's index could not be read; every message is
+	// unindexed.
+	NoIndex bool `json:"no_index,omitempty"`
+}
+
+// mailboxProgress is one progress line of the "mailbox" operation.
+type mailboxProgress struct {
+	Messages int   `json:"messages"`
+	Bytes    int64 `json:"bytes"`
+}
+
+// errNoMailboxData: the snapshot holds no mail of the mailbox.
+var errNoMailboxData = errors.New("this backup holds no mail of this mailbox")
+
+// checkMailboxRequest checks what the panel asks for before anything is
+// read from the target.
+func checkMailboxRequest(req targetRequest) error {
+	switch {
+	case !mailconfig.ValidStorageID(req.StorageID):
+		return errors.New("not a valid mailbox")
+	case req.Snapshot == "":
+		return errors.New("no backup chosen")
+	case !filepath.IsAbs(req.WorkDir):
+		return errors.New("the work folder must be an absolute path")
+	}
+	name, err := storage.NormalizeFolderName(req.Folder)
+	if err != nil || name != req.Folder || strings.Contains(name, storage.Separator) || strings.EqualFold(name, storage.Inbox) {
+		return errors.New("not a valid name for the new folder")
+	}
+	return nil
+}
+
+// serveMailbox does the "mailbox" operation on an open repository.
+func serveMailbox(ctx context.Context, r *backuprepo.Repo, req targetRequest, progress io.Writer) (*mailboxArchive, error) {
+	if err := checkMailboxRequest(req); err != nil {
+		return nil, err
+	}
+	snap, err := r.Snapshot(ctx, req.Snapshot)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(snap.Parts, "mail") {
+		return nil, errors.New("this backup holds no mail")
+	}
+	work, err := os.MkdirTemp(req.WorkDir, "mailbox-")
+	if err != nil {
+		return nil, fmt.Errorf("make a work folder: %w", err)
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			os.RemoveAll(work)
+		}
+	}()
+	b := &mailboxBuilder{work: work, top: req.Folder, sid: req.StorageID, progress: progress,
+		spools: map[int]*folderSpool{}, now: time.Now}
+	if err := b.readIndex(ctx, r, req.Snapshot); err != nil {
+		return nil, err
+	}
+	if err := b.readMessages(ctx, r, req.Snapshot); err != nil {
+		return nil, err
+	}
+	if b.res.Messages == 0 && b.files == 0 {
+		return nil, errNoMailboxData
+	}
+	if err := b.writeZip(); err != nil {
+		return nil, err
+	}
+	ok = true
+	return &b.res, nil
+}
+
+type mailboxBuilder struct {
+	work, top, sid string
+	progress       io.Writer
+	now            func() time.Time
+
+	idx     *storage.BackupIndex
+	spools  map[int]*folderSpool // by index into idx.Folders; -1 is INBOX for unindexed messages
+	files   int                  // message files seen
+	written int64                // bytes written to the work folder
+	checked int64                // written when free space was last checked
+	last    time.Time            // last progress line
+	res     mailboxArchive
+}
+
+// folderSpool is the mbox file of one folder while messages are read.
+type folderSpool struct {
+	f     *os.File
+	w     *bufio.Writer
+	count int
+}
+
+// readIndex restores the snapshot's mail index into the work folder and
+// reads the mailbox from it; without one, every message is unindexed.
+func (b *mailboxBuilder) readIndex(ctx context.Context, r *backuprepo.Repo, snapshot string) error {
+	dir := filepath.Join(b.work, "index")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if _, err := r.RestoreFiles(ctx, snapshot, root, backuprepo.RestoreOptions{Filter: backuprepo.Under("mail/mail.db"), Strip: "mail"}); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("fetch the mail index: %w", err)
+	}
+	file := filepath.Join(dir, "mail.db")
+	if fi, err := os.Lstat(file); err != nil || !fi.Mode().IsRegular() {
+		b.res.NoIndex = true
+		fmt.Fprintln(b.progress, "Warning: the backup has no mail index; messages go to INBOX without their flags")
+		return nil
+	}
+	idx, err := storage.ReadBackupIndex(ctx, file, b.sid)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		b.res.NoIndex = true
+		fmt.Fprintf(b.progress, "Warning: the mail index of the backup could not be read (%v); messages go to INBOX without their flags\n", err)
+		return nil
+	}
+	b.idx = idx
+	return nil
+}
+
+// readMessages streams the mailbox's message files out of the snapshot and
+// appends each to the mbox spool of its folders.
+func (b *mailboxBuilder) readMessages(ctx context.Context, r *backuprepo.Repo, snapshot string) error {
+	dir := "mail/messages/" + b.sid
+	pr, pw := io.Pipe()
+	var wg sync.WaitGroup
+	var restoreErr error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, restoreErr = r.RestoreTar(ctx, snapshot, pw, backuprepo.RestoreOptions{Filter: backuprepo.Under(dir)})
+		pw.CloseWithError(restoreErr)
+	}()
+	err := b.readTar(pr, dir)
+	pr.CloseWithError(errors.New("stopped reading"))
+	wg.Wait()
+	for _, s := range b.spools {
+		if s.f != nil && err != nil {
+			s.f.Close()
+		}
+	}
+	if err == nil && restoreErr != nil {
+		err = restoreErr
+	}
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
+}
+
+func (b *mailboxBuilder) readTar(r io.Reader, dir string) error {
+	tr := tar.NewReader(r)
+	var body []byte
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		name := path.Base(hdr.Name)
+		if hdr.Name != dir+"/"+name || !storage.ValidFileName(name) {
+			continue
+		}
+		b.files++
+		if hdr.Size > maxRestoreMessage || hdr.Size < 0 {
+			b.res.TooLarge++
+			continue
+		}
+		if cap(body) < int(hdr.Size) {
+			body = make([]byte, hdr.Size)
+		}
+		body = body[:hdr.Size]
+		if _, err := io.ReadFull(tr, body); err != nil {
+			return err
+		}
+		b.res.Bytes += hdr.Size
+		var metas []storage.BackupMessage
+		if b.idx != nil {
+			metas = b.idx.Messages[name]
+		}
+		if len(metas) == 0 {
+			b.res.Unindexed++
+			if err := b.add(-1, body, hdr.ModTime, nil); err != nil {
+				return err
+			}
+		}
+		for _, m := range metas {
+			if m.Deleted() {
+				b.res.Deleted++
+				continue
+			}
+			if err := b.add(m.Folder, body, m.Date, m.Flags); err != nil {
+				return err
+			}
+		}
+		b.report(false)
+	}
+	b.report(true)
+	return nil
+}
+
+// add appends one message to the spool of a folder.
+func (b *mailboxBuilder) add(folder int, body []byte, date time.Time, flags []string) error {
+	s := b.spools[folder]
+	if s == nil {
+		f, err := os.OpenFile(filepath.Join(b.work, fmt.Sprintf("folder-%d.mbox", folder+1)), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		s = &folderSpool{f: f, w: bufio.NewWriterSize(f, 64<<10)}
+		b.spools[folder] = s
+	}
+	if err := transfer.WriteMboxMessage(s.w, bytes.NewReader(body), date, flags); err != nil {
+		return err
+	}
+	s.count++
+	b.res.Messages++
+	b.written += int64(len(body)) + 128
+	return b.checkSpace()
+}
+
+// checkSpace stops the work before the disk gets full.
+func (b *mailboxBuilder) checkSpace() error {
+	if b.written-b.checked < restoreSpaceEvery {
+		return nil
+	}
+	b.checked = b.written
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(b.work, &st); err == nil && int64(st.Bavail)*int64(st.Bsize) < restoreMinFree {
+		free := int64(st.Bavail) * int64(st.Bsize)
+		return fmt.Errorf("not enough free space on the server's disk (%d MB left)", free>>20)
+	}
+	return nil
+}
+
+// report writes a progress line, at most every two seconds (final: now).
+func (b *mailboxBuilder) report(final bool) {
+	now := b.now()
+	if !final && now.Sub(b.last) < 2*time.Second {
+		return
+	}
+	b.last = now
+	line, _ := json.Marshal(mailboxProgress{Messages: b.res.Messages, Bytes: b.res.Bytes})
+	fmt.Fprintf(b.progress, "%s%s\n", progressPrefix, line)
+}
+
+// restoredName is the name of a folder below the new folder.
+func (b *mailboxBuilder) restoredName(name string) string {
+	levels := strings.Split(name, storage.Separator)
+	if len(levels) > maxRestoreDepth {
+		levels = append(levels[:maxRestoreDepth-1], strings.Join(levels[maxRestoreDepth-1:], " - "))
+	}
+	return b.top + storage.Separator + strings.Join(levels, storage.Separator)
+}
+
+// writeZip puts the spools together into the zip, folder by folder,
+// removing each spool once it is in.
+func (b *mailboxBuilder) writeZip() error {
+	out := filepath.Join(b.work, restoreArchiveName)
+	f, err := os.OpenFile(out, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	cw := &countingWriter{w: f}
+	z := transfer.NewExportZip(cw, b.now())
+	// The new folder itself, so it exists even if a client lists only
+	// what is subscribed.
+	if err := z.Folder(b.top, true, 0, nil); err != nil {
+		return err
+	}
+	type folder struct {
+		idx  int
+		name string
+	}
+	var order []folder
+	if b.idx != nil {
+		for i, fl := range b.idx.Folders {
+			order = append(order, folder{i, fl.Name})
+		}
+	}
+	if _, ok := b.spools[-1]; ok {
+		order = append(order, folder{-1, storage.Inbox})
+	}
+	names := map[string]bool{}
+	for _, fl := range order {
+		name := b.restoredName(fl.name)
+		if names[strings.ToLower(name)] {
+			// INBOX of the unindexed messages when the index has one too.
+			name = b.restoredName(storage.Inbox + " (2)")
+		}
+		names[strings.ToLower(name)] = true
+		s := b.spools[fl.idx]
+		if s == nil {
+			if err := z.Folder(name, true, 0, nil); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := s.w.Flush(); err != nil {
+			return err
+		}
+		if _, err := s.f.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		err := z.Folder(name, true, s.count, s.f)
+		s.f.Close()
+		os.Remove(s.f.Name())
+		s.f = nil
+		if err != nil {
+			return err
+		}
+		b.res.Folders++
+		if cw.n > mailconfig.MaxImportBytes {
+			return fmt.Errorf("the mail of this mailbox is larger than an import takes (%d GB)", mailconfig.MaxImportBytes>>30)
+		}
+	}
+	if err := z.Close(); err != nil {
+		return err
+	}
+	if cw.n > mailconfig.MaxImportBytes {
+		return fmt.Errorf("the mail of this mailbox is larger than an import takes (%d GB)", mailconfig.MaxImportBytes>>30)
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	b.res.Zip, b.res.Size = out, cw.n
+	return nil
+}
+
+type countingWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
+}
