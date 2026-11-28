@@ -54,6 +54,18 @@ func TestCutAndMask(t *testing.T) {
 	if got := MaskSecrets("abc abcdef xyz abcd", []string{"abc", "abcd", "abcdef", "abcd"}); got != "abc *** xyz ***" {
 		t.Errorf("mask: %q", got)
 	}
+	// Overlapping secrets are blanked out together (review L3).
+	for in, want := range map[string]string{
+		"x abcdefghi y":   "x *** y",
+		"defghiabcdef":    "***",
+		"aaaaaaaa":        "***",
+		"no secret here":  "no secret here",
+		"abcdef-defghi z": "***-*** z",
+	} {
+		if got := MaskSecrets(in, []string{"abcdef", "defghi", "aaaa"}); got != want {
+			t.Errorf("MaskSecrets(%q) = %q, want %q", in, got, want)
+		}
+	}
 }
 
 func TestSplitLogLine(t *testing.T) {

@@ -1,6 +1,7 @@
 package apps
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -181,12 +182,38 @@ func MarkCut(text string) string {
 }
 
 // MaskSecrets replaces every secret value of MinSecretMask bytes and more
-// in text with ***, the longest first (one may contain another).
+// in text with ***. Every place a secret appears is found first, also where
+// two secrets overlap; overlapping and touching places become one ***.
 func MaskSecrets(text string, secrets []string) string {
+	type span struct{ from, to int }
+	var spans []span
 	for _, v := range sortedSecrets(secrets) {
-		text = strings.ReplaceAll(text, v, "***")
+		for i := 0; i <= len(text)-len(v); {
+			j := strings.Index(text[i:], v)
+			if j < 0 {
+				break
+			}
+			spans = append(spans, span{i + j, i + j + len(v)})
+			i += j + 1
+		}
 	}
-	return text
+	if len(spans) == 0 {
+		return text
+	}
+	slices.SortFunc(spans, func(a, b span) int { return a.from - b.from })
+	var b strings.Builder
+	at := 0
+	for k := 0; k < len(spans); {
+		from, to := spans[k].from, spans[k].to
+		for k++; k < len(spans) && spans[k].from <= to; k++ {
+			to = max(to, spans[k].to)
+		}
+		b.WriteString(text[at:from])
+		b.WriteString("***")
+		at = to
+	}
+	b.WriteString(text[at:])
+	return b.String()
 }
 
 // sortedSecrets is the secrets long enough to mask, the longest first,
