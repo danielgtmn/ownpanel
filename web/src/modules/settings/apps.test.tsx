@@ -1,7 +1,15 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { AppsStatus } from './AppsSection.tsx'
-import { appActivityText, appSummary, type AppAvailability } from './apps.ts'
+import { AppsList, AppsStatus } from './AppsSection.tsx'
+import {
+  appActivityText,
+  appStateLabel,
+  appSummary,
+  appUsageText,
+  type AppAvailability,
+  type AppOverview,
+  type AppOverviewVersion,
+} from './apps.ts'
 
 const ready: AppAvailability = {
   available: true,
@@ -45,5 +53,53 @@ describe('app availability', () => {
     expect(appActivityText({ ...ready, running: 2, failing: 1 })).toBe('2 running, 1 not working')
     expect(appActivityText({ ...ready, running: 2, unhealthy: 1 })).toBe('2 running, 1 not answering properly')
     expect(appActivityText({ ...ready, available: false })).toBe('')
+  })
+})
+
+describe('every app on the server', () => {
+  const limits = { memory_bytes: 512 * 1024 ** 2, cpu_millis: 1000, processes: 512 }
+  const running: AppOverviewVersion = {
+    version: 'v2',
+    live: true,
+    state: 'running',
+    stopped: false,
+    restarts: 3,
+    limits,
+    usage: { memory_bytes: 100 * 1024 ** 2, cpu_millis: 500, processes: 9 },
+  }
+  const list: AppOverview[] = [
+    {
+      site: 'shop',
+      owner: 'bob',
+      known: true,
+      versions: [running, { version: 'v1', live: false, state: 'stopped', stopped: true, restarts: 0, limits }],
+    },
+    {
+      site: 'gone',
+      owner: '',
+      known: false,
+      versions: [{ version: 'v1', live: false, state: 'crash_loop', stopped: false, restarts: 9, limits }],
+    },
+  ]
+
+  it('lists them with their state and what they use', () => {
+    const html = renderToStaticMarkup(<AppsList list={list} />)
+    expect(html).toContain('href="#/sites/shop"')
+    expect(html).toContain('Belongs to bob')
+    expect(html).toContain('100 MB of 512 MB memory, 50% of its processor time, 9 of 512 processes')
+    expect(html).toContain('1 more version on the server')
+    expect(html).toContain('Keeps crashing')
+    expect(html).toContain('Being removed')
+    expect(html).not.toContain('href="#/sites/gone"')
+  })
+
+  it('shows nothing without apps', () => {
+    expect(renderToStaticMarkup(<AppsList list={[]} />)).toBe('')
+  })
+
+  it('names states in words', () => {
+    expect(appStateLabel({ ...running, health: 'unhealthy' }).label).toBe('Not answering properly')
+    expect(appStateLabel({ ...running, state: 'new-state' }).label).toBe('Unknown')
+    expect(appUsageText({ ...running, usage: undefined })).toBe('')
   })
 })

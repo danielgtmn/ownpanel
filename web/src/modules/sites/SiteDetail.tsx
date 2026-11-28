@@ -22,6 +22,7 @@ import {
   StatusBadge,
 } from '../../shared/ui/index.ts'
 import { deleteSite, getSite, saveSite } from './api.ts'
+import { AppSection } from './AppSection.tsx'
 import { DomainsStatus } from './DomainsStatus.tsx'
 import { MainAddressSection } from './MainAddressSection.tsx'
 import { PathRedirectsSection } from './PathRedirectsSection.tsx'
@@ -104,6 +105,7 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
           </>
         }
       />
+      <AppSection site={site.name} />
       <PublishSection name={site.name} previewAddresses={site.preview_addresses === true} onPublished={reload} />
       <VersionsSection site={site} onChanged={reload} />
       <SourceSection site={site.name} />
