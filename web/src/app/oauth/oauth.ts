@@ -5,22 +5,46 @@ import { request } from '../../shared/api/index.ts'
 
 export const CONSENT_PATH = '/oauth/consent'
 
-// Where to go after signing in, from ?return_to=: only a path on this site, never another site
-// ("//host" and "/\host" are addresses of other sites to a browser).
-export function returnTo(search: string): string | null {
+// The only place the server sends people to sign in from: a program's request for access.
+export const AUTHORIZE_PATH = '/api/auth/oauth2/authorize'
+
+// Where to go after signing in, from ?return_to=: only back to a program's request for access on this site.
+// The value is read the way the browser would read it (it drops tabs and line breaks, so "/\t/host" would
+// lead to another site), and only that one address is accepted, so the link can't send a signed-in person
+// anywhere else.
+export function returnTo(search: string, origin: string = window.location.origin): string | null {
   const value = new URLSearchParams(search).get('return_to')
-  if (!value || !value.startsWith('/') || value.startsWith('//') || value.startsWith('/\\')) return null
-  return value
+  if (!value || !value.startsWith('/')) return null
+  let url: URL
+  try {
+    url = new URL(value, origin)
+  } catch {
+    return null
+  }
+  if (url.origin !== origin || url.pathname !== AUTHORIZE_PATH) return null
+  return url.pathname + url.search
 }
 
-export type ConsentParams = { request: string } | { error: string; description: string } | null
+export type ConsentParams = { request: string } | { error: string } | null
 
 export function consentParams(pathname: string, search: string): ConsentParams {
   if (pathname !== CONSENT_PATH) return null
   const params = new URLSearchParams(search)
   const error = params.get('error')
-  if (error) return { error, description: params.get('error_description') ?? '' }
+  if (error) return { error }
   return { request: params.get('request') ?? '' }
+}
+
+// Why a program can't connect, in fixed words: the text in the address could be written by anyone.
+export function consentErrorText(error: string): string {
+  switch (error) {
+    case 'invalid_client':
+      return "The program isn't known here, or its description couldn't be loaded."
+    case 'invalid_request':
+      return 'The program asked to come back to an address it never named.'
+    default:
+      return "The program sent a request that can't be answered."
+  }
 }
 
 export type Program = {

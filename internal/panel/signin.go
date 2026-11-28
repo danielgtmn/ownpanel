@@ -53,6 +53,9 @@ func (s *Service) initAuth(ctx context.Context) error {
 		BaseURL: "http://localhost",
 		Session: sesam.SessionConfig{IdleTimeout: SessionIdleTimeout, MaxLifetime: SessionLifetime},
 		Now:     func() time.Time { return s.now() },
+		// Limits of sesam's own endpoints (registering programs) count
+		// per client, not per loopback address of the local web server.
+		ClientIP: s.clientIP,
 	}
 	if s.mail != nil {
 		// Whether a reset mail can actually go out is decided per request

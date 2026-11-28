@@ -127,21 +127,25 @@ func authenticate(p *panel.Service, cfg config, next http.Handler) http.Handler 
 		scheme, token, _ := strings.Cut(h, " ")
 		token = strings.TrimSpace(token)
 		isBearer := strings.EqualFold(scheme, "Bearer") && token != ""
+		oa := p.OAuth()
 		if isBearer && strings.HasPrefix(token, panel.TokenPrefix) {
 			actor, err := p.TokenActor(r.Context(), token)
-			if err != nil {
-				if panel.KindOf(err) == panel.Unauthenticated {
-					unauthorized(w, `Bearer realm="ownpanel", error="invalid_token"`, "the access token is not valid")
-					return
-				}
+			switch {
+			case err == nil:
+				serveAs(w, r, cfg, actor, next)
+				return
+			case panel.KindOf(err) != panel.Unauthenticated:
 				slog.Error("mcp: token lookup failed", "err", err)
 				writeJSONError(w, http.StatusInternalServerError, "something went wrong on the server")
 				return
+			case oa == nil:
+				unauthorized(w, `Bearer realm="ownpanel", error="invalid_token"`, "the access token is not valid")
+				return
 			}
-			serveAs(w, r, cfg, actor, next)
-			return
+			// A program's token may start with op_ by chance: the OAuth
+			// server decides.
 		}
-		if oa := p.OAuth(); oa != nil {
+		if oa != nil {
 			oa.Plugin.Protect(oa.MCP)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				acc, _ := oauthserver.AccessFromContext(r.Context())
 				actor, err := p.OAuthActor(r.Context(), acc)

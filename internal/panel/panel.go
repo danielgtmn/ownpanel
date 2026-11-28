@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
@@ -51,6 +52,12 @@ type Config struct {
 	// SetupCodeFile holds the one-time code for creating the first admin.
 	SetupCodeFile string
 
+	// ClientIP returns the address of the client of a request, for the
+	// limits sesam counts itself (registering programs for OAuth). Behind
+	// the local web server the peer is always the loopback address, so
+	// the front door's own logic (X-Forwarded-For from loopback) goes
+	// here. Nil: the peer address.
+	ClientIP func(*http.Request) string
 	// Secrets encrypts the tokens of DNS connections. Without it no DNS
 	// connection can be added or used.
 	Secrets *panzerschrank.Box
@@ -144,6 +151,7 @@ type Service struct {
 	// nil without a panel domain at startup. oauthBase is its address.
 	oa             *oauthserver.Plugin
 	oauthBase      string
+	clientIP       func(*http.Request) string
 	passwordChecks chan struct{}
 	uploads        uploads
 
@@ -261,6 +269,7 @@ func New(cfg Config) (*Service, error) {
 		startupGrace:    15 * time.Second,
 		startupRetry:    250 * time.Millisecond,
 		secrets:         cfg.Secrets,
+		clientIP:        cfg.ClientIP,
 		serverIPs:       slices.Clone(cfg.ServerIPs),
 		newProvider:     cfg.NewDNSProvider,
 		resolver:        cfg.Resolver,

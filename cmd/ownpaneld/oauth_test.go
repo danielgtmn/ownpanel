@@ -40,7 +40,7 @@ func newOAuthPanel(t *testing.T, domain string) *oauthPanel {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	svc, err := panel.New(panel.Config{Store: st, Deploys: &deploy.Manager{Base: dir}, Web: noWebServer{},
+	svc, err := panel.New(panel.Config{Store: st, Deploys: &deploy.Manager{Base: dir}, Web: noWebServer{}, ClientIP: api.ClientIP,
 		Caddy:         caddy.Options{TLSMode: caddy.TLSInternal, HTTPPort: 80, HTTPSPort: 443, PanelDomain: domain, PanelUpstream: "127.0.0.1:8600"},
 		SetupCodeFile: filepath.Join(dir, "setup-code")})
 	if err != nil {
@@ -65,6 +65,7 @@ type oreq struct {
 	session                         bool
 	csrf                            bool
 	bearer                          string
+	from                            string // the client's address, as the local web server forwards it
 }
 
 func (p *oauthPanel) do(r oreq) *httptest.ResponseRecorder {
@@ -75,6 +76,9 @@ func (p *oauthPanel) do(r oreq) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(r.method, "https://panel.test"+r.path, strings.NewReader(r.body))
 	req.RemoteAddr = "127.0.0.1:50000"
 	req.Header.Set("X-Forwarded-Proto", "https")
+	if r.from != "" {
+		req.Header.Set("X-Forwarded-For", r.from)
+	}
 	if r.contentType != "" {
 		req.Header.Set("Content-Type", r.contentType)
 	}
@@ -203,7 +207,7 @@ func TestOAuthForMCP(t *testing.T) {
 	}
 	actor, _ := p.svc.SessionActor(context.Background(), p.session)
 	log, err := p.svc.Activities(context.Background(), actor, 5)
-	if err != nil || log[0].Action != "site.create" || log[0].Actor != "root via Tool" {
+	if err != nil || log[0].Action != "site.create" || log[0].Actor != "root via program Tool" {
 		t.Fatalf("activity: %+v %v", log, err)
 	}
 	// The panel's own tokens keep working.
@@ -272,5 +276,94 @@ func TestOAuthOffWithoutPanelDomain(t *testing.T) {
 	rec := p.do(oreq{method: "POST", path: "/mcp", body: listSites, contentType: "application/json"})
 	if rec.Code != 401 || rec.Header().Get("WWW-Authenticate") != `Bearer realm="ownpanel"` {
 		t.Fatalf("mcp without a token: %d %q", rec.Code, rec.Header().Get("WWW-Authenticate"))
+	}
+}
+
+// Another person can neither see nor answer someone's request; programs
+// registering themselves are limited per client, not for everyone behind
+// the local web server; a removed person's program stops.
+func TestOAuthBoundaries(t *testing.T) {
+	p := newOAuthPanel(t, "panel.test")
+	ctx := context.Background()
+	admin, _ := p.svc.SessionActor(ctx, p.session)
+	if _, err := p.svc.CreateUser(ctx, admin, panel.NewUser{Name: "bob", Password: "bob-password-1", Role: "member"}); err != nil {
+		t.Fatal(err)
+	}
+	_, bobSession, err := p.svc.Login(ctx, panel.Credentials{Name: "bob", Password: "bob-password-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Registering: 20 an hour per client address.
+	register := func(from string) int {
+		return p.do(oreq{method: "POST", path: "/api/auth/oauth2/register", contentType: "application/json", from: from,
+			body: `{"client_name":"Tool","redirect_uris":["http://127.0.0.1:9999/cb"],"token_endpoint_auth_method":"none"}`}).Code
+	}
+	codes := map[int]int{}
+	for range 25 {
+		codes[register("203.0.113.7")]++
+	}
+	if codes[201] == 0 || codes[429] == 0 {
+		t.Fatalf("one address: %v", codes)
+	}
+	if c := register("198.51.100.9"); c != 201 {
+		t.Fatalf("another address is not limited by the first: %d", c)
+	}
+
+	// root's request for a program.
+	rec := p.do(oreq{method: "POST", path: "/api/auth/oauth2/register", contentType: "application/json", from: "198.51.100.10",
+		body: `{"client_name":"Tool","redirect_uris":["http://127.0.0.1:9999/cb"],"token_endpoint_auth_method":"none"}`})
+	clientID, _ := jsonOf(t, rec)["client_id"].(string)
+	verifier := strings.Repeat("w", 50)
+	sum := sha256.Sum256([]byte(verifier))
+	q := url.Values{"response_type": {"code"}, "client_id": {clientID}, "redirect_uri": {"http://127.0.0.1:9999/cb"},
+		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"},
+		"resource": {"https://panel.test/mcp"}}
+	rec = p.do(oreq{path: "/api/auth/oauth2/authorize?" + q.Encode(), session: true})
+	id := queryOf(t, rec.Header().Get("Location"), "request")
+	if id == "" {
+		t.Fatalf("authorize: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	bob := &oauthPanel{t: t, h: p.h, svc: p.svc, session: bobSession}
+	if rec := bob.do(oreq{path: "/api/auth/oauth2/request?id=" + id, session: true}); rec.Code != 404 {
+		t.Fatalf("bob reads root's request: %d %s", rec.Code, rec.Body)
+	}
+	if rec := bob.do(oreq{method: "POST", path: "/api/auth/oauth2/consent", body: `{"request":"` + id + `","accept":true}`, session: true, csrf: true}); rec.Code != 404 {
+		t.Fatalf("bob answers root's request: %d %s", rec.Code, rec.Body)
+	}
+	// A cookie under sesam's own name does not count as a sign-in.
+	req := httptest.NewRequest("GET", "https://panel.test/api/auth/oauth2/authorize?"+q.Encode(), nil)
+	req.RemoteAddr = "127.0.0.1:50000"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req.AddCookie(&http.Cookie{Name: "__Host-sesam_session", Value: p.session})
+	req.AddCookie(&http.Cookie{Name: "sesam_session", Value: p.session})
+	rr := httptest.NewRecorder()
+	p.h.ServeHTTP(rr, req)
+	if !strings.HasPrefix(rr.Header().Get("Location"), "/?return_to=") {
+		t.Fatalf("sesam's cookie counted: %d %q", rr.Code, rr.Header().Get("Location"))
+	}
+
+	// bob connects a program, then is removed: the program stops.
+	rec = bob.do(oreq{path: "/api/auth/oauth2/authorize?" + q.Encode(), session: true})
+	id = queryOf(t, rec.Header().Get("Location"), "request")
+	rec = bob.do(oreq{method: "POST", path: "/api/auth/oauth2/consent", body: `{"request":"` + id + `","accept":true}`, session: true, csrf: true})
+	to, _ := jsonOf(t, rec)["redirect_to"].(string)
+	form := url.Values{"grant_type": {"authorization_code"}, "code": {queryOf(t, to, "code")}, "client_id": {clientID},
+		"redirect_uri": {"http://127.0.0.1:9999/cb"}, "code_verifier": {verifier}, "resource": {"https://panel.test/mcp"}}
+	rec = p.do(oreq{method: "POST", path: "/api/auth/oauth2/token", body: form.Encode(), contentType: "application/x-www-form-urlencoded"})
+	access, _ := jsonOf(t, rec)["access_token"].(string)
+	if rec := p.do(oreq{method: "POST", path: "/mcp", body: listSites, contentType: "application/json", bearer: access}); rec.Code != 200 {
+		t.Fatalf("bob's program: %d %s", rec.Code, rec.Body)
+	}
+	users, _ := p.svc.Users(ctx, admin)
+	for _, u := range users {
+		if u.Name == "bob" {
+			if err := p.svc.DeleteUser(ctx, admin, u.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if rec := p.do(oreq{method: "POST", path: "/mcp", body: listSites, contentType: "application/json", bearer: access}); rec.Code != 401 {
+		t.Fatalf("program of a removed person: %d %s", rec.Code, rec.Body)
 	}
 }

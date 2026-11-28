@@ -192,6 +192,9 @@ func peerIsLoopback(r *http.Request) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// ClientIP is clientIP for other packages (panel.Config.ClientIP).
+func ClientIP(r *http.Request) string { return clientIP(r) }
+
 // clientIP is the direct peer, or the last X-Forwarded-For entry (the one
 // the local proxy added) when the peer is loopback.
 func clientIP(r *http.Request) string {

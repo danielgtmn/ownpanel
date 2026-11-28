@@ -3,7 +3,7 @@ import { Button } from '@ui-sdk/react/button'
 import { DialogClose } from '@ui-sdk/react/dialog'
 import { toast } from '@ui-sdk/react/toast'
 import { useEffect, useState } from 'react'
-import { errorMessage } from '../../shared/api/index.ts'
+import { ApiError, errorMessage } from '../../shared/api/index.ts'
 import { formatDate, isoTimestamp } from '../../shared/format/index.ts'
 import { FormDialog, LoadingState } from '../../shared/ui/index.ts'
 import { disconnect, hostOf, listConnections, type Connection } from './oauth.ts'
@@ -28,7 +28,11 @@ export function ProgramsDialog({ open, onOpenChange }: ProgramsDialogProps) {
   )
 }
 
-type State = { kind: 'loading' } | { kind: 'failed'; message: string } | { kind: 'ready'; list: Connection[] }
+type State =
+  | { kind: 'loading' }
+  | { kind: 'failed'; message: string }
+  | { kind: 'unavailable' }
+  | { kind: 'ready'; list: Connection[] }
 
 function ProgramsList() {
   const [state, setState] = useState<State>({ kind: 'loading' })
@@ -39,7 +43,14 @@ function ProgramsList() {
     let current = true
     listConnections().then(
       (list) => current && setState({ kind: 'ready', list }),
-      (caught: unknown) => current && setState({ kind: 'failed', message: errorMessage(caught) }),
+      (caught: unknown) =>
+        current &&
+        setState(
+          // Without its own domain the panel can't be connected to.
+          caught instanceof ApiError && caught.status === 404
+            ? { kind: 'unavailable' }
+            : { kind: 'failed', message: errorMessage(caught) },
+        ),
     )
     return () => {
       current = false
@@ -70,6 +81,11 @@ function ProgramsList() {
       {state.kind === 'failed' ? (
         <p className="form-error" role="alert">
           {state.message}
+        </p>
+      ) : null}
+      {state.kind === 'unavailable' ? (
+        <p className="muted">
+          Programs can connect once the panel has its own domain. An administrator sets it under Settings.
         </p>
       ) : null}
       {state.kind === 'ready' && state.list.length === 0 ? (

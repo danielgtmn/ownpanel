@@ -1,23 +1,33 @@
 import { describe, expect, it } from 'vitest'
-import { consentParams, hostOf, programFacts, returnTo } from './oauth.ts'
+import { consentErrorText, consentParams, hostOf, programFacts, returnTo } from './oauth.ts'
+
+const origin = 'https://panel.example.com'
 
 describe('returnTo', () => {
-  it('takes paths on this site only', () => {
-    expect(returnTo('?return_to=%2Fapi%2Fauth%2Foauth2%2Fauthorize%3Fa%3Db')).toBe('/api/auth/oauth2/authorize?a=b')
-    expect(returnTo('?return_to=https%3A%2F%2Fevil.example')).toBeNull()
-    expect(returnTo('?return_to=%2F%2Fevil.example')).toBeNull()
-    expect(returnTo('?return_to=%2F%5Cevil.example')).toBeNull()
-    expect(returnTo('')).toBeNull()
+  it('goes back to a request for access on this site only', () => {
+    expect(returnTo('?return_to=%2Fapi%2Fauth%2Foauth2%2Fauthorize%3Fa%3Db', origin)).toBe('/api/auth/oauth2/authorize?a=b')
+    for (const bad of [
+      'https%3A%2F%2Fevil.example',
+      '%2F%2Fevil.example',
+      '%2F%5Cevil.example',
+      '%2F%09%2Fevil.example%2Fapi%2Fauth%2Foauth2%2Fauthorize',
+      '%2F%0A%2Fevil.example%2Fapi%2Fauth%2Foauth2%2Fauthorize',
+      '%2Fapi%2Ftokens',
+      '%2F',
+    ]) {
+      expect(returnTo('?return_to=' + bad, origin)).toBeNull()
+    }
+    expect(returnTo('', origin)).toBeNull()
   })
 })
 
 describe('consentParams', () => {
   it('reads the request or the error on the consent page only', () => {
     expect(consentParams('/oauth/consent', '?request=abc')).toEqual({ request: 'abc' })
-    expect(consentParams('/oauth/consent', '?error=invalid_request&error_description=Wrong')).toEqual({
+    expect(consentParams('/oauth/consent', '?error=invalid_request&error_description=Sign+in+at+evil.example')).toEqual({
       error: 'invalid_request',
-      description: 'Wrong',
     })
+    expect(consentErrorText('made_up')).not.toContain('evil')
     expect(consentParams('/', '?request=abc')).toBeNull()
   })
 })

@@ -10,7 +10,7 @@ ownpaneld speaks the Model Context Protocol, so AI assistants can manage sites (
 - **Reachability:** with `-panel-domain panel.example.com`, use `https://panel.example.com/mcp`. Without it, `/mcp` is only reachable on the daemon's own address (`127.0.0.1:8600`; the Host must be local), for example through an SSH tunnel.
 - Browsers' cross-site requests are refused; clients that are not browsers send no `Origin` header and are unaffected.
 - Requests are limited to 64 MB.
-- Activity log entries show the token that was used (`root via token ci`), or the program (`root via claude.ai`).
+- Activity log entries show the token that was used (`root via token ci`), or the program (`root via program claude.ai`).
 
 Create a token under your account in the web interface (password sign-in is needed to create tokens).
 

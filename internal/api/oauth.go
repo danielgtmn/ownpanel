@@ -39,8 +39,11 @@ func (s *Server) oauthSesam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/api/auth/oauth2/authorize" {
-		// The panel's own sign-in is what counts.
-		r = r.WithContext(s.Panel.WithSession(r.Context(), sessionSecret(w, r)))
+		// The panel's own sign-in is what counts, never a cookie under
+		// sesam's name (one could be set from another host over HTTP).
+		ctx := s.Panel.WithSession(r.Context(), sessionSecret(w, r))
+		r = r.Clone(ctx)
+		r.Header.Del("Cookie")
 	}
 	oa.Handler.ServeHTTP(w, r)
 }

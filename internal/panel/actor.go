@@ -67,7 +67,7 @@ func (a Actor) label() string {
 	case ViaToken:
 		return a.Name + " via token " + a.tokenName
 	case ViaOAuth:
-		return a.Name + " via " + a.tokenName
+		return a.Name + " via program " + a.tokenName
 	}
 	return a.Name
 }

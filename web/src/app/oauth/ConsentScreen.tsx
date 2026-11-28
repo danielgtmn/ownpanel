@@ -5,7 +5,7 @@ import { usePageTitle } from '../../shared/hooks/index.ts'
 import { hrefFor } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { LoadingState } from '../../shared/ui/index.ts'
-import { decide, programFacts, readRequest, type AccessRequest, type ConsentParams } from './oauth.ts'
+import { consentErrorText, decide, programFacts, readRequest, type AccessRequest, type ConsentParams } from './oauth.ts'
 import './oauth.css'
 
 type State =
@@ -16,15 +16,15 @@ type State =
 
 // A program asks to use the panel on the signed-in person's behalf; the person sees who asks for what.
 export function ConsentScreen({ params }: { params: Exclude<ConsentParams, null> }) {
-  if ('error' in params) return <ConsentError description={params.description} />
+  if ('error' in params) return <ConsentError error={params.error} />
   return <ConsentForm id={params.request} />
 }
 
-function ConsentError({ description }: { description: string }) {
+function ConsentError({ error }: { error: string }) {
   usePageTitle("This program can't connect")
   return (
     <Gate title="This program can't connect">
-      <p role="alert">{description || 'The program sent a request the panel cannot answer.'}</p>
+      <p role="alert">{consentErrorText(error)}</p>
       <p className="muted">Nothing was shared with it. Try connecting again from the program.</p>
       <p className="gate-foot">
         <a href={hrefFor()}>Go to the panel</a>

@@ -287,6 +287,7 @@ func serve(args []string) error {
 		Caddy:         opts,
 		SetupCodeFile: setupFile,
 		Secrets:       secretBox,
+		ClientIP:      api.ClientIP,
 		ServerIPs:     serverIPs,
 		Updates: panel.UpdatesConfig{
 			Version:     version,
