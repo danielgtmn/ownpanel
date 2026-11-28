@@ -57,7 +57,8 @@ const StateFile = "/etc/ownpanel/builds"
 //	                               ?follow=1 keeps the answer open until the build ends
 //	GET    /builds/{id}/output     the output folder as tar.gz (after success)
 //	GET    /builds/{id}/image      the app image as an OCI archive (after
-//	                               success of a KindImage build)
+//	                               success of a KindImage build), once:
+//	                               removed when sent in full (Client.Image)
 //	DELETE /builds/{id}            204; stops the build and removes everything of it
 //	GET    /caches                 []Cache
 //	DELETE /caches/{site}          204; 409 while a build of the site runs

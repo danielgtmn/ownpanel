@@ -82,12 +82,17 @@ func TestImageFromDockerfile(t *testing.T) {
 	if log := e.log(t, s.ID); strings.Contains(log, "acme-secret-1") || !strings.Contains(log, "step uses ***") {
 		t.Errorf("log %q", log)
 	}
-	f, err := e.w.ImageArchive(s.ID)
+	f, done, err := e.w.ImageArchive(s.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// One hand-over at a time.
+	if _, _, err := e.w.ImageArchive(s.ID); err == nil {
+		t.Error("a second hand-over while the first one sends")
+	}
 	got, _ := io.ReadAll(f)
 	f.Close()
+	done(false) // broke off: it may be tried again
 	if !bytes.Equal(got, archive) {
 		t.Error("the archive differs")
 	}

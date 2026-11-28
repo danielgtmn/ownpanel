@@ -271,21 +271,44 @@ func mergeSecrets(spec build.Spec) map[string]string {
 	return out
 }
 
-// ImageArchive opens the image of a successful image build.
-func (w *Worker) ImageArchive(id uint64) (*os.File, error) {
+// ImageArchive opens the image of a successful image build for its one
+// hand-over. Only one request at a time gets it (a second one answers 409
+// while the first sends); done must be called once the sending ended,
+// with whether all of it was sent: then the archive is removed and no
+// later request gets it. A hand-over that broke off may be tried again.
+func (w *Worker) ImageArchive(id uint64) (f *os.File, done func(sent bool), err error) {
 	w.mu.Lock()
 	j, err := w.get(id)
-	if err == nil && (j.state != build.StateSucceeded || !j.spec.IsImage()) {
+	switch {
+	case err != nil:
+	case j.state != build.StateSucceeded || !j.spec.IsImage():
 		err = errorf(statusConflict, "build %d has no image (it is %s)", id, j.state)
-	}
-	if err == nil && j.imageSent {
+	case j.imageSent:
 		err = errorf(statusConflict, "the image of build %d was handed over already", id)
+	case j.imageServing:
+		err = errorf(statusConflict, "the image of build %d is being handed over", id)
+	default:
+		j.imageServing = true
 	}
 	w.mu.Unlock()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return os.Open(w.imagePath(id))
+	release := func(sent bool) {
+		w.mu.Lock()
+		j.imageServing = false
+		j.imageSent = j.imageSent || sent
+		w.mu.Unlock()
+		if sent {
+			os.Remove(w.imagePath(id))
+		}
+	}
+	f, err = os.Open(w.imagePath(id))
+	if err != nil {
+		release(false)
+		return nil, nil, err
+	}
+	return f, release, nil
 }
 
 // readableTree gives the unpacked tree the modes it had in the archive
@@ -340,17 +363,6 @@ func (d *fullDetector) Write(p []byte) (int, error) {
 		d.full = strings.Contains(low, "no space left on device") || strings.Contains(low, "disk quota exceeded")
 	}
 	return d.w.Write(p)
-}
-
-// imageSent removes the archive of a build once it was sent in full: it
-// stays in the results area no longer than the hand-over.
-func (w *Worker) imageSent(id uint64) {
-	w.mu.Lock()
-	if j, err := w.get(id); err == nil {
-		j.imageSent = true
-	}
-	w.mu.Unlock()
-	os.Remove(w.imagePath(id))
 }
 
 // hasOnBuild tells whether an image's configuration (as its registry sent

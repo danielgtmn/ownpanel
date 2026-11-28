@@ -194,7 +194,8 @@ type job struct {
 	imageBytes   int64
 	imageArchive int64
 	imagePorts   []int
-	imageSent    bool
+	imageSent    bool // handed over in full; the archive is gone
+	imageServing bool // being handed over
 }
 
 // New returns a worker; Prepare makes it ready.
