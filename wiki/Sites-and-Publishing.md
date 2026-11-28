@@ -146,6 +146,18 @@ Making a version live is an atomic switch of a symlink (`current`), so visitors 
 
 Going back with no id returns to the last version before the live one that was live itself: versions that were published without being made live, and never were live, are skipped. It fails with a conflict if there is no such version. Making an older version live does not delete newer ones; they remain until pruned.
 
+### Getting an older version back from a backup
+
+A version that is no longer kept on the server can still be in a backup, when the server makes [[scheduled backups|Backup-and-Restore#scheduled-backups-in-the-panel]]. Whoever may publish to a site may look for them and get one back:
+
+- Web interface: on the site's page, **Older versions in backups** → **Look in backups**. It lists each version that is in a backup but not on the server, newest first, with the newest backup that holds it, its number of files and size. **Restore** gets one back. (The section is only there when backup targets are set up.)
+- API: `GET /api/sites/{name}/backup-versions`, then `POST /api/sites/{name}/backup-versions/restore` with `{"target", "backup", "version"}` (see [[API|API#sites]]).
+- MCP: `list_site_versions_in_backups`, then `restore_site_version_from_backup`.
+
+A restored version is added as a **new version that is not live**, exactly like a version published with `live: false`: it gets a new id, nothing on the server is overwritten, and visitors keep seeing the live version until you make it live as above. Its entry says which version it was restored from (`restored_from`), and that version is no longer offered. Like any new version it counts toward the five that are kept, so restoring can push out the oldest kept one (which a backup then offers in turn).
+
+Looking through the backups connects to every backup target and can take a while. The files that come back are checked like an upload: only files and folders (no links), every name stays inside the version, and the limits of an archive apply. A target that cannot be reached is reported and the others are still listed.
+
 ## Previews
 
 Every kept version, live or not, can be opened on an address of its own once an administrator has set a **domain for previews** (Settings → Previews; see [[Configuration|Configuration]]). Without it, versions can still be published without making them live, but they have no address.

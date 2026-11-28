@@ -80,13 +80,15 @@ Version ids come from `get_site`; a version id starts with a UTC timestamp. Othe
 
 ### Backups
 
-Administrators only. Targets, credentials, schedules and the recovery key are managed in the panel; no tool restores anything or shows a secret.
+Administrators only, except the two tools for site versions (whoever may publish to the site). Targets, credentials, schedules and the recovery key are managed in the panel; no tool shows a secret.
 
 | Tool | Arguments | What it does |
 |---|---|---|
 | `backup_status` | none | Whether this server runs scheduled backups (`scheduled`) and each target with `id`, `name`, `type`, `description` (where, without credentials), `times`, `retention`, `next_run`, `last_run` and `last_success` (each with `status`, times, `snapshot_id`, `files`, `bytes`, `new_bytes`, `uploaded`, `pruned`, `error`, `skipped` and `skipped_first`: files left out because they could not be read), `overdue`, `running`, `requested` and `request_stuck` (the request waited more than 15 minutes while no backup ran; asking again replaces it). Read-only. See [[Backup and Restore\|Backup-and-Restore#scheduled-backups-in-the-panel]]. |
 | `list_backup_snapshots` | `target` | The backups stored on the target, newest first: `id`, `time`, `host`, `parts`, `files`, `bytes`. Connects to the target. Read-only. |
 | `run_backup_now` | `target` | Starts a backup of the whole server to the target; it runs in the background, `backup_status` shows it and then its result. Refused while another one waits or one to the target runs. |
+| `list_site_versions_in_backups` | `site` | The versions of the site that are in backups but not on the server, newest first: `version`, `published_at`, `target`, `target_name`, `backup`, `backup_time`, `files`, `bytes`; targets that could not be read are in `problems`. Connects to every target. Read-only. |
+| `restore_site_version_from_backup` | `site`, `target`, `backup`, `version` | Adds the version from the backup as a new version that is not live (check it at `preview_url`, then `make_version_live`). Nothing is overwritten. Returns the site and the new version. |
 
 ### Mail service and mail domains
 
