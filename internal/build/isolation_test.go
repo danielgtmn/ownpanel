@@ -720,27 +720,35 @@ func TestBuildCacheIsolation(t *testing.T) {
 }
 
 // Only images of the list, named by their name.
-// The system call filter without new namespaces does not get in the way of
-// common build tools: npm, pnpm through Corepack, esbuild and sharp (native
-// code that starts threads and helper processes).
+// The system call filter without new namespaces does not get in the way
+// of common build tools, in both images: npm, a Vite build, pnpm 11
+// through Corepack, esbuild and sharp (native code that starts threads and
+// helper processes).
 func TestBuildToolsUnderFilter(t *testing.T) {
 	c := client(t)
 	script := `
 npm init -y >/dev/null
-npm install --no-audit --no-fund --loglevel=error esbuild sharp
+npm install --no-audit --no-fund --loglevel=error vite esbuild sharp
+printf '<!doctype html><title>t</title><script type="module" src="/main.js"></script>' > index.html
+echo 'document.title = "built"' > main.js
+npx vite build --logLevel warn && echo "VITE OK"
 node -e "require('esbuild').transformSync('let a = 1'); console.log('ESBUILD OK')"
 node -e "require('sharp')({create:{width:4,height:4,channels:3,background:'red'}}).png().toBuffer().then(b => console.log('SHARP OK', b.length))"
-npx --yes esbuild --version >/dev/null && echo "ESBUILD BINARY OK"
-COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm --version && echo "PNPM OK"
+COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm@11.29.0 --version
+COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm@11.29.0 --version | grep -q '^11\.' && echo "PNPM 11 OK"
 `
-	r := runBuild(t, c, build.Spec{Site: "iso-tools", Command: script, Limits: build.Limits{Seconds: 600}}, nil, nil)
-	if r.b.State != build.StateSucceeded {
-		t.Fatalf("the build failed: %s\n%s", r.b.Message, r.log)
-	}
-	for _, want := range []string{"ESBUILD OK", "SHARP OK", "ESBUILD BINARY OK", "PNPM OK"} {
-		if !strings.Contains(r.log, want) {
-			t.Errorf("log lacks %q:\n%s", want, r.log)
-		}
+	for _, img := range []string{"node-22", "node-24"} {
+		t.Run(img, func(t *testing.T) {
+			r := runBuild(t, c, build.Spec{Site: "iso-tools", Image: img, Command: script, Output: "dist", Limits: build.Limits{Seconds: 900}}, nil, nil)
+			if r.b.State != build.StateSucceeded {
+				t.Fatalf("the build failed: %s\n%s", r.b.Message, r.log)
+			}
+			for _, want := range []string{"VITE OK", "ESBUILD OK", "SHARP OK", "PNPM 11 OK"} {
+				if !strings.Contains(r.log, want) {
+					t.Errorf("log lacks %q:\n%s", want, r.log)
+				}
+			}
+		})
 	}
 }
 

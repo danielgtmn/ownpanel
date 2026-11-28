@@ -27,7 +27,7 @@ StartLimitBurst=10
 User=ownpanel-apps
 Group=ownpanel-apps
 Environment=HOME=/var/lib/ownpanel-apps/home
-ExecStart=/usr/local/bin/ownpaneld app-service -runtime -agent /run/ownpanel-apps-runtime/agent.sock -work /var/lib/ownpanel-apps/work -run-dir /run/ownpanel-apps-runtime/podman -resolvers /run/ownpanel-apps-setup/resolvers
+ExecStart=/usr/local/bin/ownpaneld app-service -runtime -agent /run/ownpanel-apps-runtime/agent.sock -work /var/lib/ownpanel-apps/work -run-dir /run/ownpanel-apps-runtime/podman -resolvers /run/ownpanel-apps-setup/resolvers -seccomp /run/ownpanel-apps-setup/seccomp.json
 # The packet filter for inbound connections names this unit's control
 # group (only sockets in it may receive connections on the apps' ports);
 # the group is new at every start, so the filter is set again.

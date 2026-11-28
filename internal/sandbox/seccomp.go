@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 )
 
 // The system call filter of builds and apps. Podman's default filter lets
@@ -92,14 +93,37 @@ func SeccompProfile(defaults []string) ([]byte, error) {
 	return json.MarshalIndent(profile, "", "\t")
 }
 
-// WriteSeccompProfile writes the filter to path (0600).
+// WriteSeccompProfile writes the filter to path (0644), replacing the
+// file at once. Root does this (`ownpaneld seccomp-profile`, from the
+// setup units of builds and apps), so the services that use the filter
+// cannot change it.
 func WriteSeccompProfile(path string, defaults []string) error {
 	data, err := SeccompProfile(defaults)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	tmp := path + ".new"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o600)
+	if err := os.Chmod(tmp, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// CheckRootFile returns nil when path is a plain file of root's that no
+// one else can change, in a folder of root's that no one else can change.
+func CheckRootFile(path string) error {
+	for _, p := range []string{filepath.Dir(path), path} {
+		fi, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok || st.Uid != 0 || fi.Mode().Perm()&0o022 != 0 || fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%s must belong to root and be writable by root only", p)
+		}
+	}
+	return nil
 }

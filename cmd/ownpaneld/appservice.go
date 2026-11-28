@@ -44,6 +44,7 @@ func runAppService(args []string) error {
 	appImagesSize := fs.String("app-images-size", os.Getenv("OWNPANEL_APP_IMAGES_SIZE"), "how much of it the images of one app's versions may take (default: a quarter)")
 	ports := fs.String("ports", "20000-20999", "ports on the server's loopback apps are published on (the range of ownpanel-apps-setup's packet filter)")
 	runtimeMode := fs.Bool("runtime", false, "run the runtime agent")
+	seccomp := fs.String("seccomp", "/run/ownpanel-apps-setup/seccomp.json", "with -runtime: the system call filter of containers (written by ownpanel-apps-setup, root's)")
 	protocol := fs.Bool("runtime-protocol", false, "print the version of the runtime agent's protocol and exit")
 	load := fs.String("load-image", "", "load this image archive into the app service's store and exit")
 	fs.Parse(args)
@@ -58,7 +59,7 @@ func runAppService(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if *runtimeMode {
-		return runAppRuntime(ctx, *agent, *work, *runDir)
+		return runAppRuntime(ctx, *agent, *work, *runDir, *seccomp)
 	}
 
 	rt := &worker.Podman{Agent: *agent, Work: *work, Log: slog.Default()}
@@ -121,7 +122,7 @@ func runAppService(args []string) error {
 }
 
 // runAppRuntime runs the runtime agent until ctx ends.
-func runAppRuntime(ctx context.Context, socket, work, runDir string) error {
+func runAppRuntime(ctx context.Context, socket, work, runDir, seccomp string) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -129,7 +130,7 @@ func runAppRuntime(ctx context.Context, socket, work, runDir string) error {
 	if !filepath.IsAbs(runDir) || !filepath.IsAbs(work) {
 		return errors.New("-run-dir and -work must be absolute paths")
 	}
-	a := &worker.Agent{Log: slog.Default(), Podman: &sandbox.Podman{
+	a := &worker.Agent{Log: slog.Default(), Seccomp: seccomp, Podman: &sandbox.Podman{
 		Home: home, RunDir: runDir,
 		Storage: filepath.Join(work, "images", "storage"),
 		TmpDir:  filepath.Join(work, "images", "tmp"),
@@ -152,8 +153,8 @@ func runAppRuntime(ctx context.Context, socket, work, runDir string) error {
 	if err := a.Podman.WriteConfig(); err != nil {
 		return err
 	}
-	if err := sandbox.WriteSeccompProfile(a.SeccompPath(), sandbox.SeccompDefaults); err != nil {
-		a.Problem, a.ProblemReason = err.Error(), apps.UnavailableRuntime
+	if err := sandbox.CheckRootFile(seccomp); err != nil && a.Problem == "" {
+		a.Problem, a.ProblemReason = "the system call filter for apps is not in place: "+err.Error()+" (is ownpanel-apps-setup running?)", apps.UnavailableRuntime
 		slog.Error("apps cannot run without their system call filter", "err", err)
 	}
 	ln, err := worker.ListenAgent(socket)
@@ -168,6 +169,20 @@ func runAppRuntime(ctx context.Context, socket, work, runDir string) error {
 	err = worker.ServeAgent(ctx, a, ln)
 	os.Remove(socket)
 	return err
+}
+
+// runSeccompProfile writes the system call filter of builds and apps
+// (sandbox.SeccompProfile), made from Podman's default as installed. The
+// setup units of builds and apps run it as root, so neither the panel nor
+// the services can change the filter.
+func runSeccompProfile(args []string) error {
+	fs := flag.NewFlagSet("seccomp-profile", flag.ExitOnError)
+	out := fs.String("out", "", "file to write")
+	fs.Parse(args)
+	if *out == "" || !filepath.IsAbs(*out) {
+		return errors.New("seccomp-profile needs -out /absolute/path")
+	}
+	return sandbox.WriteSeccompProfile(*out, sandbox.SeccompDefaults)
 }
 
 // parsePorts reads a range like 20000-20999.

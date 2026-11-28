@@ -342,6 +342,15 @@ EOF
   log "network limits for builds are in place (user ids: $ids; resolvers: ${dns4:-none}${dns6:+, $dns6})"
 }
 
+# seccomp: the system call filter of builds, made by ownpaneld from Podman's
+# default as installed (without new namespaces; see internal/sandbox),
+# root's, so the panel and the services cannot change it.
+seccomp() {
+  install -d -m 0755 -o root -g root "$RUN"
+  /usr/local/bin/ownpaneld seccomp-profile -out "$RUN/seccomp.json" ||
+    die "the system call filter could not be written (is Podman's default /usr/share/containers/seccomp.json missing?)"
+}
+
 # ---------------------------------------------------------------------------
 
 start() {
@@ -353,6 +362,7 @@ start() {
   build_ids
   mount_disk
   set_quotas
+  seccomp
   firewall
   log "the build disk is in place: $((disk_kb / 1024)) MB, $slots slots of $((workspace_kb / 1024)) MB, $caches caches of $((cache_kb / 1024)) MB"
 }

@@ -15,8 +15,8 @@ import (
 
 // Podman is only implemented on Linux.
 type Podman struct {
-	Bin, Home, RunDir, Work string
-	Log                     *slog.Logger
+	Bin, Home, RunDir, Work, Seccomp string
+	Log                              *slog.Logger
 }
 
 var errNotLinux = unavailable(build.UnavailableSystem, "builds only run on Linux")

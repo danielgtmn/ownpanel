@@ -6,6 +6,7 @@
 //	ownpaneld mail [flags]                       run the mail service
 //	ownpaneld build-worker [flags]               run the build service
 //	ownpaneld app-service [flags]                run the app service
+//	ownpaneld seccomp-profile -out FILE          write the system call filter of builds and apps (root)
 //	ownpaneld version                            print the version
 package main
 
@@ -78,6 +79,8 @@ func main() {
 		err = runBuildWorker(args)
 	case "app-service":
 		err = runAppService(args)
+	case "seccomp-profile":
+		err = runSeccompProfile(args)
 	case "version":
 		fmt.Println(version)
 	default:

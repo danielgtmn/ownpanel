@@ -32,7 +32,10 @@ type Podman struct {
 	Home, RunDir string
 	// Work is the build disk; images live in its images area.
 	Work string
-	Log  *slog.Logger
+	// Seccomp is the system call filter of builds, root's (written by
+	// ownpanel-build-setup; default /run/ownpanel-build-setup/seccomp.json).
+	Seccomp string
+	Log     *slog.Logger
 
 	cgroups *sandbox.Cgroups // the unit's control group, delegated to the worker
 	parent  string           // the control group under which builds run
@@ -47,7 +50,12 @@ func (p *Podman) base() *sandbox.Podman {
 
 func (p *Podman) bin() string { return p.base().Binary() }
 
-func (p *Podman) seccompPath() string { return filepath.Join(p.base().ConfDir(), "seccomp.json") }
+func (p *Podman) seccompPath() string {
+	if p.Seccomp != "" {
+		return p.Seccomp
+	}
+	return "/run/ownpanel-build-setup/seccomp.json"
+}
 
 // env is the whole environment of every podman process: nothing of the
 // worker's own is passed on.
@@ -79,8 +87,8 @@ func (p *Podman) Check(ctx context.Context) (RuntimeInfo, error) {
 	if err := p.base().WriteConfig(); err != nil {
 		return info, unavailable(build.UnavailableRuntime, "writing podman's configuration: %v", err)
 	}
-	if err := sandbox.WriteSeccompProfile(p.seccompPath(), sandbox.SeccompDefaults); err != nil {
-		return info, unavailable(build.UnavailableRuntime, "%v", err)
+	if err := sandbox.CheckRootFile(p.seccompPath()); err != nil {
+		return info, unavailable(build.UnavailableRuntime, "the system call filter for builds is not in place: %v (is ownpanel-build-setup running?)", err)
 	}
 	version, err := p.base().Version(ctx)
 	if err != nil {

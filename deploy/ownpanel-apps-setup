@@ -408,6 +408,15 @@ EOF
   log "network limits for apps are in place (user ids: $ids; ports $first_port-$last_port for $WEB_USER only; resolvers: ${dns4:-none}${dns6:+, $dns6})"
 }
 
+# seccomp: the system call filter of apps, made by ownpaneld from Podman's
+# default as installed (without new namespaces; see internal/sandbox),
+# root's, so the panel and the services cannot change it.
+seccomp() {
+  install -d -m 0755 -o root -g root "$RUN"
+  /usr/local/bin/ownpaneld seccomp-profile -out "$RUN/seccomp.json" ||
+    die "the system call filter could not be written (is Podman's default /usr/share/containers/seccomp.json missing?)"
+}
+
 # ---------------------------------------------------------------------------
 
 start() {
@@ -419,6 +428,7 @@ start() {
   app_ids
   mount_disk
   set_quotas
+  seccomp
   firewall
   log "the app disk is in place: $((disk_kb / 1024)) MB, images $((images_kb / 1024)) MB, $max_apps apps of $((app_kb / 1024)) MB"
 }
