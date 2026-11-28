@@ -115,15 +115,17 @@ Notes:
 - Sites a person may not see answer "not found", the same as missing sites.
 - DNS connections belong to the person who added them. Admins see everyone's connections (name and owner, never the token) and can remove them, but can only read and change records through their own. See [[DNS|DNS]].
 - MCP accepts only tokens, never the cookie, and applies the same rules; see [[MCP|MCP]].
+- A program a person connected by signing in (OAuth, only with a panel domain) has that person's rights, like their unrestricted `write` token, but only on `/mcp`. People see and disconnect their programs under **Connected programs** in the account menu.
 
 ## Activity log
 
-Admins can read the newest entries (web interface: **Activity**; API: `GET /api/activity?limit=50`, 1 to 200, default 50). Each entry has a time, an actor, an action, a target and a detail. When a token was used, the actor reads `<user> via token <token name>`.
+Admins can read the newest entries (web interface: **Activity**; API: `GET /api/activity?limit=50`, 1 to 200, default 50). Each entry has a time, an actor, an action, a target and a detail. When a token was used, the actor reads `<user> via token <token name>`; for a connected program, `<user> via <program>` (the address it describes itself at, or its name).
 
 | Action | When |
 |---|---|
 | `setup` | first admin created |
 | `account.login` | someone signed in (detail "with two-factor sign-in" when a code was entered) |
+| `account.oauth_grant`, `account.oauth_revoke` | someone allowed a program to use the panel as them (see [[MCP\|MCP#connect-with-sign-in-oauth]]), or disconnected it |
 | `account.two_factor` | someone turned their two-factor sign-in on or off, or made new backup codes |
 | `account.password` | someone changed their own password |
 | `account.email` | someone changed or removed their own e-mail address |

@@ -494,6 +494,8 @@ func (s *Service) UpdateSettings(ctx context.Context, a Actor, u SettingsUpdate)
 		if d != cur.panelDomain {
 			next.panelDomain, values[keyPanelDomain] = d, d
 			changed = append(changed, "panel domain "+orRemoved(d))
+			// sesam fixes the OAuth addresses when it starts (oauth.go).
+			slog.Info("programs connect with the new panel domain after ownpaneld restarts", "panel_domain", d)
 		}
 	}
 	if u.ServerIPs != nil {

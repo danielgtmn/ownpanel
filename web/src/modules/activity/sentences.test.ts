@@ -22,6 +22,8 @@ describe('describeActivity', () => {
     ['account.login', '', 'anna signed in'],
     ['account.email', '', 'anna changed their e-mail address'],
     ['account.two_factor', 'anna', 'anna changed their two-factor sign-in'],
+    ['account.oauth_grant', 'claude.ai', 'anna connected the program claude.ai'],
+    ['account.oauth_revoke', 'claude.ai', 'anna disconnected the program claude.ai'],
     ['account.password_reset', 'anna', 'anna chose a new password with a link sent by e-mail'],
     ['account.password_reset_failed', '', 'A link to choose a new password could not be sent'],
     ['setup', '', 'anna set up the panel'],

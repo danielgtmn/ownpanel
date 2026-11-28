@@ -16,6 +16,7 @@ import { EmptyState, MenuIcon } from '../shared/ui/index.ts'
 import { ChangePasswordDialog } from './ChangePasswordDialog.tsx'
 import { EmailAddressDialog } from './EmailAddressDialog.tsx'
 import { TwoFactorDialog } from './TwoFactorDialog.tsx'
+import { ProgramsDialog } from './oauth/ProgramsDialog.tsx'
 import { defaultModule, moduleFor, visibleModules } from './modules.ts'
 import { lazyPage } from './lazyPage.ts'
 import { ModulePage, PageFrame } from './ModulePage.tsx'
@@ -48,6 +49,7 @@ export function Shell() {
   const [changingPassword, setChangingPassword] = useState(false)
   const [changingEmail, setChangingEmail] = useState(false)
   const [twoFactor, setTwoFactor] = useState(false)
+  const [programs, setPrograms] = useState(false)
   const [lastTile, setLastTile] = useState(ALL)
   const mainRef = useRef<HTMLElement>(null)
   const firstRender = useRef(true)
@@ -119,6 +121,7 @@ export function Shell() {
     onChangePassword: () => setChangingPassword(true),
     onChangeEmail: () => setChangingEmail(true),
     onTwoFactor: () => setTwoFactor(true),
+    onPrograms: () => setPrograms(true),
   }
 
   const content = familyDomain ? (
@@ -165,6 +168,7 @@ export function Shell() {
       <ChangePasswordDialog open={changingPassword} onOpenChange={setChangingPassword} />
       <EmailAddressDialog open={changingEmail} onOpenChange={setChangingEmail} />
       <TwoFactorDialog open={twoFactor} onOpenChange={setTwoFactor} />
+      <ProgramsDialog open={programs} onOpenChange={setPrograms} />
     </div>
   )
 }

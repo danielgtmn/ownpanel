@@ -5,12 +5,12 @@ ownpaneld speaks the Model Context Protocol, so AI assistants can manage sites (
 ## Endpoint and authentication
 
 - **Endpoint:** `/mcp` on the panel's address, using streamable HTTP in stateless mode (every request carries its own credentials; there is no MCP session to remember).
-- **Authentication:** `Authorization: Bearer op_…` with an access token. **Only access tokens work.** The browser session cookie is never accepted, so a signed-in browser cannot use MCP. A missing, invalid or expired token gets `401` with a `WWW-Authenticate` header.
-- **Rights:** the token's rights apply. A `read` token can only look; a token limited to some sites only sees and publishes those; and it never has more rights than its user has. See [[Users and Access|Users-and-Access]].
+- **Authentication:** `Authorization: Bearer …` with either an access token of the panel (`op_…`), or a token a program got by signing in with OAuth (see [Connect with sign-in](#connect-with-sign-in-oauth)). The browser session cookie is never accepted, so a signed-in browser cannot use MCP. A missing, invalid or expired token gets `401` with a `WWW-Authenticate` header; when the panel has a domain, that header names the address of the endpoint's metadata (`resource_metadata`), so MCP clients find out how to sign in.
+- **Rights:** the token's rights apply. A `read` token can only look; a token limited to some sites only sees and publishes those; and it never has more rights than its user has. A program connected by sign-in has the rights of the person who connected it. See [[Users and Access|Users-and-Access]].
 - **Reachability:** with `-panel-domain panel.example.com`, use `https://panel.example.com/mcp`. Without it, `/mcp` is only reachable on the daemon's own address (`127.0.0.1:8600`; the Host must be local), for example through an SSH tunnel.
 - Browsers' cross-site requests are refused; clients that are not browsers send no `Origin` header and are unaffected.
 - Requests are limited to 64 MB.
-- Activity log entries show the token that was used.
+- Activity log entries show the token that was used (`root via token ci`), or the program (`root via claude.ai`).
 
 Create a token under your account in the web interface (password sign-in is needed to create tokens).
 
@@ -22,6 +22,23 @@ claude mcp add --transport http ownpanel https://<panel-domain>/mcp \
 ```
 
 Other clients need the same two things: the address and the header `Authorization: Bearer op_…`.
+
+## Connect with sign-in (OAuth)
+
+When the panel has a domain, MCP clients that sign in by themselves (claude.ai and Claude's apps as custom connectors, Claude Code, ChatGPT, Cursor, …) need only the address `https://<panel-domain>/mcp`; no token is copied anywhere:
+
+1. The client calls `/mcp` without a token, gets `401` and reads `/.well-known/oauth-protected-resource/mcp` (also at `/.well-known/oauth-protected-resource`), then `/.well-known/oauth-authorization-server`.
+2. It identifies itself by the address of a document about it (Client ID Metadata Document, as claude.ai does) or registers itself, and opens the panel's sign-in in the browser.
+3. You sign in (with your code, if two-factor sign-in is on) and see a page **Connect <program>?** with what it may do and the addresses it comes from and returns to. **Allow** sends you back to the program, which gets a token for `/mcp` only.
+4. The program refreshes its token by itself. A program you allowed once is not asked again.
+
+There is one permission, `ownpanel`: the program acts with your rights, like an unrestricted `write` token of yours. Under **Connected programs** in the account menu you see the programs you allowed and disconnect one; its tokens stop working at once, and so do upload links it made.
+
+Notes:
+
+- Only with a panel domain (set at install, under **Settings**, or with `-panel-domain`): programs need a fixed https address. The addresses are read when ownpaneld starts; after changing the panel domain, programs can connect with the new one after a restart of ownpaneld.
+- Tokens of programs work only for `/mcp`, not for the [[API|API]].
+- Connecting needs a password sign-in in the browser; access tokens cannot connect programs.
 
 ## Tools
 

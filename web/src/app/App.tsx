@@ -7,6 +7,7 @@ import { getSessionState, loadSession, SessionProvider, subscribeSession } from 
 import { replaceHash, useRoute } from '../shared/routing/index.ts'
 import { FORGOT_PATH, resetTokenFrom, screenFor, showsForgotForm } from './screen.ts'
 import { lazyPage } from './lazyPage.ts'
+import { consentParams, returnTo, type ConsentParams } from './oauth/oauth.ts'
 import { PageFrame } from './ModulePage.tsx'
 import { ResetPasswordScreen } from './ResetPasswordScreen.tsx'
 import { SetupScreen } from './SetupScreen.tsx'
@@ -18,6 +19,10 @@ const SetupWizard = lazyPage(() => import('./setup/SetupWizard.tsx').then((page)
 // Mailbox users on the mail server's name never see the panel, nor load its session.
 const AccountScreen = lazyPage(() => import('../account/AccountScreen.tsx').then((page) => page.AccountScreen))
 const mailHost = accountHost()
+// A program asking for access sends people here; most never see it.
+const ConsentScreen = lazyPage<{ params: Exclude<ConsentParams, null> }>(() =>
+  import('./oauth/ConsentScreen.tsx').then((page) => page.ConsentScreen),
+)
 
 function Screen() {
   const state = useSyncExternalStore(subscribeSession, getSessionState)
@@ -27,6 +32,13 @@ function Screen() {
   useEffect(() => {
     void loadSession()
   }, [])
+
+  // After signing in for a program, the browser goes on to where the server sent it from.
+  const back = state.status === 'signedIn' ? returnTo(window.location.search) : null
+  useEffect(() => {
+    if (back) window.location.replace(back)
+  }, [back])
+  const consent = consentParams(window.location.pathname, window.location.search)
 
   const leftForgotForm = state.status === 'signedIn' && route.segments[0] === FORGOT_PATH
   useEffect(() => {
@@ -68,6 +80,22 @@ function Screen() {
         />
       )
     case 'signedIn':
+      if (back) {
+        return (
+          <div className="gate">
+            <LoadingState label="Going on…" />
+          </div>
+        )
+      }
+      if (consent) {
+        return (
+          <SessionProvider user={state.user}>
+            <PageFrame frame="gate">
+              <ConsentScreen params={consent} />
+            </PageFrame>
+          </SessionProvider>
+        )
+      }
       return (
         <SessionProvider user={state.user}>
           {screenFor(state) === 'wizard' ? (

@@ -279,6 +279,10 @@ export function describeActivity({ actor, action, target }: Entry): string {
       return `${who} changed their e-mail address`
     case 'account.two_factor':
       return `${who} changed their two-factor sign-in`
+    case 'account.oauth_grant':
+      return about(target, (t) => `${who} connected the program ${t}`, `${who} connected a program`)
+    case 'account.oauth_revoke':
+      return about(target, (t) => `${who} disconnected the program ${t}`, `${who} disconnected a program`)
     case 'account.password_reset':
       // Entries from before the person was named have the actor "reset link".
       if (actor === 'reset link') return 'Someone chose a new password with a link sent by e-mail'

@@ -21,12 +21,15 @@ type Actor struct {
 	Admin    bool
 	ReadOnly bool     // token with access "read"
 	Sites    []string // non-nil: token limited to these site names
-	Via      string   // "session" | "token" | "system"
+	Via      string   // "session" | "token" | "oauth" | "system"
 
 	sessionID  string // hash of the session, to keep it on password change
-	authUserID string // the sign-in user (sessions only)
-	tokenName  string // for the activity log
+	authUserID string // the sign-in user (sessions and programs)
+	tokenName  string // for the activity log: the token's or the program's name
 	tokenHash  string // to re-check the token later (upload links)
+	// oauthClient is the program's client id, to re-check its access
+	// later (upload links).
+	oauthClient string
 }
 
 // System is the panel itself, e.g. the background reconcile loop.
@@ -34,7 +37,7 @@ var System = Actor{Name: "system", Admin: true, Via: ViaSystem}
 
 func (a Actor) authenticated() bool {
 	switch a.Via {
-	case ViaSession, ViaToken:
+	case ViaSession, ViaToken, ViaOAuth:
 		return a.UserID != ""
 	case ViaSystem:
 		return true
@@ -60,8 +63,11 @@ func (a Actor) canSee(site store.Site) bool {
 
 // label names the actor in the activity log.
 func (a Actor) label() string {
-	if a.Via == ViaToken {
+	switch a.Via {
+	case ViaToken:
 		return a.Name + " via token " + a.tokenName
+	case ViaOAuth:
+		return a.Name + " via " + a.tokenName
 	}
 	return a.Name
 }

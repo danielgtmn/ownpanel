@@ -195,9 +195,16 @@ claude mcp add --transport http ownpanel https://panel.example.com/mcp \
 ```
 
 Other clients need the same two things: the address and the header
-`Authorization: Bearer op_…`. Only access tokens work, never the browser
+`Authorization: Bearer op_…`. Only tokens work, never the browser
 session, and the token's rights apply: a read-only token cannot change
 anything, a token limited to some sites only sees and publishes those.
+
+With a panel domain, assistants that sign in by themselves (claude.ai
+connectors, Claude Code, ChatGPT, Cursor) need only the address
+`https://panel.example.com/mcp`: they find the panel's sign-in (OAuth), you
+sign in and allow the program, and it acts with your rights. **Connected
+programs** in the account menu lists them and disconnects one. See the
+wiki page MCP.
 
 | Tool | Does |
 |---|---|
