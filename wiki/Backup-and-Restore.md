@@ -64,3 +64,23 @@ Notes:
 - Check that the sites and the panel answer, and sign in with an existing account.
 - A backup made with an older version can be restored into a newer one: the database is brought up to date when ownpaneld starts. The other direction is not supported.
 - Every update saves a backup first, in `/var/lib/ownpanel-update/backups/` (`/var/lib/ownpanel/backups/` before the version that moved it). Restore one of those the same way.
+
+## Offsite backups (in progress)
+
+Backups to S3, S3-compatible storage or an SFTP server (such as a Hetzner Storage Box) are being built (see issue #158); there is no command or page for them yet. The format they use is fixed already and is described here, so that a backup can always be read again.
+
+A backup target holds only encrypted data:
+
+| Name | What |
+|---|---|
+| `config` | format version, a random id and the data key, encrypted with the **recovery key** |
+| `objects/<2>/<64 hex>` | file contents, cut into pieces of at most 8 MiB, each encrypted on its own |
+| `snapshots/<UTC time>-<id>` | one per backup: the encrypted list of files with their pieces, modes and times |
+| `locks/<id>` | present while a backup or a clean-up writes to the target |
+
+- **Recovery key.** A random key, shown once when a target is set up, as 11 groups of 5 letters and digits (with a check sum that catches typos). Without it, nobody can read the target, including you: keep it somewhere other than the server.
+- **Encryption.** A random data key encrypts every piece and every snapshot with AES-256-GCM; each blob is bound to its name, so a blob that was swapped or renamed does not open. The names of the pieces are keyed hashes of their content: the storage provider cannot tell whether a known file is stored.
+- **Incremental.** A piece that is on the target already is not uploaded again. Messages and site versions never change, so each night only new ones are sent; the databases are sent whole. A local cache remembers which files were unchanged so they are not read in full again; it is only a shortcut and never changes what a backup contains.
+- **Safe to interrupt.** The list of files is written last. A backup that stops leaves no snapshot, only pieces nobody uses; the next clean-up removes them.
+- **Clean-up.** Old snapshots are removed by a retention rule (for example 7 daily, 4 weekly, 6 monthly), then every piece that no remaining snapshot uses. Only one backup or clean-up writes at a time; a lock left by a crashed run is taken over after 30 minutes (at once on the same server when its process is gone).
+- **Restore** can take a whole snapshot or only a part, such as one mailbox or one site version, and never overwrites existing files.
