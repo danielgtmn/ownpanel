@@ -12,6 +12,7 @@ func (s *Server) userRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/users", s.createUser)
 	mux.HandleFunc("PUT /api/users/{id}", s.updateUser)
 	mux.HandleFunc("DELETE /api/users/{id}", s.deleteUser)
+	mux.HandleFunc("DELETE /api/users/{id}/two-factor", s.resetTwoFactor)
 }
 
 func (s *Server) activityRoutes(mux *http.ServeMux) {
@@ -70,6 +71,17 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// resetTwoFactor turns two-factor sign-in off for someone who lost the app
+// and the backup codes.
+func (s *Server) resetTwoFactor(w http.ResponseWriter, r *http.Request) {
+	u, err := s.Panel.ResetTwoFactor(r.Context(), actorOf(r), r.PathValue("id"))
+	if err != nil {
+		writeFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, u)
 }
 
 func (s *Server) listActivity(w http.ResponseWriter, r *http.Request) {

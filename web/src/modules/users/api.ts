@@ -16,3 +16,8 @@ export function updateUser(id: string, changes: { role?: Role; password?: string
 export function deleteUser(id: string): Promise<void> {
   return request<void>(`/users/${encodeSegment(id)}`, { method: 'DELETE' })
 }
+
+// Turns two-factor sign-in off for someone who lost their app and backup codes.
+export function resetTwoFactor(id: string): Promise<User> {
+  return request<User>(`/users/${encodeSegment(id)}/two-factor`, { method: 'DELETE' })
+}

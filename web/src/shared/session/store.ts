@@ -59,8 +59,24 @@ export async function loadSession(notice: string | null = null): Promise<void> {
   }
 }
 
-export async function signIn(name: string, password: string): Promise<void> {
-  const user = await request<User>('/login', { method: 'POST', body: { name, password }, silentUnauthorized: true })
+// What signing in with a password led to: signed in, or a code is needed next (two-factor sign-in is on;
+// the server keeps the waiting sign-in in a cookie the page can't read, so verifySignIn needs only the code).
+export type SignInResult = 'signedIn' | 'codeNeeded'
+
+export async function signIn(name: string, password: string): Promise<SignInResult> {
+  const answer = await request<User | { code: string }>('/login', {
+    method: 'POST',
+    body: { name, password },
+    silentUnauthorized: true,
+  })
+  if ('code' in answer && answer.code === 'two_factor_required') return 'codeNeeded'
+  update({ status: 'signedIn', user: answer as User, setupComplete: await readSetupComplete() })
+  return 'signedIn'
+}
+
+// Finishes a sign-in that needed a code: one from the authenticator app or a backup code.
+export async function verifySignIn(code: string): Promise<void> {
+  const user = await request<User>('/login/two-factor', { method: 'POST', body: { code }, silentUnauthorized: true })
   update({ status: 'signedIn', user, setupComplete: await readSetupComplete() })
 }
 
@@ -95,6 +111,11 @@ export async function signOutNow(): Promise<void> {
 export async function signOutEverywhereNow(): Promise<void> {
   await request<void>('/account/logout-everywhere', { method: 'POST', silentUnauthorized: true })
   update(signedOut(null))
+}
+
+// Updates the signed-in person as shown, e.g. after turning two-factor sign-in on or off.
+export function updateOwnUser(changes: Partial<User>) {
+  if (state.status === 'signedIn') update({ ...state, user: { ...state.user, ...changes } })
 }
 
 export function endSession() {

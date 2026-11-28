@@ -20,6 +20,7 @@ import (
 
 	"github.com/danielgtmn/sesam/v2"
 	"github.com/danielgtmn/sesam/v2/plugins/password"
+	"github.com/danielgtmn/sesam/v2/plugins/twofactor"
 
 	"github.com/danielgtmn/ownpanel/internal/caddy"
 	"github.com/danielgtmn/ownpanel/internal/deploy"
@@ -132,10 +133,12 @@ type Service struct {
 
 	now func() time.Time
 	// auth signs people in (users, passwords, sessions, reset links; see
-	// signin.go), pw is its password plugin. passwordChecks bounds the
+	// signin.go), pw is its password plugin, tf its two-factor plugin (nil
+	// without Config.Secrets, see twofactor.go). passwordChecks bounds the
 	// password checks in flight.
 	auth           *sesam.Auth
 	pw             *password.Plugin
+	tf             *twofactor.Plugin
 	passwordChecks chan struct{}
 	uploads        uploads
 

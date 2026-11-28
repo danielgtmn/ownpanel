@@ -12,6 +12,7 @@ import (
 	"github.com/danielgtmn/ablage"
 	"github.com/danielgtmn/sesam/v2"
 	"github.com/danielgtmn/sesam/v2/plugins/password"
+	"github.com/danielgtmn/sesam/v2/plugins/twofactor"
 
 	"github.com/danielgtmn/ownpanel/internal/mail/config"
 	"github.com/danielgtmn/ownpanel/internal/store"
@@ -60,6 +61,10 @@ func (s *Service) initAuth(ctx context.Context) error {
 	}
 	s.pw = password.New(opts)
 	cfg.Plugins = []sesam.Plugin{s.pw}
+	if s.secrets != nil {
+		s.tf = twofactor.New(twofactor.Options{Box: s.secrets, Issuer: twoFactorIssuer})
+		cfg.Plugins = append(cfg.Plugins, s.tf)
+	}
 	var err error
 	if s.auth, err = sesam.New(cfg); err != nil {
 		return err

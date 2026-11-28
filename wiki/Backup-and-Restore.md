@@ -21,7 +21,7 @@ The archive is written with mode 0600. It can be made **while everything runs**:
 | In the archive | What |
 |---|---|
 | `ownpanel.db` | a consistent copy of the database: users and password hashes, sessions, access token hashes, sites and domains, DNS connections (encrypted tokens), activity log. A `ownpanel.db.pre-ablage-*` copy left by the database conversion is not included |
-| `secret.key` | the key that decrypts the stored DNS tokens |
+| `secret.key` | the key that decrypts the stored DNS tokens and the keys of two-factor sign-in |
 | `sites/` | all site versions and the `current` links |
 | `caddy/` | Caddy's storage (`/var/lib/ownpanel-caddy/storage`): certificates and their private keys |
 | `mail-tls/` | the mail server's certificate and its account at the certificate authority |
@@ -60,7 +60,7 @@ Notes:
 - An archive made by a version from before the mail index used ablage restores the same way: the mail service converts its `mail.db` at the next start and leaves a copy of the unconverted file as `mail.db.pre-ablage-<UTC time>` next to it (delete it once the service runs).
 - Unpacking over an existing `sites/` or Caddy's `storage` directory adds and overwrites files but does not delete files that are not in the archive. For a clean restore, move the old `/var/lib/ownpanel/sites` and `/var/lib/ownpanel-caddy/storage` away first.
 - On a fresh server, run the installer first so users, units and directories exist, then restore, then restore your `ownpaneld.env` flags (`-server-ip` in particular if the address changed).
-- Without `secret.key`, restored DNS connections cannot be used; add them again.
+- Without `secret.key`, restored DNS connections cannot be used; add them again. People with two-factor sign-in cannot sign in either until an admin turns it off for them under **People** (an admin who has it on themselves needs a backup that includes the key).
 - Check that the sites and the panel answer, and sign in with an existing account.
 - A backup made with an older version can be restored into a newer one: the database is brought up to date when ownpaneld starts. The other direction is not supported.
 - Every update saves a backup first, in `/var/lib/ownpanel-update/backups/` (`/var/lib/ownpanel/backups/` before the version that moved it). Restore one of those the same way.
