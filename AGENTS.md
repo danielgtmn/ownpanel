@@ -117,3 +117,35 @@ could not be tested end to end, say so explicitly.
   **Not `wiki/Roadmap.md`:** it is updated when a release is prepared (a PR
   into `main` before `main → release`), so feature PRs do not all change
   the same lines.
+- **Agents may merge** a PR themselves (merge commit) once the required
+  checks are green and an independent review has no important findings
+  left. Merge as soon as a PR is ready: a PR that waits drifts. Stop and
+  ask when checks fail, findings are open, or for `main → release`.
+
+## Parallel work and stacked PRs
+
+Several agents often work on one epic at once. Merge conflicts and
+repeated rebases come from building on code that still changes, not from
+Git. So:
+
+- **Foundation first.** A PR that others build on (a format, a package
+  API, a store schema) is reviewed, fixed and merged before work on top of
+  it starts. Work in parallel only on parts that do not depend on each
+  other.
+- **Interfaces before code.** When parts are built in parallel anyway,
+  write the contract into the issue first: Go signatures, JSON shapes,
+  API routes, file formats. Nobody invents a format another PR also needs.
+  A format that is frozen once released (anything stored, like the backup
+  format) gets a design review on the issue before it is implemented.
+- **One owner per file.** Each parallel task names the files it owns.
+  Shared hot spots (`install.sh`, `update.sh`, `cmd/ownpaneld/main.go`,
+  `wiki/API.md`, `wiki/MCP.md`, the area's wiki page) belong to one task;
+  the others note what they need in their PR and it is added when merging.
+- **Hide what is not finished.** Merge parts to `main` early and keep them
+  out of sight (no navigation entry, no MCP tool) until the last part
+  lands, instead of keeping a long branch.
+- **If a stack is unavoidable,** one agent restacks the whole stack, bottom
+  up, with `git rebase --onto <new base> <old base> <branch>` (or
+  `--update-refs`), and `git config rerere.enabled true` helps with
+  repeated conflicts. Merge the stack bottom up as soon as each layer is
+  ready.
