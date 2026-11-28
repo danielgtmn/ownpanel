@@ -199,7 +199,12 @@ func (s *Service) buildQueuedRun(ctx context.Context, run store.Run, ar *activeR
 		if run.Fork {
 			req.Settings.Env, req.Settings.Secrets, req.Untrusted = nil, nil, true
 		}
-		_, err = s.buildCommit(ctx, System, ref, req)
+		// The build runs from the root of the repository; the output folder
+		// is inside the site's folder (#146).
+		req.Settings.Output, err = s.outputInFolder(ctx, run.Site, req.Settings.Output)
+		if err == nil {
+			_, err = s.buildCommit(ctx, System, ref, req)
+		}
 	}
 	// Every run the runner took ends, also when its build never started.
 	cur, gerr := s.store.Run(bg, run.ID)

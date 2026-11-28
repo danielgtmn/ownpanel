@@ -147,3 +147,38 @@ func TestSiteSources(t *testing.T) {
 		}
 	})
 }
+
+func TestSiteSourceFolder(t *testing.T) {
+	eachStore(t, func(t *testing.T, s *Store) {
+		alice, err := s.CreateUser(ctx, "alice", "", RoleAdmin, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CreateSite(ctx, "web", nil, alice.ID); err != nil {
+			t.Fatal(err)
+		}
+		src := SiteSource{Site: "web", Kind: SourceGit, Repository: "https://git.example.com/acme/mono.git", Branch: "main",
+			NotifyID: "n1", NotifySecret: []byte{1}, Folder: "apps/web"}
+		got, err := s.PutSiteSource(ctx, src, alice.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Folder != "apps/web" {
+			t.Fatalf("folder: %q", got.Folder)
+		}
+		// Linking anew replaces the folder.
+		src.Folder = ""
+		if got, err = s.PutSiteSource(ctx, src, alice.ID); err != nil || got.Folder != "" {
+			t.Fatalf("root: %q, %v", got.Folder, err)
+		}
+		for _, bad := range []string{"../x", "/abs", "apps//web", "apps/web/", "-x", "a b", ".git"} {
+			src.Folder = bad
+			if _, err := s.PutSiteSource(ctx, src, alice.ID); !errors.Is(err, ErrInvalid) {
+				t.Errorf("folder %q: %v, want ErrInvalid", bad, err)
+			}
+		}
+		if got, err = s.SiteSource(ctx, "web"); err != nil || got.Folder != "" {
+			t.Fatalf("after refused links: %q, %v", got.Folder, err)
+		}
+	})
+}

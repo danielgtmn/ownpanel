@@ -68,4 +68,12 @@ func TestGitSourceTools(t *testing.T) {
 	if got.Source.HostKey != fp || got.Source.Transport != "ssh" {
 		t.Fatalf("get: %+v", got.Source)
 	}
+	// A folder of the repository (#146), checked before anything else.
+	refused(t, call_(t, cs, "link_git_site_source", map[string]any{"site": "blog", "repository": addr, "branch": "main",
+		"publish_on_push": true, "host_key": fp, "folder": "/etc"}), "not an absolute path")
+	ok(t, call_(t, cs, "link_git_site_source", map[string]any{"site": "blog", "repository": addr, "branch": "main",
+		"publish_on_push": true, "host_key": fp, "folder": "docs"}), &out)
+	if out.Source.Folder != "docs" || out.Source.DeployKey != got.Source.DeployKey {
+		t.Fatalf("folder: %+v", out.Source)
+	}
 }

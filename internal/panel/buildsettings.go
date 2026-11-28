@@ -264,6 +264,27 @@ func buildSettingsFor(b build.Settings) BuildSettings {
 	return out
 }
 
+// outputInFolder is the output folder of a site's build relative to the
+// root of its repository: output inside the folder of the site's source
+// (#146). The folder is checked again here, as it is used in a path.
+func (s *Service) outputInFolder(ctx context.Context, site, output string) (string, error) {
+	src, err := s.store.SiteSource(ctx, site)
+	if errors.Is(err, store.ErrNotFound) {
+		return output, nil // the fetcher says that the site has no source
+	}
+	if err != nil {
+		return "", storeError(err)
+	}
+	out, err := build.OutputIn(src.Folder, output)
+	if errors.Is(err, build.ErrFolder) {
+		return "", errorf(Conflict, "the site's folder in its repository is not valid (%v); link the site again", err)
+	}
+	if err != nil {
+		return "", errorf(Invalid, "%v", err)
+	}
+	return out, nil
+}
+
 // linkedGitHubSource returns a site's GitHub source with its current name
 // on GitHub, or a Conflict saying why it cannot be used now.
 func (s *Service) linkedGitHubSource(ctx context.Context, site string) (store.SiteSource, SiteSource, error) {
@@ -338,17 +359,11 @@ func (s *Service) DetectBuildSettings(ctx context.Context, a Actor, site string)
 		return BuildSettingsProposal{}, githubError(app.Name, err)
 	}
 	defer rc.Close()
-	dir, err := os.MkdirTemp("", "ownpanel-detect-")
+	res, err := detectTree(rc, 1, src.Folder, "")
 	if err != nil {
-		return BuildSettingsProposal{}, newError(Internal, err)
-	}
-	defer os.RemoveAll(dir)
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return BuildSettingsProposal{}, newError(Internal, err)
-	}
-	defer root.Close()
-	if err := topFiles(rc, root, 1); err != nil {
+		if pe := (*Error)(nil); errors.As(err, &pe) {
+			return BuildSettingsProposal{}, err
+		}
 		if ctx.Err() != nil {
 			return BuildSettingsProposal{}, errorf(Unavailable, "GitHub did not send the repository's files in time")
 		}
@@ -358,42 +373,106 @@ func (s *Service) DetectBuildSettings(ctx context.Context, a Actor, site string)
 		slog.Info("reading a repository to propose build settings failed", "site", st.Name, "err", err)
 		return BuildSettingsProposal{}, errorf(Unavailable, "the repository's files could not be read")
 	}
-	res, err := presets.Detect(root.FS(), build.Images)
-	if err != nil {
-		return BuildSettingsProposal{}, newError(Internal, err)
-	}
 	return BuildSettingsProposal{Site: st.Name, Branch: src.Branch, Commit: br.SHA, Result: res}, nil
 }
 
+// detectTree proposes settings from a tar.gz tree (strip leading folders)
+// for a site in folder ("" for the root): the files at the top of the
+// repository and of the folder are written to a temporary folder in tmp
+// ("" for the system's), which presets.DetectIn reads through os.Root.
+// Errors of the panel's own (a folder that is missing or not valid) say
+// so; any other is the stream's.
+func detectTree(r io.Reader, strip int, folder, tmp string) (presets.Result, error) {
+	folder, err := build.CleanFolder(folder)
+	if err != nil {
+		return presets.Result{}, errorf(Conflict, "the site's folder in its repository is not valid (%v); link the site again", err)
+	}
+	dir, err := os.MkdirTemp(tmp, "ownpanel-detect-")
+	if err != nil {
+		return presets.Result{}, newError(Internal, err)
+	}
+	defer os.RemoveAll(dir)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return presets.Result{}, newError(Internal, err)
+	}
+	defer root.Close()
+	found, err := topFiles(r, root, strip, folder)
+	if err != nil {
+		return presets.Result{}, err
+	}
+	site := root
+	if folder != "" {
+		if !found {
+			return presets.Result{}, errorf(Conflict, "the repository has no folder %q", folder)
+		}
+		if err := root.MkdirAll(folder, 0o700); err != nil {
+			return presets.Result{}, newError(Internal, err)
+		}
+		if site, err = root.OpenRoot(folder); err != nil {
+			return presets.Result{}, newError(Internal, err)
+		}
+		defer site.Close()
+	}
+	res, err := presets.DetectIn(root.FS(), site.FS(), folder, build.Images)
+	if err != nil {
+		return presets.Result{}, newError(Internal, err)
+	}
+	return res, nil
+}
+
 // topFiles writes the plain files at the top of a tar.gz tree (after strip
-// leading folders) into root: all a proposal looks at. Everything else
-// (folders, links, deeper files, files over detectMaxFile) is skipped; the
-// whole stream is read, so files at the top found late count too.
-func topFiles(r io.Reader, root *os.Root, strip int) error {
+// leading folders), and those at the top of folder (a clean folder, ""
+// for none), into root: all a proposal looks at. Everything else (links,
+// deeper files, files over detectMaxFile) is skipped; the whole stream is
+// read, so files found late count too. found tells whether anything in
+// the tree is inside folder.
+func topFiles(r io.Reader, root *os.Root, strip int, folder string) (found bool, err error) {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
-		return err
+		return false, err
 	}
 	tr := tar.NewReader(gz)
 	n := 0
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return nil
+			return found, nil
 		}
 		if err != nil {
-			return err
+			return false, err
+		}
+		parts := strings.Split(strings.TrimSuffix(strings.TrimPrefix(h.Name, "./"), "/"), "/")
+		if len(parts) <= strip {
+			continue
+		}
+		rel := strings.Join(parts[strip:], "/")
+		if folder != "" && strings.HasPrefix(rel, folder+"/") && (h.Typeflag == tar.TypeReg || h.Typeflag == tar.TypeDir) {
+			found = true
+		}
+		if folder != "" && rel == folder && h.Typeflag == tar.TypeDir {
+			found = true
 		}
 		if h.Typeflag != tar.TypeReg || h.Size > detectMaxFile || n >= detectMaxFiles {
 			continue
 		}
-		parts := strings.Split(strings.TrimPrefix(h.Name, "./"), "/")
-		if len(parts) != strip+1 {
+		dir, name := "", rel
+		if i := strings.LastIndexByte(rel, '/'); i >= 0 {
+			dir, name = rel[:i], rel[i+1:]
+		}
+		if dir != "" && dir != folder {
 			continue
 		}
-		name := parts[strip]
 		if name == "" || name == "." || name == ".." || name != path.Base(name) || strings.ContainsAny(name, "\x00\\") {
 			continue
+		}
+		if dir != "" {
+			// folder is clean (build.CleanFolder), and os.Root keeps it
+			// inside root all the same.
+			if err := root.MkdirAll(dir, 0o700); err != nil {
+				continue
+			}
+			name = dir + "/" + name
 		}
 		f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {
@@ -404,7 +483,7 @@ func topFiles(r io.Reader, root *os.Root, strip int) error {
 			cerr = err
 		}
 		if cerr != nil {
-			return cerr
+			return false, cerr
 		}
 		n++
 	}
@@ -425,22 +504,12 @@ func (s *Service) detectGitBuildSettings(ctx context.Context, a Actor, src store
 		return BuildSettingsProposal{}, err
 	}
 	defer rc.Close()
-	dir, err := os.MkdirTemp(s.gitTempDir, "ownpanel-detect-")
+	res, err := detectTree(rc, 0, src.Folder, s.gitTempDir)
 	if err != nil {
-		return BuildSettingsProposal{}, newError(Internal, err)
-	}
-	defer os.RemoveAll(dir)
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return BuildSettingsProposal{}, newError(Internal, err)
-	}
-	defer root.Close()
-	if err := topFiles(rc, root, 0); err != nil {
+		if pe := (*Error)(nil); errors.As(err, &pe) {
+			return BuildSettingsProposal{}, err
+		}
 		return BuildSettingsProposal{}, errorf(Unavailable, "the repository's files could not be read")
-	}
-	res, err := presets.Detect(root.FS(), build.Images)
-	if err != nil {
-		return BuildSettingsProposal{}, newError(Internal, err)
 	}
 	return BuildSettingsProposal{Site: src.Site, Branch: src.Branch, Commit: tip, Result: res}, nil
 }

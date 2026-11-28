@@ -79,6 +79,16 @@ type Result struct {
 	// Notes explain the proposal and what people should check, as
 	// sentences for people.
 	Notes []string `json:"notes,omitempty"`
+	// Folder is the site's folder in the repository the proposal is for
+	// ("" for the root); the command runs at the root of the repository,
+	// the output folder is relative to Folder.
+	Folder string `json:"folder,omitempty"`
+	// Workspace is the kind of workspace (Workspace*) the folder is a
+	// package of, Package its package name ("" if it cannot be used),
+	// Turbo whether Turborepo builds it.
+	Workspace string `json:"workspace,omitempty"`
+	Package   string `json:"package,omitempty"`
+	Turbo     bool   `json:"turbo,omitempty"`
 }
 
 // names are the presets for people, in the order detection prefers them
@@ -119,6 +129,9 @@ func Detect(fsys fs.FS, images []build.Image) (Result, error) {
 	t := tree{fsys: fsys, notes: &notes}
 	d := detector{t: t, images: images}
 	res := d.detect()
+	if isWorkspaceRoot(t) {
+		notes = append(notes, "The repository is a workspace of several packages. If the site is one of them, enter its folder (such as apps/web) with the site's repository; the proposal then follows that package.")
+	}
 	res.Notes = append(notes, res.Notes...)
 	if res.Preset != "" {
 		res.Name = displayName(res.Preset)
@@ -130,6 +143,28 @@ type detector struct {
 	t      tree
 	images []build.Image
 	pkg    *packageJSON
+	// folder is the site's folder in the repository ("" for the root);
+	// ws the root around it (nil for the root), with ws.kind "" when the
+	// folder is a project of its own.
+	folder string
+	ws     *workspace
+}
+
+// inWorkspace tells whether the site is a package of a workspace at the
+// root of the repository.
+func (d *detector) inWorkspace() bool { return d.ws != nil && d.ws.kind != "" }
+
+// isWorkspaceRoot tells whether t is the root of a workspace.
+func isWorkspaceRoot(t tree) bool {
+	if t.isFile("pnpm-workspace.yaml") {
+		return true
+	}
+	data, err := t.read("package.json", maxPackageJSON)
+	if err != nil {
+		return false
+	}
+	var p packageJSON
+	return strictJSON(data, &p) == nil && len(p.workspaces()) > 0
 }
 
 // candidate is one preset with signs in the tree.
@@ -324,6 +359,9 @@ func (d *detector) eleventy() Result {
 // noImage is a site whose generator has no build environment on this
 // server.
 func (d *detector) noImage(name, cmd, out string) Result {
+	if d.folder != "" {
+		cmd = "cd " + d.folder + "\n" + cmd
+	}
 	return Result{
 		Buildable: false,
 		Settings:  build.Settings{Command: cmd, Output: out},
@@ -372,12 +410,25 @@ func (d *detector) node(res Result, out string, bin ...string) Result {
 		// manager; the build has nobody to answer.
 		lines = append(lines, "export COREPACK_ENABLE_DOWNLOAD_PROMPT=0")
 	}
-	lines = append(lines, install)
 	switch {
-	case d.pkg.script("build"):
-		lines = append(lines, run+" build")
-	case len(bin) > 0:
-		lines = append(lines, exec+" "+strings.Join(bin, " "))
+	case d.inWorkspace():
+		// The build runs at the root of the repository: install the whole
+		// workspace there, then build the site's package.
+		lines = append(lines, install)
+		lines = append(lines, d.ws.buildLines(d.pkg, run, exec, bin)...)
+		res.Notes = append(res.Notes, d.ws.buildNote())
+	default:
+		if d.folder != "" {
+			// A project of its own in a folder: everything runs there.
+			lines = append(lines, "cd "+d.folder)
+		}
+		lines = append(lines, install)
+		switch {
+		case d.pkg.script("build"):
+			lines = append(lines, run+" build")
+		case len(bin) > 0:
+			lines = append(lines, exec+" "+strings.Join(bin, " "))
+		}
 	}
 	res.PackageManager = pm
 	res.Buildable = true
@@ -397,14 +448,20 @@ func (d *detector) node(res Result, out string, bin ...string) Result {
 // Bun is not in the images.
 func (d *detector) packageManager() (pm, install, run, exec string) {
 	declared := ""
-	if d.pkg != nil {
-		declared, _, _ = strings.Cut(d.pkg.PackageManager, "@")
+	pkg, lt := d.pkg, d.t
+	if d.inWorkspace() {
+		// A workspace has one lock file and one package manager, at its
+		// root.
+		pkg, lt = d.ws.pkg, d.ws.t
+	}
+	if pkg != nil {
+		declared, _, _ = strings.Cut(pkg.PackageManager, "@")
 	}
 	locks := map[string]bool{
-		NPM:  d.t.isFile("package-lock.json") || d.t.isFile("npm-shrinkwrap.json"),
-		PNPM: d.t.isFile("pnpm-lock.yaml"),
-		Yarn: d.t.isFile("yarn.lock"),
-		Bun:  d.t.isFile("bun.lock") || d.t.isFile("bun.lockb"),
+		NPM:  lt.isFile("package-lock.json") || lt.isFile("npm-shrinkwrap.json"),
+		PNPM: lt.isFile("pnpm-lock.yaml"),
+		Yarn: lt.isFile("yarn.lock"),
+		Bun:  lt.isFile("bun.lock") || lt.isFile("bun.lockb"),
 	}
 	var present []string
 	for _, p := range []string{PNPM, Yarn, NPM, Bun} {
@@ -461,12 +518,16 @@ func (d *detector) packageManager() (pm, install, run, exec string) {
 
 // yarnBerry tells whether the site uses Yarn 2 or newer.
 func (d *detector) yarnBerry() bool {
-	if d.pkg != nil {
-		if name, ver, ok := strings.Cut(d.pkg.PackageManager, "@"); ok && name == Yarn {
+	pkg, t := d.pkg, d.t
+	if d.inWorkspace() {
+		pkg, t = d.ws.pkg, d.ws.t
+	}
+	if pkg != nil {
+		if name, ver, ok := strings.Cut(pkg.PackageManager, "@"); ok && name == Yarn {
 			return !strings.HasPrefix(ver, "1.")
 		}
 	}
-	return d.t.isFile(".yarnrc.yml")
+	return t.isFile(".yarnrc.yml")
 }
 
 // nodeImage chooses the Node.js image: the version the site asks for in
@@ -533,8 +594,19 @@ var ltsCodenames = map[string]int{
 // a file is there but its content is not understood. atLeast: any newer
 // version is fine.
 func (d *detector) wantedNode() (major int, atLeast bool, source string) {
-	for _, f := range []string{".nvmrc", ".node-version"} {
-		data, err := d.t.read(f, maxVersionFile)
+	major, atLeast, source = wantedNodeIn(d.t, d.pkg, "")
+	if source == "" && d.ws != nil {
+		// A site in a folder: what the root of the repository asks for.
+		return wantedNodeIn(d.ws.t, d.ws.pkg, "the root's ")
+	}
+	return major, atLeast, source
+}
+
+// wantedNodeIn is wantedNode for one folder; where names it for people.
+func wantedNodeIn(t tree, pkg *packageJSON, where string) (major int, atLeast bool, source string) {
+	for _, name := range []string{".nvmrc", ".node-version"} {
+		f := where + name
+		data, err := t.read(name, maxVersionFile)
 		if errors.Is(err, errMissing) {
 			continue
 		}
@@ -558,12 +630,12 @@ func (d *detector) wantedNode() (major int, atLeast bool, source string) {
 		}
 		return v, false, f
 	}
-	if e := strings.TrimSpace(d.pkg.nodeEngine()); e != "" {
+	if e := strings.TrimSpace(pkg.nodeEngine()); e != "" {
 		v, atLeast, ok := parseEngine(e)
 		if !ok {
-			return 0, false, "package.json (engines)"
+			return 0, false, where + "package.json (engines)"
 		}
-		return v, atLeast, "package.json (engines)"
+		return v, atLeast, where + "package.json (engines)"
 	}
 	return 0, false, ""
 }

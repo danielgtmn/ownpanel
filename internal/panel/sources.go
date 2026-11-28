@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/danielgtmn/ownpanel/internal/build"
 	"github.com/danielgtmn/ownpanel/internal/github"
 	"github.com/danielgtmn/ownpanel/internal/store"
 )
@@ -63,6 +64,10 @@ type SiteSource struct {
 	URL           string `json:"url,omitempty"`
 	Branch        string `json:"branch"`
 	PublishOnPush bool   `json:"publish_on_push"`
+	// Folder is where the site is in the repository (#146), e.g. apps/web
+	// in a monorepo; "" for the root. Builds run from the root of the
+	// repository; the output folder is relative to this folder.
+	Folder string `json:"folder"`
 	// Status: "linked", "connection_missing" (the GitHub connection or its
 	// installation was removed), "suspended" (on GitHub),
 	// "repository_missing" (the installation no longer sees it),
@@ -124,6 +129,9 @@ type SiteSourceInput struct {
 	RepositoryID   int64  `json:"repository_id"`
 	Branch         string `json:"branch"`
 	PublishOnPush  bool   `json:"publish_on_push"`
+	// Folder is where the site is in the repository ("" or "." for the
+	// root); see CleanFolder.
+	Folder string `json:"folder"`
 }
 
 // LinkableRepository is a repository the actor may link, with the account
@@ -163,6 +171,30 @@ func ValidateBranch(b string) error {
 		return errorf(Invalid, "%q is not a valid branch name: no spaces, no \"..\", no leading \"-\" and none of ~ ^ : ? * [ \\", b)
 	}
 	return nil
+}
+
+// CleanFolder checks the folder of a site in its repository (#146) and
+// returns its plain form ("" for the root). It is checked again whenever it
+// is used (build.CleanFolder).
+func CleanFolder(f string) (string, error) {
+	clean, err := build.CleanFolder(f)
+	if err != nil {
+		return "", errorf(Invalid, "%v", err)
+	}
+	return clean, nil
+}
+
+// sourceDetail is the activity entry of linking a site.
+func sourceDetail(repository, branch, folder string, publishOnPush bool) string {
+	push := "off"
+	if publishOnPush {
+		push = "on"
+	}
+	d := fmt.Sprintf("%s, branch %s", repository, branch)
+	if folder != "" {
+		d += ", folder " + folder
+	}
+	return d + ", publish on push " + push
 }
 
 // mayUseGitHub is the first half of UsableGitHubRepository's rule, for
@@ -205,7 +237,7 @@ func (s *Service) GetSiteSource(ctx context.Context, a Actor, site string) (Site
 func sourceView(src store.SiteSource) SiteSource {
 	return SiteSource{
 		Kind: src.Kind, Repository: src.Repository, RepositoryID: src.RepositoryID, InstallationID: src.InstallationID,
-		Branch: src.Branch, PublishOnPush: src.PublishOnPush, Status: SourceLinked,
+		Branch: src.Branch, PublishOnPush: src.PublishOnPush, Folder: src.Folder, Status: SourceLinked,
 		LinkedBy: src.CreatedBy, LinkedAt: src.UpdatedAt, PullRequestPreviews: src.PullRequestPreviews, ForkPreviews: src.ForkPreviews,
 	}
 }
@@ -305,6 +337,10 @@ func (s *Service) SetSiteSource(ctx context.Context, a Actor, site string, in Si
 	if err := ValidateBranch(in.Branch); err != nil {
 		return SiteSourceState{}, err
 	}
+	folder, err := CleanFolder(in.Folder)
+	if err != nil {
+		return SiteSourceState{}, err
+	}
 	repo, err := s.UsableGitHubRepository(ctx, a, in.InstallationID, in.RepositoryID)
 	if err != nil {
 		return SiteSourceState{}, err
@@ -312,8 +348,14 @@ func (s *Service) SetSiteSource(ctx context.Context, a Actor, site string, in Si
 	if repo.InstallationID != in.InstallationID || repo.ID != in.RepositoryID {
 		return SiteSourceState{}, errorf(NotFound, "GitHub repository not found")
 	}
-	if _, err := s.githubBranch(ctx, repo, in.Branch); err != nil {
+	br, err := s.githubBranch(ctx, repo, in.Branch)
+	if err != nil {
 		return SiteSourceState{}, err
+	}
+	if folder != "" {
+		if err := s.githubFolder(ctx, repo, br, folder); err != nil {
+			return SiteSourceState{}, err
+		}
 	}
 	// GitHub shows the repository: whatever a delivery reported before no
 	// longer holds.
@@ -322,16 +364,12 @@ func (s *Service) SetSiteSource(ctx context.Context, a Actor, site string, in Si
 	}
 	src, err := s.store.PutSiteSource(ctx, store.SiteSource{
 		Site: st.Name, Kind: store.SourceGitHub, InstallationID: repo.InstallationID, RepositoryID: repo.ID,
-		Repository: repo.FullName, Branch: in.Branch, PublishOnPush: in.PublishOnPush,
+		Repository: repo.FullName, Branch: in.Branch, PublishOnPush: in.PublishOnPush, Folder: folder,
 	}, a.UserID)
 	if err != nil {
 		return SiteSourceState{}, storeError(err)
 	}
-	push := "off"
-	if in.PublishOnPush {
-		push = "on"
-	}
-	s.record(ctx, a, "site.source", st.Name, fmt.Sprintf("%s, branch %s, publish on push %s", repo.FullName, in.Branch, push))
+	s.record(ctx, a, "site.source", st.Name, sourceDetail(repo.FullName, in.Branch, folder, in.PublishOnPush))
 	v := sourceView(src)
 	v.URL = repo.HTMLURL
 	v.Account = repo.Owner
@@ -462,4 +500,24 @@ func (s *Service) githubBranch(ctx context.Context, repo GitHubRepository, branc
 		return github.Branch{}, githubError(app.Name, err)
 	}
 	return b, nil
+}
+
+// githubFolder asks GitHub whether folder is a folder at the head of the
+// branch, so a mistyped folder shows when linking, not with the first
+// build.
+func (s *Service) githubFolder(ctx context.Context, repo GitHubRepository, br github.Branch, folder string) error {
+	tok, app, err := s.sourceToken(ctx, repo)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, githubTimeout)
+	defer cancel()
+	ok, err := s.github.IsFolder(ctx, tok, repo.Owner, repo.Name, br.SHA, folder)
+	if err != nil {
+		return githubError(app.Name, err)
+	}
+	if !ok {
+		return errorf(Invalid, "%s has no folder %q on the branch %s", repo.FullName, folder, br.Name)
+	}
+	return nil
 }

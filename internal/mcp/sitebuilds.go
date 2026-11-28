@@ -48,7 +48,7 @@ type buildVariableInput struct {
 type setBuildSettingsInput struct {
 	Site      string               `json:"site" jsonschema:"site name as shown by list_sites"`
 	Command   string               `json:"command,omitempty" jsonschema:"what to run, one command per line, e.g. npm ci then npm run build; empty publishes the output folder as it is"`
-	Output    string               `json:"output" jsonschema:"folder with the result, relative to the repository, e.g. dist; . for the repository itself"`
+	Output    string               `json:"output" jsonschema:"folder with the result, relative to the site's folder in the repository (the root unless the source has a folder), e.g. dist; . for that folder itself"`
 	Image     string               `json:"image,omitempty" jsonschema:"build environment from images (get_site_build_settings); default the first"`
 	Variables []buildVariableInput `json:"variables,omitempty" jsonschema:"the complete list: variables left out are removed"`
 }
@@ -67,6 +67,10 @@ type buildProposalOutput struct {
 	PackageManager string   `json:"package_manager,omitempty"`
 	Also           []string `json:"also,omitempty" jsonschema:"other kinds of site that matched"`
 	Notes          []string `json:"notes,omitempty" jsonschema:"what to check before saving"`
+	Folder         string   `json:"folder,omitempty" jsonschema:"the site's folder in the repository the proposal is for; the command runs at the root of the repository, the output folder is relative to this folder"`
+	Workspace      string   `json:"workspace,omitempty" jsonschema:"pnpm, npm, yarn or bun: the folder is a package of a workspace at the root of the repository, which the command installs as a whole"`
+	Package        string   `json:"package,omitempty" jsonschema:"the package name of the folder in the workspace"`
+	Turbo          bool     `json:"turbo,omitempty" jsonschema:"Turborepo builds the package"`
 }
 
 type runInput struct {
@@ -125,8 +129,9 @@ func addSiteBuildTools(s *sdk.Server, p *panel.Service) {
 		Name:  "propose_site_build_settings",
 		Title: "Suggest how a site is built",
 		Description: "Look at the files of the newest commit of the site's linked branch and suggest build settings " +
-			"(kind of site, command, output folder, build environment) with notes. Nothing is saved: pass what fits " +
-			"to set_site_build_settings.",
+			"(kind of site, command, output folder, build environment) with notes. For a site in a folder of the " +
+			"repository it looks into that folder and recognises workspaces (pnpm, npm, Yarn, Turborepo) at the root. " +
+			"Nothing is saved: pass what fits to set_site_build_settings.",
 		Annotations: reachesGitHub(annotations("Suggest how a site is built", true, false, true)),
 	}, func(ctx context.Context, c call, in siteInput) (buildProposalOutput, error) {
 		r, err := p.DetectBuildSettings(ctx, c.actor, in.Site)
@@ -135,7 +140,8 @@ func addSiteBuildTools(s *sdk.Server, p *panel.Service) {
 		}
 		return buildProposalOutput{Site: r.Site, Branch: r.Branch, Commit: r.Commit, Preset: r.Preset, Name: r.Name,
 			Confidence: string(r.Confidence), Buildable: r.Buildable, Command: r.Settings.Command, Output: r.Settings.Output,
-			Image: r.Settings.Image, PackageManager: r.PackageManager, Also: r.Also, Notes: r.Notes}, nil
+			Image: r.Settings.Image, PackageManager: r.PackageManager, Also: r.Also, Notes: r.Notes, Folder: r.Folder,
+			Workspace: r.Workspace, Package: r.Package, Turbo: r.Turbo}, nil
 	})
 
 	add(s, &sdk.Tool{

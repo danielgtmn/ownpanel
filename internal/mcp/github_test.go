@@ -145,6 +145,27 @@ func TestGitHubTools(t *testing.T) {
 	refused(t, call_(t, wcs, "link_site_source", with(link, "branch", "-x")), "not a valid branch name")
 	refused(t, call_(t, wcs, "link_site_source", with(link, "branch", "gone")), "has no branch")
 	refused(t, call_(t, cs, "link_site_source", link), "can only read")
+	// A site in a folder of the repository (#146): it must exist on the
+	// branch, and hostile folders are refused.
+	link["branch"] = "main"
+	refused(t, call_(t, wcs, "link_site_source", with(link, "folder", "apps/web")), "acme/site has no folder")
+	refused(t, call_(t, wcs, "link_site_source", with(link, "folder", "../x")), "must not contain")
+	refused(t, call_(t, wcs, "link_site_source", with(link, "folder", "apps/$(id)")), "may only contain")
+	gh.SetFiles(r.RepositoryID, "main", map[string]string{"apps/web/index.html": "<h1>web</h1>"})
+	ok(t, call_(t, wcs, "link_site_source", with(link, "folder", "apps/web/")), &src)
+	if src.Source == nil || src.Source.Folder != "apps/web" {
+		t.Fatalf("folder: %+v", src.Source)
+	}
+	var prop buildProposalOutput
+	ok(t, call_(t, wcs, "propose_site_build_settings", map[string]any{"site": "blog"}), &prop)
+	if prop.Folder != "apps/web" || prop.Preset != "html" || prop.Output != "." {
+		t.Fatalf("proposal in the folder: %+v", prop)
+	}
+	delete(link, "folder")
+	ok(t, call_(t, wcs, "link_site_source", link), &src)
+	if src.Source.Folder != "" {
+		t.Fatalf("back to the root: %+v", src.Source)
+	}
 	if !src.Source.PullRequestPreviews || src.Source.ForkPreviews {
 		t.Fatalf("previews by default: %+v", src.Source)
 	}

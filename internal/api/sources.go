@@ -115,7 +115,7 @@ func (s *Server) getSiteSource(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) putSiteSource(w http.ResponseWriter, r *http.Request) {
 	var body panel.SiteSourceInput
-	if !decodeJSON(w, r, &body, `{"installation_id": 1, "repository_id": 2, "branch": "main", "publish_on_push": true}`) {
+	if !decodeJSON(w, r, &body, `{"installation_id": 1, "repository_id": 2, "branch": "main", "folder": "apps/web", "publish_on_push": true}`) {
 		return
 	}
 	out, err := s.Panel.SetSiteSource(r.Context(), actorOf(r), r.PathValue("name"), body)

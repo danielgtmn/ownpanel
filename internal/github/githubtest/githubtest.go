@@ -409,6 +409,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/v3/repos/{owner}/{repo}/branches", s.listBranches)
 	mux.HandleFunc("GET /api/v3/repos/{owner}/{repo}/branches/{branch...}", s.getBranch)
 	mux.HandleFunc("GET /api/v3/repos/{owner}/{repo}/tarball/{ref}", s.tarball)
+	mux.HandleFunc("GET /api/v3/repos/{owner}/{repo}/contents/{path...}", s.contents)
 	mux.HandleFunc("POST /api/v3/repos/{owner}/{repo}/statuses/{sha}", s.postStatus)
 	mux.HandleFunc("GET /_codeload/{file}", s.codeload)
 	mux.HandleFunc("GET /api/v3/repos/{owner}/{repo}/pulls/{number}", s.getPull)
