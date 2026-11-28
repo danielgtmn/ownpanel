@@ -131,7 +131,7 @@ The build service ([[Security|Security#builds]], [[Installation|Installation#bui
 | `OWNPANEL_BUILD_SOURCES_SIZE` | `1G` | Disk space for the source trees of builds that wait for a slot. |
 | `OWNPANEL_BUILD_RESULTS_SIZE` | `1G` | Disk space for logs and outputs of finished builds until the panel fetched them. |
 
-The image build of an app ([[Security|Security#app-images]]) runs in a slot like any build: the source, the base images, the layers and the image itself count against `OWNPANEL_BUILD_WORKSPACE_SIZE`, and the finished image waits in the results area (`OWNPANEL_BUILD_RESULTS_SIZE`) until the panel hands it to the app service. An image may take at most 2 GB unpacked and 1 GB as an archive.
+The image build of an app ([[Security|Security#app-images]]) runs in a slot like any build: the source, the base images, the layers and the image itself count against `OWNPANEL_BUILD_WORKSPACE_SIZE`, and the finished image waits in the results area (`OWNPANEL_BUILD_RESULTS_SIZE`) until the panel hands it to the app service. An image may take at most 1 GB; it waits in the results area uncompressed, so `OWNPANEL_BUILD_RESULTS_SIZE` must hold it, and is removed there once it was handed over.
 
 The limits of one build (processor, memory, processes, time, log) are chosen per build by the panel, up to fixed maxima the service lowers to the server: 4 CPUs (at most the server's), 4 GB of memory (at most half the server's), 2048 processes, 1 hour, 4 MB of log. Without a choice a build gets 2 CPUs, 2 GB, 1024 processes, 15 minutes and 2 MB.
 
