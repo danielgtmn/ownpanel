@@ -62,7 +62,7 @@ func TestRunArgs(t *testing.T) {
 		"--no-hosts", "--hostname", "app", "--http-proxy=false",
 		"--uidmap", "0:131073:65536", "--gidmap", "0:131073:65536",
 		"--cap-drop", "all", "--security-opt", "no-new-privileges",
-		"--read-only", "--read-only-tmpfs=false",
+		"--read-only", "--read-only-tmpfs=false", "--image-volume", "tmpfs",
 		"--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777,size=536870912",
 		"--ipc", "private", "--pid", "private", "--uts", "private", "--cgroupns", "private",
 		"--cgroups", "enabled", "--cgroup-parent", "/system.slice/ownpanel-apps-runtime.service/apps/ownpanel-app-shop_20261128T120000.000Z-abc123",

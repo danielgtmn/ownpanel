@@ -334,6 +334,11 @@ func (w *Worker) prepare(ctx context.Context) error {
 	if adopted > 0 {
 		w.log.Info("apps kept running", "versions", adopted)
 	}
+	// Volumes of containers (there should be none: image volumes are
+	// memory) would count against the images area.
+	if err := w.cfg.Runtime.PruneVolumes(ctx); err != nil {
+		w.log.Warn("removing volumes no container uses", "err", err)
+	}
 	// Variables of a start that did not finish.
 	if err := w.emptyDir(w.path(dirState, "env")); err != nil {
 		return unavailable(apps.UnavailableDisk, "%v", err)

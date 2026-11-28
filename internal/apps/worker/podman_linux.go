@@ -88,6 +88,13 @@ func (p *Podman) Check(ctx context.Context, maxApps int) (RuntimeInfo, error) {
 	return info, nil
 }
 
+// PruneVolumes implements Runtime: volumes no container uses (none should
+// exist: image volumes are memory) go.
+func (p *Podman) PruneVolumes(ctx context.Context) error {
+	_, err := p.podman(ctx, 5*time.Minute, "volume", "prune", "--force")
+	return err
+}
+
 // tighten takes the bits for others off the files Podman leaves in the top
 // of its storage: its database of containers (with their variables) and
 // its lock files, which it makes 0644 whatever the umask. The folders above
@@ -230,7 +237,7 @@ func (p *Podman) cgroup(ctx context.Context, op, name string, out *cgroupAnswer)
 }
 
 func (p *Podman) remove(name string) error {
-	_, err := p.podman(context.Background(), time.Minute, "rm", "--force", "--ignore", "--time", "0", "--", name)
+	_, err := p.podman(context.Background(), time.Minute, "rm", "--force", "--ignore", "--volumes", "--time", "0", "--", name)
 	return err
 }
 

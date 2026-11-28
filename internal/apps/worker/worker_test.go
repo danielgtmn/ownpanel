@@ -119,6 +119,8 @@ func (f *fakeRuntime) HasImage(_ context.Context, id string) (bool, error) {
 	return f.images[id], nil
 }
 
+func (f *fakeRuntime) PruneVolumes(context.Context) error { return nil }
+
 func (f *fakeRuntime) RemoveImage(_ context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

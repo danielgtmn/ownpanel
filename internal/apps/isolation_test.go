@@ -314,6 +314,17 @@ func hostile() {
 		f.Close()
 		os.Remove("/tmp/fill")
 	}
+	// The image's VOLUME: writable, but memory.
+	if data, err := os.ReadFile("/proc/self/mounts"); err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			if f := strings.Fields(line); len(f) > 2 && f[1] == "/data" {
+				probe("volume", f[2])
+			}
+		}
+	}
+	if err := os.WriteFile("/data/fill", make([]byte, 32<<20), 0o644); err != nil {
+		probe("write:/data", "refused "+err.Error())
+	}
 	for _, p := range []string{"/var/fill", "/etc/fill", "/home/fill"} {
 		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
 			probe("write:"+p, "refused")
@@ -453,7 +464,7 @@ func makeImage() (string, error) {
 	var layer bytes.Buffer
 	tw := tar.NewWriter(&layer)
 	now := time.Unix(0, 0)
-	for _, d := range []string{"tmp/", "etc/", "proc/", "sys/", "dev/", "run/"} {
+	for _, d := range []string{"tmp/", "etc/", "proc/", "sys/", "dev/", "run/", "data/"} {
 		mode := int64(0o755)
 		if d == "tmp/" {
 			mode = 0o1777
@@ -468,8 +479,9 @@ func makeImage() (string, error) {
 		"architecture": runtime.GOARCH,
 		"os":           "linux",
 		"created":      "1970-01-01T00:00:00Z",
-		"config":       map[string]any{"Entrypoint": []string{"/probe"}, "Env": []string{"PATH=/"}},
-		"rootfs":       map[string]any{"type": "layers", "diff_ids": []string{"sha256:" + hex.EncodeToString(diff[:])}},
+		// A VOLUME, which must become memory, never a volume on the disk.
+		"config": map[string]any{"Entrypoint": []string{"/probe"}, "Env": []string{"PATH=/"}, "Volumes": map[string]any{"/data": map[string]any{}}},
+		"rootfs": map[string]any{"type": "layers", "diff_ids": []string{"sha256:" + hex.EncodeToString(diff[:])}},
 	})
 	id := sha256.Sum256(config)
 	manifest, _ := json.Marshal([]map[string]any{{"Config": "config.json", "RepoTags": []string{"localhost/ownpanel-apptest:latest"}, "Layers": []string{"layer.tar"}}})
@@ -953,7 +965,7 @@ func TestHostileApp(t *testing.T) {
 		"status:CapInh": "0000000000000000", "status:CapPrm": "0000000000000000", "status:CapEff": "0000000000000000",
 		"status:CapBnd": "0000000000000000", "status:CapAmb": "0000000000000000", "status:NoNewPrivs": "1", "status:Seccomp": "2",
 		"mknod": "refused", "mount": "refused", "bindmount": "refused", "chroot": "refused", "rootfs": "read-only",
-		"hostname": "app", "pid": "1",
+		"hostname": "app", "pid": "1", "volume": "tmpfs",
 		"write:/var/fill": "refused", "write:/etc/fill": "refused", "write:/home/fill": "refused",
 	} {
 		if got := probeLine(log, name); got != want {
@@ -1001,6 +1013,9 @@ func TestHostileApp(t *testing.T) {
 	}
 	// It tried to reserve 500 GB; other programs (and, on test machines,
 	// the host's disk) write meanwhile, so a little movement is allowed.
+	if entries, _ := os.ReadDir("/var/lib/ownpanel-apps/work/images/storage/volumes"); len(entries) > 0 {
+		t.Errorf("volumes on the disk: %v", entries)
+	}
 	if d := dfBefore - freeBytes(t, "/"); d > 1<<30 {
 		t.Errorf("the server's free space went down by %d MB", d>>20)
 	}

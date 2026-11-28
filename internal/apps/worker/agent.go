@@ -94,7 +94,7 @@ type agentAnswer struct {
 }
 
 // agentCommands are the Podman commands the agent runs.
-var agentCommands = []string{"version", "unshare", "ps", "inspect", "run", "stop", "rm", "images", "image", "load", "rmi"}
+var agentCommands = []string{"version", "unshare", "ps", "inspect", "run", "stop", "rm", "images", "image", "load", "rmi", "volume"}
 
 // Agent runs Podman for the app service.
 type Agent struct {

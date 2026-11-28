@@ -45,6 +45,9 @@ func (p *Podman) Images(context.Context) ([]apps.Image, error) { return nil, err
 // HasImage implements Runtime.
 func (p *Podman) HasImage(context.Context, string) (bool, error) { return false, errNotLinux }
 
+// PruneVolumes implements Runtime.
+func (p *Podman) PruneVolumes(context.Context) error { return errNotLinux }
+
 // RemoveImage implements Runtime.
 func (p *Podman) RemoveImage(context.Context, string) error { return errNotLinux }
 

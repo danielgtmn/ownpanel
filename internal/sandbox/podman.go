@@ -137,6 +137,8 @@ default_sysctls = []
 cgroup_manager = "cgroupfs"
 events_logger = "none"
 image_copy_tmp_dir = "` + p.TmpDir + `"
+# A VOLUME of an image is memory in the container, never a volume on disk.
+image_volume_mode = "tmpfs"
 `,
 		"storage.conf": `# Written by the ownpanel ` + p.Service + `.
 [storage]

@@ -40,6 +40,8 @@ type Runtime interface {
 	// RemoveImage removes an image no container uses any more (with its
 	// copies for the apps' id ranges).
 	RemoveImage(ctx context.Context, id string) error
+	// PruneVolumes removes every volume no container uses.
+	PruneVolumes(ctx context.Context) error
 	// SetResolvers gives a running container new name servers.
 	SetResolvers(ctx context.Context, name string, addrs []netip.Addr) error
 	// RemoveTree deletes a folder of the service, including files that
@@ -165,6 +167,10 @@ func runArgs(s Start, cgroupParent string) []string {
 		"--security-opt", "no-new-privileges",
 		"--read-only",
 		"--read-only-tmpfs=false",
+		// A VOLUME of the image becomes memory (counted against the
+		// memory limit), never a volume on the disk that would outlive
+		// the container and fill the images area.
+		"--image-volume", "tmpfs",
 		// /tmp is memory, counted against the memory limit.
 		"--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777,size="+strconv.FormatInt(l.MemoryBytes, 10),
 		"--ipc", "private",
