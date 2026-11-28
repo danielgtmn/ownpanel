@@ -263,7 +263,11 @@ func (s *Service) RestoreSiteVersion(ctx context.Context, a Actor, name string, 
 		}
 		return Publication{}, backupFailure(childErr, c, key)
 	case errors.Is(derr, deploy.ErrBadArchive):
-		return Publication{}, &Error{Kind: Invalid, Msg: "the version in the backup cannot be restored: " + scrubBackupError(derr.Error(), c, key), Err: derr}
+		// What the unpacking refused (a link, a file name or size beyond
+		// what a site may hold) is in the log, with the file's name.
+		logTargetError("a version in a backup cannot be restored", "", derr.Error(), c, key, "site", site, "version", in.Version)
+		return Publication{}, &Error{Kind: Invalid, Err: derr,
+			Msg: "this version in the backup cannot be restored: it holds something a published site cannot hold, such as a link or more or larger files than allowed"}
 	default:
 		if ctx.Err() != nil {
 			return Publication{}, ctx.Err()

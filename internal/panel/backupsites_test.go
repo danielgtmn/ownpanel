@@ -224,7 +224,7 @@ func TestRestoreSiteVersionFailures(t *testing.T) {
 		w.targets.sites.restoreErr = errors.New("connection reset; password very-secret-key")
 		_, err := w.svc.RestoreSiteVersion(ctx, bob, "bobsite", in(w))
 		wantKind(t, err, Unavailable)
-		if strings.Contains(err.Error(), "very-secret-key") {
+		if strings.Contains(err.Error(), "very-secret-key") || strings.Contains(err.Error(), "connection reset") {
 			t.Fatalf("leaked a secret: %v", err)
 		}
 		if n := len(w.svc.deploys.Releases("bobsite")); n != 1 {
@@ -240,6 +240,9 @@ func TestRestoreSiteVersionFailures(t *testing.T) {
 		w.targets.sites.raw = buf.Bytes()
 		_, err := w.svc.RestoreSiteVersion(ctx, bob, "bobsite", in(w))
 		wantKind(t, err, Invalid)
+		if strings.Contains(err.Error(), "/etc/passwd") || strings.Contains(err.Error(), "archive") {
+			t.Fatalf("technical text shown: %v", err)
+		}
 		if n := len(w.svc.deploys.Releases("bobsite")); n != 1 {
 			t.Fatalf("%d releases", n)
 		}

@@ -46,11 +46,11 @@ describe('versions in backups', () => {
     expect(html).toContain('Every version in the backups is still here.')
     html = renderToStaticMarkup(
       <BackupVersionList
-        data={{ versions: [], problems: [{ target: 't1', target_name: 'Storage box', error: 'the backup target did not answer in time' }] }}
+        data={{ versions: [], problems: [{ target: 't1', target_name: 'Storage box', error: 'the target did not answer in time' }] }}
         onRestore={restore}
       />,
     )
-    expect(html).toContain('Could not look in “Storage box”: the backup target did not answer in time')
+    expect(html).toContain('Could not look in “Storage box”: the target did not answer in time')
     expect(html).not.toContain('Every version')
   })
 })

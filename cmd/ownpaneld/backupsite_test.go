@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -45,6 +46,14 @@ func TestChildTargetsSiteVersions(t *testing.T) {
 	}
 	if _, err := m.Deploy(ctx, "other", tgz(t, map[string]string{"index.html": "o"})); err != nil {
 		t.Fatal(err)
+	}
+	// A name that is not UTF-8 (Linux file systems take any bytes) comes
+	// back as it was.
+	raw := "caf\xe9.html"
+	if runtime.GOOS == "linux" {
+		if err := os.WriteFile(filepath.Join(m.ReleaseDir("blog", v2), raw), []byte("latin-1"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	resp, err := runTargetChild(ctx, targetRequest{Op: "run", Target: c, Key: key.Reveal(), Parts: []partSpec{{Name: "sites"}}},
 		[]sourcePart{{name: "sites", write: func(w io.Writer) error { return backup.WriteTree(w, sites, "sites") }}})
@@ -99,8 +108,14 @@ func TestChildTargetsSiteVersions(t *testing.T) {
 	// Streamed straight into the unpacking, as the panel does.
 	pr, pw := io.Pipe()
 	go func() { pw.CloseWithError(ct.RestoreSiteVersion(ctx, c, key.Reveal(), snap, "blog", v2, pw)) }()
-	if _, err := m.AddRestored(ctx, "blog", pr, v2); err != nil {
+	id2, err := m.AddRestored(ctx, "blog", pr, v2)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if runtime.GOOS == "linux" {
+		if b, err := os.ReadFile(filepath.Join(m.ReleaseDir("blog", id2), raw)); err != nil || string(b) != "latin-1" {
+			t.Fatalf("raw name: %q %v", b, err)
+		}
 	}
 
 	// Not there: not found.
