@@ -65,3 +65,41 @@ func TestCheckDockerfile(t *testing.T) {
 		}
 	}
 }
+
+func TestDockerfileImages(t *testing.T) {
+	df, err := ParseDockerfile([]byte("FROM node:24-slim AS build\nRUN npm ci\nFROM ghcr.io/acme/base:1@sha256:" + strings.Repeat("a", 64) + "\nCOPY --from=build /app /app\nCOPY --from=0 /x /x\nCOPY --from=docker.io/library/busybox:1 /bin/busybox /bin/\nFROM build\nFROM scratch\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"node:24-slim", "ghcr.io/acme/base:1@sha256:" + strings.Repeat("a", 64), "docker.io/library/busybox:1"}
+	if strings.Join(df.Bases, " ") != strings.Join(want, " ") {
+		t.Errorf("bases %v", df.Bases)
+	}
+	// Places on the server instead of a registry, and variables that could
+	// name them (the review of #176).
+	for _, bad := range []string{
+		"FROM oci-archive:/var/lib/ownpanel-build/work/results/1.image.tar\n",
+		"FROM docker-archive:/tmp/x.tar\n",
+		"FROM dir:/var/lib/ownpanel-build/work\n",
+		"FROM oci:123/abc\n",
+		"FROM containers-storage:[overlay@/var/lib/ownpanel-build/work/slots/1/store/storage]sha256:abc\n",
+		"FROM docker-daemon:x\n",
+		"FROM docker://node:24\n",
+		"ARG B=oci-archive:/x\nFROM $B\n",
+		"ARG B=x\nFROM ${B}\n",
+		"FROM localhost/acme:1\n",
+		"FROM 127.0.0.1:5000/acme\n",
+		"FROM 10.0.0.1/acme\n",
+		"FROM node\nCOPY --from=oci-archive:/x.tar / /\n",
+		"FROM node\nCOPY --from=$X / /\n",
+		"FROM node\nCOPY --from=5 / /\n",
+		"FROM node\nADD --from=node / /\n",
+		"FROM --platform=$BUILDPLATFORM node\n",
+		"FROM node AS a b\n",
+		"RUN true\n",
+	} {
+		if _, err := ParseDockerfile([]byte(bad)); !IsDockerfileError(err) {
+			t.Errorf("accepted %q: %v", bad, err)
+		}
+	}
+}

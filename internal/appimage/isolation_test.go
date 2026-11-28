@@ -198,6 +198,9 @@ func runAndAsk(t *testing.T, bc *build.Client, ac *apps.Client, b build.Build, a
 	if err != nil {
 		t.Fatalf("hand-over: %v", err)
 	}
+	if _, err := os.Stat(fmt.Sprintf("/var/lib/ownpanel-build/work/results/%d.image.tar", b.ID)); !os.IsNotExist(err) {
+		t.Errorf("the archive stayed in the build service after the hand-over: %v", err)
+	}
 	t.Logf("image %s: %d MB unpacked in the build, archive %d MB, %d MB in the app service, ports %v", img.ID, b.ImageBytes>>20, b.ImageArchiveBytes>>20, img.Bytes>>20, b.ImagePorts)
 	if len(img.Kept) != 1 || img.Kept[0] != app+"/v1" {
 		t.Errorf("the image is kept by %v", img.Kept)
@@ -383,6 +386,11 @@ func TestRefusedDockerfiles(t *testing.T) {
 		"comment continuation": "FROM docker.io/library/node:24-slim\nRUN \\\n# x\n--mount=type=bind,source=/,target=/h ls /h\n",
 		"bom escape":           "\xef\xbb\xbf# escape=`\nFROM docker.io/library/node:24-slim\nRUN `\n--network=host true\n",
 		"syntax":               "# syntax=docker/dockerfile:1\nFROM docker.io/library/node:24-slim\n",
+		// Local transports would read files of the build user on the server.
+		"oci-archive": "FROM oci-archive:/var/lib/ownpanel-build/work/results/1.image.tar\n",
+		"store":       "FROM containers-storage:[overlay@/var/lib/ownpanel-build/work/slots/0/store/storage]x\n",
+		"arg":         "ARG B=oci-archive:/var/lib/ownpanel-build/work/results/1.image.tar\nFROM $B\n",
+		"copy from":   "FROM docker.io/library/node:24-slim\nCOPY --from=dir:/var/lib/ownpanel-build/work / /x\n",
 	} {
 		b, log := buildImage(t, bc, "iso-img-refused", map[string]string{"Dockerfile": df}, "", build.Limits{}, nil)
 		if b.State != build.StateFailed || b.Reason != build.ReasonImage {

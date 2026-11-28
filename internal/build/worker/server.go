@@ -125,11 +125,17 @@ func (w *Worker) Handler() http.Handler {
 		}
 		defer f.Close()
 		rw.Header().Set("Content-Type", "application/x-tar")
-		if st, err := f.Stat(); err == nil {
-			rw.Header().Set("Content-Length", strconv.FormatInt(st.Size(), 10))
+		st, err := f.Stat()
+		if err != nil {
+			writeError(rw, err)
+			return
 		}
+		rw.Header().Set("Content-Length", strconv.FormatInt(st.Size(), 10))
 		_ = http.NewResponseController(rw).SetWriteDeadline(time.Time{})
-		_, _ = io.Copy(rw, f)
+		if n, err := io.Copy(rw, f); err == nil && n == st.Size() {
+			// Handed over: the archive is not kept for anyone else.
+			w.imageSent(id)
+		}
 	}))
 	mux.HandleFunc("GET "+build.PathCaches, func(rw http.ResponseWriter, r *http.Request) {
 		cs, err := w.Caches()

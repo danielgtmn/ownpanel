@@ -3,7 +3,9 @@ package worker
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,6 +87,20 @@ func TestImageFromDockerfile(t *testing.T) {
 	f.Close()
 	if !bytes.Equal(got, archive) {
 		t.Error("the archive differs")
+	}
+	// Sent once over the socket, the archive is gone.
+	rec := httptest.NewRecorder()
+	e.w.Handler().ServeHTTP(rec, httptest.NewRequest("GET", fmt.Sprintf("/builds/%d/image", s.ID), nil))
+	if rec.Code != 200 || !bytes.Equal(rec.Body.Bytes(), archive) {
+		t.Fatalf("GET image: %d", rec.Code)
+	}
+	if _, err := os.Stat(e.w.imagePath(s.ID)); !os.IsNotExist(err) {
+		t.Error("the archive stayed after it was handed over")
+	}
+	rec = httptest.NewRecorder()
+	e.w.Handler().ServeHTTP(rec, httptest.NewRequest("GET", fmt.Sprintf("/builds/%d/image", s.ID), nil))
+	if rec.Code != 409 {
+		t.Errorf("a second GET answered %d", rec.Code)
 	}
 	if _, err := e.w.Output(s.ID); err == nil {
 		t.Error("an image build has an output folder")

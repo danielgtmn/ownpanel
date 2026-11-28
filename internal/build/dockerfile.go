@@ -2,7 +2,10 @@ package build
 
 import (
 	"bytes"
+	"net"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -34,11 +37,34 @@ import (
 // is therefore refused rather than passed. The messages name the line and
 // the option, never other content.
 func CheckDockerfile(data []byte) error {
+	_, err := ParseDockerfile(data)
+	return err
+}
+
+// Dockerfile is what the build service needs of a checked Dockerfile.
+type Dockerfile struct {
+	// Bases are the images it builds on (FROM and COPY --from that name no
+	// stage), each a reference to a registry, in order, without repeats.
+	Bases []string
+}
+
+// MaxBaseImages bounds the images a Dockerfile builds on.
+const MaxBaseImages = 16
+
+// ParseDockerfile is CheckDockerfile, and returns what the build service
+// needs of the file. Besides the options above, the images a Dockerfile
+// builds on must be references to a registry or an earlier stage: the
+// runtime would also read local "transports" (oci-archive:/…, dir:/…,
+// containers-storage:[…]) on the server, as the build user, which would
+// let a build read another site's finished image or an image being
+// built; and a variable ($) could hide such a name, so none is allowed in
+// FROM and COPY --from.
+func ParseDockerfile(data []byte) (Dockerfile, error) {
 	switch {
 	case len(data) > MaxDockerfileBytes:
-		return dockerfileErrorf(0, "the Dockerfile is larger than %d KB", MaxDockerfileBytes>>10)
+		return Dockerfile{}, dockerfileErrorf(0, "the Dockerfile is larger than %d KB", MaxDockerfileBytes>>10)
 	case !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0:
-		return dockerfileErrorf(0, "the Dockerfile is not text")
+		return Dockerfile{}, dockerfileErrorf(0, "the Dockerfile is not text")
 	}
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	text := strings.ReplaceAll(string(data), "\r\n", "\n")
@@ -58,31 +84,38 @@ func CheckDockerfile(data []byte) error {
 			break
 		}
 		if m := directiveRe.FindStringSubmatch(strings.ToLower(l)); m != nil {
-			return dockerfileErrorf(i+1, "the parser directive %q is not supported; remove it", m[1])
+			return Dockerfile{}, dockerfileErrorf(i+1, "the parser directive %q is not supported; remove it", m[1])
 		}
 	}
 
 	logical, err := joinLines(lines)
 	if err != nil {
-		return err
+		return Dockerfile{}, err
 	}
+	st := &stages{names: map[string]bool{}}
 	for _, l := range logical {
 		if err := checkInstruction(l.text, l.line); err != nil {
-			return err
+			return Dockerfile{}, err
+		}
+		if err := st.add(l.text, l.line); err != nil {
+			return Dockerfile{}, err
 		}
 	}
 	// The backstop.
 	for i, raw := range lines {
 		if err := checkWords(raw, i+1); err != nil {
-			return err
+			return Dockerfile{}, err
 		}
 	}
 	for _, l := range logical {
 		if err := checkWords(l.text, l.line); err != nil {
-			return err
+			return Dockerfile{}, err
 		}
 	}
-	return nil
+	if st.count == 0 {
+		return Dockerfile{}, dockerfileErrorf(0, "the Dockerfile has no FROM")
+	}
+	return Dockerfile{Bases: st.bases}, nil
 }
 
 var (
@@ -306,3 +339,124 @@ func checkMount(value string, line int) error {
 	}
 	return nil
 }
+
+// stages follows the stages of a Dockerfile and the images it builds on.
+type stages struct {
+	names map[string]bool // stage names, lower case
+	count int
+	bases []string
+}
+
+// transports are the names before ":" the container runtime reads as a
+// place on the server instead of a registry.
+var transports = map[string]bool{
+	"docker": true, "docker-archive": true, "docker-daemon": true, "oci": true, "oci-archive": true,
+	"dir": true, "containers-storage": true, "ostree": true, "sif": true, "tarball": true,
+}
+
+var (
+	refDomain = `(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::[0-9]{1,5})?)`
+	refPath   = `[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*`
+	refRe     = regexp.MustCompile(`^(?:` + refDomain + `/)?` + refPath + `(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[0-9a-f]{64})?$`)
+)
+
+// checkImageRef allows a reference to an image in a registry on the
+// Internet: no transport, no variable, not this server.
+func checkImageRef(ref string, line int, what string) error {
+	switch {
+	case strings.ContainsAny(ref, "$"):
+		return dockerfileErrorf(line, "%s must name the image itself, without a variable", what)
+	case !refRe.MatchString(ref):
+		return dockerfileErrorf(line, "%s must name an image in a registry (such as node:24-slim or ghcr.io/acme/base:1)", what)
+	}
+	before, _, _ := strings.Cut(ref, ":")
+	if transports[before] {
+		return dockerfileErrorf(line, "%s must name an image in a registry, not a file or store on the server", what)
+	}
+	if first, _, ok := strings.Cut(ref, "/"); ok && (strings.ContainsAny(first, ".:") || first == "localhost") {
+		host, _, _ := strings.Cut(first, ":")
+		if host == "localhost" || net.ParseIP(host) != nil {
+			return dockerfileErrorf(line, "%s must name an image in a registry on the Internet", what)
+		}
+	}
+	return nil
+}
+
+func (s *stages) base(ref string) error {
+	if !slices.Contains(s.bases, ref) {
+		if len(s.bases) >= MaxBaseImages {
+			return dockerfileErrorf(0, "the Dockerfile builds on more than %d images", MaxBaseImages)
+		}
+		s.bases = append(s.bases, ref)
+	}
+	return nil
+}
+
+// add follows FROM and COPY --from.
+func (s *stages) add(text string, line int) error {
+	cmd, flags, rest := splitInstruction(text)
+	switch cmd {
+	case "from":
+		for _, f := range flags {
+			name, value, _ := strings.Cut(strings.TrimPrefix(f, "--"), "=")
+			if !strings.EqualFold(name, "platform") {
+				return dockerfileErrorf(line, "FROM --%s is not supported", strings.ToLower(name))
+			}
+			if strings.Contains(value, "$") {
+				return dockerfileErrorf(line, "FROM --platform must be given without a variable")
+			}
+		}
+		words := strings.Fields(rest)
+		if len(words) != 1 && !(len(words) == 3 && strings.EqualFold(words[1], "as")) {
+			return dockerfileErrorf(line, "FROM must be \"FROM image\" or \"FROM image AS name\"")
+		}
+		ref := words[0]
+		switch {
+		case s.names[strings.ToLower(ref)]:
+		case ref == "scratch":
+		default:
+			if err := checkImageRef(ref, line, "FROM"); err != nil {
+				return err
+			}
+			if err := s.base(ref); err != nil {
+				return err
+			}
+		}
+		s.count++
+		if len(words) == 3 {
+			name := strings.ToLower(words[2])
+			if strings.Contains(name, "$") || !stageRe.MatchString(name) {
+				return dockerfileErrorf(line, "the name of a stage may hold only letters, digits, '.', '_' and '-'")
+			}
+			s.names[name] = true
+		}
+	case "copy", "add":
+		for _, f := range flags {
+			name, value, _ := strings.Cut(strings.TrimPrefix(f, "--"), "=")
+			if !strings.EqualFold(name, "from") {
+				continue
+			}
+			if cmd == "add" {
+				return dockerfileErrorf(line, "ADD --from is not supported; use COPY --from")
+			}
+			if n, err := strconv.Atoi(value); err == nil {
+				if n >= 0 && n < s.count {
+					continue
+				}
+				return dockerfileErrorf(line, "COPY --from=%d names no earlier stage", n)
+			}
+			if s.names[strings.ToLower(value)] {
+				continue
+			}
+			if err := checkImageRef(value, line, "COPY --from"); err != nil {
+				return err
+			}
+			if err := s.base(value); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+var stageRe = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,127}$`)

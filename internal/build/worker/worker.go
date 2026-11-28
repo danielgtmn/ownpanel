@@ -194,6 +194,7 @@ type job struct {
 	imageBytes   int64
 	imageArchive int64
 	imagePorts   []int
+	imageSent    bool
 }
 
 // New returns a worker; Prepare makes it ready.

@@ -267,6 +267,9 @@ func (w *Worker) ImageArchive(id uint64) (*os.File, error) {
 	if err == nil && (j.state != build.StateSucceeded || !j.spec.IsImage()) {
 		err = errorf(statusConflict, "build %d has no image (it is %s)", id, j.state)
 	}
+	if err == nil && j.imageSent {
+		err = errorf(statusConflict, "the image of build %d was handed over already", id)
+	}
 	w.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -326,4 +329,15 @@ func (d *fullDetector) Write(p []byte) (int, error) {
 		d.full = strings.Contains(low, "no space left on device") || strings.Contains(low, "disk quota exceeded")
 	}
 	return d.w.Write(p)
+}
+
+// imageSent removes the archive of a build once it was sent in full: it
+// stays in the results area no longer than the hand-over.
+func (w *Worker) imageSent(id uint64) {
+	w.mu.Lock()
+	if j, err := w.get(id); err == nil {
+		j.imageSent = true
+	}
+	w.mu.Unlock()
+	os.Remove(w.imagePath(id))
 }
