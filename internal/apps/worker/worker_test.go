@@ -393,7 +393,7 @@ func TestRunStopStartRemove(t *testing.T) {
 	}
 
 	in, err = e.w.StopVersion(ctx, "shop", "v1")
-	if err != nil || in.State != apps.StateStopped || e.rt.running(name) {
+	if err != nil || in.State != apps.StateStopped || e.rt.running(name) || in.Upstream != "" {
 		t.Fatalf("stop: %+v %v", in, err)
 	}
 	in, err = e.w.StartVersion(ctx, "shop", "v1")

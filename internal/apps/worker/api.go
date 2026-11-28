@@ -74,16 +74,21 @@ func (w *Worker) Status() apps.Status {
 }
 
 func (w *Worker) view(v *version) apps.Instance {
-	return apps.Instance{
+	in := apps.Instance{
 		App: v.app, Version: v.version, Image: v.spec.Image, Port: v.spec.Port,
-		Upstream: net.JoinHostPort("127.0.0.1", strconv.Itoa(v.hostPort)),
-		Desired:  v.desired, State: v.state,
+		Desired: v.desired, State: v.state,
 		Since: stamp(v.since), StartedAt: stamp(v.started), RetryAt: stamp(v.retryAt),
 		Restarts: v.restarts, ExitCode: v.exitCode, OutOfMemory: v.oom, Message: v.message,
 		Limits: v.spec.Limits,
 		Health: v.health.state, HealthSince: stamp(v.health.since), HealthFailures: v.health.failures, HealthMessage: v.health.message,
 		LongUnhealthy: v.health.state == apps.HealthUnhealthy && w.cfg.Now().Sub(v.health.since) >= apps.UnhealthyLong,
 	}
+	// Only a running version has an address: the port of one that does not
+	// run may be taken by someone else.
+	if v.state == apps.StateRunning {
+		in.Upstream = net.JoinHostPort("127.0.0.1", strconv.Itoa(v.hostPort))
+	}
+	return in
 }
 
 func stamp(t time.Time) string {

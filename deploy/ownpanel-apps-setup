@@ -69,6 +69,7 @@ MAX_RESOLVERS=3
 # The control groups the packet filter names (systemd's, as level 2).
 CGROUPS=/sys/fs/cgroup
 SERVICE_CGROUP=system.slice/ownpanel-apps.service
+RUNTIME_CGROUP=system.slice/ownpanel-apps-runtime.service
 # When the server names no resolver apps may reach; the same as the app
 # service's (internal/apps/worker).
 FALLBACK_RESOLVERS=(9.9.9.9 1.1.1.1)
@@ -333,6 +334,29 @@ table inet $TABLE {
 		ip daddr 127.0.0.0/8 tcp dport $first_port-$last_port jump inbound
 		ip6 daddr ::1 tcp dport $first_port-$last_port jump inbound
 		meta skuid { $ids } jump apps
+	}
+	chain input {
+		type filter hook input priority filter; policy accept;
+		ip daddr 127.0.0.0/8 tcp dport $first_port-$last_port jump listeners
+		ip6 daddr ::1 tcp dport $first_port-$last_port jump listeners
+	}
+	chain listeners {
+		tcp flags & (syn | ack) != syn return
+EOF
+    if [ -d "$CGROUPS/$RUNTIME_CGROUP" ]; then
+      # Who may receive on the apps' ports: only sockets of the runtime
+      # (Podman's port forwarder). Another user listening there first gets
+      # nothing, and the app's start fails instead. Only the opening SYN
+      # is looked at (later packets cannot follow a dropped SYN), and only
+      # a socket the kernel has in full (a listening or connected one; a
+      # half-open or TIME_WAIT socket carries no control group and belongs
+      # to a connection that passed this check before) can be refused:
+      # "socket mark" matches only those, and only root can set a mark.
+      printf '\t\tsocket cgroupv2 level 2 "%s" return\n' "$RUNTIME_CGROUP"
+    fi
+    cat <<EOF
+		socket mark 0 counter drop
+		socket mark != 0 counter drop
 	}
 	chain inbound {
 		meta skuid $web_uid return

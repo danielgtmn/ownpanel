@@ -168,6 +168,30 @@ func runMode(mode string) {
 			}
 		}
 		fmt.Printf("HAMMER ok=%d failed=%d first=%q\n", ok, failed, first)
+	case "listen":
+		// Host side, as another user: listen on the target for
+		// OWNPANEL_APPTEST_SECONDS and count the connections that arrive.
+		ln, err := net.Listen("tcp", os.Getenv("OWNPANEL_APPTEST_TARGET"))
+		if err != nil {
+			fmt.Println("error", err)
+			return
+		}
+		fmt.Println("LISTENING")
+		var n atomic.Int32
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				n.Add(1)
+				c.Write([]byte("HTTP/1.0 200 OK\r\n\r\nsquatter\n"))
+				c.Close()
+			}
+		}()
+		secs, _ := strconv.Atoi(os.Getenv("OWNPANEL_APPTEST_SECONDS"))
+		time.Sleep(time.Duration(secs) * time.Second)
+		fmt.Printf("ACCEPTED %d\n", n.Load())
 	case "dialunix":
 		c, err := net.DialTimeout("unix", os.Getenv("OWNPANEL_APPTEST_TARGET"), 3*time.Second)
 		if err != nil {
@@ -1457,4 +1481,57 @@ func TestWithoutFilter(t *testing.T) {
 		body, err := httpGetAsCaddy(t, v.in.Upstream, "/")
 		return err == nil && strings.Contains(body, "hello from "+v.id)
 	})
+}
+
+// Another user who listens on an app's port before the app gets it
+// receives nothing: only the runtime's sockets may answer there. The app
+// cannot start on that port and has no address while it does not run
+// (security review M2).
+func TestPortSquatting(t *testing.T) {
+	c := client(t)
+	a := start(t, c, "iso-squat-a", "serve", nil, apps.Limits{})
+	port := a.in.Upstream
+	if err := c.Remove(context.Background(), a.app, a.ver); err != nil {
+		t.Fatal(err)
+	}
+	uid, gid, _ := lookupUID(t, "nobody")
+	image(t)
+	sq := exec.Command(probeBin)
+	sq.Env = []string{modeEnv + "=listen", "OWNPANEL_APPTEST_TARGET=" + port, "OWNPANEL_APPTEST_SECONDS=15"}
+	sq.Dir = "/"
+	sq.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+	out, err := sq.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sq.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer sq.Process.Kill()
+	rd := bufio.NewReader(out)
+	if line, _ := rd.ReadString('\n'); !strings.Contains(line, "LISTENING") {
+		t.Fatalf("the squatter could not listen on %s: %s", port, line)
+	}
+	// The next version gets the lowest free port: the squatter's.
+	img := image(t)
+	in, err := c.Run(context.Background(), "iso-squat-b", "1", apps.Spec{Image: img, Port: appPort, Env: map[string]string{modeEnv: "serve"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Remove(context.Background(), "iso-squat-b", "1")
+	if in.State == apps.StateRunning && in.Upstream == port {
+		t.Logf("the app got %s anyway: %+v", port, in)
+	} else if in.Upstream != "" {
+		t.Errorf("a version that does not run has an address: %+v", in)
+	}
+	// The web server asks there; the squatter must never be reached.
+	cuid, cgid, _ := lookupUID(t, "caddy")
+	for range 5 {
+		as(t, cuid, cgid, "get", "http://"+port+"/")
+	}
+	rest, _ := io.ReadAll(rd) // the squatter ends after its 15 s
+	sq.Wait()
+	if !strings.Contains(string(rest), "ACCEPTED 0") {
+		t.Errorf("the squatter received connections: %s", rest)
+	}
 }

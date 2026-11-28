@@ -395,9 +395,10 @@ type Instance struct {
 	Version string `json:"version"`
 	Image   string `json:"image"`
 	Port    int    `json:"port"`
-	// Upstream is where the web server reaches the app: an address on this
-	// server's loopback that only the web server's user may connect to.
-	Upstream string `json:"upstream"`
+	// Upstream is where the web server reaches the app while it runs (empty
+	// otherwise): an address on this server's loopback that only the web
+	// server's user may connect to and only the app may answer on.
+	Upstream string `json:"upstream,omitempty"`
 	Desired  string `json:"desired"`
 	State    string `json:"state"`
 	// Since is when the state began; StartedAt when the container last
