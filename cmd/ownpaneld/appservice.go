@@ -168,6 +168,7 @@ func runAppRuntime(ctx context.Context, socket, work, runDir, seccomp string) er
 	slog.Info("app runtime starting", "version", version, "socket", socket, "protocol", worker.AgentProtocol)
 	err = worker.ServeAgent(ctx, a, ln)
 	os.Remove(socket)
+	a.StopApps(10 * time.Second)
 	return err
 }
 

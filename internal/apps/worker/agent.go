@@ -416,9 +416,22 @@ func (a *Agent) WatchFilter(ctx context.Context, every time.Duration, guard func
 	}
 }
 
-// ServeAgent answers on ln until ctx ends. Stopping the agent stops
-// nothing by itself: systemd kills the unit's control group, and with it
-// every app.
+// StopApps ends every app when the runtime unit stops: systemd has sent
+// every process of the unit SIGTERM; the apps get grace to finish, then
+// what is left (an app that ignores SIGTERM) is killed at once with
+// cgroup.kill and the groups are removed, so the stop is quick and the
+// next start of the unit finds a clean control group.
+func (a *Agent) StopApps(grace time.Duration) {
+	if a.Cgroups == nil {
+		return
+	}
+	for end := time.Now().Add(grace); time.Now().Before(end) && len(a.Cgroups.Populated("")) > 0; {
+		time.Sleep(200 * time.Millisecond)
+	}
+	a.Cgroups.Kill("")
+}
+
+// ServeAgent answers on ln until ctx ends.
 func ServeAgent(ctx context.Context, a *Agent, ln net.Listener) error {
 	srv := &http.Server{Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
 	go func() {

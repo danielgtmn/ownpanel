@@ -39,7 +39,8 @@ Delegate=yes
 KillMode=control-group
 Restart=always
 RestartSec=5
-TimeoutStopSec=60
+# The runtime gives the apps 10 s after SIGTERM, then kills what is left.
+TimeoutStopSec=30
 OOMScoreAdjust=200
 TasksMax=65536
 LimitNOFILE=1048576
