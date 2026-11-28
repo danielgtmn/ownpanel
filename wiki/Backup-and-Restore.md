@@ -211,3 +211,54 @@ A backup target holds only encrypted data:
 - **Safe to interrupt.** The list of files is written last, after checking that every piece it needs is on the target. A backup that stops leaves no snapshot, only pieces nobody uses; the next clean-up removes them.
 - **Clean-up.** Old snapshots are removed by a retention rule (for example 7 daily, 4 weekly, 6 monthly), then every piece that no remaining snapshot uses. Only one backup or clean-up writes at a time. A lock left by a crashed run is taken over after it was not renewed for 30 minutes, judged by the storage's own clock. It is taken over at once only by the same installation of ownpanel, in the same boot of the server, under the same host name and in the same process namespace, when its process is gone; another server that happens to have the same name, or a second installation in a container on the same machine, waits the full 30 minutes. A snapshot that can no longer be read stops the clean-up (nothing is deleted then); once you know it is damaged for good, you can forget that one snapshot and the clean-up goes on.
 - **Restore** can take a whole snapshot or only a part, such as one mailbox or one site version, and never overwrites existing files; folders that exist keep their permissions. A restore of a part that is not in the snapshot fails instead of restoring nothing. A snapshot that would place a file below a link is refused, so a restore never writes outside the part you chose.
+
+### Restore from a backup target
+
+Restores a whole server from a snapshot on a backup target. It needs only the target's settings and the recovery key: the old server and its `secret.key` may be gone.
+
+1. Install ownpanel on the new server with `install.sh` (see [[Installation|Installation]]), so the users, units and directories exist.
+2. Stop the services: `systemctl stop ownpaneld ownpanel-mail ownpanel-caddy`. The restore refuses to run while one of them runs.
+3. List the snapshots and restore one:
+
+```sh
+sudo ownpaneld restore -target /etc/ownpanel/backup-target.json -list
+sudo ownpaneld restore -target /etc/ownpanel/backup-target.json -snapshot latest -move-aside
+```
+
+4. Start the services again: `systemctl start ownpanel-caddy ownpanel-mail ownpaneld`, restore your `ownpaneld.env` flags (`-server-ip` in particular if the address changed), and check that you can sign in, the sites answer and the mailboxes are there.
+
+| Flag | Default | |
+|---|---|---|
+| `-target` | required | the target: a local folder that holds a target, or a file with the target settings (below) |
+| `-list` | | show the snapshots (time in UTC, the server they came from, parts, number of files, size) and stop |
+| `-snapshot` | | the snapshot to restore: its name from `-list`, or `latest` |
+| `-recovery-key-file` | | read the recovery key from this file. Without it, the command asks for the key (it is not shown while you type), or reads the first line of its input when that is not a terminal. There is no flag for the key itself, so it does not end up in the shell history or the process list |
+| `-move-aside` | off | rename data that is in the way instead of stopping (see below) |
+| `-no-mail` | off | leave the stored mail out |
+| `-data` | `/var/lib/ownpanel` | data directory of the daemon |
+| `-mail-data` | `/var/lib/ownpanel-mail` | data directory of the mail service |
+| `-caddy-storage` | `/var/lib/ownpanel-caddy/storage` | Caddy's certificates; if `/var/lib/ownpanel-caddy` does not exist, `caddy` in the data directory |
+
+What it does:
+
+- **Never overwrites.** Before it writes anything, it checks that none of what the snapshot holds exists yet: `ownpanel.db`, `secret.key`, `sites` and `mail-tls` in the data directory, the files and folders of Caddy's storage, and those of the mail data. A freshly installed server that ran once has its own database, key, certificates and mail index already, so the restore stops and names them. Remove them yourself, or add `-move-aside`: each one is then renamed to `<name>.before-restore-<UTC time>` next to where it was (a database together with its `-wal` and `-shm` files). Delete those copies once the restored server runs. Other files in these directories stay as they are.
+- **Owners.** Run as root, everything restored belongs to the owner of the directory it goes into (`ownpanel`, `ownpanel-mail`, `caddy`); a directory that does not exist yet is created for that user (mode 0700). Modes and times come from the snapshot.
+- **Stale journals.** `-wal`, `-shm` and `-journal` files of a database that is no longer there are removed, so SQLite does not apply them to the restored database.
+- **Mail.** It leaves the empty file `restored` in the mail data, as the archive restore does: the mail service renumbers its folders at the next start, so mail programs load them again. Mail that arrived after the backup is lost unless the sending servers deliver it again.
+- **Everything from the target is untrusted.** Every piece is checked against its encrypted name before it is written; sizes are limited; files are written only below the directory they belong in, and a snapshot with a link that points outside its part (outside `sites`, say) is refused before anything is written.
+- If it stops in the middle (a lost connection, a full disk), what it wrote stays. Remove it (or move it aside again) and run the restore once more.
+
+**Target settings.** A file readable only by its owner (`chmod 600`; the restore refuses others), in JSON:
+
+```json
+{"type": "s3", "endpoint": "https://fsn1.your-objectstorage.com", "region": "fsn1",
+ "bucket": "my-backups", "prefix": "server1", "access_key_id": "…", "secret_access_key": "…"}
+```
+
+```json
+{"type": "sftp", "addr": "u12345.your-storagebox.de:23", "user": "u12345",
+ "private_key_file": "/etc/ownpanel/backup-target.key", "root": "ownpanel",
+ "host_keys": ["ssh-ed25519 AAAA…"]}
+```
+
+For S3, `endpoint` is empty for Amazon S3, and `"path_style": true` is needed for MinIO. For SFTP, `password` can be given instead of `private_key_file`, and `host_keys` is required: the server's host key as `ssh-keyscan -p 23 u12345.your-storagebox.de` prints it (check it against what your provider shows). `{"type": "local", "dir": "/mnt/backup"}` names a local folder.

@@ -367,6 +367,10 @@ systemctl start ownpanel-caddy ownpaneld
 The leftover `-wal` and `-shm` files must go: SQLite would otherwise apply
 them to the restored database.
 
+A whole server can also be restored from an encrypted backup target (S3,
+SFTP or a local folder) with `ownpaneld restore -target … -snapshot latest`;
+see [Backup and Restore](https://github.com/danielgtmn/ownpanel/wiki/Backup-and-Restore#restore-from-a-backup-target).
+
 ## Known gaps
 
 - No per-site system users or quotas; all site files belong to one user.
