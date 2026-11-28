@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -32,6 +33,10 @@ type workerEnv struct {
 	repo  string
 	dir   string
 	panel string // the requests directory
+	sels  []partSelection
+	// progress, if set, is called with the progress function of a run.
+	progress func(func([]byte))
+	summary  *backuprepo.BackupSummary
 }
 
 func newWorkerEnv(t *testing.T) *workerEnv {
@@ -53,16 +58,23 @@ func newWorkerEnv(t *testing.T) *workerEnv {
 		repo: worker.NewRunID(), dir: wdir, panel: filepath.Join(wdir, "requests")}
 	e.w = &backupWorker{dataDir: data, requests: e.panel, state: filepath.Join(wdir, "state"),
 		now: func() time.Time { return e.now },
-		parts: func(context.Context) ([]sourcePart, error) {
+		parts: func(_ context.Context, sel partSelection) ([]sourcePart, error) {
+			e.sels = append(e.sels, sel)
 			return []sourcePart{{name: "ownpanel.db", file: true}}, nil
 		},
-		runChild: func(_ context.Context, req targetRequest, _ []sourcePart) (targetResponse, error) {
+		runChild: func(_ context.Context, req targetRequest, _ []sourcePart, onProgress func([]byte)) (targetResponse, error) {
 			e.reqs = append(e.reqs, req)
+			if e.progress != nil && onProgress != nil {
+				e.progress(onProgress)
+			}
 			if e.fail != nil && req.Op == "run" {
 				return targetResponse{}, e.fail
 			}
 			switch req.Op {
 			case "run":
+				if e.summary != nil {
+					return targetResponse{TargetID: e.repo, Backup: e.summary}, nil
+				}
 				return targetResponse{TargetID: e.repo, Backup: &backuprepo.BackupSummary{SnapshotID: "snap1", Files: 4, Bytes: 40}}, nil
 			case "prune":
 				return targetResponse{TargetID: e.repo, Prune: &backuprepo.PruneSummary{Removed: make([]backuprepo.SnapshotInfo, 2)}}, nil
@@ -345,6 +357,28 @@ func TestCheckJobFile(t *testing.T) {
 func TestAsUserRefusesRoot(t *testing.T) {
 	if _, err := asUser(context.Background(), 0, 0, "reading"); err == nil {
 		t.Fatal("ran a child as root")
+	}
+	if _, err := asUser(context.Background(), 1000, 0, "reading"); err == nil {
+		t.Fatal("ran a child with the root group")
+	}
+}
+
+// Reading this server's data fails: never blamed on the target, even when
+// the error reads like a target's (permission denied).
+func TestBackupWorkerReadDataCode(t *testing.T) {
+	e := newWorkerEnv(t)
+	e.writeJob(t)
+	e.w.parts = func(context.Context, partSelection) ([]sourcePart, error) {
+		return nil, fmt.Errorf("open /var/lib/ownpanel/sites: %w", syscall.EACCES)
+	}
+	body, _ := worker.FormatRequest(worker.NewRunID(), "t1")
+	os.WriteFile(filepath.Join(e.panel, worker.RequestFile), body, 0o640)
+	if err := e.run(t); err != nil {
+		t.Fatal(err)
+	}
+	st := e.status(t)
+	if len(st.Runs) != 1 || st.Runs[0].Status != worker.Failed || st.Runs[0].Code != worker.CodeReadData {
+		t.Fatalf("%+v", st.Runs)
 	}
 }
 

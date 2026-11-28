@@ -76,6 +76,8 @@ export type SidebarProps = {
   allHref: string
   onChangePassword: () => void
   onChangeEmail: () => void
+  onTwoFactor: () => void
+  onPrograms: () => void
   // The phone drawer always shows names next to the tiles.
   inDrawer?: boolean
 }
@@ -232,6 +234,8 @@ function Rail({
   allHref,
   onChangePassword,
   onChangeEmail,
+  onTwoFactor,
+  onPrograms,
   inDrawer = false,
 }: SidebarProps) {
   const [tips] = useState(() => createTooltipController<Tip>())
@@ -419,6 +423,8 @@ function Rail({
           <MenuContent side="right" align="end">
             <MenuItem onSelect={onChangePassword}>Change password</MenuItem>
             <MenuItem onSelect={onChangeEmail}>E-mail address</MenuItem>
+            <MenuItem onSelect={onTwoFactor}>Two-factor sign-in</MenuItem>
+            <MenuItem onSelect={onPrograms}>Connected programs</MenuItem>
             <MenuItem onSelect={signOut}>Sign out</MenuItem>
             <MenuItem onSelect={signOutEverywhere}>Sign out everywhere</MenuItem>
           </MenuContent>

@@ -70,3 +70,61 @@ export function appActivityText(info: AppAvailability): string {
   if (info.failing > 0) parts.push(`${info.failing} not working`)
   return parts.join(', ')
 }
+
+// Every app on the server with what it uses (GET /api/apps, administrators only).
+export type AppOverviewVersion = {
+  version: string
+  live: boolean
+  state: string
+  stopped: boolean
+  restarts: number
+  health?: string
+  limits: { memory_bytes: number; cpu_millis: number; processes: number }
+  usage?: { memory_bytes: number; cpu_millis: number; processes: number }
+}
+
+export type AppOverview = {
+  site: string
+  owner: string
+  known: boolean
+  versions: AppOverviewVersion[]
+}
+
+export function listApps(signal?: AbortSignal): Promise<AppOverview[]> {
+  return request<AppOverview[]>('/apps', { signal })
+}
+
+type StateLabel = { tone: 'positive' | 'neutral' | 'warning'; label: string }
+
+const STATES: Record<string, StateLabel> = {
+  running: { tone: 'positive', label: 'Running' },
+  starting: { tone: 'neutral', label: 'Starting' },
+  restarting: { tone: 'warning', label: 'Crashed, starting again' },
+  crash_loop: { tone: 'warning', label: 'Keeps crashing' },
+  failed: { tone: 'warning', label: "Can't start" },
+  stopped: { tone: 'neutral', label: 'Stopped' },
+  paused: { tone: 'warning', label: 'Paused' },
+}
+
+/** A version's state in a word or two. */
+export function appStateLabel(v: AppOverviewVersion): StateLabel {
+  if (v.state === 'running' && v.health === 'unhealthy') return { tone: 'warning', label: 'Not answering properly' }
+  return STATES[v.state] ?? { tone: 'neutral', label: 'Unknown' }
+}
+
+/** What a version uses against its limits, in words, or '' while it isn't measured. */
+export function appUsageText(v: AppOverviewVersion): string {
+  const u = v.usage
+  if (!u) return ''
+  const cpu = v.limits.cpu_millis > 0 ? Math.round((u.cpu_millis / v.limits.cpu_millis) * 100) : 0
+  return [
+    `${formatSize(u.memory_bytes)} of ${formatSize(v.limits.memory_bytes)} memory`,
+    `${cpu}% of its processor time`,
+    `${u.processes} of ${v.limits.processes} processes`,
+  ].join(', ')
+}
+
+/** The version shown for an app: the live one, else the first. */
+export function mainVersion(app: AppOverview): AppOverviewVersion | undefined {
+  return app.versions.find((v) => v.live) ?? app.versions[0]
+}

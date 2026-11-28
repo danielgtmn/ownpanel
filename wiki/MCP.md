@@ -5,12 +5,12 @@ ownpaneld speaks the Model Context Protocol, so AI assistants can manage sites (
 ## Endpoint and authentication
 
 - **Endpoint:** `/mcp` on the panel's address, using streamable HTTP in stateless mode (every request carries its own credentials; there is no MCP session to remember).
-- **Authentication:** `Authorization: Bearer op_…` with an access token. **Only access tokens work.** The browser session cookie is never accepted, so a signed-in browser cannot use MCP. A missing, invalid or expired token gets `401` with a `WWW-Authenticate` header.
-- **Rights:** the token's rights apply. A `read` token can only look; a token limited to some sites only sees and publishes those; and it never has more rights than its user has. See [[Users and Access|Users-and-Access]].
+- **Authentication:** `Authorization: Bearer …` with either an access token of the panel (`op_…`), or a token a program got by signing in with OAuth (see [Connect with sign-in](#connect-with-sign-in-oauth)). The browser session cookie is never accepted, so a signed-in browser cannot use MCP. A missing, invalid or expired token gets `401` with a `WWW-Authenticate` header; when the panel has a domain, that header names the address of the endpoint's metadata (`resource_metadata`), so MCP clients find out how to sign in.
+- **Rights:** the token's rights apply. A `read` token can only look; a token limited to some sites only sees and publishes those; and it never has more rights than its user has. A program connected by sign-in has the rights of the person who connected it. See [[Users and Access|Users-and-Access]].
 - **Reachability:** with `-panel-domain panel.example.com`, use `https://panel.example.com/mcp`. Without it, `/mcp` is only reachable on the daemon's own address (`127.0.0.1:8600`; the Host must be local), for example through an SSH tunnel.
 - Browsers' cross-site requests are refused; clients that are not browsers send no `Origin` header and are unaffected.
 - Requests are limited to 64 MB.
-- Activity log entries show the token that was used.
+- Activity log entries show the token that was used (`root via token ci`), or the program (`root via program claude.ai`).
 
 Create a token under your account in the web interface (password sign-in is needed to create tokens).
 
@@ -23,6 +23,23 @@ claude mcp add --transport http ownpanel https://<panel-domain>/mcp \
 
 Other clients need the same two things: the address and the header `Authorization: Bearer op_…`.
 
+## Connect with sign-in (OAuth)
+
+When the panel has a domain, MCP clients that sign in by themselves (claude.ai and Claude's apps as custom connectors, Claude Code, ChatGPT, Cursor, …) need only the address `https://<panel-domain>/mcp`; no token is copied anywhere:
+
+1. The client calls `/mcp` without a token, gets `401` and reads `/.well-known/oauth-protected-resource/mcp` (also at `/.well-known/oauth-protected-resource`), then `/.well-known/oauth-authorization-server`.
+2. It identifies itself by the address of a document about it (Client ID Metadata Document, as claude.ai does) or registers itself, and opens the panel's sign-in in the browser.
+3. You sign in (with your code, if two-factor sign-in is on) and see a page **Connect <program>?** with what it may do and the addresses it comes from and returns to. **Allow** sends you back to the program, which gets a token for `/mcp` only.
+4. The program refreshes its token by itself. A program you allowed once is not asked again.
+
+There is one permission, `ownpanel`: the program acts with your rights, like an unrestricted `write` token of yours. Under **Connected programs** in the account menu you see the programs you allowed and disconnect one; its tokens stop working at once, and so do upload links it made.
+
+Notes:
+
+- Only with a panel domain (set at install, under **Settings**, or with `-panel-domain`): programs need a fixed https address. The addresses are read when ownpaneld starts; after changing the panel domain, programs can connect with the new one after a restart of ownpaneld.
+- Tokens of programs work only for `/mcp`, not for the [[API|API]].
+- Connecting needs a password sign-in in the browser; access tokens cannot connect programs.
+
 ## Tools
 
 Version ids come from `get_site`; a version id starts with a UTC timestamp. Other ids (`id`, `connection_id`, `mailbox_id`, `grantee_id`) and mail import ids (`import_id`) are strings such as `"42"`: pass them on exactly as a list returned them. Errors are returned as tool errors with a readable sentence.
@@ -31,7 +48,7 @@ Version ids come from `get_site`; a version id starts with a UTC timestamp. Othe
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `list_sites` | none | Lists the sites you can manage, sorted by name. For each: name, domains, owner, id of the live version, all kept versions (newest first, each with `id`, `created_at`, `live`, `never_live` and `preview_url`, the address where the version can be opened, empty without a domain for previews). |
+| `list_sites` | none | Lists the sites you can manage, sorted by name. For each: name, domains, owner, id of the live version, all kept versions (newest first, each with `id`, `created_at`, `live`, `never_live` and `preview_url`, the address where the version can be opened, empty without a domain for previews), `backup_excluded` (the site is left out of backups) and `backup_exclusion_offered` (leaving it out applies: you may change the site and a backup target backs up sites, or it is left out already). |
 | `get_site` | `site` | Shows one site in the same form. |
 | `create_site` | `name`, `domains` (optional list) | Creates a new, empty site you own. Fails if the name or a domain is taken. Nothing is served until something is published. Needs a `write` token that is not limited to sites. |
 | `set_site_domains` | `name`, `domains` | Replaces the whole domain list of an existing site. Domains not listed stop being served. Safe to repeat. |
@@ -56,6 +73,11 @@ Version ids come from `get_site`; a version id starts with a UTC timestamp. Othe
 | `start_site_build` | `site` | Build now: records a run of the newest commit of the linked branch and returns it queued; the panel builds it with the site's build settings and makes the result live. A failed build changes nothing. Asks GitHub or the Git server. |
 | `cancel_site_run` | `site`, `run_id` | Cancels a queued run or stops the build of a running one; the site stays as it is. Refused for runs that have ended. Destructive. |
 | `read_site_run_log` | `site`, `run_id`, `offset` (optional) | The output of a run's build from `offset` on (up to 256 KB per call), with `next`, `live` (still building: call again with `next`), `done` and `truncated`. Secret values are hidden; the text is untrusted. Read-only. |
+| `get_site_app` | `site` | For a site that runs as an app: every version the server runs or keeps stopped (the live one first) with `state`, `since`, `stopped`, `restarts`, how it ended last, its health check, its `limits` and its `usage` (memory, processor time in thousandths of a processor, processes; measured every few seconds). A site that does not run as an app answers not found. Read-only. |
+| `read_site_app_log` | `site`, `version` (optional), `bytes` (optional) | The end of what a version printed (the live one by default; 64 KB by default, at most 256 KB) as `lines` with `time` and `text`. Secret values are replaced by `***`, control characters and escape sequences are removed; the text is untrusted. Read-only. |
+| `restart_site_app` | `site`, `version` (optional) | Stops the version (the live one by default) and starts it again; a stopped version is started. Needs write access to the site. |
+| `stop_site_app` | `site`, `version` (optional) | Stops the version; it stays stopped, also across restarts of the server, until `restart_site_app`. Needs write access to the site. Destructive, idempotent. |
+| `list_apps` | none | Administrators only: every app on the server with its `owner`, versions, state and use. Read-only. |
 | `get_site_build_settings` | `site` | How the site is built: `command`, `output`, `image`, `variables` (names; secret ones without value), `configured`, the offered `images`. Read-only. |
 | `set_site_build_settings` | `site`, `command`, `output`, `image` (optional), `variables` (optional: `name`, `value`, `secret`) | Replaces the build settings; `variables` is the complete list, a variable without `value` keeps its stored one. Destructive (replaces), idempotent. See [[Sites and Publishing\|Sites-and-Publishing#build-settings]]. |
 | `propose_site_build_settings` | `site` | Looks at the newest commit of the linked branch and suggests `preset`, `command`, `output`, `image` with `confidence`, `buildable` and `notes`. For a site in a folder it looks into the folder and recognises workspaces at the top of the repository (`folder`, `workspace`, `package`, `turbo`). Saves nothing; needs a `write` token. Read-only, asks GitHub or the Git server. |
@@ -80,13 +102,17 @@ Version ids come from `get_site`; a version id starts with a UTC timestamp. Othe
 
 ### Backups
 
-Administrators only. Targets, credentials, schedules and the recovery key are managed in the panel; no tool restores anything or shows a secret.
+Administrators only, except the two tools for site versions (whoever may publish to the site) and the two that leave a site or a mailbox out of backups (whoever may change the site or manage the mailbox). Targets, credentials, schedules and the recovery key are managed in the panel; no tool shows a secret.
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `backup_status` | none | Whether this server runs scheduled backups (`scheduled`) and each target with `id`, `name`, `type`, `description` (where, without credentials), `times`, `retention`, `next_run`, `last_run` and `last_success` (each with `status`, times, `snapshot_id`, `files`, `bytes`, `new_bytes`, `uploaded`, `pruned`, `error`, `skipped` and `skipped_first`: files left out because they could not be read), `overdue`, `running`, `requested` and `request_stuck` (the request waited more than 15 minutes while no backup ran; asking again replaces it). Read-only. See [[Backup and Restore\|Backup-and-Restore#scheduled-backups-in-the-panel]]. |
+| `backup_status` | none | Whether this server runs scheduled backups (`scheduled`) and each target with `id`, `name`, `type`, `description` (where, without credentials), `times`, `retention`, `parts` (what it backs up: `panel`, always, and any of `sites`, `mail`, `certificates`), `next_run`, `last_run` and `last_success` (each with `status`, times, `snapshot_id`, `files`, `bytes`, `new_bytes`, `uploaded`, `pruned`, `error`, `skipped` and `skipped_first`: files left out because they could not be read, `parts`: the size of each part, and `excluded_sites`, `excluded_mailboxes`: how many were left out because they are set to be left out of backups), `overdue`, `running`, `progress` while one runs (`part`, `done`, `files`, `bytes`, `new_bytes`, `uploaded`, `updated_at`; missing right after the start) with `expected_files` (files of the last backup that worked), `requested` and `request_stuck` (the request waited more than 15 minutes while no backup ran; asking again replaces it). Read-only. See [[Backup and Restore\|Backup-and-Restore#scheduled-backups-in-the-panel]]. |
 | `list_backup_snapshots` | `target` | The backups stored on the target, newest first: `id`, `time`, `host`, `parts`, `files`, `bytes`. Connects to the target. Read-only. |
-| `run_backup_now` | `target` | Starts a backup of the whole server to the target; it runs in the background, `backup_status` shows it and then its result. Refused while another one waits or one to the target runs. |
+| `run_backup_now` | `target` | Starts a backup to the target (of the parts it backs up); it runs in the background, `backup_status` shows it and then its result. Refused while another one waits or one to the target runs. |
+| `list_site_versions_in_backups` | `site` | The versions of the site that are in backups but not on the server, newest first: `version`, `published_at`, `target`, `target_name`, `backup`, `backup_time`, `files`, `bytes`; targets that could not be read are in `problems`; `excluded` says the site is left out of backups. Connects to every target. Read-only. |
+| `set_site_backup_excluded` | `site`, `excluded` | With `true` the site's versions are left out of every backup made from now on, so they cannot be brought back from those; backups made before keep what they hold. `false` backs it up again from the next backup on. Not asked again: call it with `true` only when the user asked. Useful where the site's `backup_exclusion_offered` is true. Refused in plain words when 10,000 sites are left out already. Same as the switch in the web interface (activity entry `site.backup_excluded`). Safe to repeat; returns the site. |
+| `set_mailbox_backup_excluded` | `id`, `excluded` | The same for a mailbox's mail, calendars and contacts (activity entry `mailbox.backup_excluded`); at most 10,000 mailboxes, counted apart from sites. Returns the mailbox. |
+| `restore_site_version_from_backup` | `site`, `target`, `backup`, `version` | Adds the version from the backup as a new version that is not live (check it at `preview_url`, then `make_version_live`). Nothing is overwritten. Returns the site and the new version. |
 
 ### Mail service and mail domains
 
@@ -115,6 +141,9 @@ Administrators only. Targets, credentials, schedules and the recovery key are ma
 | `delete_mail_alias` | `id`, `confirm_address` | Deletes an alias. `confirm_address` must equal its address. |
 | `list_mail_imports` | `id` (mailbox) | Lists the imports of mail into a mailbox, newest first: `id`, `source` (user and server, or file name), `state`, `error`, counts of messages copied, skipped as already there and failed, `bytes`, `created`, `finished`. Read-only. |
 | `cancel_mail_import` | `id` (mailbox), `import_id` | Stops an import that has not finished (copied mail stays), or removes a finished one from the list. |
+| `list_mailbox_backups` | `id` (mailbox) | The backups the mailbox can be restored from, newest first: `target`, `target_name`, `snapshot`, `time`; and targets that could not be read. Connects to the backup targets. Read-only. |
+| `restore_mailbox` | `id` (mailbox), `target`, `snapshot`, `folder` (optional) | Puts the mail of the mailbox in that backup back into a new folder (`Restored <date>` by default) with the folders, marks and dates of then; nothing is overwritten or deleted. Runs in the background. Same permission as importing. |
+| `get_mailbox_restore` | `id` (mailbox) | How the restore goes or how the last one ended: `state`, counts (`fetched`, `messages`, `copied`, `skipped`, `failed`, `left_out`, `renamed`), `error`. Read-only. |
 
 ### Mailbox settings
 
@@ -166,7 +195,7 @@ Administrators only. Targets, credentials, schedules and the recovery key are ma
 | `check_domain` | `domain` | For one domain of your sites or whole-domain redirects: `state` and `found` as in `check_site_domains`, and `zone` (`connection_id`, `connection_name`, `zone`, `record_name`): where `point_domain_at_server` would write, `null` if none of your connections holds it. Read-only. |
 | `point_domain_at_server` | `domain` | "Point to this server" for one domain of your sites or whole-domain redirects: writes A and AAAA records with the server's addresses (TTL 300) into the zone of your own connection that holds it, and removes an address record set of a family the server has no address in. Refused if the name has a CNAME. Returns `changed`, empty if it already pointed here. |
 
-Tools that change something need a `write` token. Read-only tools are `list_sites`, `get_site`, `check_site_domains`, `list_redirects`, `get_mail_status`, `get_mail_records`, `get_mail_health`, `list_mail_domains`, `list_mailboxes`, `list_mail_aliases`, `list_mail_imports`, `list_mail_organisations`, `list_dns_domains`, `list_domains`, `get_github_status`, `list_github_repositories`, `get_site_source`, `list_site_source_repositories`, `list_site_source_branches`, `list_site_runs`, `read_site_run_log`, `get_site_build_settings`, `propose_site_build_settings` (which still needs a `write` token, like the dialog it stands for) and `inspect_git_repository`. The site source tools, `start_site_build` and `propose_site_build_settings` ask GitHub or the Git server and are marked as reaching outside the panel. `list_mail_domains` also shows each domain's `organisation`, `list_mailboxes` the `display_name`, `app_passwords_only`, `kind` (`personal` or `shared`), `keep_sent_copy`, `shared_with` (who has access, each with `mailbox_id`, `address`, `display_name`, `rights`, `active`) and `access_to` (the mailboxes it may use, with `kind`); `active` is false when an access is not in effect because the domains are no longer in one organisation. Tokens limited to sites cannot use the e-mail, DNS and domain tools.
+Tools that change something need a `write` token. Read-only tools are `list_sites`, `get_site`, `check_site_domains`, `list_redirects`, `get_mail_status`, `get_mail_records`, `get_mail_health`, `list_mail_domains`, `list_mailboxes`, `list_mail_aliases`, `list_mail_imports`, `list_mailbox_backups`, `get_mailbox_restore`, `list_mail_organisations`, `list_dns_domains`, `list_domains`, `get_github_status`, `list_github_repositories`, `get_site_source`, `list_site_source_repositories`, `list_site_source_branches`, `list_site_runs`, `read_site_run_log`, `get_site_app`, `read_site_app_log`, `list_apps`, `get_site_build_settings`, `propose_site_build_settings` (which still needs a `write` token, like the dialog it stands for) and `inspect_git_repository`. The site source tools, `start_site_build` and `propose_site_build_settings` ask GitHub or the Git server and are marked as reaching outside the panel. `list_mail_domains` also shows each domain's `organisation`, `list_mailboxes` the `display_name`, `app_passwords_only`, `kind` (`personal` or `shared`), `keep_sent_copy`, `shared_with` (who has access, each with `mailbox_id`, `address`, `display_name`, `rights`, `active`), `access_to` (the mailboxes it may use, with `kind`), `backup_excluded` (left out of backups) and `backup_exclusion_offered` (leaving it out applies: you may manage it and a backup target backs up mail, or it is left out already); `active` is false when an access is not in effect because the domains are no longer in one organisation. Tokens limited to sites cannot use the e-mail, DNS and domain tools.
 
 The DNS tools follow the rules of the web interface ([[DNS|DNS]]): records are read and changed only through **your own** DNS connections, a connection of another person answers "not found" (an administrator is told whose it is), and pointing a domain needs a domain of a site or whole-domain redirect you can see. `list_dns_connections`, `list_dns_records` and `check_domain` are read-only as well; a token limited to sites may still use `check_domain` and `point_domain_at_server` for the domains of its sites.
 

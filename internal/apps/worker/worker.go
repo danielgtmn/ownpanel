@@ -172,8 +172,13 @@ type Worker struct {
 	preparing atomic.Bool
 	prepared  atomic.Bool
 	wake      chan struct{}
-	busy      sync.Mutex  // one pass of reconcile at a time
-	images    imageKeeper // the images versions keep (images.go)
+	busy      sync.Mutex // one pass of reconcile at a time
+	// logs reads the apps' output (logs.go); usage is what running
+	// versions use (status.go).
+	logs     *logHub
+	logsOnce sync.Once
+	usage    usageState
+	images   imageKeeper // the images versions keep (images.go)
 }
 
 // New returns a service; Run makes it ready.
@@ -218,9 +223,6 @@ func (w *Worker) path(parts ...string) string {
 }
 
 func (w *Worker) appDir(app string) string { return w.path(dirApps, app) }
-func (w *Worker) logPath(app, ver string) string {
-	return w.path(dirApps, app, "logs", ver+".log")
-}
 func (w *Worker) envPath(app, ver string) string {
 	return w.path(dirState, "env", app+"_"+ver+".env")
 }
@@ -229,6 +231,8 @@ func (w *Worker) envPath(app, ver string) string {
 // until ctx ends; then it stops every app.
 func (w *Worker) Run(ctx context.Context) {
 	go w.prepareLoop(ctx)
+	go w.logLoop(ctx)
+	go w.usageLoop(ctx)
 	tick := time.NewTicker(w.cfg.Every)
 	defer tick.Stop()
 	minute := time.NewTicker(time.Minute)
@@ -399,7 +403,7 @@ func (w *Worker) startLocked(v *version) Start {
 		Name: containerName(v.app, v.version), App: v.app, Version: v.version,
 		Image: v.spec.Image, Port: v.spec.Port, HostPort: v.hostPort,
 		IDBase: 1 + int64(slot)*IDsPerApp, Limits: v.spec.Limits, Resolvers: append([]netip.Addr(nil), w.resolv...),
-		LogPath: w.logPath(v.app, v.version), EnvFile: w.envPath(v.app, v.version),
+		LogPath: w.rawLogPath(v.app, v.version), EnvFile: w.envPath(v.app, v.version),
 		Spec: w.wantedHashLocked(v),
 	}
 }

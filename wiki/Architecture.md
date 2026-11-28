@@ -10,6 +10,7 @@
 | **ownpanel-mail** | The mail server (`ownpaneld mail`), its own service and user. Receives, stores and sends mail; ownpaneld pushes its full configuration over a local socket, like Caddy's. See [[E-Mail architecture|E-Mail-Architecture]]. |
 | **ownpanel-build** | The build service (`ownpaneld build-worker`), its own service and user. Runs each build of a site in a rootless Podman container with limits; the panel talks to it over a local socket and only through a narrow interface. Root's part (the build disk and the packet filter for builds) is `ownpanel-build-setup.service`. See [[Security|Security#builds]]. |
 | **ownpanel-apps** | The app service (`ownpaneld app-service`), its own user. Runs the apps of sites (programs that keep running and answer requests, [#32](https://github.com/danielgtmn/ownpanel/issues/32)), each version in a rootless Podman container with limits and a user id range of its own, published on a loopback port only Caddy may connect to, with health checks. Two units: `ownpanel-apps-runtime.service` holds every process of every app and runs Podman; `ownpanel-apps.service` (the control plane, which the panel talks to over a local socket through a narrow interface) keeps what should run on its own disk, adopts running apps when it starts and can be restarted or updated without stopping them. The panel's database stays the source of truth. Root's part (the app disk, the packet filter and the system call filter for apps) is `ownpanel-apps-setup.service`. See [[Security|Security#apps]]. |
+| **ownpanel-backup** | Backups off the server ([[Backup and Restore|Backup-and-Restore#backup-targets]]). `ownpaneld backup-target` and `ownpaneld restore` on the command line, and `ownpanel-backup.service` (a root unit with a timer and a path unit, `ownpaneld backup-worker`) for the schedules and "back up now" set in the panel. Root only starts processes: the data is read by processes running as the owners of each directory, and only a process running as the system user **`ownpanel-backup`** talks to the backup target (S3 or SFTP through the [depot](https://github.com/danielgtmn/depot) library) and encrypts. See [[Security|Security#backups]]. |
 | **Web app** | React app built with Vite into `internal/webui/dist`. Embedded into the binary with the `webui` build tag (`make build`, `make build-linux`). A plain `go build` leaves it out and serves only the API. |
 
 Site files are not served by ownpaneld: Caddy reads them from the data directory.
@@ -53,7 +54,7 @@ If a change is saved but the sync fails, the API answers `502` with "saved, but 
 
 | Package | Responsibility |
 |---|---|
-| `cmd/ownpaneld` | Entry point: the `serve`, `backup`, `mail`, `build-worker`, `app-service` and `seccomp-profile` commands, flags, wiring, routing of `/api/`, `/mcp` and the web app |
+| `cmd/ownpaneld` | Entry point: the `serve`, `backup`, `backup-target`, `backup-worker`, `restore`, `mail`, `build-worker`, `app-service` and `seccomp-profile` commands, flags, wiring, routing of `/api/`, `/mcp` and the web app |
 | `internal/panel` | All operations and **all permission checks**; actors, tokens, sign-in (through sesam's Go API), password reset by e-mail, upload links, DNS rules. Every front door calls this |
 | `internal/store` | the panel's data in [ablage](https://github.com/danielgtmn/ablage) repositories on SQLite (`repos.go`), the one-time conversion of databases from before (`legacy.go`), validation of names and domains |
 | `internal/caddy` | Caddy config builder and admin API client |
@@ -63,7 +64,7 @@ If a change is saved but the sync fails, the API answers `502` with "saved, but 
 | `internal/dns` | Provider interface, zone lookup, "does this domain point here?", lookups at authoritative nameservers; `dns/hetzner` is the Hetzner Cloud client |
 | `internal/api` | HTTP API: authentication, then a thin adapter over `internal/panel` |
 | `internal/mcp` | MCP server at `/mcp`: the same operations as tools |
-| `internal/backup` | Backup archives |
+| `internal/backup` | Backup archives and the streams the backup parts are read from; `backup/repo` the encrypted, incremental format on a backup target; `backup/target` the target's settings and opening it; `backup/worker` what the panel and the root-side worker share (codes of problems, scrubbing secrets) |
 | `internal/build` | What the panel and the build service share (requests, limits, the list of build images) and the panel's client of the build service's socket |
 | `internal/build/worker` | The build service: queue and slots, the socket, running a build with Podman, the build disk and its quotas, unpacking sources and packing outputs |
 | `internal/apps` | What the panel and the app service share (requests, limits, states) and the panel's client of the app service's socket |

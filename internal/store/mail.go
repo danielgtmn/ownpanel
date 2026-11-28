@@ -75,6 +75,9 @@ type Mailbox struct {
 	// AdminGrantsAt is when the panel last changed who has access to the
 	// mailbox (zero: never).
 	AdminGrantsAt time.Time
+	// BackupExcluded: its mail, calendars and contacts are left out of
+	// every backup.
+	BackupExcluded bool
 }
 
 // MailAlias delivers mail for LocalPart@Domain to Targets. LocalPart "*" is
@@ -364,7 +367,7 @@ func mailboxOf(m mailboxRow) Mailbox {
 		DisplayName: m.DisplayName, AppPasswordsOnly: m.AppPasswordsOnly, Revision: m.Revision,
 		AdminPasswordAt: m.AdminPasswordAt, AdminDisplayNameAt: m.AdminDisplayNameAt,
 		AdminAppPasswordsOnlyAt: m.AdminAppPasswordsOnlyAt, Kind: m.Kind, KeepSentCopy: m.KeepSentCopy,
-		AdminGrantsAt: m.AdminGrantsAt}
+		AdminGrantsAt: m.AdminGrantsAt, BackupExcluded: m.BackupExcluded}
 }
 
 func findMailbox(ctx context.Context, r repos, where ablage.Cond) (Mailbox, error) {
@@ -505,6 +508,12 @@ func (s *Store) SetMailboxLimits(ctx context.Context, id string, quota int64, pe
 		return err
 	}
 	return s.updateMailbox(ctx, id, ablage.Row{"quota_bytes": quota, "send_per_hour": perHour, "send_per_day": perDay})
+}
+
+// SetMailboxBackupExcluded sets whether a mailbox's mail, calendars and
+// contacts are left out of every backup.
+func (s *Store) SetMailboxBackupExcluded(ctx context.Context, id string, excluded bool) error {
+	return s.updateMailbox(ctx, id, ablage.Row{"backup_excluded": excluded})
 }
 
 func (s *Store) updateMailbox(ctx context.Context, id string, set ablage.Row) error {

@@ -47,6 +47,7 @@ import {
 } from './api.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { MailboxAppPasswords } from './MailboxAppPasswords.tsx'
+import { MailboxBackupSwitch } from './MailboxBackupSwitch.tsx'
 import {
   CreateAppPasswordDialog,
   CreateMailboxDialog,
@@ -58,6 +59,8 @@ import {
 } from './MailboxDialogs.tsx'
 import { PersonalAccessPanel, SharedAccessPanel } from './MailboxSharing.tsx'
 import { MailboxImports } from './MailboxImports.tsx'
+import { MailboxRestore } from './MailboxRestore.tsx'
+import { RestoreDialog } from './RestoreDialog.tsx'
 import { MailboxRulesPanel } from './MailboxRulesPanel.tsx'
 import { OrganisationSection } from './OrganisationSection.tsx'
 import { RecordsSection } from './RecordsSection.tsx'
@@ -67,6 +70,7 @@ import {
   clientRows,
   domainState,
   sendLimitsText,
+  showsBackupSwitch,
   senderPolicyText,
   sortAliases,
   usageShare,
@@ -164,6 +168,7 @@ function MailboxRow({
   mailbox,
   isAdmin,
   importsVersion,
+  restoreVersion,
   appsVersion,
   onPassword,
   onDisplayName,
@@ -173,6 +178,8 @@ function MailboxRow({
   onImport,
   onChooseFolders,
   onImportsSettled,
+  onRestore,
+  onRestoreSettled,
   onDownload,
   onUnblock,
   onDelete,
@@ -182,6 +189,7 @@ function MailboxRow({
   mailbox: Mailbox
   isAdmin: boolean
   importsVersion: number
+  restoreVersion: number
   appsVersion: number
   onPassword: (mailbox: Mailbox) => void
   onDisplayName: (mailbox: Mailbox) => void
@@ -191,6 +199,8 @@ function MailboxRow({
   onImport: (mailbox: Mailbox) => void
   onChooseFolders: (mailbox: Mailbox, job: MailImport) => void
   onImportsSettled: () => void
+  onRestore: (mailbox: Mailbox) => void
+  onRestoreSettled: () => void
   onDownload: (mailbox: Mailbox) => Promise<void>
   onUnblock: (mailbox: Mailbox) => Promise<void>
   onDelete: (mailbox: Mailbox) => Promise<void>
@@ -257,6 +267,9 @@ function MailboxRow({
           ))}
           {isAdmin && mailbox.owner ? <li>Owner: {mailbox.owner}</li> : null}
         </ul>
+        {showsBackupSwitch(mailbox) ? (
+          <MailboxBackupSwitch mailbox={mailbox} onChanged={onMailboxChanged} />
+        ) : null}
       </div>
       <div className="record-actions">
         {shared ? null : (
@@ -288,6 +301,9 @@ function MailboxRow({
         </Button>
         <Button onClick={() => onImport(mailbox)}>
           Import mail<span className="visually-hidden"> into {mailbox.address}</span>
+        </Button>
+        <Button onClick={() => onRestore(mailbox)}>
+          Restore from backup<span className="visually-hidden"> into {mailbox.address}</span>
         </Button>
         <Button onClick={() => onDownload(mailbox)}>
           Download all mail<span className="visually-hidden"> of {mailbox.address}</span>
@@ -348,6 +364,7 @@ function MailboxRow({
         onChoose={(job) => onChooseFolders(mailbox, job)}
         onSettled={onImportsSettled}
       />
+      <MailboxRestore target={mailbox} refreshKey={restoreVersion} onSettled={onRestoreSettled} />
     </li>
   )
 }
@@ -377,6 +394,8 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
   const [importInto, setImportInto] = useState<{ mailbox: Mailbox; ready: MailImport | null } | null>(null)
   const [importOpen, setImportOpen] = useState(false)
   const [importsVersion, setImportsVersion] = useState(0)
+  const [restoreFor, setRestoreFor] = useState<Mailbox | null>(null)
+  const [restoreVersion, setRestoreVersion] = useState(0)
 
   function openImport(mailbox: Mailbox, ready: MailImport | null) {
     setImportInto({ mailbox, ready })
@@ -510,6 +529,7 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
               mailbox={mailbox}
               isAdmin={isAdmin}
               importsVersion={importsVersion}
+              restoreVersion={restoreVersion}
               appsVersion={appsVersion}
               onPassword={setPasswordFor}
               onDisplayName={setNameFor}
@@ -519,6 +539,11 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
               onImport={(box) => openImport(box, null)}
               onChooseFolders={openImport}
               onImportsSettled={() => void mailboxes.reload()}
+              onRestore={setRestoreFor}
+              onRestoreSettled={() => {
+                setImportsVersion((n) => n + 1)
+                void mailboxes.reload()
+              }}
               onDownload={download}
               onUnblock={unblock}
               onDelete={remove}
@@ -535,6 +560,16 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
       <DisplayNameDialog mailbox={nameFor} onClose={() => setNameFor(null)} onSubmit={setDisplayName} />
       <CreateAppPasswordDialog mailbox={appFor} onClose={() => setAppFor(null)} onSubmit={createApp} />
       <NewAppPasswordDialog created={newApp} onClose={() => setNewApp(null)} />
+      <RestoreDialog
+        target={restoreFor}
+        onClose={() => setRestoreFor(null)}
+        onStarted={() => {
+          const address = restoreFor?.address
+          setRestoreFor(null)
+          setRestoreVersion((n) => n + 1)
+          toast.success(`Restoring mail of ${address} has started. It goes on if you leave this page.`)
+        }}
+      />
       <ImportDialog
         key={importInto ? `${importInto.mailbox.id}:${importInto.ready?.id ?? 'new'}` : 'none'}
         target={importInto?.mailbox ?? null}

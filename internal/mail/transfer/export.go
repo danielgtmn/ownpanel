@@ -164,10 +164,8 @@ func davFileName(name string) string {
 	return out
 }
 
-// writeMboxMessage writes one message in mboxrd form: the "From " line
-// with the received date, Status/X-Status/X-Keywords for the flags, the
-// message with ">" before lines matching ^>*From , CRLF endings and an
-// empty line after it. false if the message is gone.
+// writeMboxMessage writes one stored message in mboxrd form (see
+// WriteMboxMessage). false if the message is gone.
 func writeMboxMessage(w *bufio.Writer, st *storage.Store, msg storage.Message) (bool, error) {
 	f, err := st.Open(msg)
 	if errors.Is(err, storage.ErrNoMessage) {
@@ -177,9 +175,26 @@ func writeMboxMessage(w *bufio.Writer, st *storage.Store, msg storage.Message) (
 		return false, err
 	}
 	defer f.Close()
-	w.WriteString(fromLine(msg.InternalDate))
+	return true, WriteMboxMessage(w, f, msg.InternalDate, msg.Flags)
+}
+
+// WriteMboxMessage writes one message in the mboxrd form of our export:
+// the "From " line with the received date, Status/X-Status/X-Keywords for
+// the flags (\Deleted is not written), the message with ">" before lines
+// matching ^>*From , CRLF endings and an empty line after it. The import
+// of our zip reads all of it back.
+func WriteMboxMessage(w *bufio.Writer, body io.Reader, date time.Time, flags []string) error {
+	has := func(f string) bool {
+		for _, x := range flags {
+			if x == f {
+				return true
+			}
+		}
+		return false
+	}
+	w.WriteString(fromLine(date))
 	status := "O"
-	if msg.HasFlag(storage.FlagSeen) {
+	if has(storage.FlagSeen) {
 		status = "RO"
 	}
 	fmt.Fprintf(w, "Status: %s\r\n", status)
@@ -188,7 +203,7 @@ func writeMboxMessage(w *bufio.Writer, st *storage.Store, msg storage.Message) (
 		flag string
 		c    byte
 	}{{storage.FlagAnswered, 'A'}, {storage.FlagFlagged, 'F'}, {storage.FlagDraft, 'T'}} {
-		if msg.HasFlag(p.flag) {
+		if has(p.flag) {
 			xs.WriteByte(p.c)
 		}
 	}
@@ -196,7 +211,7 @@ func writeMboxMessage(w *bufio.Writer, st *storage.Store, msg storage.Message) (
 		fmt.Fprintf(w, "X-Status: %s\r\n", xs.String())
 	}
 	var kws []string
-	for _, fl := range msg.Flags {
+	for _, fl := range flags {
 		if !strings.HasPrefix(fl, `\`) {
 			kws = append(kws, fl)
 		}
@@ -204,7 +219,7 @@ func writeMboxMessage(w *bufio.Writer, st *storage.Store, msg storage.Message) (
 	if len(kws) > 0 {
 		fmt.Fprintf(w, "X-Keywords: %s\r\n", strings.Join(kws, " "))
 	}
-	br := bufio.NewReaderSize(f, 64<<10)
+	br := bufio.NewReaderSize(body, 64<<10)
 	atStart := true
 	endsWithNewline := true
 	for {
@@ -231,14 +246,14 @@ func writeMboxMessage(w *bufio.Writer, st *storage.Store, msg storage.Message) (
 			break
 		}
 		if err != nil {
-			return false, err
+			return err
 		}
 	}
 	if !endsWithNewline {
 		w.WriteString("\r\n")
 	}
-	_, err = w.WriteString("\r\n")
-	return true, err
+	_, err := w.WriteString("\r\n")
+	return err
 }
 
 // pathSet gives every folder a safe, unique file path in the zip.

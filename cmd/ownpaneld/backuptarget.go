@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/danielgtmn/ownpanel/internal/backup"
 	backuprepo "github.com/danielgtmn/ownpanel/internal/backup/repo"
 	"github.com/danielgtmn/ownpanel/internal/backup/target"
+	"github.com/danielgtmn/ownpanel/internal/backup/worker"
 	"github.com/danielgtmn/panzerschrank"
 )
 
@@ -93,12 +95,18 @@ func runBackupTarget(args []string) error {
 		mailData, caddyStorage   *string
 		noMail, dryRun, readData *bool
 		policy                   backuprepo.Policy
+		parts                    = checkedList{valid: func(s string) bool { return slices.Contains(worker.AllParts, s) }, what: "a part (" + strings.Join(worker.AllParts, ", ") + ")"}
+		excludeSites             = checkedList{valid: worker.ValidSiteName, what: "a site name"}
+		excludeMailboxes         = checkedList{valid: worker.ValidStorageID, what: "a mailbox's storage id (32 hex digits)"}
 	)
 	switch op {
 	case "run":
 		mailData = fl.String("mail-data", "/var/lib/ownpanel-mail", "data directory of the mail service (skipped if it does not exist)")
 		caddyStorage = fl.String("caddy-storage", defaultCaddyStorage, "Caddy's certificate storage; if it does not exist, caddy in the data directory")
 		noMail = fl.Bool("no-mail", false, "leave the stored mail out")
+		fl.Var(&parts, "parts", "what to back up, separated by commas: "+strings.Join(worker.AllParts, ", ")+" (default: all; panel is always backed up)")
+		fl.Var(&excludeSites, "exclude-site", "leave this site's files out (repeat it, or separate names by commas)")
+		fl.Var(&excludeMailboxes, "exclude-mailbox", "leave the messages, calendars and contacts of the mailbox with this storage id out (repeat it, or separate ids by commas)")
 	case "prune":
 		fl.IntVar(&policy.Last, "keep-last", 0, "keep the newest n backups")
 		fl.IntVar(&policy.Daily, "keep-daily", 7, "keep the newest backup of each of the last n days")
@@ -144,13 +152,17 @@ func runBackupTarget(args []string) error {
 	}
 	req.Key = key.Reveal()
 
-	var parts []sourcePart
+	var src []sourcePart
 	switch op {
 	case "run":
-		if parts, err = backupParts(ctx, *dataDir, *mailData, *caddyStorage, *noMail); err != nil {
+		sel, err := selectionOf(parts.values, *noMail, excludeSites.values, excludeMailboxes.values)
+		if err != nil {
 			return err
 		}
-		for _, p := range parts {
+		if src, err = backupParts(ctx, *dataDir, *mailData, *caddyStorage, sel); err != nil {
+			return err
+		}
+		for _, p := range src {
 			req.Parts = append(req.Parts, partSpec{Name: p.name, File: p.file})
 		}
 	case "prune":
@@ -165,7 +177,7 @@ func runBackupTarget(args []string) error {
 	if op == "init" {
 		return runInit(ctx, req, key, *keyFile, box, runTargetChild)
 	}
-	resp, err := runTargetChild(ctx, req, parts)
+	resp, err := runTargetChild(ctx, req, src)
 	if err != nil {
 		return err
 	}
@@ -189,8 +201,11 @@ func loadTarget(file string) (target.Config, error) {
 
 // runInit sets up the target. The sealed recovery key is stored first
 // (never over an existing file), so the key is not lost when the child sets
-// the target up but its answer does not arrive; the file is removed again
-// only when the child did not start or answered that the setup failed.
+// the target up but its answer does not arrive. The file is removed again
+// only when the target cannot have been set up: the child did not start,
+// or it failed before anything was written (connecting, a target that is
+// set up already). After any other error the config may be stored on the
+// target, so the file stays and the key is shown.
 func runInit(ctx context.Context, req targetRequest, key backuprepo.RecoveryKey, keyFile string, box *panzerschrank.Box,
 	runChild func(context.Context, targetRequest, []sourcePart) (targetResponse, error)) error {
 	if err := writeRecoveryKey(key, keyFile, box); err != nil {
@@ -202,14 +217,17 @@ func runInit(ctx context.Context, req targetRequest, key backuprepo.RecoveryKey,
 	case resp.TargetID != "":
 		// Set up, even if the child did not end cleanly.
 		fmt.Printf("The target is set up (id %s).\n", clean(resp.TargetID))
-	case resp.Error != "" || errors.As(err, &notStarted):
-		// The child answered that the target was not set up, or never ran.
+	case resp.NothingWritten || errors.As(err, &notStarted):
+		// The target was not set up, or the child never ran.
+		if err == nil {
+			err = errors.New("the backup process gave no result")
+		}
 		if rerr := os.Remove(keyFile); rerr != nil {
 			return fmt.Errorf("%w (and %s could not be removed: %v)", err, keyFile, rerr)
 		}
 		return err
 	default:
-		// No answer: the target may or may not be set up.
+		// A failure while writing, or no answer: the target may be set up.
 		fmt.Printf("It is not known whether the target was set up (%v).\nIf it was, this is its recovery key.\n", err)
 	}
 	fmt.Printf(`
@@ -236,7 +254,7 @@ func panelBox(ctx context.Context, dataDir string) (*panzerschrank.Box, error) {
 		return nil, fmt.Errorf("%s does not exist: start the panel once first (or check -data)", file)
 	}
 	var buf bytes.Buffer
-	if err := readAsOwner(ctx, &limitWriter{w: &buf, n: 64}, dataDir, file, ""); err != nil {
+	if err := readAsOwner(ctx, &limitWriter{w: &buf, n: 64}, dataDir, file, "", nil); err != nil {
 		return nil, fmt.Errorf("read %s: %w", file, err)
 	}
 	if buf.Len() != panzerschrank.KeySize {
@@ -311,9 +329,17 @@ type sourcePart struct {
 	write func(w io.Writer) error
 }
 
-// backupParts returns the parts `ownpaneld backup` would archive, each read
-// as the owner of its data when we run as root.
-func backupParts(ctx context.Context, dataDir, mailData, caddyStorage string, noMail bool) ([]sourcePart, error) {
+// backupParts returns the parts `ownpaneld backup` would archive, as far as
+// sel holds them (the database and secret.key always), each read as the
+// owner of its data when we run as root. The sites and mailboxes sel
+// leaves out are left out by the children that read them.
+func backupParts(ctx context.Context, dataDir, mailData, caddyStorage string, sel partSelection) ([]sourcePart, error) {
+	if err := checkExcept(sel.excludeSites, worker.ValidSiteName, "site name"); err != nil {
+		return nil, err
+	}
+	if err := checkExcept(sel.excludeMailboxes, worker.ValidStorageID, "mailbox storage id"); err != nil {
+		return nil, err
+	}
 	var parts []sourcePart
 	db, err := dbSource(ctx, dataDir)
 	if err != nil {
@@ -327,27 +353,34 @@ func backupParts(ctx context.Context, dataDir, mailData, caddyStorage string, no
 	keyFile := filepath.Join(dataDir, panzerschrank.KeyFile)
 	if fi, err := os.Lstat(keyFile); err == nil && fi.Mode().IsRegular() {
 		parts = append(parts, sourcePart{name: panzerschrank.KeyFile, file: true, write: func(w io.Writer) error {
-			return readAsOwner(ctx, w, dataDir, keyFile, "")
+			return readAsOwner(ctx, w, dataDir, keyFile, "", nil)
 		}})
 	}
-	trees := []struct{ name, dir string }{
-		{"sites", filepath.Join(dataDir, "sites")},
-		{backup.CaddyDir, filepath.Join(dataDir, backup.CaddyDir)},
-		{"mail-tls", filepath.Join(dataDir, "mail-tls")},
-	}
+	caddyDir := filepath.Join(dataDir, backup.CaddyDir)
 	if fi, err := os.Lstat(caddyStorage); err == nil && fi.IsDir() {
-		trees[1].dir = caddyStorage
+		caddyDir = caddyStorage
+	}
+	trees := []struct {
+		name, dir, part string
+		except          []string
+	}{
+		{"sites", filepath.Join(dataDir, "sites"), worker.PartSites, sel.excludeSites},
+		{backup.CaddyDir, caddyDir, worker.PartCertificates, nil},
+		{"mail-tls", filepath.Join(dataDir, "mail-tls"), worker.PartCertificates, nil},
 	}
 	for _, t := range trees {
+		if !sel.has(t.part) {
+			continue
+		}
 		if fi, err := os.Lstat(t.dir); err != nil || !fi.IsDir() {
 			continue
 		}
 		parts = append(parts, sourcePart{name: t.name, write: func(w io.Writer) error {
-			return readAsOwner(ctx, w, t.dir, t.dir, t.name)
+			return readAsOwner(ctx, w, t.dir, t.dir, t.name, t.except)
 		}})
 	}
-	if !noMail {
-		mail, err := mailSource(ctx, mailData)
+	if sel.has(worker.PartMail) {
+		mail, err := mailSource(ctx, mailData, sel.excludeMailboxes)
 		if err != nil {
 			return nil, err
 		}
@@ -359,17 +392,24 @@ func backupParts(ctx context.Context, dataDir, mailData, caddyStorage string, no
 }
 
 // readAsOwner writes the file path, or with tree set the folder path as a
-// tar stream under that name, to w; as a child running as the owner of
-// owner when we are root, so root never opens files in a directory someone
-// else controls.
-func readAsOwner(ctx context.Context, w io.Writer, owner, path, tree string) error {
+// tar stream under that name (without the entries directly in it named in
+// except, which must be site names), to w; as a child running as the
+// owner of owner when we are root, so root never opens files in a
+// directory someone else controls.
+func readAsOwner(ctx context.Context, w io.Writer, owner, path, tree string, except []string) error {
 	fi, err := os.Lstat(owner)
 	if err != nil {
+		return err
+	}
+	if err := checkExcept(except, worker.ValidSiteName, "site name"); err != nil {
 		return err
 	}
 	args := []string{backupReadCommand, "-path", path}
 	if tree != "" {
 		args = append(args, "-tree", tree)
+	}
+	for _, e := range except {
+		args = append(args, "-except", e)
 	}
 	run, err := asOwner(ctx, fi, "reading "+path+" as its owner", args...)
 	if err != nil {
@@ -378,25 +418,30 @@ func readAsOwner(ctx context.Context, w io.Writer, owner, path, tree string) err
 	if run != nil {
 		return run(w)
 	}
-	return readPath(w, path, tree)
+	return readPath(w, path, tree, except)
 }
 
 func runBackupRead(args []string) error {
 	fl := flag.NewFlagSet(backupReadCommand, flag.ExitOnError)
 	path := fl.String("path", "", "file or folder to write")
 	tree := fl.String("tree", "", "write the folder as a tar stream under this name")
+	except := checkedList{valid: worker.ValidSiteName, what: "a site name"}
+	fl.Var(&except, "except", "with -tree, leave out this entry directly in the folder (a site name; repeat it for more)")
 	fl.Parse(args)
 	if *path == "" {
 		return errors.New("needs -path")
 	}
-	return readPath(os.Stdout, *path, *tree)
+	if len(except.values) > 0 && *tree == "" {
+		return errors.New("-except needs -tree")
+	}
+	return readPath(os.Stdout, *path, *tree, except.values)
 }
 
 // readPath writes a regular file (not following a link) or a folder as a
-// tar stream.
-func readPath(w io.Writer, path, tree string) error {
+// tar stream, without the entries directly in it named in except.
+func readPath(w io.Writer, path, tree string, except []string) error {
 	if tree != "" {
-		return backup.WriteTree(w, path, tree)
+		return backup.WriteTreeExcept(w, path, tree, except)
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {

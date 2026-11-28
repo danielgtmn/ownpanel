@@ -22,6 +22,10 @@ import {
   StatusBadge,
 } from '../../shared/ui/index.ts'
 import { deleteSite, getSite, saveSite } from './api.ts'
+import { AppSection } from './AppSection.tsx'
+import { BackupExclusionSection } from './BackupExclusionSection.tsx'
+import { showsSiteBackupSwitch } from './backupExclusion.ts'
+import { BackupVersionsSection } from './BackupVersionsSection.tsx'
 import { DomainsStatus } from './DomainsStatus.tsx'
 import { MainAddressSection } from './MainAddressSection.tsx'
 import { PathRedirectsSection } from './PathRedirectsSection.tsx'
@@ -104,8 +108,17 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
           </>
         }
       />
+      <AppSection site={site.name} />
       <PublishSection name={site.name} previewAddresses={site.preview_addresses === true} onPublished={reload} />
       <VersionsSection site={site} onChanged={reload} />
+      {site.backups ? (
+        <BackupVersionsSection
+          key={site.backup_excluded ? 'left-out' : 'backed-up'}
+          site={site.name}
+          excluded={site.backup_excluded === true}
+          onRestored={reload}
+        />
+      ) : null}
       <SourceSection site={site.name} />
       <RunsSection site={site.name} />
       <Section
@@ -130,6 +143,7 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
         onChanged={mainAddressChanged}
       />
       <PathRedirectsSection site={site} redirects={pathRedirects} onChanged={redirectsChanged} />
+      {showsSiteBackupSwitch(site) ? <BackupExclusionSection site={site} onChanged={reload} /> : null}
       <Section
         title="Delete site"
         description="Takes the site offline and removes its files and all versions."

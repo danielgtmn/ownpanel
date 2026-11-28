@@ -8,6 +8,20 @@ export type Site = {
   versions?: Version[]
   /** Versions can be opened on an address of their own. */
   preview_addresses?: boolean
+  /**
+   * Older versions can be looked for in backups: backup targets are set up
+   * (also ones that no longer back up sites) and the person may change the
+   * site. Only in the answer for one site.
+   */
+  backups?: boolean
+  /** The site's files are left out of every backup. Older panels don't send it. */
+  backup_excluded?: boolean
+  /**
+   * The switch that leaves the site out of backups applies: the person may
+   * change the site and a backup target backs up sites, or it is left out
+   * already. Older panels don't send it.
+   */
+  backup_exclusion_offered?: boolean
 }
 
 export type Version = {
@@ -19,6 +33,27 @@ export type Version = {
   preview_url: string
   /** The pull request this version is the preview of; removed when it is closed. */
   pull_request?: number
+  /** The id of the version in a backup this one was restored from. */
+  restored_from?: string
+}
+
+/** A version that a backup holds and the server does not. */
+export type BackupVersion = {
+  id: string
+  published_at?: string
+  target: string
+  target_name: string
+  backup: string
+  backup_time: string
+  files: number
+  bytes: number
+}
+
+export type BackupVersions = {
+  versions: BackupVersion[]
+  problems: { target: string; target_name: string; error: string }[]
+  /** The site is left out of backups, so backups made since hold none of its versions. */
+  excluded?: boolean
 }
 
 /** The answer to publishing: the site and the new version. */

@@ -32,6 +32,15 @@ const (
 	SecureSessionCookie = "__Host-ownpanel_session"
 )
 
+// A sign-in that waits for a two-factor code keeps its one-time token in
+// PendingCookie (SecurePendingCookie over HTTPS, see SecureSessionCookie)
+// for a few minutes. It is not a session: it only works for
+// POST /api/login/two-factor.
+const (
+	PendingCookie       = "ownpanel_pending"
+	SecurePendingCookie = "__Host-ownpanel_pending"
+)
+
 // CSRFHeader must be sent (with value "1") on every changing request that
 // is authenticated by the session cookie. Other sites cannot set custom
 // headers without a CORS preflight, which this API never allows.
@@ -55,6 +64,7 @@ type Server struct {
 var routeGroups = []func(*Server, *http.ServeMux){
 	(*Server).sessionRoutes,
 	(*Server).accountRoutes,
+	(*Server).oauthRoutes,
 	(*Server).tokenRoutes,
 	(*Server).siteRoutes,
 	(*Server).userRoutes,
@@ -68,12 +78,14 @@ var routeGroups = []func(*Server, *http.ServeMux){
 	(*Server).backupRoutes,
 	(*Server).mailRoutes,
 	(*Server).mailTransferRoutes,
+	(*Server).mailRestoreRoutes,
 	(*Server).mailAccountRoutes,
 	(*Server).mailRulesRoutes,
 	(*Server).githubRoutes,
 	(*Server).sourceRoutes,
 	(*Server).siteBuildRoutes,
 	(*Server).buildRoutes,
+	(*Server).appRoutes,
 }
 
 // Handler returns the API routes.
@@ -87,10 +99,11 @@ func (s *Server) Handler() http.Handler {
 		writeError(w, http.StatusNotFound, "no such API endpoint")
 	})
 	// The few routes reached without a session or token (GitHub's
-	// deliveries) bypass authenticate, matched by method and exact path;
+	// deliveries, the OAuth endpoints sesam serves) bypass authenticate, matched by method and exact path;
 	// everything else goes through it unchanged.
 	outer := http.NewServeMux()
 	s.webhookRoutes(outer)
+	s.oauthSesamRoutes(outer)
 	outer.Handle("/", s.authenticate(mux))
 	return apiHeaders(s.Build, outer)
 }
@@ -180,6 +193,9 @@ func peerIsLoopback(r *http.Request) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// ClientIP is clientIP for other packages (panel.Config.ClientIP).
+func ClientIP(r *http.Request) string { return clientIP(r) }
+
 // clientIP is the direct peer, or the last X-Forwarded-For entry (the one
 // the local proxy added) when the peer is loopback.
 func clientIP(r *http.Request) string {
@@ -246,6 +262,22 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, secret string) {
 
 func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	writeSessionCookie(w, sessionCookieName(r), "", -1, isHTTPS(r))
+}
+
+// pendingCookieName is the cookie that holds a waiting sign-in for r.
+func pendingCookieName(r *http.Request) string {
+	if isHTTPS(r) {
+		return SecurePendingCookie
+	}
+	return PendingCookie
+}
+
+func setPendingCookie(w http.ResponseWriter, r *http.Request, token string, ttl time.Duration) {
+	writeSessionCookie(w, pendingCookieName(r), token, max(int(ttl/time.Second), 1), isHTTPS(r))
+}
+
+func clearPendingCookie(w http.ResponseWriter, r *http.Request) {
+	writeSessionCookie(w, pendingCookieName(r), "", -1, isHTTPS(r))
 }
 
 // decodeJSON reads a JSON body into v; on failure it answers 400 with

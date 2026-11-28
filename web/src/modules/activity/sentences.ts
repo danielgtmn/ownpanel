@@ -63,6 +63,10 @@ const ACCOUNT_CHANGES: Record<string, string> = {
   'with e-mail address': 'With e-mail address',
   'e-mail address changed': 'New e-mail address',
   'e-mail address removed': 'E-mail address removed',
+  'two-factor sign-in turned on': 'Two-factor sign-in turned on',
+  'two-factor sign-in turned off': 'Two-factor sign-in turned off',
+  'new backup codes': 'New backup codes',
+  'with two-factor sign-in': 'With two-factor sign-in',
 }
 
 function describeAccountChange(part: string): string {
@@ -144,6 +148,8 @@ export function describeDetail({ action, detail }: Pick<Activity, 'action' | 'de
     case 'user.create':
     case 'user.update':
     case 'account.email':
+    case 'account.login':
+    case 'account.two_factor':
       return detail.split(', ').map(describeAccountChange).join(' · ')
     case 'token.create': {
       const match = /^(read|write) access, (?:all sites|sites (.+))$/.exec(detail)
@@ -271,6 +277,12 @@ export function describeActivity({ actor, action, target }: Entry): string {
       return `${who} signed in`
     case 'account.email':
       return `${who} changed their e-mail address`
+    case 'account.two_factor':
+      return `${who} changed their two-factor sign-in`
+    case 'account.oauth_grant':
+      return about(target, (t) => `${who} connected the program ${t}`, `${who} connected a program`)
+    case 'account.oauth_revoke':
+      return about(target, (t) => `${who} disconnected the program ${t}`, `${who} disconnected a program`)
     case 'account.password_reset':
       // Entries from before the person was named have the actor "reset link".
       if (actor === 'reset link') return 'Someone chose a new password with a link sent by e-mail'

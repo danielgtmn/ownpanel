@@ -1,14 +1,10 @@
 package worker
 
 import (
-	"bufio"
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net"
-	"os"
 	"reflect"
 	"slices"
 	"strconv"
@@ -82,6 +78,9 @@ func (w *Worker) view(v *version) apps.Instance {
 		Limits: v.spec.Limits,
 		Health: v.health.state, HealthSince: stamp(v.health.since), HealthFailures: v.health.failures, HealthMessage: v.health.message,
 		LongUnhealthy: v.health.state == apps.HealthUnhealthy && w.cfg.Now().Sub(v.health.since) >= apps.UnhealthyLong,
+	}
+	if v.state == apps.StateRunning {
+		in.Usage = w.usageOf(v.app, v.version)
 	}
 	// Only a running version has an address: the port of one that does not
 	// run may be taken by someone else.
@@ -512,7 +511,7 @@ func (w *Worker) RemoveVersion(ctx context.Context, app, ver string) error {
 		case <-time.After(time.Second):
 		}
 	}
-	os.Remove(w.logPath(app, ver))
+	w.removeLogs(app, ver)
 	w.pruneImage(ctx, v.spec.Image)
 	w.mu.Lock()
 	last := w.countVersionsLocked(app) == 0 && !w.clearing[app]
@@ -542,110 +541,4 @@ func (w *Worker) Images(ctx context.Context) ([]apps.Image, error) {
 	imgs, err := w.cfg.Runtime.Images(ctx)
 	w.addKept(imgs)
 	return imgs, err
-}
-
-// Log writes the last n bytes of a version's log to out, as lines of
-// "time text", with the values of its secrets blanked out.
-func (w *Worker) Log(app, ver string, n int, out io.Writer) error {
-	if err := checkNames(app, ver); err != nil {
-		return err
-	}
-	if n <= 0 {
-		n = apps.DefaultLogTail
-	}
-	n = min(n, apps.MaxLogTail)
-	w.mu.Lock()
-	v, err := w.getLocked(app, ver)
-	var secrets []string
-	if err == nil {
-		for _, s := range v.spec.Secrets {
-			secrets = append(secrets, s)
-		}
-	}
-	w.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	f, err := os.Open(w.logPath(app, ver))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	// Enough of the raw log for n bytes of text (a line's prefix is about
-	// 50 bytes).
-	raw := int64(n) * 2
-	cut := false
-	if st, err := f.Stat(); err == nil && st.Size() > raw {
-		if _, err := f.Seek(st.Size()-raw, io.SeekStart); err != nil {
-			return err
-		}
-		cut = true
-	}
-	text, err := readLog(io.LimitReader(f, raw), cut, secrets)
-	if err != nil {
-		return err
-	}
-	if len(text) > n {
-		text = text[len(text)-n:]
-		if i := strings.IndexByte(text, '\n'); i >= 0 && i < len(text)-1 {
-			text = text[i+1:]
-		}
-	}
-	_, err = io.WriteString(out, text)
-	return err
-}
-
-// readLog turns lines of Podman's k8s-file log ("<time> stdout|stderr F|P
-// <text>") into "<time> <text>" lines, joining partial lines, and blanks
-// out the secrets. With cut, the first line is skipped: reading started in
-// the middle of it.
-func readLog(r io.Reader, cut bool, secrets []string) (string, error) {
-	var b strings.Builder
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64<<10), apps.MaxLogTail*2+1)
-	partial := false
-	for sc.Scan() {
-		line := sc.Text()
-		if cut {
-			cut = false
-			continue
-		}
-		f := strings.SplitN(line, " ", 4)
-		if len(f) < 3 || (f[1] != "stdout" && f[1] != "stderr") || (f[2] != "F" && f[2] != "P") {
-			continue // not of the log format
-		}
-		text := ""
-		if len(f) == 4 {
-			text = f[3]
-		}
-		if !partial {
-			b.WriteString(f[0])
-			b.WriteByte(' ')
-		}
-		b.WriteString(text)
-		partial = f[2] == "P"
-		if !partial {
-			b.WriteByte('\n')
-		}
-	}
-	if err := sc.Err(); err != nil {
-		return "", err
-	}
-	return maskSecrets(strings.ToValidUTF8(b.String(), "?"), secrets), nil
-}
-
-// maskSecrets replaces every secret value of MinSecretMask characters and
-// more with ***, the longest first (one may contain another).
-func maskSecrets(text string, secrets []string) string {
-	s := slices.Clone(secrets)
-	slices.SortFunc(s, func(a, b string) int { return len(b) - len(a) })
-	for _, v := range s {
-		if len(v) >= apps.MinSecretMask {
-			text = strings.ReplaceAll(text, v, "***")
-		}
-	}
-	return text
 }

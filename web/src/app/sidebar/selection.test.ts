@@ -97,6 +97,7 @@ describe('rail entries', () => {
       'DNS domains',
       'Settings',
       'People',
+      'Backups',
       'Activity',
       'Access tokens',
     ])

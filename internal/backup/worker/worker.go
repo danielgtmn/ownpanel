@@ -119,6 +119,10 @@ type Job struct {
 	Key     string `json:"key"`
 	// Targets are backed up on their schedule or when asked.
 	Targets []JobTarget `json:"targets"`
+	// ExcludeSites are the names of the sites left out of every backup,
+	// ExcludeMailboxes the storage ids of the mailboxes left out.
+	ExcludeSites     []string `json:"exclude_sites,omitempty"`
+	ExcludeMailboxes []string `json:"exclude_mailboxes,omitempty"`
 }
 
 // JobVersion is the version of Job written here.
@@ -133,6 +137,9 @@ type JobTarget struct {
 	// Times are the daily times of backups ("03:00"), server time.
 	Times     []string  `json:"times"`
 	Retention Retention `json:"retention"`
+	// Parts are what is backed up, as NormalizeParts returns them; nil
+	// (a job of an older panel) is every part.
+	Parts []string `json:"parts,omitempty"`
 }
 
 // Find returns the target with the id.
@@ -158,6 +165,9 @@ func (j Job) Validate() error {
 			return errors.New("backup job: the recovery key is not valid")
 		}
 	}
+	if !validExclusions(j.ExcludeSites, ValidSiteName) || !validExclusions(j.ExcludeMailboxes, ValidStorageID) {
+		return errExclusions
+	}
 	seen := map[string]bool{}
 	for i, t := range j.Targets {
 		if !idRe.MatchString(t.ID) || seen[t.ID] {
@@ -178,6 +188,9 @@ func (j Job) Validate() error {
 		}
 		if err := t.Retention.Validate(); err != nil {
 			return fmt.Errorf("backup job: target %s: %w", t.ID, err)
+		}
+		if !canonicalParts(t.Parts) {
+			return fmt.Errorf("backup job: target %s: the parts to back up are not valid", t.ID)
 		}
 	}
 	return nil
@@ -266,6 +279,8 @@ type Running struct {
 	Target    string    `json:"target"`
 	Trigger   string    `json:"trigger"`
 	StartedAt time.Time `json:"started_at"`
+	// Progress is how far it is; nil until the first report.
+	Progress *Progress `json:"progress"`
 }
 
 // Result is a finished run. Error has no secrets: the worker cleans it, the
@@ -293,6 +308,12 @@ type Result struct {
 	// read, or are special files); SkippedFirst names the first of them.
 	Skipped      int64         `json:"skipped,omitempty"`
 	SkippedFirst []SkippedFile `json:"skipped_first,omitempty"`
+	// Parts are the sizes of the parts backed up, in the order of
+	// AllParts; ExcludedSites and ExcludedMailboxes how many sites and
+	// mailboxes were left out of it.
+	Parts             []PartResult `json:"parts,omitempty"`
+	ExcludedSites     int          `json:"excluded_sites,omitempty"`
+	ExcludedMailboxes int          `json:"excluded_mailboxes,omitempty"`
 }
 
 // SkippedFile is a file a backup left out. Path is cut to MaxSkippedPath
@@ -331,7 +352,8 @@ func (r Result) Valid() bool {
 }
 
 // ParseStatus reads status.json; results that are not well-formed are left
-// out.
+// out, and so are parts of them that are not (the sizes of the parts, a
+// progress that does not make sense).
 func ParseStatus(r io.Reader) (Status, error) {
 	data, err := io.ReadAll(io.LimitReader(r, MaxStatusSize+1))
 	if err != nil {
@@ -345,8 +367,25 @@ func ParseStatus(r io.Reader) (Status, error) {
 		return Status{}, errors.New("backup status: not valid")
 	}
 	st.Runs = slices.DeleteFunc(st.Runs, func(r Result) bool { return !r.Valid() })
-	if st.Running != nil && (!runIDRe.MatchString(st.Running.ID) || !idRe.MatchString(st.Running.Target)) {
-		st.Running = nil
+	for i := range st.Runs {
+		r := &st.Runs[i]
+		if !validPartResults(r.Parts) {
+			r.Parts = nil
+		}
+		if r.ExcludedSites < 0 || r.ExcludedSites > MaxExcluded {
+			r.ExcludedSites = 0
+		}
+		if r.ExcludedMailboxes < 0 || r.ExcludedMailboxes > MaxExcluded {
+			r.ExcludedMailboxes = 0
+		}
+	}
+	if r := st.Running; r != nil {
+		switch {
+		case !runIDRe.MatchString(r.ID) || !idRe.MatchString(r.Target):
+			st.Running = nil
+		case r.Progress != nil && !r.Progress.Valid():
+			r.Progress = nil
+		}
 	}
 	return st, nil
 }

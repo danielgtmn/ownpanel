@@ -66,6 +66,11 @@ export type Mailbox = {
   shared_with: MailboxAccessor[]
   // Mailboxes this one has access to.
   access_to: MailboxAccess[]
+  // Its mail, calendars and contacts are left out of every backup. Older panels don't send it.
+  backup_excluded?: boolean
+  // The switch that leaves it out of backups applies: the person may manage it and a backup
+  // target backs up mail, or it is left out already. Older panels don't send it.
+  backup_exclusion_offered?: boolean
 }
 
 export type MailboxKind = 'personal' | 'shared'
@@ -318,3 +323,45 @@ export type MailImport = {
 }
 
 export type ImportSource = { host: string; port: number; username: string; password: string }
+
+// ---- restore from a backup ----
+
+export interface MailboxBackup {
+  target: string
+  target_name: string
+  snapshot: string
+  time: string
+}
+
+export interface MailboxBackups {
+  backups: MailboxBackup[]
+  unavailable: { target: string; target_name: string; error: string }[]
+}
+
+export type RestoreState = 'fetching' | 'handover' | 'importing' | 'done' | 'failed' | 'cancelled'
+
+export interface MailRestore {
+  id: string
+  address: string
+  state: RestoreState
+  target: string
+  target_name: string
+  snapshot: string
+  snapshot_time: string
+  folder: string
+  fetched: number
+  fetched_bytes: number
+  size: number
+  sent: number
+  messages: number
+  copied: number
+  skipped: number
+  failed: number
+  left_out: number
+  renamed: number
+  no_index: boolean
+  error: string
+  started_by: string
+  started_at: string
+  finished_at: string | null
+}

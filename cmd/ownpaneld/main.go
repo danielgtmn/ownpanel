@@ -132,7 +132,7 @@ func runBackup(args []string) error {
 		return err
 	}
 	if !*noMail {
-		if src.Mail, err = mailSource(ctx, *mailData); err != nil {
+		if src.Mail, err = mailSource(ctx, *mailData, nil); err != nil {
 			return err
 		}
 	}
@@ -291,6 +291,7 @@ func serve(args []string) error {
 		Caddy:         opts,
 		SetupCodeFile: setupFile,
 		Secrets:       secretBox,
+		ClientIP:      api.ClientIP,
 		ServerIPs:     serverIPs,
 		Updates: panel.UpdatesConfig{
 			Version:     version,
@@ -336,7 +337,7 @@ func serve(args []string) error {
 
 	app := webui.FS()
 	apiServer := &api.Server{Panel: svc, Build: webui.Build(app)}
-	panelHandler := apiServer.MailSetupHandler(compose(apiServer.Handler(), webui.Handler(app), mcp.Handler(svc, version, mcp.WithPanelDomainFunc(svc.PanelDomain))))
+	panelHandler := apiServer.MailSetupHandler(compose(apiServer.Handler(), webui.Handler(app), mcp.Handler(svc, version, mcp.WithPanelDomainFunc(svc.PanelDomain)), apiServer.WellKnownHandler()))
 	srv := timeouts.Server(*listen, svc.MailChallengeHandler(svc.MailHostHandler(webui.AccountHandler(app, svc.MailHost), panelHandler)))
 	go func() {
 		<-ctx.Done()

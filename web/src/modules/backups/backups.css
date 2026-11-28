@@ -1,0 +1,417 @@
+.backup-notice {
+  margin: 0 0 1.25rem;
+}
+
+.backup-targets {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.backup-target {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1.25rem;
+  border: 1px solid var(--ui-border);
+  border-radius: calc(var(--ui-radius) * 1.5);
+  background: var(--ui-background);
+}
+
+.backup-target-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+}
+
+.backup-target-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  min-width: 0;
+}
+
+.backup-target-title h2 {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.backup-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 0.75rem 1.5rem;
+  margin: 0;
+}
+
+.backup-facts dt {
+  color: var(--ui-muted-foreground);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.backup-facts dd {
+  margin: 0.125rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+.backup-progress {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-muted);
+}
+
+.backup-progress .spinner {
+  flex: none;
+  margin-top: 0.2rem;
+}
+
+.backup-alert {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid color-mix(in oklab, var(--ui-destructive) 40%, var(--ui-background));
+  border-radius: var(--ui-radius);
+  background: color-mix(in oklab, var(--ui-destructive) 7%, var(--ui-background));
+}
+
+.backup-alert p,
+.backup-run-error p,
+.backup-test p {
+  margin: 0;
+}
+
+.backup-error-summary {
+  max-width: 62ch;
+}
+
+.backup-skipped p {
+  margin: 0.25rem 0 0;
+}
+
+.backup-skipped-list {
+  margin: 0.25rem 0 0;
+  padding-left: 1.25rem;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+.backup-more {
+  border-top: 1px solid var(--ui-border);
+  padding-top: 0.75rem;
+}
+
+.backup-more [data-slot='collapsible-trigger'] {
+  font-weight: 600;
+}
+
+.backup-more [data-slot='collapsible-panel'] > * {
+  margin-top: 0.75rem;
+}
+
+.backup-runs,
+.backup-snapshots {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  list-style: none;
+}
+
+.backup-runs > li,
+.backup-snapshots > li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.75rem 1rem;
+}
+
+.backup-runs > li + li,
+.backup-snapshots > li + li {
+  border-top: 1px solid var(--ui-border);
+}
+
+.backup-snapshots .muted {
+  font-size: 0.875rem;
+}
+
+.backup-run-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+}
+
+.backup-run-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  font-size: 0.875rem;
+}
+
+.backup-loading {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.backup-target-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* The setup dialog */
+
+.backup-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 1rem;
+}
+
+.backup-row-host {
+  grid-template-columns: minmax(0, 1fr) 6rem;
+}
+
+.backup-mono textarea,
+textarea.backup-mono,
+.backup-command code,
+.backup-example-list code {
+  font-family: var(--ui-font-mono, ui-monospace, monospace);
+  font-size: 0.8125rem;
+}
+
+.backup-help {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: -0.5rem;
+  font-size: 0.875rem;
+}
+
+.backup-help p {
+  margin: 0;
+}
+
+.backup-command {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.25rem 0.25rem 0.75rem;
+  border-radius: var(--ui-radius);
+  background: var(--ui-muted);
+}
+
+.backup-command code {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.backup-example-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0.5rem 0 0;
+  font-size: 0.875rem;
+}
+
+.backup-example-list dt {
+  font-weight: 600;
+}
+
+.backup-example-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.backup-switch {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.backup-test {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.375rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  font-size: 0.875rem;
+}
+
+.backup-test[data-tone='warning'] {
+  border-color: color-mix(in oklab, var(--ui-destructive) 40%, var(--ui-background));
+}
+
+/* The schedule dialog */
+
+.backup-fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.backup-fieldset legend {
+  margin-bottom: 0.5rem;
+  padding: 0;
+  font-weight: 650;
+}
+
+.backup-fine {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.backup-times {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.backup-times li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.backup-count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.backup-count [data-slot='number-input'] {
+  width: 8rem;
+}
+
+@media (max-width: 480px) {
+  .backup-row-host {
+    grid-template-columns: minmax(0, 1fr) 5rem;
+  }
+
+  .backup-target {
+    padding: 1rem;
+  }
+}
+
+/* What is backed up, and how far a backup is */
+
+.backup-part {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.backup-fact-action {
+  margin-top: 0.5rem;
+}
+
+.backup-progress-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.backup-progress-counts {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.backup-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+.backup-steps li {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.backup-step-mark {
+  flex: none;
+  width: 0.625rem;
+  height: 0.625rem;
+  border: 2px solid var(--ui-muted-foreground);
+  border-radius: 50%;
+}
+
+.backup-steps li[data-state='done'] .backup-step-mark {
+  border-color: var(--ui-primary);
+  background: var(--ui-primary);
+}
+
+.backup-steps li[data-state='running'] {
+  font-weight: 600;
+}
+
+.backup-steps li[data-state='running'] .backup-step-mark {
+  border-color: var(--ui-primary);
+  background: color-mix(in oklab, var(--ui-primary) 30%, transparent);
+}
+
+.backup-step-state {
+  font-weight: 400;
+}
+
+.backup-step-state::before {
+  content: '· ';
+}
+
+.backup-progress-bar {
+  max-width: 32rem;
+}
+
+.backup-run-parts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.125rem 1rem;
+  margin: 0.25rem 0 0;
+  font-size: 0.875rem;
+}
+
+.backup-run-parts > div {
+  display: contents;
+}
+
+.backup-run-parts dt {
+  color: var(--ui-muted-foreground);
+}
+
+.backup-run-parts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The box around it has the track's colour already. */
+.backup-progress-bar [data-slot='progress-track'] {
+  background: var(--ui-background);
+}

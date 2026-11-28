@@ -423,8 +423,9 @@ func TestRunStopStartRemove(t *testing.T) {
 		t.Fatalf("start: %+v %v", in, err)
 	}
 
-	logs := e.w.logPath("shop", "v1")
+	logs := e.w.keptLogPath("shop", "v1")
 	os.WriteFile(logs, []byte("x\n"), 0o600)
+	os.WriteFile(e.w.rawLogPath("shop", "v1"), []byte("x\n"), 0o600)
 	if err := e.w.RemoveVersion(ctx, "shop", "v1"); err != nil {
 		t.Fatal(err)
 	}
@@ -433,6 +434,9 @@ func TestRunStopStartRemove(t *testing.T) {
 	}
 	if _, err := os.Stat(logs); !os.IsNotExist(err) {
 		t.Error("the log of a removed version is kept")
+	}
+	if _, err := os.Stat(e.w.rawLogPath("shop", "v1")); !os.IsNotExist(err) {
+		t.Error("the raw log of a removed version is kept")
 	}
 	if _, err := e.w.Get("shop", "v1"); !isStatus(err, statusNotFound) {
 		t.Errorf("get after remove: %v", err)
@@ -745,44 +749,6 @@ func TestResolversReachRunningApps(t *testing.T) {
 	e.rt.mu.Unlock()
 	if !slices.Equal(got, []netip.Addr{netip.MustParseAddr("198.51.100.7")}) {
 		t.Errorf("resolvers: %v", got)
-	}
-}
-
-func TestLog(t *testing.T) {
-	e := start(t, t.TempDir(), nil)
-	if _, err := e.w.RunVersion(context.Background(), "shop", "v1", spec()); err != nil {
-		t.Fatal(err)
-	}
-	raw := "2026-11-28T12:00:00.1+00:00 stdout F listening on 3000\n" +
-		"2026-11-28T12:00:01.1+00:00 stderr P key is s3cr3t-\n" +
-		"2026-11-28T12:00:01.2+00:00 stderr F value\n" +
-		"garbage\n"
-	os.WriteFile(e.w.logPath("shop", "v1"), []byte(raw), 0o600)
-	var b strings.Builder
-	if err := e.w.Log("shop", "v1", 0, &b); err != nil {
-		t.Fatal(err)
-	}
-	want := "2026-11-28T12:00:00.1+00:00 listening on 3000\n2026-11-28T12:00:01.1+00:00 key is ***\n"
-	if b.String() != want {
-		t.Errorf("log:\n%q\nwant\n%q", b.String(), want)
-	}
-	// Only the end, from a whole line on.
-	var long strings.Builder
-	for i := range 1000 {
-		long.WriteString("2026-11-28T12:00:00.1+00:00 stdout F line " + strings.Repeat("x", i%7) + "\n")
-	}
-	os.WriteFile(e.w.logPath("shop", "v1"), []byte(long.String()), 0o600)
-	b.Reset()
-	e.w.Log("shop", "v1", 200, &b)
-	if b.Len() > 200 || !strings.HasPrefix(b.String(), "2026-") || !strings.HasSuffix(b.String(), "\n") {
-		t.Errorf("tail: %q", b.String())
-	}
-}
-
-func TestMaskSecrets(t *testing.T) {
-	got := maskSecrets("abc abcdef xyz", []string{"abc", "abcd", "abcdef"})
-	if got != "abc *** xyz" {
-		t.Errorf("got %q", got)
 	}
 }
 

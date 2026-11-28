@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
@@ -19,7 +20,9 @@ import (
 	"time"
 
 	"github.com/danielgtmn/sesam/v2"
+	"github.com/danielgtmn/sesam/v2/plugins/oauthserver"
 	"github.com/danielgtmn/sesam/v2/plugins/password"
+	"github.com/danielgtmn/sesam/v2/plugins/twofactor"
 
 	"github.com/danielgtmn/ownpanel/internal/caddy"
 	"github.com/danielgtmn/ownpanel/internal/deploy"
@@ -49,6 +52,12 @@ type Config struct {
 	// SetupCodeFile holds the one-time code for creating the first admin.
 	SetupCodeFile string
 
+	// ClientIP returns the address of the client of a request, for the
+	// limits sesam counts itself (registering programs for OAuth). Behind
+	// the local web server the peer is always the loopback address, so
+	// the front door's own logic (X-Forwarded-For from loopback) goes
+	// here. Nil: the peer address.
+	ClientIP func(*http.Request) string
 	// Secrets encrypts the tokens of DNS connections. Without it no DNS
 	// connection can be added or used.
 	Secrets *panzerschrank.Box
@@ -132,16 +141,26 @@ type Service struct {
 
 	now func() time.Time
 	// auth signs people in (users, passwords, sessions, reset links; see
-	// signin.go), pw is its password plugin. passwordChecks bounds the
+	// signin.go), pw is its password plugin, tf its two-factor plugin (nil
+	// without Config.Secrets, see twofactor.go). passwordChecks bounds the
 	// password checks in flight.
-	auth           *sesam.Auth
-	pw             *password.Plugin
+	auth *sesam.Auth
+	pw   *password.Plugin
+	tf   *twofactor.Plugin
+	// oa is the OAuth server for programs like MCP connectors (oauth.go);
+	// nil without a panel domain at startup. oauthBase is its address.
+	oa             *oauthserver.Plugin
+	oauthBase      string
+	clientIP       func(*http.Request) string
 	passwordChecks chan struct{}
 	uploads        uploads
 
 	// syncMu serializes Sync so concurrent changes cannot load configs out
 	// of order.
 	syncMu sync.Mutex
+	// siteJobs are the scans of and restores from backups per site in
+	// flight (backupsites.go).
+	siteJobs siteJobs
 	// unhealthyRetry is how soon Run retries while the web server is out of
 	// sync. A field so tests can lower it.
 	unhealthyRetry time.Duration
@@ -190,6 +209,11 @@ type Service struct {
 	setupHosts setupHostsState
 	// importRate limits imports per person (mailtransfer.go).
 	importRate importRate
+	// mailRestores are the restores of mailboxes from backups
+	// (mailrestore.go).
+	mailRestores mailRestores
+	// mailboxBackupLists keep each mailbox's list of backups for a moment
+	mailboxBackupLists mailboxBackupLists
 	// previewSecret derives the addresses and keys of previews
 	// (previews.go). Set once in New.
 	previewSecret []byte
@@ -245,6 +269,7 @@ func New(cfg Config) (*Service, error) {
 		startupGrace:    15 * time.Second,
 		startupRetry:    250 * time.Millisecond,
 		secrets:         cfg.Secrets,
+		clientIP:        cfg.ClientIP,
 		serverIPs:       slices.Clone(cfg.ServerIPs),
 		newProvider:     cfg.NewDNSProvider,
 		resolver:        cfg.Resolver,
@@ -356,6 +381,15 @@ type Site struct {
 	// PreviewAddresses: versions can be opened on their own address (an
 	// admin has set a domain for previews).
 	PreviewAddresses bool `json:"preview_addresses"`
+	// Backups: older versions can be looked for in backups (backup targets
+	// are set up). Only set when a single site is read (Site).
+	Backups bool `json:"backups,omitempty"`
+	// BackupExcluded: the site's files are left out of every backup.
+	BackupExcluded bool `json:"backup_excluded"`
+	// BackupExclusionOffered: the actor may leave the site out of backups
+	// (or take it in again) and it matters: a target backs up sites, or
+	// the site is left out already.
+	BackupExclusionOffered bool `json:"backup_exclusion_offered"`
 }
 
 // Version is one kept release of a site.
@@ -372,6 +406,9 @@ type Version struct {
 	// preview of (0 for none); it is removed when the pull request is
 	// closed, unless it was made live.
 	PullRequest int `json:"pull_request,omitempty"`
+	// RestoredFrom is the id of the version in a backup this one was
+	// restored from ("" if it was not restored).
+	RestoredFrom string `json:"restored_from,omitempty"`
 }
 
 func (s *Service) view(site store.Site) Site {
@@ -383,6 +420,7 @@ func (s *Service) view(site store.Site) Site {
 		Releases:         s.deploys.Releases(site.Name),
 		Versions:         s.versionsView(site.Name),
 		PreviewAddresses: s.previewsServed(),
+		BackupExcluded:   site.BackupExcluded,
 	}
 }
 
@@ -424,6 +462,11 @@ func (s *Service) Sites(ctx context.Context, a Actor) ([]Site, error) {
 			out = append(out, s.view(site))
 		}
 	}
+	views := make([]*Site, len(out))
+	for i := range out {
+		views[i] = &out[i]
+	}
+	s.offerSiteExclusion(ctx, a, views...)
 	return out, nil
 }
 
@@ -433,13 +476,23 @@ func (s *Service) Site(ctx context.Context, a Actor, name string) (Site, error) 
 	if err != nil {
 		return Site{}, err
 	}
-	return s.view(site), nil
+	v := s.view(site)
+	// One look at the targets for both: Backups counts any target (older
+	// backups of one that no longer backs up sites can still hold
+	// versions); the switch only one that backs up sites now.
+	c := s.backupCover(ctx)
+	if ok, _ := backupVersionsOpen(a, site); ok && !a.ReadOnly {
+		v.Backups = c.Any
+	}
+	v.BackupExclusionOffered = needWrite(a) == nil && (c.Sites || v.BackupExcluded)
+	return v, nil
 }
 
 // SaveSite creates a site (owned by the actor) or replaces its domains. If
 // only the web server update fails, the site is saved: it is returned
 // together with a NotSynced error.
-func (s *Service) SaveSite(ctx context.Context, a Actor, name string, domains []string) (Site, error) {
+func (s *Service) SaveSite(ctx context.Context, a Actor, name string, domains []string) (view Site, _ error) {
+	defer s.offerSiteExclusion(ctx, a, &view)
 	if err := needAuth(a); err != nil {
 		return Site{}, err
 	}
@@ -531,7 +584,8 @@ func (s *Service) domainError(ctx context.Context, a Actor, err error) error {
 // half-removed directory; the next successful sync removes them
 // (removeOrphanSites).
 func (s *Service) DeleteSite(ctx context.Context, a Actor, name string) error {
-	if _, err := s.visibleSite(ctx, a, name); err != nil {
+	site, err := s.visibleSite(ctx, a, name)
+	if err != nil {
 		return err
 	}
 	if err := needWrite(a); err != nil {
@@ -540,10 +594,20 @@ func (s *Service) DeleteSite(ctx context.Context, a Actor, name string) error {
 	if a.Sites != nil {
 		return errorf(Forbidden, "this access token is limited to certain sites and cannot delete sites")
 	}
+	// A restore from a backup that is still running would otherwise add its
+	// version to a new site of the same name created meanwhile. Holding its
+	// slot also keeps a restore from starting while the site goes away.
+	if !s.siteJobs.start("restore " + name) {
+		return errorf(Conflict, "a version of this site is being restored from a backup; delete the site when that is done")
+	}
+	defer s.siteJobs.done("restore " + name)
 	if err := s.store.DeleteSite(ctx, name); err != nil {
 		return storeError(err)
 	}
 	s.record(ctx, a, "site.delete", name, "")
+	if site.BackupExcluded {
+		s.backupExclusionGone(ctx)
+	}
 	if err := s.syncSaved(ctx); err != nil {
 		return err
 	}
@@ -576,7 +640,8 @@ type Publication struct {
 // none keeps showing that it has no content yet) and the new one can be
 // opened as a preview and made live later with MakeLive. If only the web
 // server update fails, the publication is returned with a NotSynced error.
-func (s *Service) PublishVersion(ctx context.Context, a Actor, name string, archive io.Reader, live bool) (Publication, error) {
+func (s *Service) PublishVersion(ctx context.Context, a Actor, name string, archive io.Reader, live bool) (view Publication, _ error) {
+	defer s.offerSiteExclusion(ctx, a, &view.Site)
 	return s.publishVersion(ctx, a, name, archive, live, "", "site.publish", "site.publish-not-live")
 }
 
@@ -627,7 +692,8 @@ func (s *Service) publishVersion(ctx context.Context, a Actor, name string, arch
 
 // MakeLive switches a site to an existing release; an empty release means the
 // one before the current that was live itself.
-func (s *Service) MakeLive(ctx context.Context, a Actor, name, release string) (Site, error) {
+func (s *Service) MakeLive(ctx context.Context, a Actor, name, release string) (view Site, _ error) {
+	defer s.offerSiteExclusion(ctx, a, &view)
 	site, err := s.visibleSite(ctx, a, name)
 	if err != nil {
 		return Site{}, err
@@ -751,6 +817,7 @@ func (s *Service) syncSaved(ctx context.Context) error {
 // retries often and quietly; only then does it warn.
 func (s *Service) Run(ctx context.Context, interval time.Duration) {
 	go s.runMail(ctx, interval)
+	go s.cleanUpAuth(ctx)
 	healthy := true
 	starting := true
 	graceEnd := time.Now().Add(s.startupGrace)

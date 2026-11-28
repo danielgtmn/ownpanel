@@ -7,7 +7,7 @@ import { formatDate, isoTimestamp } from '../../shared/format/index.ts'
 import { usePageTitle, useResource } from '../../shared/hooks/index.ts'
 import { loadSession, ROLE_LABEL, useSession, type Role, type User } from '../../shared/session/index.ts'
 import { ErrorState, LoadingState, PageHeader } from '../../shared/ui/index.ts'
-import { createUser, deleteUser, listUsers, updateUser } from './api.ts'
+import { createUser, deleteUser, listUsers, resetTwoFactor, updateUser } from './api.ts'
 import { AddPersonDialog } from './AddPersonDialog.tsx'
 import { NewPasswordDialog } from './NewPasswordDialog.tsx'
 import { PersonEmailDialog } from './PersonEmailDialog.tsx'
@@ -19,10 +19,11 @@ type PersonRowProps = {
   onChangeRole: (person: User) => Promise<void>
   onNewPassword: (person: User) => void
   onEmail: (person: User) => void
+  onResetTwoFactor: (person: User) => Promise<void>
   onRemove: (person: User) => Promise<void>
 }
 
-function PersonRow({ person, self, onChangeRole, onNewPassword, onEmail, onRemove }: PersonRowProps) {
+function PersonRow({ person, self, onChangeRole, onNewPassword, onEmail, onResetTwoFactor, onRemove }: PersonRowProps) {
   return (
     <li className="record-row">
       <div className="record-main">
@@ -33,6 +34,7 @@ function PersonRow({ person, self, onChangeRole, onNewPassword, onEmail, onRemov
         <ul className="record-facts">
           <li>{ROLE_LABEL[person.role]}</li>
           <li>{person.email ? <span className="record-email">{person.email}</span> : <span className="muted">No e-mail address</span>}</li>
+          {person.two_factor ? <li>Two-factor sign-in on</li> : null}
           <li>
             Since <time dateTime={isoTimestamp(person.created_at)}>{formatDate(person.created_at)}</time>
           </li>
@@ -55,6 +57,11 @@ function PersonRow({ person, self, onChangeRole, onNewPassword, onEmail, onRemov
         <Button onClick={() => onNewPassword(person)}>
           Set new password<span className="visually-hidden"> ({person.name})</span>
         </Button>
+        {person.two_factor && !self ? (
+          <Button pendingAnnouncement="Turning off" onClick={() => onResetTwoFactor(person)}>
+            Turn off two-factor sign-in<span className="visually-hidden"> ({person.name})</span>
+          </Button>
+        ) : null}
         {self ? null : (
           <Button data-variant="destructive" pendingAnnouncement="Removing" onClick={() => onRemove(person)}>
             Remove<span className="visually-hidden"> {person.name}</span>
@@ -122,6 +129,23 @@ export function UsersPage() {
     await people.reload()
   }
 
+  async function turnOffTwoFactor(person: User) {
+    const yes = await confirm({
+      title: `Turn off two-factor sign-in for ${person.name}?`,
+      description: `${person.name} then signs in with the password alone and can set up an app again. Do this only when you're sure it's really them asking, for example because they lost their phone and their backup codes.`,
+      confirmLabel: 'Turn off',
+      cancelLabel: 'Cancel',
+    })
+    if (!yes) return
+    try {
+      await resetTwoFactor(person.id)
+      toast.success(`${person.name} signs in with the password alone now.`)
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+    await people.reload()
+  }
+
   async function remove(person: User) {
     const yes = await confirm({
       title: `Remove ${person.name}?`,
@@ -164,6 +188,7 @@ export function UsersPage() {
               onChangeRole={changeRole}
               onNewPassword={setPasswordFor}
               onEmail={setEmailFor}
+              onResetTwoFactor={turnOffTwoFactor}
               onRemove={remove}
             />
           ))}

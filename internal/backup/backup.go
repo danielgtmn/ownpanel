@@ -13,6 +13,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/backup/repo"
@@ -200,8 +202,15 @@ func addFile(tw *tar.Writer, path, name string) error {
 // root gives an empty stream, an unreadable one fails. Call it as the owner
 // of root.
 func WriteTree(w io.Writer, root, dir string) error {
+	return WriteTreeExcept(w, root, dir, nil)
+}
+
+// WriteTreeExcept is WriteTree without the entries directly in root named
+// in except, and everything below them (the sites left out of backups).
+// They are left out silently, not reported.
+func WriteTreeExcept(w io.Writer, root, dir string, except []string) error {
 	tw := tar.NewWriter(w)
-	if err := addTree(tw, root, dir, true); err != nil {
+	if err := addTreeExcept(tw, root, dir, true, except); err != nil {
 		return err
 	}
 	return tw.Close()
@@ -213,6 +222,12 @@ func WriteTree(w io.Writer, root, dir string) error {
 // records they do not know) and what cannot be copied below root is
 // reported (writeSkipped) instead of failing.
 func addTree(tw *tar.Writer, root, dir string, stream bool) error {
+	return addTreeExcept(tw, root, dir, stream, nil)
+}
+
+// addTreeExcept is addTree without the entries directly in root named in
+// except.
+func addTreeExcept(tw *tar.Writer, root, dir string, stream bool, except []string) error {
 	if _, err := os.Lstat(root); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -220,6 +235,12 @@ func addTree(tw *tar.Writer, root, dir string, stream bool) error {
 		rel, rerr := filepath.Rel(root, path)
 		if rerr != nil {
 			return rerr
+		}
+		if len(except) > 0 && rel != "." && !strings.Contains(rel, string(filepath.Separator)) && slices.Contains(except, rel) {
+			if d != nil && d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
 		}
 		name := filepath.ToSlash(filepath.Join(dir, rel))
 		if err != nil {

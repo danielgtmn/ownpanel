@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { request } from '../api/index.ts'
-import { signInErrorMessage } from './messages.ts'
+import { codeErrorMessage, signInErrorMessage } from './messages.ts'
 import {
   changePassword,
   completeSetup,
@@ -16,6 +16,7 @@ import {
   signOutNow,
   SIGNED_OUT_NOTICE,
   toSessionState,
+  verifySignIn,
 } from './store.ts'
 import type { User } from './types.ts'
 
@@ -104,6 +105,29 @@ describe('signing in and out', () => {
     expect(init.body).toBe('{"name":"anna","password":"correct horse battery"}')
     expect((init.headers as Record<string, string>)['X-Ownpanel-Request']).toBe('1')
     expect(getSessionState()).toEqual({ status: 'signedIn', user: anna, setupComplete: true })
+  })
+
+  it('asks for a code when two-factor sign-in is on, then signs in with it', async () => {
+    const fetchMock = mockFetch(
+      json({ error: 'Enter the code', code: 'two_factor_required' }, 202),
+      json(anna),
+      json({ setup_required: false, user: anna }),
+    )
+    expect(await signIn('anna', 'correct horse battery')).toBe('codeNeeded')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await verifySignIn('123456')
+    expect(call(fetchMock, 1)[0]).toBe('/api/login/two-factor')
+    expect(call(fetchMock, 1)[1].body).toBe('{"code":"123456"}')
+    expect(getSessionState()).toEqual({ status: 'signedIn', user: anna, setupComplete: true })
+  })
+
+  it('explains a wrong or expired code', async () => {
+    mockFetch(json({ error: 'wrong', code: 'invalid_code' }, 401))
+    const wrong = await verifySignIn('1').catch((caught: unknown) => caught)
+    expect(codeErrorMessage(wrong)).toMatch(/didn't work/)
+    mockFetch(json({ error: 'late', code: 'sign_in_expired' }, 401))
+    const late = await verifySignIn('1').catch((caught: unknown) => caught)
+    expect(codeErrorMessage(late)).toMatch(/sign in again/i)
   })
 
   it('explains wrong credentials in plain words', async () => {

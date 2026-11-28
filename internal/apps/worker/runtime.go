@@ -122,7 +122,7 @@ type Start struct {
 	Limits apps.Limits
 	// Resolvers are the name servers of the container.
 	Resolvers []netip.Addr
-	// LogPath is the app's log (in its folder on the app disk); EnvFile
+	// LogPath is the app's raw log (in its folder on the app disk); EnvFile
 	// the file with its variables, read when the container is made.
 	LogPath string
 	EnvFile string
@@ -209,9 +209,11 @@ func runArgs(s Start, cgroupParent, seccomp string) []string {
 		// inside the app by Podman; the service has its own HTTP check.
 		"--no-healthcheck",
 		"--stop-timeout", "10",
+		// A small buffer the service takes the output from at once
+		// (logs.go); what it keeps is bounded by LogBytes.
 		"--log-driver", "k8s-file",
 		"--log-opt", "path="+s.LogPath,
-		"--log-opt", "max-size="+strconv.FormatInt(l.LogBytes, 10),
+		"--log-opt", "max-size="+strconv.FormatInt(apps.RawLogBytes, 10),
 		"--env-file", s.EnvFile,
 		// The full ID, never a name: nothing is looked up or fetched.
 		strings.TrimPrefix(s.Image, "sha256:"),

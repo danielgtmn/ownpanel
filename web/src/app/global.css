@@ -99,6 +99,24 @@ a {
   text-align: center;
 }
 
+/* A button that looks like a link, for actions that change the page instead of going to another one. */
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ui-primary);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, currentColor 40%, transparent);
+  cursor: pointer;
+}
+
+.link-button:focus-visible {
+  outline: 2px solid var(--ui-ring, var(--ui-primary));
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
 @media (max-width: 480px) {
   .shell-content {
     padding: 1.25rem 1rem 3rem;

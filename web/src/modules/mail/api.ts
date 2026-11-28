@@ -11,7 +11,9 @@ import type {
   MailAlias,
   MailDomain,
   Mailbox,
+  MailboxBackups,
   MailboxChange,
+  MailRestore,
   MailboxKind,
   NewMailbox,
   MailboxRules,
@@ -106,6 +108,10 @@ export const removeMailboxGrant = async (id: string, granteeId: string) =>
   withMailboxLists(await request<Mailbox>(`${mailboxIdPath(id)}/grants/${encodeSegment(granteeId)}`, { method: 'DELETE' }))
 export const setMailboxPassword = (id: string, password: string) =>
   request<void>(`/mail/mailboxes/${encodeSegment(id)}/password`, { method: 'POST', body: { password } })
+// The mailbox's mail, calendars and contacts are left out of every backup, or taken in again.
+export const setMailboxBackupExcluded = async (id: string, excluded: boolean) =>
+  withMailboxLists(await request<Mailbox>(`${mailboxIdPath(id)}/backup`, { method: 'PUT', body: { excluded } }))
+
 export const setMailboxLimits = (id: string, change: LimitsChange) => updateMailbox(id, change)
 export const updateMailbox = (id: string, change: MailboxChange) =>
   request<Mailbox>(`/mail/mailboxes/${encodeSegment(id)}`, { method: 'PATCH', body: change })
@@ -201,6 +207,16 @@ export const getImport = (domain: string, localPart: string, id: string) =>
   request<MailImport>(`${mailboxPath(domain, localPart)}/imports/${encodeSegment(id)}`)
 export const cancelImport = (domain: string, localPart: string, id: string) =>
   request<void>(`${mailboxPath(domain, localPart)}/imports/${encodeSegment(id)}`, { method: 'DELETE' })
+export async function listMailboxBackups(domain: string, localPart: string): Promise<MailboxBackups> {
+  const data = await request<MailboxBackups>(`${mailboxPath(domain, localPart)}/backups`)
+  return { backups: data.backups ?? [], unavailable: data.unavailable ?? [] }
+}
+export const startRestore = (domain: string, localPart: string, target: string, snapshot: string, folder: string) =>
+  request<MailRestore>(`${mailboxPath(domain, localPart)}/restore`, { method: 'POST', body: { target, snapshot, folder } })
+export const getRestore = (domain: string, localPart: string) =>
+  request<MailRestore | null>(`${mailboxPath(domain, localPart)}/restore`)
+export const cancelRestore = (domain: string, localPart: string) =>
+  request<void>(`${mailboxPath(domain, localPart)}/restore`, { method: 'DELETE' })
 // A file download, opened as a link (the session cookie goes along).
 export const exportHref = (domain: string, localPart: string) => `/api${mailboxPath(domain, localPart)}/export`
 

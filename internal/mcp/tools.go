@@ -20,19 +20,22 @@ const stampLayout = "20060102T150405.000Z"
 // ---- Output types ----
 
 type versionInfo struct {
-	ID         string `json:"id" jsonschema:"version id; pass it to make_version_live"`
-	CreatedAt  string `json:"created_at" jsonschema:"when the version was published, RFC 3339 (UTC)"`
-	Live       bool   `json:"live" jsonschema:"whether visitors currently see this version"`
-	NeverLive  bool   `json:"never_live" jsonschema:"published without being made live, and not live since"`
-	PreviewURL string `json:"preview_url" jsonschema:"address where this version can be opened, live or not; anyone with it can open the version, so share it only with people who should see it. Empty when the administrator has not set a domain for previews"`
+	ID           string `json:"id" jsonschema:"version id; pass it to make_version_live"`
+	CreatedAt    string `json:"created_at" jsonschema:"when the version was published, RFC 3339 (UTC)"`
+	Live         bool   `json:"live" jsonschema:"whether visitors currently see this version"`
+	NeverLive    bool   `json:"never_live" jsonschema:"published without being made live, and not live since"`
+	PreviewURL   string `json:"preview_url" jsonschema:"address where this version can be opened, live or not; anyone with it can open the version, so share it only with people who should see it. Empty when the administrator has not set a domain for previews"`
+	RestoredFrom string `json:"restored_from,omitempty" jsonschema:"id of the version in a backup this one was restored from (restore_site_version_from_backup)"`
 }
 
 type siteInfo struct {
-	Name        string        `json:"name" jsonschema:"site name"`
-	Domains     []string      `json:"domains" jsonschema:"domains the site is served on"`
-	Owner       string        `json:"owner" jsonschema:"user who owns the site"`
-	LiveVersion string        `json:"live_version" jsonschema:"id of the live version; empty until something was published"`
-	Versions    []versionInfo `json:"versions" jsonschema:"all kept versions, newest first"`
+	Name                   string        `json:"name" jsonschema:"site name"`
+	Domains                []string      `json:"domains" jsonschema:"domains the site is served on"`
+	Owner                  string        `json:"owner" jsonschema:"user who owns the site"`
+	LiveVersion            string        `json:"live_version" jsonschema:"id of the live version; empty until something was published"`
+	Versions               []versionInfo `json:"versions" jsonschema:"all kept versions, newest first"`
+	BackupExcluded         bool          `json:"backup_excluded" jsonschema:"whether the site's versions are left out of backups (set_site_backup_excluded)"`
+	BackupExclusionOffered bool          `json:"backup_exclusion_offered" jsonschema:"whether leaving the site out of backups applies: you may change the site and a backup target backs up sites, or it is left out already"`
 }
 
 type siteOutput struct {
@@ -44,13 +47,14 @@ type sitesOutput struct {
 }
 
 func siteView(s panel.Site) siteInfo {
-	out := siteInfo{Name: s.Name, Domains: s.Domains, Owner: s.Owner, LiveVersion: s.Current, Versions: []versionInfo{}}
+	out := siteInfo{Name: s.Name, Domains: s.Domains, Owner: s.Owner, LiveVersion: s.Current, Versions: []versionInfo{},
+		BackupExcluded: s.BackupExcluded, BackupExclusionOffered: s.BackupExclusionOffered}
 	if out.Domains == nil {
 		out.Domains = []string{}
 	}
 	for _, pv := range s.Versions { // newest first
 		id := pv.ID
-		v := versionInfo{ID: id, Live: pv.Live, NeverLive: pv.Pending, PreviewURL: pv.PreviewURL}
+		v := versionInfo{ID: id, Live: pv.Live, NeverLive: pv.Pending, PreviewURL: pv.PreviewURL, RestoredFrom: pv.RestoredFrom}
 		if len(id) >= len(stampLayout) {
 			if t, err := time.Parse(stampLayout, id[:len(stampLayout)]); err == nil {
 				v.CreatedAt = t.UTC().Format(time.RFC3339)

@@ -1728,6 +1728,16 @@ do_uninstall() {
   fi
 
   if [ "$opt_purge" = 1 ]; then
+    # A backup started by hand (ownpaneld backup-target) may still write
+    # its cache there: stop it first and wait (at most 5 s) until it is gone.
+    if id -u "$BACKUP_USER" >/dev/null 2>&1; then
+      pkill -KILL -u "$BACKUP_USER" 2>/dev/null || true
+      local i
+      for i in 1 2 3 4 5 6 7 8 9 10; do
+        pgrep -u "$BACKUP_USER" >/dev/null 2>&1 || break
+        sleep 0.5
+      done
+    fi
     rm -rf "$DATA" "$MAIL_DATA" "$ETC" "$UPDATE_ROOT" "$CADDY_DATA" "$BACKUP_HOME"
     say "Deleted $DATA, $MAIL_DATA, $CADDY_DATA, $BACKUP_HOME, $UPDATE_ROOT and $ETC"
     if mountpoint -q "$BUILD_BASE/work" 2>/dev/null; then
@@ -1764,6 +1774,7 @@ do_uninstall() {
     esac
   else
     say "Kept your data in $DATA and $MAIL_DATA, the app disk in $APPS_BASE and the settings in $ETC."
+    say "The user $BACKUP_USER and $BACKUP_HOME (the local cache of backups) stay too."
     say "Installing again picks them up; --uninstall --purge deletes them."
   fi
   if command -v podman >/dev/null; then

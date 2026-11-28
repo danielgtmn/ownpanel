@@ -60,6 +60,8 @@ const StateFile = "/etc/ownpanel/apps"
 //	DELETE /apps/{app}/{version}            204: stop it and forget it
 //	GET    /apps/{app}/{version}/log        the end of its log as text;
 //	                                        ?bytes=N (default 64 KB, at most 1 MB)
+//	GET    /apps/{app}/{version}/log/follow the same, then new lines as they
+//	                                        come (PathFollowLog, logs.go)
 const (
 	PathStatus = "/status"
 	PathImages = "/images"
@@ -423,8 +425,10 @@ type Instance struct {
 	HealthFailures int    `json:"health_failures,omitempty"`
 	HealthMessage  string `json:"health_message,omitempty"`
 	LongUnhealthy  bool   `json:"long_unhealthy,omitempty"`
-	// Limits are the limits in force.
+	// Limits are the limits in force; Usage what it uses of them while it
+	// runs (nil until it was measured, see Usage).
 	Limits Limits `json:"limits"`
+	Usage  *Usage `json:"usage,omitempty"`
 }
 
 // Image is an image the service holds.

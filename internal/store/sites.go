@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/danielgtmn/ablage"
 )
@@ -16,6 +17,11 @@ type Site struct {
 	Domains []string
 	OwnerID string // "" while nobody owns it (imported before the first admin)
 	Owner   string // the owner's user name, "" if none
+	// CreatedAt is when the site was created (whole seconds); zero if not
+	// known.
+	CreatedAt time.Time
+	// BackupExcluded: the site's files are left out of every backup.
+	BackupExcluded bool
 }
 
 var errSiteNotFound = notFoundf("site not found")
@@ -53,7 +59,7 @@ func querySites(ctx context.Context, r repos, where ablage.Cond) ([]Site, error)
 	names := make([]string, len(rows))
 	owners := make([]string, 0, len(rows))
 	for i, row := range rows {
-		out[i] = Site{Name: row.ID, Domains: []string{}, OwnerID: deref(row.OwnerID)}
+		out[i] = Site{Name: row.ID, Domains: []string{}, OwnerID: deref(row.OwnerID), CreatedAt: row.CreatedAt, BackupExcluded: row.BackupExcluded}
 		index[row.ID] = i
 		names[i] = row.ID
 		owners = append(owners, out[i].OwnerID)
@@ -217,4 +223,48 @@ func (s *Store) ImportStateFile(ctx context.Context, file string) (int, error) {
 		return 0, fmt.Errorf("import %s: %w", file, err)
 	}
 	return len(list), os.Rename(file, file+".imported")
+}
+
+// SetSiteBackupExcluded sets whether a site's files are left out of every
+// backup.
+func (s *Store) SetSiteBackupExcluded(ctx context.Context, name string, excluded bool) error {
+	if name == "" {
+		return errSiteNotFound
+	}
+	return missing(s.r.sites.Patch(ctx, name, ablage.Row{"backup_excluded": excluded}), errSiteNotFound)
+}
+
+// BackupExclusionCounts returns how many sites and mailboxes are left out
+// of every backup.
+func (s *Store) BackupExclusionCounts(ctx context.Context) (sites, mailboxes int, err error) {
+	ns, err := s.r.sites.Count(ctx, ablage.Eq("backup_excluded", true))
+	if err != nil {
+		return 0, 0, err
+	}
+	nm, err := s.r.mailboxes.Count(ctx, ablage.Eq("backup_excluded", true))
+	if err != nil {
+		return 0, 0, err
+	}
+	return int(ns), int(nm), nil
+}
+
+// BackupExclusions returns the names of the sites and the storage ids of
+// the mailboxes left out of every backup, sorted.
+func (s *Store) BackupExclusions(ctx context.Context) (sites, mailboxes []string, err error) {
+	srows, err := s.r.sites.Find(ctx, ablage.Query{Where: ablage.Eq("backup_excluded", true), OrderBy: []ablage.Order{ablage.Asc("id")}})
+	if err != nil {
+		return nil, nil, err
+	}
+	mrows, err := s.r.mailboxes.Find(ctx, ablage.Query{Where: ablage.Eq("backup_excluded", true), OrderBy: []ablage.Order{ablage.Asc("storage_id")}})
+	if err != nil {
+		return nil, nil, err
+	}
+	sites, mailboxes = []string{}, []string{}
+	for _, r := range srows {
+		sites = append(sites, r.ID)
+	}
+	for _, r := range mrows {
+		mailboxes = append(mailboxes, r.StorageID)
+	}
+	return sites, mailboxes, nil
 }

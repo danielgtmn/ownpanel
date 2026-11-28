@@ -5,7 +5,7 @@ import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { Section, StatusBadge } from '../../shared/ui/index.ts'
 import { makeLive } from './api.ts'
-import { formatReleaseDate, releaseTimestamp, siteVersions, versionState } from './releases.ts'
+import { formatReleaseDate, releasePhrase, releaseTimestamp, siteVersions, versionState } from './releases.ts'
 import type { Site } from './types.ts'
 
 type VersionsSectionProps = {
@@ -68,6 +68,9 @@ export function VersionsSection({ site, onChanged }: VersionsSectionProps) {
                   <div className="version-main">
                     <time dateTime={releaseTimestamp(version.id)}>{label}</time>
                     <StatusBadge tone={state.tone}>{state.text}</StatusBadge>
+                    {version.restored_from ? (
+                      <span className="muted">Restored from a backup: {releasePhrase(version.restored_from)}</span>
+                    ) : null}
                   </div>
                   <div className="version-actions">
                     {version.preview_url ? (

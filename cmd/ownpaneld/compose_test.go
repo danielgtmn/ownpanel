@@ -53,7 +53,7 @@ func TestComposeKeepsAPIProtectedAndWebPublic(t *testing.T) {
 	}
 	a := &api.Server{Panel: svc}
 	app := fstest.MapFS{"index.html": {Data: []byte("<title>app</title>")}}
-	srv := httptest.NewServer(compose(a.Handler(), webui.Handler(app), mcp.Handler(svc, "test")))
+	srv := httptest.NewServer(compose(a.Handler(), webui.Handler(app), mcp.Handler(svc, "test"), a.WellKnownHandler()))
 	defer srv.Close()
 
 	do := func(path, token string) (int, string, string) {

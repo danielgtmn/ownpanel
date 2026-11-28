@@ -66,10 +66,35 @@ type targetRequest struct {
 	ReadData bool              `json:"read_data,omitempty"`
 	ID       string            `json:"id,omitempty"`
 	// Snapshot (an id or "latest") and Exclude (parts to leave out) are
-	// for "restore".
-	Snapshot string   `json:"snapshot,omitempty"`
-	Exclude  []string `json:"exclude,omitempty"`
+	// for "restore"; Snapshot, StorageID, Folder and WorkDir for the
+	// "mailbox" operation (backupmailbox.go).
+	Snapshot  string   `json:"snapshot,omitempty"`
+	Exclude   []string `json:"exclude,omitempty"`
+	StorageID string   `json:"storage_id,omitempty"`
+	Folder    string   `json:"folder,omitempty"`
+	WorkDir   string   `json:"work_dir,omitempty"`
+	// Site, Snapshot and Release choose the version of a site that
+	// "site-versions" looks for and "restore-site-version" restores.
+	Site    string `json:"site,omitempty"`
+	Release string `json:"release,omitempty"`
+	// Progress: "run" also writes progress lines (progressPrefix and a
+	// runProgress) to stderr for the worker's status.
+	Progress bool `json:"progress,omitempty"`
 }
+
+// runProgress is one progress line of "run": the part of the snapshot
+// being read and the counts so far over all parts.
+type runProgress struct {
+	Part     string `json:"part"`
+	Files    int64  `json:"files"`
+	Bytes    int64  `json:"bytes"`
+	NewBytes int64  `json:"new_bytes"`
+	Uploaded int64  `json:"uploaded"`
+}
+
+// runProgressEvery is how often "run" writes a progress line (and at the
+// start of every part).
+const runProgressEvery = time.Second
 
 // restoreHead opens the stream of a restore.
 type restoreHead struct {
@@ -85,17 +110,37 @@ type partSpec struct {
 }
 
 type targetResponse struct {
-	Error     string                     `json:"error,omitempty"`
-	Code      string                     `json:"code,omitempty"` // worker.Code*
-	Test      *testResult                `json:"test,omitempty"`
-	TargetID  string                     `json:"target_id,omitempty"`
-	Backup    *backuprepo.BackupSummary  `json:"backup,omitempty"`
-	Snapshots []snapshotRow              `json:"snapshots,omitempty"`
-	Prune     *backuprepo.PruneSummary   `json:"prune,omitempty"`
-	DryRun    bool                       `json:"dry_run,omitempty"`
-	Check     *backuprepo.CheckResult    `json:"check,omitempty"`
-	Restore   *backuprepo.RestoreSummary `json:"restore,omitempty"`
-	Forgot    string                     `json:"forgot,omitempty"`
+	Error string `json:"error,omitempty"`
+	Code  string `json:"code,omitempty"` // worker.Code*
+	// NothingWritten: the request failed before anything could have been
+	// written to the target (reading the request, connecting, a target
+	// that is set up already). Only then may init forget its key.
+	NothingWritten bool                       `json:"nothing_written,omitempty"`
+	Test           *testResult                `json:"test,omitempty"`
+	TargetID       string                     `json:"target_id,omitempty"`
+	Backup         *backuprepo.BackupSummary  `json:"backup,omitempty"`
+	Snapshots      []snapshotRow              `json:"snapshots,omitempty"`
+	Prune          *backuprepo.PruneSummary   `json:"prune,omitempty"`
+	DryRun         bool                       `json:"dry_run,omitempty"`
+	Check          *backuprepo.CheckResult    `json:"check,omitempty"`
+	Restore        *backuprepo.RestoreSummary `json:"restore,omitempty"`
+	Forgot         string                     `json:"forgot,omitempty"`
+	Mailbox        *mailboxArchive            `json:"mailbox,omitempty"`
+	// SiteVersions: what "site-versions" found, one row per version and
+	// backup that holds it.
+	SiteVersions []siteVersionRow `json:"site_versions,omitempty"`
+	// SiteVersionsUnread: how many backups could not be read through;
+	// SiteVersionsTruncated: there were more versions than were listed.
+	SiteVersionsUnread    int  `json:"site_versions_unread,omitempty"`
+	SiteVersionsTruncated bool `json:"site_versions_truncated,omitempty"`
+}
+
+type siteVersionRow struct {
+	Snapshot     string    `json:"snapshot"`
+	SnapshotTime time.Time `json:"snapshot_time"`
+	Release      string    `json:"release"`
+	Files        int64     `json:"files"`
+	Bytes        int64     `json:"bytes"`
 }
 
 type snapshotRow struct {
@@ -119,13 +164,37 @@ func (e notStartedError) Unwrap() error { return e.err }
 // runTargetChild starts the child (as backupUser when we are root), sends
 // it req and the parts, and returns its response.
 func runTargetChild(ctx context.Context, req targetRequest, parts []sourcePart) (targetResponse, error) {
-	return runTargetChildStream(ctx, req, parts, nil)
+	return runTargetChildIO(ctx, req, parts, nil, nil, nil)
 }
 
 // runTargetChildStream is runTargetChild for operations whose child sends
 // sections before its response (a restore): consume reads them from the
 // child's stdout. If consume fails, the child is stopped.
 func runTargetChildStream(ctx context.Context, req targetRequest, parts []sourcePart, consume func(io.Reader) error) (targetResponse, error) {
+	return runTargetChildIO(ctx, req, parts, consume, nil, nil)
+}
+
+// runTargetChildProgress is runTargetChild, with the child's progress
+// lines (progressPrefix and JSON) passed to onProgress instead of stderr.
+func runTargetChildProgress(ctx context.Context, req targetRequest, parts []sourcePart, onProgress func([]byte)) (targetResponse, error) {
+	return runTargetChildIO(ctx, req, parts, nil, nil, onProgress)
+}
+
+// restoreFD is where the child writes what it restores (a tar stream): a
+// pipe the parent hands it besides stdin, stdout and stderr.
+const restoreFD = 3
+
+// runTargetChildOut is runTargetChild that also copies what the child
+// writes to restoreFD into restored. What comes through there is from the
+// target: whoever reads it must not trust it.
+func runTargetChildOut(ctx context.Context, req targetRequest, parts []sourcePart, restored io.Writer) (targetResponse, error) {
+	return runTargetChildIO(ctx, req, parts, nil, restored, nil)
+}
+
+// runTargetChildIO runs the child; consume (when not nil) reads what it
+// sends on stdout before its response, restored (when not nil) gets what it
+// writes to restoreFD, onProgress (when not nil) gets its progress lines.
+func runTargetChildIO(ctx context.Context, req targetRequest, parts []sourcePart, consume func(io.Reader) error, restored io.Writer, onProgress func([]byte)) (targetResponse, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	self, err := os.Executable()
@@ -154,18 +223,33 @@ func runTargetChildStream(ctx context.Context, req targetRequest, parts []source
 	} else if stdout, err = cmd.StdoutPipe(); err != nil {
 		return targetResponse{}, err
 	}
-	cmd.Stderr = &cleanWriter{w: os.Stderr}
+	var stderr io.Writer = &cleanWriter{w: os.Stderr}
+	if onProgress != nil {
+		stderr = &progressSplitter{onProgress: onProgress, rest: stderr}
+	}
+	cmd.Stderr = stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return targetResponse{}, notStartedError{err}
 	}
+	var outR, outW *os.File
+	if restored != nil {
+		if outR, outW, err = os.Pipe(); err != nil {
+			return targetResponse{}, notStartedError{err}
+		}
+		defer outR.Close()
+		cmd.ExtraFiles = []*os.File{outW} // restoreFD
+	}
 	if err := cmd.Start(); err != nil {
+		if outW != nil {
+			outW.Close()
+		}
 		return targetResponse{}, notStartedError{fmt.Errorf("start the backup process: %w", err)}
 	}
-	if consume != nil {
+	if consume != nil || restored != nil {
 		// When the run is stopped, the child is too, but a process it
-		// started may hold its stdout open and never send: close our end
-		// after a moment, so consume does not wait for it.
+		// started may hold its stdout (or restoreFD) open and never send:
+		// close our end after a moment, so we do not wait for it.
 		done := make(chan struct{})
 		defer close(done)
 		go func() {
@@ -179,9 +263,29 @@ func runTargetChildStream(ctx context.Context, req targetRequest, parts []source
 			select {
 			case <-done:
 			case <-t.C:
-				stdout.Close()
+				if stdout != nil {
+					stdout.Close()
+				}
+				if outR != nil {
+					outR.Close()
+				}
 			}
 		}()
+	}
+	copied := make(chan error, 1)
+	if restored != nil {
+		outW.Close()
+		go func() {
+			_, err := io.Copy(restored, outR)
+			if err != nil {
+				// Whoever reads gave up: the child's writes fail from now on.
+				outR.Close()
+				cancel()
+			}
+			copied <- err
+		}()
+	} else {
+		copied <- nil
 	}
 	sendErr := sendRequest(stdin, req, parts)
 	stdin.Close()
@@ -203,10 +307,15 @@ func runTargetChildStream(ctx context.Context, req targetRequest, parts []source
 		}
 	}
 	waitErr := cmd.Wait()
+	copyErr := <-copied
 	if consumeErr != nil {
 		return targetResponse{}, consumeErr
 	}
-
+	if copyErr != nil {
+		// Whoever read what the child restored gave up first; what the
+		// child then reports follows from that.
+		return targetResponse{}, copyErr
+	}
 	var resp targetResponse
 	if jerr := json.Unmarshal(out.Bytes(), &resp); jerr != nil {
 		if waitErr != nil {
@@ -234,7 +343,7 @@ func backupUserCredential() (*syscall.Credential, string, error) {
 	}
 	uid, err1 := strconv.ParseUint(u.Uid, 10, 32)
 	gid, err2 := strconv.ParseUint(u.Gid, 10, 32)
-	if err1 != nil || err2 != nil || uid == 0 {
+	if err1 != nil || err2 != nil || uid == 0 || gid == 0 {
 		return nil, "", fmt.Errorf("the user %s has unexpected ids", backupUser)
 	}
 	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{}}, u.HomeDir, nil
@@ -409,6 +518,7 @@ func readRequest(r io.Reader) (targetRequest, error) {
 func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writer) (resp targetResponse, err error) {
 	req, err := readRequest(in)
 	if err != nil {
+		resp.NothingWritten = true
 		return resp, err
 	}
 	if req.Op == "test" {
@@ -428,10 +538,12 @@ func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writ
 	key, err := backuprepo.ParseRecoveryKey(req.Key)
 	req.Key = ""
 	if err != nil {
+		resp.NothingWritten = true
 		return resp, err
 	}
 	store, err := req.Target.Open(ctx)
 	if err != nil {
+		resp.NothingWritten = true
 		return resp, err
 	}
 	defer store.Close()
@@ -448,6 +560,9 @@ func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writ
 	var r *backuprepo.Repo
 	if req.Op == "init" {
 		r, err = backuprepo.Init(ctx, store, key, opts)
+		// Any other error of Init may come after the config was stored
+		// (an answer lost on the way back).
+		resp.NothingWritten = errors.Is(err, backuprepo.ErrExists)
 	} else {
 		r, err = backuprepo.Open(ctx, store, key, opts)
 	}
@@ -482,7 +597,15 @@ func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writ
 			}
 		}
 		pr := &progressPrinter{w: progress, every: 10 * time.Second}
-		sum, err := r.Backup(ctx, parts, backuprepo.BackupOptions{Progress: pr.print})
+		report := pr.print
+		if req.Progress {
+			lines := &progressLines{w: progress, every: runProgressEvery}
+			report = func(b backuprepo.BackupProgress) {
+				pr.print(b)
+				lines.print(b)
+			}
+		}
+		sum, err := r.Backup(ctx, parts, backuprepo.BackupOptions{Progress: report})
 		if err != nil {
 			return resp, err
 		}
@@ -520,6 +643,22 @@ func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writ
 			return resp, err
 		}
 		resp.Forgot = req.ID
+	case "mailbox":
+		res, err := serveMailbox(ctx, r, req, progress)
+		if err != nil {
+			return resp, err
+		}
+		resp.Mailbox = res
+	case "site-versions":
+		scan, err := siteVersions(ctx, r, req.Site)
+		if err != nil {
+			return resp, err
+		}
+		resp.SiteVersions, resp.SiteVersionsUnread, resp.SiteVersionsTruncated = scan.Rows, scan.Unread, scan.Truncated
+	case "restore-site-version":
+		if err := restoreSiteVersion(ctx, r, req); err != nil {
+			return resp, err
+		}
 	case "check":
 		pr := &progressPrinter{w: progress, every: 10 * time.Second}
 		res, err := r.Check(ctx, backuprepo.CheckOptions{ReadData: req.ReadData, Progress: pr.check})
@@ -626,6 +765,30 @@ func (p *progressPrinter) check(c backuprepo.CheckProgress) {
 	}
 }
 
+// progressLines writes progress lines for the worker: at the start of
+// every part and at most every so often within one.
+type progressLines struct {
+	w     io.Writer
+	every time.Duration
+	mu    sync.Mutex
+	part  string
+	last  time.Time
+}
+
+func (p *progressLines) print(b backuprepo.BackupProgress) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now()
+	if b.Part == p.part && now.Sub(p.last) < p.every {
+		return
+	}
+	p.part, p.last = b.Part, now
+	line, err := json.Marshal(runProgress{Part: b.Part, Files: b.Files, Bytes: b.Bytes, NewBytes: b.NewBytes, Uploaded: b.Uploaded})
+	if err == nil {
+		fmt.Fprintf(p.w, "%s%s\n", progressPrefix, line)
+	}
+}
+
 // countWriter counts what is written through it.
 type countWriter struct {
 	w io.Writer
@@ -636,6 +799,41 @@ func (c *countWriter) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
 	c.n += int64(n)
 	return n, err
+}
+
+// progressSplitter passes lines that start with progressPrefix to
+// onProgress (without the prefix) and the rest to rest. Lines longer than
+// maxProgressLine are passed to rest in pieces.
+type progressSplitter struct {
+	onProgress func([]byte)
+	rest       io.Writer
+	buf        []byte
+}
+
+const maxProgressLine = 4096
+
+func (p *progressSplitter) Write(b []byte) (int, error) {
+	n := len(b)
+	for len(b) > 0 {
+		i := bytes.IndexByte(b, '\n')
+		if i < 0 {
+			p.buf = append(p.buf, b...)
+			if len(p.buf) > maxProgressLine {
+				p.rest.Write(p.buf)
+				p.buf = p.buf[:0]
+			}
+			break
+		}
+		line := append(p.buf, b[:i+1]...)
+		p.buf = p.buf[:0]
+		b = b[i+1:]
+		if rest, ok := bytes.CutPrefix(line, []byte(progressPrefix)); ok {
+			p.onProgress(bytes.TrimRight(rest, "\n"))
+			continue
+		}
+		p.rest.Write(line)
+	}
+	return n, nil
 }
 
 // cleanWriter passes text on with control characters other than newline

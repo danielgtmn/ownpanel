@@ -340,23 +340,6 @@
   overflow-wrap: anywhere;
 }
 
-.link-button {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--ui-primary);
-  font: inherit;
-  text-decoration: underline;
-  text-decoration-color: color-mix(in oklab, currentColor 40%, transparent);
-  cursor: pointer;
-}
-
-.link-button:focus-visible {
-  outline: 2px solid var(--ui-ring, var(--ui-primary));
-  outline-offset: 2px;
-  border-radius: 2px;
-}
-
 .github-branch {
   font-family: var(--ui-font-mono, ui-monospace, monospace);
   overflow-wrap: anywhere;

@@ -54,23 +54,25 @@ func mailDomainInfoOf(d panel.MailDomain) mailDomainInfo {
 }
 
 type mailboxInfo struct {
-	ID               string              `json:"id" jsonschema:"mailbox id; pass it to set_mailbox_limits, unblock_mailbox, delete_mailbox or list_mail_imports"`
-	Address          string              `json:"address" jsonschema:"the mailbox's e-mail address, also its user name in mail programs"`
-	DisplayName      string              `json:"display_name" jsonschema:"name shown as sender and in address books; may be empty"`
-	AppPasswordsOnly bool                `json:"app_passwords_only" jsonschema:"whether mail programs can sign in only with app passwords (set in the web interface)"`
-	Owner            string              `json:"owner" jsonschema:"user the mail domain belongs to"`
-	QuotaBytes       int64               `json:"quota_bytes" jsonschema:"most mail the mailbox may store, in bytes; 0 means no limit"`
-	SendPerHour      int                 `json:"send_per_hour" jsonschema:"most messages it may send per hour"`
-	SendPerDay       int                 `json:"send_per_day" jsonschema:"most messages it may send per day"`
-	UsedBytes        *int64              `json:"used_bytes,omitempty" jsonschema:"mail stored now, in bytes; missing if the mail server could not be asked"`
-	Messages         *int                `json:"messages,omitempty" jsonschema:"number of stored messages; missing if the mail server could not be asked"`
-	Blocked          bool                `json:"blocked" jsonschema:"whether the mail server stopped the mailbox from sending; only admins can lift it"`
-	BlockReason      string              `json:"block_reason,omitempty" jsonschema:"why it was blocked"`
-	CreatedAt        string              `json:"created_at" jsonschema:"when the mailbox was created, RFC 3339 (UTC)"`
-	Kind             string              `json:"kind" jsonschema:"personal (a person signs in to it) or shared (nobody signs in; people with access use it with their own mailbox)"`
-	KeepSentCopy     bool                `json:"keep_sent_copy" jsonschema:"shared mailboxes: whether mail sent for it is also kept in its Sent folder"`
-	SharedWith       []mailboxAccessInfo `json:"shared_with" jsonschema:"mailboxes that have access to this one and what they may do"`
-	AccessTo         []mailboxAccessInfo `json:"access_to" jsonschema:"mailboxes this one has access to and what it may do there"`
+	ID                     string              `json:"id" jsonschema:"mailbox id; pass it to set_mailbox_limits, unblock_mailbox, delete_mailbox or list_mail_imports"`
+	Address                string              `json:"address" jsonschema:"the mailbox's e-mail address, also its user name in mail programs"`
+	DisplayName            string              `json:"display_name" jsonschema:"name shown as sender and in address books; may be empty"`
+	AppPasswordsOnly       bool                `json:"app_passwords_only" jsonschema:"whether mail programs can sign in only with app passwords (set in the web interface)"`
+	Owner                  string              `json:"owner" jsonschema:"user the mail domain belongs to"`
+	QuotaBytes             int64               `json:"quota_bytes" jsonschema:"most mail the mailbox may store, in bytes; 0 means no limit"`
+	SendPerHour            int                 `json:"send_per_hour" jsonschema:"most messages it may send per hour"`
+	SendPerDay             int                 `json:"send_per_day" jsonschema:"most messages it may send per day"`
+	UsedBytes              *int64              `json:"used_bytes,omitempty" jsonschema:"mail stored now, in bytes; missing if the mail server could not be asked"`
+	Messages               *int                `json:"messages,omitempty" jsonschema:"number of stored messages; missing if the mail server could not be asked"`
+	Blocked                bool                `json:"blocked" jsonschema:"whether the mail server stopped the mailbox from sending; only admins can lift it"`
+	BlockReason            string              `json:"block_reason,omitempty" jsonschema:"why it was blocked"`
+	CreatedAt              string              `json:"created_at" jsonschema:"when the mailbox was created, RFC 3339 (UTC)"`
+	Kind                   string              `json:"kind" jsonschema:"personal (a person signs in to it) or shared (nobody signs in; people with access use it with their own mailbox)"`
+	KeepSentCopy           bool                `json:"keep_sent_copy" jsonschema:"shared mailboxes: whether mail sent for it is also kept in its Sent folder"`
+	SharedWith             []mailboxAccessInfo `json:"shared_with" jsonschema:"mailboxes that have access to this one and what they may do"`
+	AccessTo               []mailboxAccessInfo `json:"access_to" jsonschema:"mailboxes this one has access to and what it may do there"`
+	BackupExcluded         bool                `json:"backup_excluded" jsonschema:"whether its mail, calendars and contacts are left out of backups (set_mailbox_backup_excluded)"`
+	BackupExclusionOffered bool                `json:"backup_exclusion_offered" jsonschema:"whether leaving the mailbox out of backups applies: you may manage it and a backup target backs up mail, or it is left out already"`
 }
 
 type mailboxAccessInfo struct {
@@ -85,6 +87,7 @@ func mailboxInfoOf(m panel.Mailbox) mailboxInfo {
 		ID: m.ID, Address: m.Address, DisplayName: m.DisplayName, AppPasswordsOnly: m.AppPasswordsOnly, Owner: m.Owner, QuotaBytes: m.QuotaBytes, SendPerHour: m.SendPerHour,
 		SendPerDay: m.SendPerDay, CreatedAt: m.CreatedAt.UTC().Format(time.RFC3339),
 		Kind: m.Kind, KeepSentCopy: m.KeepSentCopy, SharedWith: []mailboxAccessInfo{}, AccessTo: []mailboxAccessInfo{},
+		BackupExcluded: m.BackupExcluded, BackupExclusionOffered: m.BackupExclusionOffered,
 	}
 	for _, g := range m.SharedWith {
 		v.SharedWith = append(v.SharedWith, mailboxAccessInfo{MailboxID: g.MailboxID, Address: g.Address, Rights: g.Rights, Active: g.Active})

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/danielgtmn/sesam/v2/plugins/oauthserver"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/danielgtmn/ownpanel/internal/panel"
@@ -76,8 +77,9 @@ func callFrom(ctx context.Context) (call, bool) {
 	return c, ok
 }
 
-// Handler serves MCP at Path. Only "Authorization: Bearer op_..." access
-// tokens are accepted, never cookies, so a browser session cannot use it.
+// Handler serves MCP at Path. Only bearer tokens are accepted: the panel's
+// access tokens (op_...) and, when the panel has a domain, tokens programs
+// got by OAuth; never cookies, so a browser session cannot use it.
 func Handler(p *panel.Service, version string, opts ...Option) http.Handler {
 	var cfg config
 	for _, o := range opts {
@@ -87,14 +89,17 @@ func Handler(p *panel.Service, version string, opts ...Option) http.Handler {
 	addRedirectTools(srv, p)
 	addBackupTools(srv, p)
 	addMailTools(srv, p)
+	addMailRestoreTools(srv, p)
 	addMailAccountTools(srv, p)
 	addSharingTools(srv, p)
+	addBackupExclusionTools(srv, p)
 	addMailRulesTools(srv, p)
 	addDNSTools(srv, p)
 	addDomainTools(srv, p)
 	addGitHubTools(srv, p)
 	addSourceTools(srv, p)
 	addSiteBuildTools(srv, p)
+	addAppTools(srv, p)
 	addDNSTemplateTools(srv, p)
 	// Stateless: every request carries its own token, so there is no session
 	// to remember or to hijack.
@@ -113,28 +118,63 @@ func Handler(p *panel.Service, version string, opts ...Option) http.Handler {
 }
 
 // authenticate resolves the bearer token to an actor and puts it in the
-// request context, where the SDK passes it on to the tool handlers.
+// request context, where the SDK passes it on to the tool handlers. An
+// access token of the panel (op_...) is checked as always. Anything else,
+// including no token at all, goes to the OAuth server when the panel has
+// one: it accepts tokens that programs got by OAuth and answers the rest
+// with the challenge that tells programs where to get one.
 func authenticate(p *panel.Service, cfg config, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := r.Header.Get("Authorization")
 		scheme, token, _ := strings.Cut(h, " ")
-		if !strings.EqualFold(scheme, "Bearer") || strings.TrimSpace(token) == "" {
-			unauthorized(w, `Bearer realm="ownpanel"`, "send an access token as \"Authorization: Bearer op_...\"")
-			return
-		}
-		actor, err := p.TokenActor(r.Context(), strings.TrimSpace(token))
-		if err != nil {
-			if panel.KindOf(err) == panel.Unauthenticated {
+		token = strings.TrimSpace(token)
+		isBearer := strings.EqualFold(scheme, "Bearer") && token != ""
+		oa := p.OAuth()
+		if isBearer && strings.HasPrefix(token, panel.TokenPrefix) {
+			actor, err := p.TokenActor(r.Context(), token)
+			switch {
+			case err == nil:
+				serveAs(w, r, cfg, actor, next)
+				return
+			case panel.KindOf(err) != panel.Unauthenticated:
+				slog.Error("mcp: token lookup failed", "err", err)
+				writeJSONError(w, http.StatusInternalServerError, "something went wrong on the server")
+				return
+			case oa == nil:
 				unauthorized(w, `Bearer realm="ownpanel", error="invalid_token"`, "the access token is not valid")
 				return
 			}
-			slog.Error("mcp: token lookup failed", "err", err)
-			writeJSONError(w, http.StatusInternalServerError, "something went wrong on the server")
+			// A program's token may start with op_ by chance: the OAuth
+			// server decides.
+		}
+		if oa != nil {
+			oa.Plugin.Protect(oa.MCP)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				acc, _ := oauthserver.AccessFromContext(r.Context())
+				actor, err := p.OAuthActor(r.Context(), acc)
+				if err != nil {
+					if panel.KindOf(err) == panel.Unauthenticated {
+						unauthorized(w, `Bearer error="invalid_token"`, "the access token is not valid")
+						return
+					}
+					slog.Error("mcp: program lookup failed", "err", err)
+					writeJSONError(w, http.StatusInternalServerError, "something went wrong on the server")
+					return
+				}
+				serveAs(w, r, cfg, actor, next)
+			})).ServeHTTP(w, r)
 			return
 		}
-		c := call{actor: actor, baseURL: baseURL(r, cfg)}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callKey{}, c)))
+		if !isBearer {
+			unauthorized(w, `Bearer realm="ownpanel"`, "send an access token as \"Authorization: Bearer op_...\"")
+			return
+		}
+		unauthorized(w, `Bearer realm="ownpanel", error="invalid_token"`, "the access token is not valid")
 	})
+}
+
+func serveAs(w http.ResponseWriter, r *http.Request, cfg config, actor panel.Actor, next http.Handler) {
+	c := call{actor: actor, baseURL: baseURL(r, cfg)}
+	next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callKey{}, c)))
 }
 
 func unauthorized(w http.ResponseWriter, challenge, msg string) {
