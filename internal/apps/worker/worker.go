@@ -272,8 +272,11 @@ func (w *Worker) prepareLoop(ctx context.Context) {
 		}
 		w.setDown(u)
 		w.log.Warn("apps are unavailable", "reason", u.Reason, "detail", u.Detail)
+		// Soon again when the filter or the runtime was missing (the
+		// runtime re-executes itself during an update, or is restarted);
+		// a problem an administrator must fix is looked at less often.
 		wait := 10 * time.Minute
-		if u.Reason == apps.UnavailableNetwork {
+		if u.Reason == apps.UnavailableNetwork || u.Reason == apps.UnavailableRuntime {
 			wait = 15 * time.Second
 		}
 		select {

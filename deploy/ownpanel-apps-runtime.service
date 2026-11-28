@@ -21,12 +21,16 @@ StartLimitBurst=10
 # The app service can be restarted, killed or replaced by an update while
 # the apps keep running and answering. Stopping THIS unit stops every app
 # at once (KillMode=control-group): uninstall, install.sh --no-apps, or
-# deliberately: systemctl stop ownpanel-apps-runtime. An update restarts it
-# only when the protocol between the two changed.
+# deliberately: systemctl stop ownpanel-apps-runtime. An update gives it
+# its new code with systemctl reload: it finishes the requests it is
+# answering and re-executes the installed binary, the same process in the
+# same control group, so no app stops. Only a change of this file restarts
+# it (and every app, once).
 [Service]
 User=ownpanel-apps
 Group=ownpanel-apps
 Environment=HOME=/var/lib/ownpanel-apps/home
+ExecReload=/bin/kill -HUP $MAINPID
 ExecStart=/usr/local/bin/ownpaneld app-service -runtime -agent /run/ownpanel-apps-runtime/agent.sock -work /var/lib/ownpanel-apps/work -run-dir /run/ownpanel-apps-runtime/podman -resolvers /run/ownpanel-apps-setup/resolvers -seccomp /run/ownpanel-apps-setup/seccomp.json
 # The packet filter for inbound connections names this unit's control
 # group (only sockets in it may receive connections on the apps' ports);

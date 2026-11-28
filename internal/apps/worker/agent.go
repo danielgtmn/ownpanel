@@ -40,15 +40,19 @@ import (
 // user can open. Every process of every app lives below that unit:
 // restarting the app service touches none of them, and stopping the
 // runtime unit (uninstall, `install.sh --no-apps`, a deliberate stop of
-// every app) kills all of them at once.
+// every app) kills all of them at once. An update gives the runtime its
+// new code with systemctl reload: it re-executes itself, the same process
+// in the same control group, and no app stops.
 //
 // Both run as ownpanel-apps; the socket is not a boundary between them,
 // but the agent still runs only the Podman commands the service uses, with
 // its own fixed options and environment.
 
-// AgentProtocol changes when the agent's requests or answers change; an
-// update restarts the runtime unit (and with it every app) only then.
-const AgentProtocol = 1
+// AgentProtocol changes when the agent's requests or answers change. An
+// update replaces the runtime's code in place (it re-executes itself on
+// systemctl reload), so both sides speak the same one afterwards; the app
+// service refuses to work with a runtime that speaks another.
+const AgentProtocol = 2
 
 // AgentInfo is what the agent says about itself.
 type AgentInfo struct {
@@ -497,20 +501,25 @@ func (a *Agent) StopApps(grace time.Duration) {
 	a.Cgroups.Kill("")
 }
 
-// ServeAgent answers on ln until ctx ends.
-func ServeAgent(ctx context.Context, a *Agent, ln net.Listener) error {
+// ServeAgent answers on ln until ctx ends, then gives the requests it is
+// answering up to drain() to finish, and returns once they did.
+func ServeAgent(ctx context.Context, a *Agent, ln net.Listener, drain func() time.Duration) error {
 	srv := &http.Server{Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		<-ctx.Done()
-		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shut, cancel := context.WithTimeout(context.Background(), drain())
 		defer cancel()
 		if err := srv.Shutdown(shut); err != nil {
 			srv.Close()
 		}
 	}()
-	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+	err := srv.Serve(ln)
+	if !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	<-drained
 	return nil
 }
 

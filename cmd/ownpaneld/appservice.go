@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -45,14 +46,9 @@ func runAppService(args []string) error {
 	ports := fs.String("ports", "20000-20999", "ports on the server's loopback apps are published on (the range of ownpanel-apps-setup's packet filter)")
 	runtimeMode := fs.Bool("runtime", false, "run the runtime agent")
 	seccomp := fs.String("seccomp", "/run/ownpanel-apps-setup/seccomp.json", "with -runtime: the system call filter of containers (written by ownpanel-apps-setup, root's)")
-	protocol := fs.Bool("runtime-protocol", false, "print the version of the runtime agent's protocol and exit")
 	load := fs.String("load-image", "", "load this image archive into the app service's store and exit")
 	fs.Parse(args)
 
-	if *protocol {
-		fmt.Println(worker.AgentProtocol)
-		return nil
-	}
 	if os.Geteuid() == 0 {
 		return errors.New("the app service must not run as root (see ownpanel-apps.service)")
 	}
@@ -158,19 +154,53 @@ func runAppRuntime(ctx context.Context, socket, work, runDir, seccomp string) er
 	if err := sandbox.CheckRootFile(seccomp); err != nil {
 		slog.Warn("the system call filter for apps is not in place yet", "err", err)
 	}
-	ln, err := worker.ListenAgent(socket)
-	if err != nil {
-		return err
-	}
-	// The version of the protocol, for install.sh: it restarts this unit
-	// (and every app) only when it changed.
-	_ = os.WriteFile(filepath.Join(filepath.Dir(socket), "protocol"), []byte(strconv.Itoa(worker.AgentProtocol)+"\n"), 0o644)
 	go a.WatchFilter(ctx, 2*time.Second, worker.FilterGuard{}.Protected)
-	slog.Info("app runtime starting", "version", version, "socket", socket, "protocol", worker.AgentProtocol)
-	err = worker.ServeAgent(ctx, a, ln)
-	os.Remove(socket)
-	a.StopApps(10 * time.Second)
-	return err
+	// systemctl reload (install.sh after it replaced the binary): the
+	// runtime finishes the requests it is answering and replaces itself
+	// with the new binary (execve: the same process, in the same control
+	// group), so its code is current while every app keeps running.
+	reload := make(chan os.Signal, 1)
+	signal.Notify(reload, syscall.SIGHUP)
+	for {
+		ln, err := worker.ListenAgent(socket)
+		if err != nil {
+			return err
+		}
+		slog.Info("app runtime starting", "version", version, "socket", socket, "protocol", worker.AgentProtocol)
+		serve, stopServe := context.WithCancel(ctx)
+		var reloading atomic.Bool
+		go func() {
+			select {
+			case <-reload:
+				reloading.Store(true)
+				stopServe()
+			case <-serve.Done():
+			}
+		}()
+		// Before a reload the requests may take a while (a container
+		// being made); when the unit stops, the apps are what matters.
+		err = worker.ServeAgent(serve, a, ln, func() time.Duration {
+			if reloading.Load() && ctx.Err() == nil {
+				return time.Minute
+			}
+			return 5 * time.Second
+		})
+		stopServe()
+		if !reloading.Load() || ctx.Err() != nil {
+			os.Remove(socket)
+			a.StopApps(10 * time.Second)
+			return err
+		}
+		self := os.Args[0]
+		if !filepath.IsAbs(self) {
+			slog.Error("the app runtime cannot replace itself: it was not started by its full path; restart ownpanel-apps-runtime (every app restarts)", "path", self)
+			continue
+		}
+		slog.Info("app runtime replacing itself with the installed binary; the apps keep running", "binary", self)
+		err = syscall.Exec(self, os.Args, os.Environ())
+		// Only on failure: the old code keeps serving.
+		slog.Error("the app runtime could not replace itself; it keeps running as it was", "err", err)
+	}
 }
 
 // runSeccompProfile writes the system call filter of builds and apps

@@ -1365,7 +1365,7 @@ func TestAppsSurviveServiceRestarts(t *testing.T) {
 	if len(before) == 0 {
 		t.Fatal("no process of the app")
 	}
-	result := hammer(t, "http://"+v.in.Upstream+"/", 45*time.Second)
+	result := hammer(t, "http://"+v.in.Upstream+"/", 60*time.Second)
 	time.Sleep(2 * time.Second)
 	run(t, "systemctl", "restart", "ownpanel-apps")
 	time.Sleep(3 * time.Second)
@@ -1377,6 +1377,22 @@ func TestAppsSurviveServiceRestarts(t *testing.T) {
 	time.Sleep(3 * time.Second)
 	run(t, "systemctl", "reload", "ownpanel-apps-setup")
 	time.Sleep(2 * time.Second)
+	// An update's way to give the runtime new code: it re-executes itself
+	// (the same process); a copy of the binary stands in for a new one.
+	runtimePID := strings.TrimSpace(run(t, "systemctl", "show", "-p", "MainPID", "--value", "ownpanel-apps-runtime"))
+	run(t, "sh", "-c", "cp -p /usr/local/bin/ownpaneld /usr/local/bin/.ownpaneld.new && mv -f /usr/local/bin/.ownpaneld.new /usr/local/bin/ownpaneld")
+	run(t, "systemctl", "stop", "ownpanel-apps")
+	run(t, "systemctl", "reload", "ownpanel-apps-runtime")
+	waitFor(t, "the runtime to run the new binary", 30*time.Second, func() bool {
+		exe, err1 := os.Stat("/proc/" + runtimePID + "/exe")
+		bin, err2 := os.Stat("/usr/local/bin/ownpaneld")
+		return err1 == nil && err2 == nil && os.SameFile(exe, bin)
+	})
+	if pid := strings.TrimSpace(run(t, "systemctl", "show", "-p", "MainPID", "--value", "ownpanel-apps-runtime")); pid != runtimePID {
+		t.Errorf("the runtime is another process after the reload: %s, was %s", pid, runtimePID)
+	}
+	run(t, "systemctl", "start", "ownpanel-apps")
+	time.Sleep(3 * time.Second)
 	run(t, "systemctl", "restart", "ownpanel-apps")
 	got := <-result
 	t.Log(got)

@@ -1492,14 +1492,13 @@ setup_apps() {
   fi
 
   install -m 0755 "$src/deploy/ownpanel-apps-setup" "$LIB/"
-  local u why runtime_restart=0 running_protocol
+  local u why runtime_restart=0 runtime_was_active=0
   # The runtime unit holds every app: it is restarted (and with it every
-  # app) only when its unit file or the protocol between it and the app
-  # service changed. Everything else is replaced while the apps run.
+  # app) only when its unit file changed. Its new code it gets in place
+  # (runtime_reload); everything else is replaced while the apps run.
   if systemctl is-active --quiet ownpanel-apps-runtime.service; then
+    runtime_was_active=1
     cmp -s "$src/deploy/ownpanel-apps-runtime.service" "$UNITS/ownpanel-apps-runtime.service" || runtime_restart=1
-    running_protocol=$(cat /run/ownpanel-apps-runtime/protocol 2>/dev/null || true)
-    [ "$running_protocol" = "$("$BIN/ownpaneld" app-service -runtime-protocol 2>/dev/null)" ] || runtime_restart=1
   fi
   for u in "${APPS_UNITS[@]}"; do
     install -m 0644 "$src/deploy/$u" "$UNITS/"
@@ -1525,6 +1524,9 @@ setup_apps() {
     say "The app runtime changed: every app restarts once."
     systemctl stop ownpanel-apps.service 2>/dev/null || true
     systemctl restart ownpanel-apps-runtime.service || true
+  elif [ "$runtime_was_active" = 1 ] && ! runtime_current; then
+    systemctl stop ownpanel-apps.service 2>/dev/null || true
+    runtime_reload
   fi
   if ! systemctl start ownpanel-apps-runtime.service; then
     apps_unavailable install "the app runtime did not start (journalctl -u ownpanel-apps-runtime)"
@@ -1538,6 +1540,31 @@ setup_apps() {
   systemctl restart ownpanel-apps-resolvers.path || warn "ownpanel-apps-resolvers.path did not start: changed name servers of this server reach apps only after a restart of ownpanel-apps-setup"
   write_apps_state ready
   say "Apps: up to $(sed -n 's/^OWNPANEL_APPS_MAX=//p' "$APPS_ENV"), $(sed -n 's/^OWNPANEL_APPS_DISK_SIZE=//p' "$APPS_ENV") of disk reserved (Podman $podman_version)."
+}
+
+# runtime_current: the running app runtime runs the installed binary. The
+# kernel says which file the process runs (/proc/PID/exe, the same file or
+# one that was replaced); nothing the app user can write is read.
+runtime_current() {
+  local pid
+  pid=$(systemctl show -p MainPID --value ownpanel-apps-runtime.service 2>/dev/null)
+  [[ $pid =~ ^[1-9][0-9]*$ ]] || return 1
+  [ "$(stat -L -c %d:%i "/proc/$pid/exe" 2>/dev/null)" = "$(stat -L -c %d:%i "$BIN/ownpaneld")" ]
+}
+
+# runtime_reload: the app runtime re-executes the installed binary (the
+# same process, in the same control group): its code is current and every
+# app keeps running. If it does not within 90 seconds, it is restarted,
+# and every app with it.
+runtime_reload() {
+  local n
+  systemctl reload ownpanel-apps-runtime.service 2>/dev/null || true
+  for ((n = 0; n < 90; n++)); do
+    runtime_current && return 0
+    sleep 1
+  done
+  warn "the app runtime did not take its new version in place; restarting it (every app restarts once)"
+  systemctl restart ownpanel-apps-runtime.service || true
 }
 
 # remove_apps: every app stops, the packet filter goes and the app disk is
