@@ -138,6 +138,11 @@ func TestBackupEndpoints(t *testing.T) {
 	if rec := e.as("GET", "/api/backups", ""); !strings.Contains(rec.Body.String(), `"recovery_key_unconfirmed":true`) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
+	// Not with an access token, even an admin's write token.
+	_, wtok := e.createToken("write", "null")
+	if rec := e.do(req{method: "GET", path: "/api/backups/recovery-key", token: wtok}); rec.Code != 403 {
+		t.Fatalf("write token: %d %s", rec.Code, rec.Body)
+	}
 	rec = e.as("GET", "/api/backups/recovery-key", "")
 	if rec.Code != 200 || decode[map[string]string](t, rec)["recovery_key"] != added.RecoveryKey {
 		t.Fatalf("%d %s", rec.Code, rec.Body)

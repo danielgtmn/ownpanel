@@ -464,8 +464,10 @@ type backupTargetRow struct {
 // panel). Error is what people are told about a problem of the run, in
 // plain words (the panel makes it from the worker's code; the technical
 // text only goes to the server log). Skipped counts the files the backup
-// left out, SkippedPaths and SkippedReasons name the first few. Removed
-// with its target; the panel keeps the newest runs of each target.
+// left out, SkippedPaths and SkippedReasons name the first few.
+// MailPending: the run failed and the admins' mail about it was not sent
+// yet (it survives a restart of the panel). Removed with its target; the
+// panel keeps the newest runs of each target.
 type backupRunRow struct {
 	ID             string
 	TargetID       string `db:",ref=backup_targets,cascade"`
@@ -483,6 +485,7 @@ type backupRunRow struct {
 	Skipped        int64
 	SkippedPaths   []string
 	SkippedReasons []string
+	MailPending    bool
 }
 
 // backupKeyRow is the recovery key of this server's backup targets (one

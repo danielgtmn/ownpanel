@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -345,6 +346,28 @@ func TestCheckJobFile(t *testing.T) {
 func TestAsUserRefusesRoot(t *testing.T) {
 	if _, err := asUser(context.Background(), 0, 0, "reading"); err == nil {
 		t.Fatal("ran a child as root")
+	}
+	if _, err := asUser(context.Background(), 1000, 0, "reading"); err == nil {
+		t.Fatal("ran a child with the root group")
+	}
+}
+
+// Reading this server's data fails: never blamed on the target, even when
+// the error reads like a target's (permission denied).
+func TestBackupWorkerReadDataCode(t *testing.T) {
+	e := newWorkerEnv(t)
+	e.writeJob(t)
+	e.w.parts = func(context.Context) ([]sourcePart, error) {
+		return nil, fmt.Errorf("open /var/lib/ownpanel/sites: %w", syscall.EACCES)
+	}
+	body, _ := worker.FormatRequest(worker.NewRunID(), "t1")
+	os.WriteFile(filepath.Join(e.panel, worker.RequestFile), body, 0o640)
+	if err := e.run(t); err != nil {
+		t.Fatal(err)
+	}
+	st := e.status(t)
+	if len(st.Runs) != 1 || st.Runs[0].Status != worker.Failed || st.Runs[0].Code != worker.CodeReadData {
+		t.Fatalf("%+v", st.Runs)
 	}
 }
 

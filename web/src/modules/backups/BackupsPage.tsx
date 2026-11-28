@@ -62,29 +62,45 @@ export function BackupsPage() {
 
   // A recovery key nobody confirmed as kept safe yet (the page was reloaded,
   // the answer that carried it got lost, another admin set backups up) is
-  // fetched and shown again, once for each state the page loaded.
+  // fetched and shown again, once for each state the page loaded. A newer
+  // state from looking again doesn't cancel a fetch under way: it would
+  // start over with every look and might never finish.
   const pendingKey = usePendingRecoveryKey()
   const fetchedFor = useRef<BackupStatus | null>(null)
+  const fetchingKey = useRef(false)
+  const mounted = useRef(false)
   const [keyProblem, setKeyProblem] = useState<string | null>(null)
   useEffect(() => {
-    if (!status?.recovery_key_unconfirmed || fetchedFor.current === status) return
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  useEffect(() => {
+    if (!status?.recovery_key_unconfirmed || fetchedFor.current === status || fetchingKey.current) return
     fetchedFor.current = status
     // The key on screen already is the one this state speaks of.
     if (pendingKey !== null) return
-    let live = true
-    fetchRecoveryKey().then(
-      (key) => {
-        if (!live) return
-        setKeyProblem(null)
-        if (key) showRecoveryKey(key)
-      },
-      () => {
-        if (live) setKeyProblem("The recovery key couldn't be loaded. Reload the page to try again.")
-      },
-    )
-    return () => {
-      live = false
-    }
+    fetchingKey.current = true
+    fetchRecoveryKey()
+      .then(
+        (key) => {
+          // Shown above the pages, so it is shown even if this page was left meanwhile.
+          if (key) showRecoveryKey(key)
+          if (mounted.current) setKeyProblem(null)
+        },
+        (error: unknown) => {
+          if (!mounted.current) return
+          setKeyProblem(
+            error instanceof ApiError && error.status === 403
+              ? 'Sign in with your password to see the recovery key.'
+              : "The recovery key couldn't be loaded. Reload the page to try again.",
+          )
+        },
+      )
+      .finally(() => {
+        fetchingKey.current = false
+      })
   }, [status, pendingKey])
 
   // Once the key was confirmed, the page shows the state that follows.
@@ -115,14 +131,20 @@ export function BackupsPage() {
       if (change) await updateTarget(dialog.target.id, change)
       setDialogOpen(false)
       toast.success(`${request.name} was saved.`)
+      await reload()
     } else {
-      const added = await addTarget({ name: request.name, settings: request.settings })
-      setDialogOpen(false)
-      // Shown above the pages, so it survives this page being left meanwhile.
-      if (added.recovery_key) showRecoveryKey(added.recovery_key)
-      else toast.success(`${request.name} is set up. The first backup runs at the next scheduled time.`)
+      try {
+        const added = await addTarget({ name: request.name, settings: request.settings })
+        setDialogOpen(false)
+        // Shown above the pages, so it survives this page being left meanwhile.
+        if (added.recovery_key) showRecoveryKey(added.recovery_key)
+        else toast.success(`${request.name} is set up. The first backup runs at the next scheduled time.`)
+      } finally {
+        // Also when the answer got lost: the place may be set up, and then
+        // the new state brings its recovery key back.
+        await reload()
+      }
     }
-    await reload()
   }
 
   async function run(target: BackupTarget) {

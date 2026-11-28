@@ -62,6 +62,8 @@ type BackupRun struct {
 	Skipped        int64
 	SkippedPaths   []string
 	SkippedReasons []string
+	// MailPending: the admins are still to be told about the run by mail.
+	MailPending bool
 }
 
 var (
@@ -81,7 +83,7 @@ func backupRunOf(r backupRunRow) BackupRun {
 	return BackupRun{ID: r.ID, TargetID: r.TargetID, Trigger: r.Trigger, Status: r.Status, StartedAt: r.StartedAt,
 		FinishedAt: r.FinishedAt, SnapshotID: r.SnapshotID, Files: r.Files, Bytes: r.Bytes, NewBytes: r.NewBytes,
 		Uploaded: r.Uploaded, Pruned: r.Pruned, Error: r.Error, Skipped: r.Skipped, SkippedPaths: r.SkippedPaths,
-		SkippedReasons: r.SkippedReasons}
+		SkippedReasons: r.SkippedReasons, MailPending: r.MailPending}
 }
 
 // BackupTargets returns every backup target, sorted by name.
@@ -178,7 +180,7 @@ func (s *Store) AddBackupRun(ctx context.Context, run BackupRun, keep int) (adde
 	row := backupRunRow{ID: run.ID, TargetID: run.TargetID, Trigger: run.Trigger, Status: run.Status,
 		StartedAt: seconds(run.StartedAt), FinishedAt: seconds(run.FinishedAt), SnapshotID: run.SnapshotID,
 		Files: run.Files, Bytes: run.Bytes, NewBytes: run.NewBytes, Uploaded: run.Uploaded, Pruned: run.Pruned, Error: run.Error,
-		Skipped: run.Skipped, SkippedPaths: run.SkippedPaths, SkippedReasons: run.SkippedReasons}
+		Skipped: run.Skipped, SkippedPaths: run.SkippedPaths, SkippedReasons: run.SkippedReasons, MailPending: run.MailPending}
 	err = s.tx(ctx, func(r repos) error {
 		if ok, err := r.backupRuns.Exists(ctx, run.ID); err != nil || ok {
 			return err
@@ -220,6 +222,34 @@ func (s *Store) BackupRuns(ctx context.Context, targetID string, limit int) ([]B
 		out = append(out, backupRunOf(r))
 	}
 	return out, nil
+}
+
+// PendingBackupMails returns the runs whose mail to the admins was not
+// sent yet, oldest first.
+func (s *Store) PendingBackupMails(ctx context.Context) ([]BackupRun, error) {
+	rows, err := s.r.backupRuns.Find(ctx, ablage.Query{Where: ablage.Eq("mail_pending", true),
+		OrderBy: []ablage.Order{ablage.Asc("finished_at"), ablage.Asc("id")}})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]BackupRun, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, backupRunOf(r))
+	}
+	return out, nil
+}
+
+// BackupMailDone records that the mail about a run was dealt with. A run
+// that is gone (removed with its target, or by age) is no error.
+func (s *Store) BackupMailDone(ctx context.Context, id string) error {
+	_, err := s.r.backupRuns.Update(ctx, id, func(row *backupRunRow) error {
+		row.MailPending = false
+		return nil
+	})
+	if errors.Is(err, ablage.ErrNotFound) {
+		return nil
+	}
+	return err
 }
 
 // LastBackupRuns returns for each of the targets its newest run and its

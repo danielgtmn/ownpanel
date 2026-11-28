@@ -1,6 +1,7 @@
 import { Drawer, DrawerBackdrop, DrawerContent, DrawerTitle, DrawerTrigger } from '@ui-sdk/react/drawer'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { modules } from '../modules/registry.ts'
+import { checkRecoveryKeyOnce, resetRecoveryKeyCheck } from '../shared/backups/index.ts'
 import {
   familyStatus,
   familySummary,
@@ -38,7 +39,7 @@ const FamilyPage = lazyPage<{ domain: string; data: DomainData; allHref: string 
 export function Shell() {
   const route = useRoute()
   const { segments } = route
-  const { user } = useSession()
+  const { user, isAdmin } = useSession()
   const available = useMemo(() => visibleModules(modules, user), [user])
   const data = useDomainData()
   const phone = useMediaQuery('(max-width: 760px)')
@@ -67,6 +68,14 @@ export function Shell() {
     setShownRoute(routeKey)
     setMenuOpen(false)
   }
+
+  // The shell lives as long as a sign-in: once in it, an admin is shown a
+  // recovery key nobody confirmed yet as kept safe, on whatever page.
+  useEffect(() => {
+    if (!isAdmin) return
+    void checkRecoveryKeyOnce()
+    return resetRecoveryKeyCheck
+  }, [isAdmin])
 
   useEffect(() => {
     if (!match && !familyDomain && segments.length === 0 && first) navigate(first.basePath.replace(/^\//, ''))
