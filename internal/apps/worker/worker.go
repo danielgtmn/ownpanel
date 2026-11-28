@@ -172,7 +172,8 @@ type Worker struct {
 	preparing atomic.Bool
 	prepared  atomic.Bool
 	wake      chan struct{}
-	busy      sync.Mutex // one pass of reconcile at a time
+	busy      sync.Mutex  // one pass of reconcile at a time
+	images    imageKeeper // the images versions keep (images.go)
 }
 
 // New returns a service; Run makes it ready.

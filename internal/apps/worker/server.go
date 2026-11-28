@@ -69,6 +69,7 @@ func (w *Worker) Handler() http.Handler {
 		}
 		rw.WriteHeader(http.StatusNoContent)
 	})
+	mux.HandleFunc("PUT "+one+"/image", w.handleImage)
 	mux.HandleFunc("GET "+one+"/log", func(rw http.ResponseWriter, r *http.Request) {
 		n := 0
 		if v := r.URL.Query().Get("bytes"); v != "" {
