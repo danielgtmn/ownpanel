@@ -28,6 +28,11 @@ export function makeLive(name: string, release: string): Promise<Site> {
   return request<Site>(`${sitePath(name)}/rollback`, { method: 'POST', body: { release } })
 }
 
+/** Leaves the site's files out of every backup, or takes them in again. */
+export function setSiteBackupExcluded(name: string, excluded: boolean): Promise<Site> {
+  return request<Site>(`${sitePath(name)}/backup`, { method: 'PUT', body: { excluded } })
+}
+
 export function getBackupVersions(name: string): Promise<BackupVersions> {
   return request<BackupVersions>(`${sitePath(name)}/backup-versions`)
 }

@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
+import { BackupExclusionSection } from './BackupExclusionSection.tsx'
 import { BackupVersionList } from './BackupVersionsSection.tsx'
 import { backupVersionLabel, backupVersionPhrase, capitalized, formatSize, releasePhrase, versionContents } from './releases.ts'
 import type { BackupVersion } from './types.ts'
@@ -62,5 +63,29 @@ describe('versions in backups', () => {
     )
     expect(html).toContain('Could not look in “Storage box”: the target did not answer in time')
     expect(html).not.toContain('Every version')
+  })
+
+  it('says plainly when the site is left out of backups', () => {
+    let html = renderToStaticMarkup(<BackupVersionList data={{ versions: [], problems: [], excluded: true }} onRestore={restore} />)
+    expect(html).toContain('This site is left out of backups')
+    expect(html).toContain('No versions from before were found either.')
+    expect(html).not.toContain('Every version')
+    html = renderToStaticMarkup(<BackupVersionList data={{ versions: [version], problems: [], excluded: true }} onRestore={restore} />)
+    expect(html).toContain('These are from before.')
+    expect(html).toContain('aria-label="Versions in backups"')
+  })
+})
+
+describe('leaving a site out of backups', () => {
+  const site = { name: 'blog', owner: 'anna', domains: [], current_release: '', releases: [], backups: true }
+  const done = async () => undefined
+
+  it('says what leaving out means, and shows the state', () => {
+    let html = renderToStaticMarkup(<BackupExclusionSection site={{ ...site, backup_excluded: false }} onChanged={done} />)
+    expect(html).toContain('Leave out of backups')
+    expect(html).toContain('can’t be brought back from there')
+    expect(html).toContain('aria-checked="false"')
+    html = renderToStaticMarkup(<BackupExclusionSection site={{ ...site, backup_excluded: true }} onChanged={done} />)
+    expect(html).toContain('aria-checked="true"')
   })
 })

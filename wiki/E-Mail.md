@@ -705,6 +705,22 @@ overwritten or deleted, so it is safe to use when only some messages are
 missing: move what you need back and delete the folder afterwards. The
 owner of the mail domain and administrators can do it.
 
+### Leave a mailbox out of backups
+
+A mailbox whose mail does not need to be kept, a test mailbox say, can be
+left out of every backup: switch on **Leave out of backups** on its row.
+Its mail, calendars and contacts are then not in backups made from now on,
+so they cannot be brought back from there; backups made before keep what
+they hold. Switch it off to back it up again from the next backup on. The
+switch is there while backups are set up (administrators see it only when
+a backup target exists; for others the panel cannot tell, so it is always
+there), and on a mailbox that is left out already. The owner of the mail
+domain and administrators can change it; the activity log notes it
+(`mailbox.backup_excluded`). Restoring a mailbox that is left out answers
+that it is left out of backups. API: `PUT /api/mail/mailboxes/{id}/backup`
+with `{"excluded": true}` (see [[API|API#e-mail]]); see also
+[[Backup and Restore|Backup-and-Restore#what-is-backed-up]].
+
 ## New server address: warm it up
 
 Large providers judge new addresses by their history. For the first weeks,

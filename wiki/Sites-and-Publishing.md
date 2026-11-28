@@ -160,6 +160,22 @@ Looking through the backups connects to every backup target and can take a while
 
 Only the versions published **since the site was created** are offered. A site name can be used again after a site is deleted, and the backups still hold the versions of the earlier site under that name: they are not offered to the new site, not even to admins. Sites from panels too old to have kept the time they were created offer their versions in backups only to admins (signed in, or with an unrestricted write token).
 
+### Leaving a site out of backups
+
+A site that is built again from its repository anyway does not need to be
+in backups. On the site's page, **Backups** → **Leave out of backups**
+leaves its files out of every backup made from now on, so its versions
+cannot be brought back from there; backups made before keep what they
+hold. Switch it off to back it up again from the next backup on. The switch
+is only there when backup targets are set up and you may change the site
+(its owner and admins; not a read-only token). While a site is left out,
+**Older versions in backups** says so: it can only offer versions from
+backups made before. The activity log notes the change
+(`site.backup_excluded`).
+
+- API: `PUT /api/sites/{name}/backup` with `{"excluded": true}` or `false`; the site's `backup_excluded` shows the state (see [[API|API#sites]]).
+- See also [[Backup and Restore|Backup-and-Restore#what-is-backed-up]].
+
 ## Previews
 
 Every kept version, live or not, can be opened on an address of its own once an administrator has set a **domain for previews** (Settings → Previews; see [[Configuration|Configuration]]). Without it, versions can still be published without making them live, but they have no address.

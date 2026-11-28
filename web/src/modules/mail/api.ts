@@ -108,6 +108,21 @@ export const removeMailboxGrant = async (id: string, granteeId: string) =>
   withMailboxLists(await request<Mailbox>(`${mailboxIdPath(id)}/grants/${encodeSegment(granteeId)}`, { method: 'DELETE' }))
 export const setMailboxPassword = (id: string, password: string) =>
   request<void>(`/mail/mailboxes/${encodeSegment(id)}/password`, { method: 'POST', body: { password } })
+// The mailbox's mail, calendars and contacts are left out of every backup, or taken in again.
+export const setMailboxBackupExcluded = async (id: string, excluded: boolean) =>
+  withMailboxLists(await request<Mailbox>(`${mailboxIdPath(id)}/backup`, { method: 'PUT', body: { excluded } }))
+
+// Whether backups are set up (a backup target exists). Only admins may ask;
+// for everyone else, and when asking fails, the answer is null: not known.
+export async function backupsSetUp(): Promise<boolean | null> {
+  try {
+    const data = await request<{ targets?: unknown[] | null }>('/backups')
+    return (data.targets?.length ?? 0) > 0
+  } catch {
+    return null
+  }
+}
+
 export const setMailboxLimits = (id: string, change: LimitsChange) => updateMailbox(id, change)
 export const updateMailbox = (id: string, change: MailboxChange) =>
   request<Mailbox>(`/mail/mailboxes/${encodeSegment(id)}`, { method: 'PATCH', body: change })

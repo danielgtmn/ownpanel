@@ -11,6 +11,8 @@ import type { BackupVersion, BackupVersions } from './types.ts'
 
 type BackupVersionsSectionProps = {
   site: string
+  /** The site is left out of backups (as the site page knows it). */
+  excluded: boolean
   onRestored: () => Promise<void>
 }
 
@@ -25,7 +27,7 @@ type State =
  * backup. Looking through the backups takes a while, so it starts only
  * when asked.
  */
-export function BackupVersionsSection({ site, onRestored }: BackupVersionsSectionProps) {
+export function BackupVersionsSection({ site, excluded, onRestored }: BackupVersionsSectionProps) {
   const [state, setState] = useState<State>({ kind: 'idle' })
 
   async function look() {
@@ -77,7 +79,12 @@ export function BackupVersionsSection({ site, onRestored }: BackupVersionsSectio
       }
     >
       {state.kind === 'idle' ? (
-        <p className="muted">Looking through the backups can take a minute.</p>
+        <p className="muted">
+          {excluded
+            ? 'This site is left out of backups, so backups made since then hold none of its versions. Older backups can still have some. '
+            : ''}
+          Looking through the backups can take a minute.
+        </p>
       ) : state.kind === 'loading' ? (
         <LoadingState label="Looking through the backups…" />
       ) : state.kind === 'failed' ? (
@@ -99,12 +106,20 @@ export function BackupVersionList({ data, onRestore }: { data: BackupVersions; o
           Could not look in “{p.target_name}”: {p.error}
         </p>
       ))}
-      {data.versions.length === 0 ? (
+      {data.excluded ? (
         <p className="muted">
-          {data.problems.length === 0
-            ? 'Every version in the backups is still here.'
-            : 'No other versions found in the backups that could be read.'}
+          This site is left out of backups, so backups made since then hold none of its versions.
+          {data.versions.length === 0 ? ' No versions from before were found either.' : ' These are from before.'}
         </p>
+      ) : null}
+      {data.versions.length === 0 ? (
+        data.excluded ? null : (
+          <p className="muted">
+            {data.problems.length === 0
+              ? 'Every version in the backups is still here.'
+              : 'No other versions found in the backups that could be read.'}
+          </p>
+        )
       ) : (
         <ul className="version-list" aria-label="Versions in backups">
           {data.versions.map((version) => {

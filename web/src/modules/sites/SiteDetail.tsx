@@ -31,6 +31,7 @@ import { RunsSection } from './RunsSection.tsx'
 import { SiteFormDialog } from './SiteFormDialog.tsx'
 import { SourceSection } from './SourceSection.tsx'
 import { VersionsSection } from './VersionsSection.tsx'
+import { BackupExclusionSection } from './BackupExclusionSection.tsx'
 import { BackupVersionsSection } from './BackupVersionsSection.tsx'
 import type { Site } from './types.ts'
 
@@ -107,7 +108,9 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
       />
       <PublishSection name={site.name} previewAddresses={site.preview_addresses === true} onPublished={reload} />
       <VersionsSection site={site} onChanged={reload} />
-      {site.backups ? <BackupVersionsSection site={site.name} onRestored={reload} /> : null}
+      {site.backups ? (
+        <BackupVersionsSection site={site.name} excluded={site.backup_excluded === true} onRestored={reload} />
+      ) : null}
       <SourceSection site={site.name} />
       <RunsSection site={site.name} />
       <Section
@@ -132,6 +135,7 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
         onChanged={mainAddressChanged}
       />
       <PathRedirectsSection site={site} redirects={pathRedirects} onChanged={redirectsChanged} />
+      {site.backups ? <BackupExclusionSection site={site} onChanged={reload} /> : null}
       <Section
         title="Delete site"
         description="Takes the site offline and removes its files and all versions."
