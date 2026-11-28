@@ -339,3 +339,32 @@ func TestLogCutSecretBehindEscapes(t *testing.T) {
 		t.Errorf("the line is not marked as cut: %q", got[max(0, len(got)-60):])
 	}
 }
+
+// The raw log an older service left under the kept log's name (output as
+// printed, secrets included) is dropped, not shown (review L1).
+func TestLogDropsOldRawLog(t *testing.T) {
+	e := start(t, t.TempDir(), nil)
+	if _, err := e.w.RunVersion(context.Background(), "shop", "v1", spec()); err != nil {
+		t.Fatal(err)
+	}
+	old := "2026-11-28T11:00:00.000000000+00:00 stdout P key s3cr3t-\n2026-11-28T11:00:00.100000000+00:00 stdout F value\n"
+	os.WriteFile(e.w.keptLogPath("shop", "v1"), []byte(old), 0o600)
+	os.WriteFile(e.w.keptLogPath("shop", "v1")+".1", []byte(old), 0o600)
+	// As if the service had just started: no reading of the log yet.
+	h := e.w.hub()
+	h.mu.Lock()
+	tl := h.tails[key{"shop", "v1"}]
+	delete(h.tails, key{"shop", "v1"})
+	h.mu.Unlock()
+	if tl != nil {
+		tl.close()
+	}
+	appendRaw(t, e, "shop", "v1", "2026-11-28T12:00:00.000000000+00:00 stdout F new")
+	e.w.pumpLogs()
+	if got := readLogText(t, e, "shop", "v1", 0); got != "2026-11-28T12:00:00Z new\n" {
+		t.Errorf("log: %q", got)
+	}
+	if _, err := os.Stat(e.w.keptLogPath("shop", "v1") + ".1"); !os.IsNotExist(err) {
+		t.Error("the old file is kept")
+	}
+}

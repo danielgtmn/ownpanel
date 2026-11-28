@@ -168,6 +168,7 @@ func (w *Worker) tail(k key) *logTail {
 	t := h.tails[k]
 	if t == nil {
 		t = &logTail{subs: map[chan string]struct{}{}}
+		dropForeignLog(w.keptLogPath(k.app, k.version))
 		t.after = lastKeptTime(w.keptLogPath(k.app, k.version))
 		h.tails[k] = t
 	}
@@ -420,6 +421,28 @@ func (w *Worker) removeLogs(app, ver string) {
 	}
 	for _, p := range []string{w.rawLogPath(app, ver), w.keptLogPath(app, ver), w.keptLogPath(app, ver) + ".1"} {
 		os.Remove(p)
+	}
+}
+
+// dropForeignLog removes a kept log (and its older file) that does not
+// start with a line of the kept format: the raw log of a version run
+// before the service kept logs itself, which holds the output as printed.
+func dropForeignLog(path string) {
+	for _, p := range []string{path, path + ".1"} {
+		f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+		if err != nil {
+			continue
+		}
+		buf := make([]byte, 128)
+		n, _ := io.ReadFull(f, buf)
+		f.Close()
+		first, _, _ := bytes.Cut(buf[:n], []byte{'\n'})
+		if n == 0 {
+			continue
+		}
+		if _, _, ok := apps.SplitLogLine(string(first)); !ok {
+			os.Remove(p)
+		}
 	}
 }
 
