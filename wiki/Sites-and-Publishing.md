@@ -123,6 +123,15 @@ A site [linked to a repository](#source-repository-and-branch) with **publish on
 - **Who may:** building, cancelling and changing the build settings need the same rights as changing the site (its owner or an administrator, a `write` token, a token limited to sites only for its sites). Seeing runs, their output and the build settings (never secret values) needs the right to see the site. The build runs isolated from the panel and from other sites ([[Security|Security#builds]]), which is what lets owners who are not administrators choose its commands.
 - Without the build environment on the server, runs wait and the site page says so.
 
+### Apps: images built from the source
+
+Sites will be able to run as an app ([#32](https://github.com/danielgtmn/ownpanel/issues/32)); this part is not available yet (#143). The build of an app makes a **container image** instead of a folder of files, in the same isolated build environment ([[Security|Security#app-images]]):
+
+- **With a `Dockerfile`** (or `Containerfile`) at the root of the source, it is built as it is. Base images come from registries on the Internet; short names (`node:24-slim`) mean Docker Hub. The build's variables reach the steps as secrets only: `RUN --mount=type=secret,id=NAME` puts the value in `/run/secrets/NAME` for that step, and it is never stored in the image. A few options are refused, with the line: `RUN --network`, `RUN --security`, `RUN --device`, `RUN --mount` of any type but `secret` (no bind or cache mounts), and `ADD` of a Git repository. A step runs like a build command (same limits, no access to the server or private networks) but may change file owners and switch users, as package managers need.
+- **Without one**, a preset writes it: **Astro with the Node adapter** (`@astrojs/node` in `standalone` mode) or **Next.js** (`next start`, or the smaller standalone server with `output: 'standalone'`). It installs the packages with the site's package manager (npm, pnpm or Yarn, from the lock file), runs the `build` script, and puts only `package.json`, the production packages and the build output on a slim, pinned Node.js image. The app runs as the user `node` and listens on port 8080 (`PORT`). The Dockerfile used is in the build's log.
+- An image may take at most 2 GB unpacked (1 GB as an archive). It is handed to the app service, which keeps it for its version, so the version can be run again later, and removes it with the version. The images of one app's versions share a part of the server's space for images ([[Configuration|Configuration#apps]]); when a new one does not fit, the build fails and says so.
+- Image builds keep no cache: every build fetches its base image and packages again.
+
 ## Versions
 
 Every publish creates a version. Its id starts with a UTC timestamp, for example `20260131T120000.000Z-ab12cd`, so ids sort by time.
