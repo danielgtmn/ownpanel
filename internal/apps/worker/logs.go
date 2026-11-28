@@ -72,11 +72,9 @@ type logTail struct {
 	off int64
 	// carry is a raw line not complete yet.
 	carry []byte
-	// part is the text of a line printed in parts so far, partAt its time,
-	// partCut whether some of it was left out.
-	part    []byte
-	partAt  time.Time
-	partCut bool
+	// parts are the lines printed in parts so far, one for standard output
+	// and one for standard error (their parts may come in turns).
+	parts [2]partLine
 	// after, skip: raw lines before this time, and the first skip lines at
 	// it (the runtime gives every line of one write the same time), were
 	// kept before the service
@@ -88,6 +86,14 @@ type logTail struct {
 	keptSize int64
 	subs     map[chan string]struct{}
 	closed   bool
+}
+
+// partLine is the text of a line printed in parts so far, at its time,
+// cut whether some of it was left out.
+type partLine struct {
+	text []byte
+	at   time.Time
+	cut  bool
 }
 
 type logSource struct {
@@ -280,21 +286,25 @@ func (t *logTail) record(raw []byte, secrets []string) (string, bool) {
 	if len(f) == 4 {
 		text = f[3]
 	}
-	if len(t.part) == 0 && !t.partCut {
-		t.partAt = at
+	p := &t.parts[0]
+	if string(f[1]) == "stderr" {
+		p = &t.parts[1]
+	}
+	if len(p.text) == 0 && !p.cut {
+		p.at = at
 	}
 	// Enough to blank out a secret that starts before MaxLogLine.
 	most := apps.MaxLogLine + longest(secrets)
-	if room := most - len(t.part); room < len(text) {
+	if room := most - len(p.text); room < len(text) {
 		text = text[:max(room, 0)]
-		t.partCut = true
+		p.cut = true
 	}
-	t.part = append(t.part, text...)
+	p.text = append(p.text, text...)
 	if string(f[2]) == "P" {
 		return "", false
 	}
-	at, part, cut := t.partAt, string(t.part), t.partCut
-	t.part, t.partCut = t.part[:0], false
+	at, part, cut := p.at, string(p.text), p.cut
+	p.text, p.cut = p.text[:0], false
 	if !t.after.IsZero() {
 		// Kept before the service restarted?
 		switch {

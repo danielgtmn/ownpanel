@@ -391,3 +391,22 @@ func TestLogResumesWithinOneTime(t *testing.T) {
 		t.Errorf("log:\n%q\nwant\n%q", got, want)
 	}
 }
+
+// Parts of a line on standard output and of one on standard error that
+// come in turns stay apart (review nit).
+func TestLogPartsPerStream(t *testing.T) {
+	e := start(t, t.TempDir(), nil)
+	if _, err := e.w.RunVersion(context.Background(), "shop", "v1", spec()); err != nil {
+		t.Fatal(err)
+	}
+	appendRaw(t, e, "shop", "v1",
+		"2026-11-28T12:00:00.000000000+00:00 stdout P out-",
+		"2026-11-28T12:00:00.100000000+00:00 stderr P err-",
+		"2026-11-28T12:00:00.200000000+00:00 stdout F line",
+		"2026-11-28T12:00:00.300000000+00:00 stderr F line")
+	e.w.pumpLogs()
+	want := "2026-11-28T12:00:00Z out-line\n2026-11-28T12:00:00.1Z err-line\n"
+	if got := readLogText(t, e, "shop", "v1", 0); got != want {
+		t.Errorf("log:\n%q\nwant\n%q", got, want)
+	}
+}
