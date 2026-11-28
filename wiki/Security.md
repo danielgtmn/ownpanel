@@ -181,6 +181,17 @@ Sites will be able to run a program of their own that keeps running and answers 
 - Passwords, session secrets and access tokens are never written to the log.
 - A [[backup|Backup-and-Restore]] contains the database and the key together, so it must be protected like the server.
 
+### Backups
+
+Backups to a target off the server ([[Backup and Restore|Backup-and-Restore#backup-targets]]) are encrypted on the server and keep root away from both the network and the data:
+
+- **Encryption.** Everything on the target is sealed with AES-256-GCM (through panzerschrank) under a random data key, each object bound to its name; object names are keyed hashes, so the provider cannot test whether a known file is stored. The data key is in the target's `config`, sealed with the **recovery key**: 32 random bytes, shown to an administrator in groups of five. Without it a backup cannot be read, also not by ownpanel. The provider sees only sizes and times.
+- **The recovery key** is kept on the server sealed with `secret.key`, because backups at night need it. It is handed out only to an administrator signed in with a password (never to an access token or an agent), shown again until one confirms it is kept safe, and never after that; every time it is shown is in the activity log, never the key itself.
+- **Who does what.** Root (`ownpaneld backup-target`, `restore`, and `ownpanel-backup.service` for the schedules of the panel) only starts processes and passes streams between them: the database, the sites, the certificates and the mail are read by processes running as the owner of each directory, and only a process running as the system user `ownpanel-backup` opens connections to the target. Every process root starts gets a session of its own (no terminal), stops when root's process ends, and its error output is cleaned before it is printed.
+- **The panel hands the work over** like an update: a `job` file sealed with `secret.key` and a "back up now" request in `/var/lib/ownpanel-backup-worker/requests`; the worker moves a request into its own directory before it looks at it and reads the job through a process running as the panel's user, so root never opens a file at a path the panel controls.
+- **Restoring** treats the target and the `ownpanel-backup` process as untrusted: root writes only below the directory each part belongs in, never through or below a link, only into folders the backup created, never over existing data (unless asked to move it aside), and follows every link in the backup the way the file system will, refusing one that leads outside its part. Restoring one site version or one mailbox from the panel runs as the panel's user and goes through the same checks as an upload or a mail import.
+- Credentials of targets are sealed in the database, never returned by the API, scrubbed from errors and logs; problems are shown to people in plain words, the technical error is only in the server log.
+
 ### GitHub
 
 Administrators connect GitHub accounts and organisations through an app the panel creates on GitHub ([[GitHub|GitHub]]).
@@ -288,6 +299,7 @@ One-time links are valid for 15 minutes, for one site, and work once. They are r
 - **Pull requests from the same repository get the site's secrets.** Anyone who may push a branch to the repository can open one; protect the linked branch on GitHub and switch previews of pull requests off for sites whose secrets must only reach reviewed code.
 - **Repositories by address have been tested against a local Gitea** (fetching over SSH with a deploy key, a changed server key, real signed push notifications, a replayed and a tampered one) **and with test notifications in each host's format**, not with real deliveries from GitHub, GitLab, Forgejo or Bitbucket, and fetching over HTTPS only against a test server.
 - **GitHub's notices have only been tested against a stand-in of GitHub**, not with real deliveries from github.com. A notice refused for its size or a rate limit is lost unless someone redelivers it on GitHub (GitHub does not retry by itself).
+- **Backups to real providers are not tested yet:** S3 only against MinIO, SFTP only against a container, not against AWS, Hetzner Object Storage or a Hetzner Storage Box, and the root-side worker only in systemd containers.
 - **A rollback does not restore the database.** If a new version migrated it and the old one cannot read it, restore the backup made before the update.
 
 To report a problem, open an issue at <https://github.com/danielgtmn/ownpanel>.
