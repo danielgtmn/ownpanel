@@ -929,12 +929,18 @@ func (s *Service) AddBackupTarget(ctx context.Context, a Actor, in BackupTargetI
 		return BackupTargetAdded{}, storeError(err)
 	}
 	out := BackupTargetAdded{}
-	if !shown {
+	// Only a password sign-in gets the key here, like from RecoveryKey: an
+	// access token could otherwise read it by adding a target. An admin
+	// sees it at the next password sign-in instead.
+	if !shown && a.Via == ViaSession {
 		out.RecoveryKey = key
 	}
 	detail := c.String()
 	if adopted {
 		detail += ", with the backups already there"
+	}
+	if !shown && out.RecoveryKey == "" {
+		detail += "; the recovery key is shown at an administrator's next password sign-in"
 	}
 	if out.RecoveryKey != "" {
 		detail += "; the recovery key was handed out and waits to be confirmed as kept safe"
@@ -980,6 +986,11 @@ func (s *Service) RecoveryKey(ctx context.Context, a Actor) (string, error) {
 // nothing.
 func (s *Service) ConfirmRecoveryKey(ctx context.Context, a Actor) error {
 	if err := s.needRecoveryKey(a); err != nil {
+		return err
+	}
+	// Whoever cannot see the key may not declare it kept safe: after that it
+	// is never shown again.
+	if err := needSession(a, "confirming the recovery key"); err != nil {
 		return err
 	}
 	b := s.backups

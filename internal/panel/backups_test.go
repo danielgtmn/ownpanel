@@ -324,6 +324,7 @@ func TestBackupRecoveryKeyConfirm(t *testing.T) {
 	// An admin's write token is no password sign-in: it may not see the key.
 	_, err = w.svc.RecoveryKey(ctx, rootWriteTok)
 	wantKind(t, err, Forbidden)
+	wantKind(t, w.svc.ConfirmRecoveryKey(ctx, rootWriteTok), Forbidden)
 	// Each time it was shown is in the activity log, never the key itself.
 	shown := w.activity(t, "backup.recovery_key_shown")
 	if len(shown) != 1 || shown[0].Actor != "root" || strings.Contains(shown[0].Detail, key) {
@@ -888,4 +889,29 @@ func TestBackupWithoutWorker(t *testing.T) {
 	svc.backups = newBackups(BackupConfig{})
 	_, err = svc.TestBackupSettings(ctx, admin, s3Settings("b1"))
 	wantKind(t, err, Conflict)
+}
+
+// A target added with an access token does not hand out the recovery key:
+// it waits for an administrator's password sign-in.
+func TestBackupAddWithTokenKeepsKey(t *testing.T) {
+	w := newBackupWorld(t)
+	ctx := context.Background()
+	added, err := w.svc.AddBackupTarget(ctx, rootWriteTok, BackupTargetInput{Name: "S3", Settings: s3Settings("b1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if added.RecoveryKey != "" {
+		t.Fatal("an access token got the recovery key")
+	}
+	st, _ := w.svc.BackupStatus(ctx, admin)
+	if !st.RecoveryKeyUnconfirmed {
+		t.Fatalf("%+v", st)
+	}
+	key, err := w.svc.RecoveryKey(ctx, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backuprepo.ParseRecoveryKey(key); err != nil {
+		t.Fatalf("recovery key %q: %v", key, err)
+	}
 }
