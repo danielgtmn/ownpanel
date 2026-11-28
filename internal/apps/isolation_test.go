@@ -1623,6 +1623,33 @@ func TestWithoutFilter(t *testing.T) {
 	})
 }
 
+// `systemctl reload nftables` flushes the whole ruleset; the tables of
+// apps and builds are back when it returns, and the app answers again,
+// started anew by the app service if the runtime killed it in the moment
+// between (security re-review L-a).
+func TestNftablesReload(t *testing.T) {
+	c := client(t)
+	v := start(t, c, "iso-nftreload", "serve", nil, apps.Limits{})
+	if exec.Command("systemctl", "is-active", "--quiet", "nftables").Run() != nil {
+		// Its start flushes the ruleset too; the setup puts the table back.
+		run(t, "systemctl", "start", "nftables")
+	}
+	run(t, "systemctl", "reload", "nftables")
+	run(t, "nft", "list", "table", "inet", "ownpanel_apps")
+	if _, err := os.Stat("/etc/systemd/system/nftables.service.d/ownpanel-build.conf"); err == nil {
+		run(t, "nft", "list", "table", "inet", "ownpanel_build")
+	}
+	c = client(t)
+	waitFor(t, "the app to answer after the reload", time.Minute, func() bool {
+		in, err := c.Get(context.Background(), v.app, v.ver)
+		if err != nil || in.State != apps.StateRunning {
+			return false
+		}
+		body, err := httpGetAsCaddy(t, in.Upstream, "/")
+		return err == nil && strings.Contains(body, "hello from "+v.id)
+	})
+}
+
 // Another user who listens on an app's port before the app gets it
 // receives nothing: only the runtime's sockets may answer there. The app
 // cannot start on that port and has no address while it does not run
