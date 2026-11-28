@@ -321,6 +321,10 @@ func (s *Service) StopApp(ctx context.Context, a Actor, name, version string) (A
 	if err := needWrite(a); err != nil {
 		return AppVersion{}, err
 	}
+	// The service keeps it stopped once asked, also when the caller goes
+	// away meanwhile: the activity log must say so.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
+	defer cancel()
 	in, err := s.appControl().Stop(ctx, app.Site, v.Version)
 	if err != nil {
 		return AppVersion{}, appError(err)

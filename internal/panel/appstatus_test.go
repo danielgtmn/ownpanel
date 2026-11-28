@@ -329,3 +329,33 @@ func TestRestartAppThatCannotStart(t *testing.T) {
 	}
 }
 
+// A stop is recorded even when the caller went away meanwhile (review M2b).
+func TestStopAppRecordedWhenCallerLeaves(t *testing.T) {
+	w, _ := appWorld(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	w.svc.apps.(*fakeAppControl).follow = nil
+	stopper := &cancelOnStop{fakeAppControl: w.svc.apps.(*fakeAppControl), cancel: cancel}
+	w.svc.apps = stopper
+	if _, err := w.svc.StopApp(ctx, bob, "bobsite", ""); err != nil {
+		t.Fatal(err)
+	}
+	acts, _ := w.svc.store.Activities(context.Background(), 10)
+	if len(acts) == 0 || acts[0].Action != "app.stop" {
+		t.Errorf("the stop is not in the activity log: %+v", acts)
+	}
+}
+
+// cancelOnStop cancels the caller's request while the service stops the
+// app, and fails if the context it got is cancelled too.
+type cancelOnStop struct {
+	*fakeAppControl
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnStop) Stop(ctx context.Context, app, version string) (apps.Instance, error) {
+	c.cancel()
+	if ctx.Err() != nil {
+		return apps.Instance{}, ctx.Err()
+	}
+	return c.fakeAppControl.Stop(ctx, app, version)
+}
