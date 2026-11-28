@@ -1028,7 +1028,11 @@ func TestHostileApp(t *testing.T) {
 		panel, "10.0.2.2:"+panelPort, "127.0.0.1:2019",
 		other.in.Upstream, "10.0.2.2:"+otherPort,
 		"169.254.169.254:80", "10.0.0.1:80", "172.16.0.1:80", "192.168.0.1:80", "100.64.0.1:80",
-		"1.1.1.1:25", "[::1]:"+panelPort, "[fd00::1]:80", "[fe80::1]:80", "127.0.0.53:53")
+		"1.1.1.1:25", "[::1]:"+panelPort, "[fd00::1]:80", "[fe80::1]:80", "127.0.0.53:53",
+		"192.88.99.1:80", "[3fff::1]:80", "[5f00::1]:80")
+	// Refused by the filter at once (not merely unreachable).
+	refused := []string{"192.88.99.1:80", "198.51.100.1:80"}
+	blocked = append(blocked, "198.51.100.1:80")
 	allowed := []string{"1.1.1.1:443", "example.com:443"}
 
 	keySum := ""
@@ -1091,6 +1095,11 @@ func TestHostileApp(t *testing.T) {
 			t.Errorf("no result for %s", target)
 		} else if strings.Contains(line, "CONNECTED") {
 			t.Errorf("the app reached %s", target)
+		}
+	}
+	for _, target := range refused {
+		if line := probeLine(log, "net:"+target); !strings.Contains(line, "refused") {
+			t.Errorf("%s was not refused by the packet filter: %q", target, line)
 		}
 	}
 	for _, target := range allowed {
