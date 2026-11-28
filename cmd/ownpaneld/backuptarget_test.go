@@ -93,7 +93,9 @@ func TestBackupTargetCommandLine(t *testing.T) {
 	}
 	ms.Close()
 
-	// Older than the cache's racy window, so the second run may use it.
+	// Older than the cache's racy window, so the second run may use it: the
+	// modification time is set back, the change time (which Chtimes sets to
+	// now) has to age.
 	old := time.Now().Add(-time.Hour)
 	for _, dir := range []string{data, mailDir, caddyDir} {
 		filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
@@ -103,6 +105,7 @@ func TestBackupTargetCommandLine(t *testing.T) {
 			return nil
 		})
 	}
+	time.Sleep(2100 * time.Millisecond)
 
 	conf := filepath.Join(etc, "backup-target.json")
 	if err := os.WriteFile(conf, []byte(`{"type": "local", "dir": "`+targetDir+`"}`), 0o600); err != nil {
@@ -140,7 +143,10 @@ func TestBackupTargetCommandLine(t *testing.T) {
 	objects1 := countFiles(t, filepath.Join(targetDir, "objects"))
 	out2, err2 := c.must(cmd("run", runFlags...)...)
 	objects2 := countFiles(t, filepath.Join(targetDir, "objects"))
-	if objects1 == 0 || objects2-objects1 > 2 {
+	// The second run uploads no file again; only the pages of the parts
+	// whose entries changed (the databases are read anew each time) are new,
+	// at most one per part here.
+	if objects1 == 0 || objects2-objects1 > 6 {
 		t.Errorf("objects after the first run %d, after the second %d", objects1, objects2)
 	}
 	for _, s := range []string{out1, err1, out2, err2} {
@@ -148,8 +154,10 @@ func TestBackupTargetCommandLine(t *testing.T) {
 			t.Fatal("the recovery key appears in the output of run")
 		}
 	}
-	if !strings.Contains(err2, "unchanged since the last run") {
-		t.Errorf("second run did not use the cache:\n%s", err2)
+	// Every file of the folders and the mail carries the identity records
+	// the cache needs: the page, the two certificates and the message.
+	if m := regexp.MustCompile(`(\d+) files unchanged since the last run`).FindStringSubmatch(err2); m == nil || m[1] != "4" {
+		t.Errorf("second run did not use the cache for every unchanged file:\n%s", err2)
 	}
 	id1, id2 := strings.TrimSpace(out1), strings.TrimSpace(out2)
 

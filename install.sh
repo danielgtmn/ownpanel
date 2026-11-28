@@ -55,7 +55,8 @@ MAIL_DATA=/var/lib/ownpanel-mail
 # Backups to a target (ownpaneld backup-target): root reads the parts as
 # their owners and pipes them into a child running as this user, which
 # encrypts and uploads them, so root never talks to the network. Its
-# directory (0700) holds only a cache of which files were unchanged.
+# directory (0700) holds only its cache (backup-target -cache): which files
+# were unchanged, and the id that lets it take over its own stale lock.
 BACKUP_USER=ownpanel-backup
 BACKUP_HOME=/var/lib/ownpanel-backup
 MAIL_ADMIN_ARG="-mail-admin unix:///run/ownpanel-mail/admin.sock"
@@ -755,6 +756,7 @@ install_files() {
   install -d -m 1770 -o root -g ownpanel "$UPDATE_DIR"
   install -d -m 0700 -o root -g root "$BACKUP_DIR"
   install -d -m 0700 -o "$BACKUP_USER" -g "$BACKUP_USER" "$BACKUP_HOME"
+  install -d -m 0700 -o "$BACKUP_USER" -g "$BACKUP_USER" "$BACKUP_HOME/cache"
   migrate_layout
   install -d -m 0755 "$ETC"
   install -m 0644 "$src/deploy/caddy-bootstrap.json" "$ETC/caddy-bootstrap.json"

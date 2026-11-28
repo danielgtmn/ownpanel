@@ -174,7 +174,7 @@ So that later runs can open the target without asking, the server keeps the key 
 
 ### Who does what
 
-Run as root, like `ownpaneld backup`: the database is copied by a process running as `ownpanel`, the mail data by one running as `ownpanel-mail`, the sites and `mail-tls` as `ownpanel`, Caddy's storage as `caddy`; root never opens files in those directories itself. Encrypting and uploading happen in a process running as the user `ownpanel-backup` (created by the installer and by updates), which root hands the settings, the recovery key and the data to through a pipe: root itself never connects to the target. That process keeps a cache in `/var/lib/ownpanel-backup/cache` that saves reading unchanged files again (`-cache ""` turns it off); it holds file names and sizes, no content.
+Run as root, like `ownpaneld backup`: the database is copied by a process running as `ownpanel`, the mail data by one running as `ownpanel-mail`, the sites and `mail-tls` as `ownpanel`, Caddy's storage as `caddy`; root never opens files in those directories itself. Encrypting and uploading happen in a process running as the user `ownpanel-backup` (created by the installer and by updates), which root hands the settings, the recovery key and the data to through a pipe: root itself never connects to the target. That process keeps a cache in `/var/lib/ownpanel-backup/cache` that saves hashing unchanged files again (`-cache ""` turns it off); it holds file names, sizes, times and inode numbers, no content, and a random id of this installation, so a backup can take over at once the lock a crashed run of this server left behind. Deleting the folder only makes the next run hash every file again.
 
 | Flag | Default | |
 |---|---|---|
