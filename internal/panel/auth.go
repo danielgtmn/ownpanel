@@ -203,6 +203,15 @@ func (s *Service) refreshActor(ctx context.Context, a Actor) (Actor, error) {
 	switch a.Via {
 	case ViaToken:
 		t, u, err = s.store.TokenByHash(ctx, a.tokenHash)
+	case ViaOAuth:
+		// The program may act as long as the person has not taken its
+		// access back.
+		if u, err = s.store.User(ctx, a.UserID); err == nil {
+			var ok bool
+			if ok, err = s.programConnected(ctx, u, a.oauthClient); err == nil && !ok {
+				err = store.ErrNotFound
+			}
+		}
 	case ViaSession:
 		if u, err = s.store.User(ctx, a.UserID); err == nil {
 			var ok bool
@@ -220,8 +229,11 @@ func (s *Service) refreshActor(ctx context.Context, a Actor) (Actor, error) {
 		return Actor{}, store.ErrNotFound
 	}
 	fresh := Actor{UserID: u.ID, Name: u.Name, Admin: u.Role == store.RoleAdmin, Via: a.Via, sessionID: a.sessionID, authUserID: u.AuthUserID}
-	if a.Via == ViaToken {
+	switch a.Via {
+	case ViaToken:
 		fresh.ReadOnly, fresh.Sites, fresh.tokenName, fresh.tokenHash = t.Access != "write", t.Sites, t.Name, a.tokenHash
+	case ViaOAuth:
+		fresh.tokenName, fresh.oauthClient = a.tokenName, a.oauthClient
 	}
 	return fresh, nil
 }

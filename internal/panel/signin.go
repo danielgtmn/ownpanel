@@ -47,10 +47,15 @@ func (s *Service) initAuth(ctx context.Context) error {
 	cfg := sesam.Config{
 		Store: s.store.Ablage(),
 		// BaseURL, cookie and request header settings only matter for
-		// sesam's own HTTP handler, which the panel does not use.
+		// sesam's own HTTP handler, which the panel uses only for OAuth
+		// (oauth.go, which sets BaseURL); sign-in, cookies and request
+		// checks are the panel's own.
 		BaseURL: "http://localhost",
 		Session: sesam.SessionConfig{IdleTimeout: SessionIdleTimeout, MaxLifetime: SessionLifetime},
 		Now:     func() time.Time { return s.now() },
+		// Limits of sesam's own endpoints (registering programs) count
+		// per client, not per loopback address of the local web server.
+		ClientIP: s.clientIP,
 	}
 	if s.mail != nil {
 		// Whether a reset mail can actually go out is decided per request
@@ -64,6 +69,13 @@ func (s *Service) initAuth(ctx context.Context) error {
 	if s.secrets != nil {
 		s.tf = twofactor.New(twofactor.Options{Box: s.secrets, Issuer: twoFactorIssuer})
 		cfg.Plugins = append(cfg.Plugins, s.tf)
+	}
+	if base := s.oauthBaseURL(); base != "" {
+		// sesam builds the addresses of its OAuth endpoints from BaseURL.
+		cfg.BaseURL = base
+		s.oauthBase = base
+		s.oa = newOAuth(base)
+		cfg.Plugins = append(cfg.Plugins, s.oa)
 	}
 	var err error
 	if s.auth, err = sesam.New(cfg); err != nil {

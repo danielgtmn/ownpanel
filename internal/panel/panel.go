@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/danielgtmn/sesam/v2"
+	"github.com/danielgtmn/sesam/v2/plugins/oauthserver"
 	"github.com/danielgtmn/sesam/v2/plugins/password"
 	"github.com/danielgtmn/sesam/v2/plugins/twofactor"
 
@@ -50,6 +52,12 @@ type Config struct {
 	// SetupCodeFile holds the one-time code for creating the first admin.
 	SetupCodeFile string
 
+	// ClientIP returns the address of the client of a request, for the
+	// limits sesam counts itself (registering programs for OAuth). Behind
+	// the local web server the peer is always the loopback address, so
+	// the front door's own logic (X-Forwarded-For from loopback) goes
+	// here. Nil: the peer address.
+	ClientIP func(*http.Request) string
 	// Secrets encrypts the tokens of DNS connections. Without it no DNS
 	// connection can be added or used.
 	Secrets *panzerschrank.Box
@@ -136,9 +144,14 @@ type Service struct {
 	// signin.go), pw is its password plugin, tf its two-factor plugin (nil
 	// without Config.Secrets, see twofactor.go). passwordChecks bounds the
 	// password checks in flight.
-	auth           *sesam.Auth
-	pw             *password.Plugin
-	tf             *twofactor.Plugin
+	auth *sesam.Auth
+	pw   *password.Plugin
+	tf   *twofactor.Plugin
+	// oa is the OAuth server for programs like MCP connectors (oauth.go);
+	// nil without a panel domain at startup. oauthBase is its address.
+	oa             *oauthserver.Plugin
+	oauthBase      string
+	clientIP       func(*http.Request) string
 	passwordChecks chan struct{}
 	uploads        uploads
 
@@ -256,6 +269,7 @@ func New(cfg Config) (*Service, error) {
 		startupGrace:    15 * time.Second,
 		startupRetry:    250 * time.Millisecond,
 		secrets:         cfg.Secrets,
+		clientIP:        cfg.ClientIP,
 		serverIPs:       slices.Clone(cfg.ServerIPs),
 		newProvider:     cfg.NewDNSProvider,
 		resolver:        cfg.Resolver,
@@ -786,6 +800,7 @@ func (s *Service) syncSaved(ctx context.Context) error {
 // retries often and quietly; only then does it warn.
 func (s *Service) Run(ctx context.Context, interval time.Duration) {
 	go s.runMail(ctx, interval)
+	go s.cleanUpAuth(ctx)
 	healthy := true
 	starting := true
 	graceEnd := time.Now().Add(s.startupGrace)

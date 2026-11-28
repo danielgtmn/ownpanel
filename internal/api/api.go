@@ -64,6 +64,7 @@ type Server struct {
 var routeGroups = []func(*Server, *http.ServeMux){
 	(*Server).sessionRoutes,
 	(*Server).accountRoutes,
+	(*Server).oauthRoutes,
 	(*Server).tokenRoutes,
 	(*Server).siteRoutes,
 	(*Server).userRoutes,
@@ -97,10 +98,11 @@ func (s *Server) Handler() http.Handler {
 		writeError(w, http.StatusNotFound, "no such API endpoint")
 	})
 	// The few routes reached without a session or token (GitHub's
-	// deliveries) bypass authenticate, matched by method and exact path;
+	// deliveries, the OAuth endpoints sesam serves) bypass authenticate, matched by method and exact path;
 	// everything else goes through it unchanged.
 	outer := http.NewServeMux()
 	s.webhookRoutes(outer)
+	s.oauthSesamRoutes(outer)
 	outer.Handle("/", s.authenticate(mux))
 	return apiHeaders(s.Build, outer)
 }
@@ -189,6 +191,9 @@ func peerIsLoopback(r *http.Request) bool {
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
 }
+
+// ClientIP is clientIP for other packages (panel.Config.ClientIP).
+func ClientIP(r *http.Request) string { return clientIP(r) }
 
 // clientIP is the direct peer, or the last X-Forwarded-For entry (the one
 // the local proxy added) when the peer is loopback.

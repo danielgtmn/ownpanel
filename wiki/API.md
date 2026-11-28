@@ -140,6 +140,21 @@ Domains whose DNS is managed elsewhere: kept in your panel as domains of their o
 | `POST` | `/api/account/two-factor/backup-codes` | password sign-in | `{"code"}` from the app or a backup code | `{"backup_codes": [10 codes]}`; the old ones stop working. `400` no code, `401` `invalid_code`, `409` it is off, `429` |
 | `POST` | `/api/account/two-factor/disable` | password sign-in | `{"code"}` from the app or a backup code | `204`. `400` no code, `401` `invalid_code`, `409` it is off, `429` |
 
+### Connected programs (OAuth)
+
+Only when the panel has a domain (see [[MCP|MCP#connect-with-sign-in-oauth]]); otherwise these answer `404`.
+
+| Method | Path | Who | Request | Response |
+|---|---|---|---|---|
+| `GET` | `/.well-known/oauth-authorization-server` | open, any origin | | the authorization server metadata (RFC 8414) |
+| `GET` | `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-protected-resource` | open, any origin | | the metadata of the MCP endpoint (RFC 9728): `resource`, `authorization_servers`, `scopes_supported: ["ownpanel"]` |
+| `GET` | `/api/auth/oauth2/authorize` | the browser | OAuth 2.1 authorization request (PKCE S256, `resource` = the MCP address) | redirects to the sign-in page (`/?return_to=…`), the consent page (`/oauth/consent?request=…`) or back to the program |
+| `POST` | `/api/auth/oauth2/token`, `/revoke`, `/introspect`, `/register` | open, any origin | as in OAuth 2.1, RFC 7009, RFC 7662 (programs with a secret), RFC 7591; registering is limited to 20 programs an hour per address | tokens are bound to the MCP address and work only there |
+| `GET` | `/api/auth/oauth2/request?id=` | password sign-in | | `{"client": {"client_id", "client_name", "kind", …}, "scopes": [{"name", "description"}], "resource", "redirect_uri"}`. `404` expired or not yours |
+| `POST` | `/api/auth/oauth2/consent` | password sign-in | `{"request", "accept": bool}` | `{"redirect_to"}`: send the browser there |
+| `GET` | `/api/auth/oauth2/consents` | password sign-in | | `{"consents": [{"client", "scopes", "created_at", "updated_at"}]}`: the programs you allowed |
+| `POST` | `/api/auth/oauth2/consents/revoke` | password sign-in | `{"client_id"}` | `204`; the program's tokens stop working. `404` no such program |
+
 ### Access tokens
 
 | Method | Path | Who | Request | Response |
