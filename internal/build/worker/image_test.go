@@ -48,6 +48,9 @@ func TestImageFromDockerfile(t *testing.T) {
 		if r.Dockerfile != filepath.Join(r.Context, "Dockerfile") {
 			t.Errorf("dockerfile %s", r.Dockerfile)
 		}
+		if strings.Join(r.Bases, ",") != "docker.io/library/node:24-slim" {
+			t.Errorf("bases %v", r.Bases)
+		}
 		// The tree is readable for the image's users, the variables are
 		// files of secrets only.
 		fi, err := os.Stat(filepath.Join(r.Context, "server.js"))
@@ -127,6 +130,9 @@ func TestImageFromPreset(t *testing.T) {
 		if !strings.HasPrefix(r.Dockerfile, filepath.Join(e.w.slotDir(0), "control")) {
 			t.Errorf("the preset's Dockerfile is in %s", r.Dockerfile)
 		}
+		if ref, _ := build.FindImage(build.Images, "node-22"); len(r.Bases) != 1 || r.Bases[0] != ref.Ref {
+			t.Errorf("bases %v", r.Bases)
+		}
 		return ImageResult{ImageID: id}, os.WriteFile(r.Archive, archive, 0o600)
 	}
 	s := imageSpec("acme-astro")
@@ -186,6 +192,7 @@ func TestImageOutcomes(t *testing.T) {
 		"exit":      {ImageResult{ExitCode: 1}, nil, build.ReasonExit},
 		"memory":    {ImageResult{ExitCode: 137, OutOfMemory: true}, nil, build.ReasonMemory},
 		"too large": {ImageResult{ImageID: id, TooLarge: true}, nil, build.ReasonImage},
+		"onbuild":   {ImageResult{Refused: "the image x has ONBUILD triggers"}, nil, build.ReasonImage},
 		"tampered":  {ImageResult{ImageID: id}, bytes.Replace(good, []byte("layer of acme"), []byte("layer of evil"), 1), build.ReasonInternal},
 		"other id":  {ImageResult{ImageID: "sha256:" + strings.Repeat("ab", 32)}, good, build.ReasonInternal},
 	} {
@@ -221,6 +228,20 @@ func TestImageSpecValidate(t *testing.T) {
 	} {
 		if bad.Validate() == nil {
 			t.Errorf("accepted %+v", bad)
+		}
+	}
+}
+
+func TestHasOnBuild(t *testing.T) {
+	for config, want := range map[string]bool{
+		`{"config":{"Cmd":["sh"]},"container_config":{}}`: false,
+		`{"config":{"OnBuild":null}}`:                     false,
+		`{"config":{"OnBuild":["RUN --network=host x"]}}`: true,
+		`{"container_config":{"OnBuild":["RUN x"]}}`:      true,
+		`not json`: true,
+	} {
+		if got := hasOnBuild([]byte(config)); got != want {
+			t.Errorf("%s: %v", config, got)
 		}
 	}
 }

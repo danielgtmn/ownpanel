@@ -4,8 +4,10 @@ package worker
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -63,7 +65,7 @@ func (p *Podman) imageBuildArgs(r ImageRun, parent, iidFile string) []string {
 		"--layers=false",
 		"--isolation", "rootless",
 		"--network", "private",
-		"--pull=missing",
+		"--pull=never",
 		"--format", "oci",
 		"--http-proxy=false",
 	}
@@ -128,6 +130,27 @@ func (p *Podman) BuildImage(ctx context.Context, r ImageRun) (ImageResult, error
 	// Buildah puts each step's container right into the group it is
 	// given: a leaf of its own next to Podman's.
 	parent := p.parent + "/" + group + "/steps"
+
+	// The images it builds on, fetched first and checked: then the build
+	// runs without fetching anything (--pull=never).
+	for _, ref := range r.Bases {
+		fmt.Fprintf(r.Output, "ownpanel: fetching %s\n", ref)
+		pull := exec.Command(store.Binary(), append(store.Global(), "pull", "--quiet", "--", ref)...)
+		pres, err := p.runInGroup(ctx, pull, store, procs, r)
+		if err != nil || pres.Killed || pres.ExitCode != 0 {
+			if pres.ExitCode == 0 && !pres.Killed {
+				pres.ExitCode = 1
+			}
+			return pres, err
+		}
+		out, err := store.Run(ctx, time.Minute, "image", "inspect", "--format", "{{.ID}}", "--", ref)
+		if err != nil {
+			return ImageResult{}, err
+		}
+		if config, err := imageConfig(store.Storage, strings.TrimSpace(string(out))); err != nil || hasOnBuild(config) {
+			return ImageResult{Refused: fmt.Sprintf("the image %s has ONBUILD triggers (or they could not be read); builds on this server do not run them", ref)}, nil
+		}
+	}
 
 	// The steps.
 	iid := filepath.Join(r.Control, "image-id")
@@ -262,4 +285,22 @@ func (p *Podman) runInGroup(ctx context.Context, cmd *exec.Cmd, store *sandbox.P
 		return res, err
 	}
 	return res, nil
+}
+
+// imageConfig reads an image's configuration as its registry sent it, from
+// the build's own store: Podman's inspect shows only the OCI part, without
+// ONBUILD. The file is containers/storage's "big data" of the image, named
+// by its digest.
+func imageConfig(storage, id string) ([]byte, error) {
+	id = strings.TrimPrefix(id, "sha256:")
+	if !build.ImageIDRe.MatchString("sha256:" + id) {
+		return nil, errors.New("not an image ID")
+	}
+	name := "=" + base64.StdEncoding.EncodeToString([]byte("sha256:"+id))
+	f, err := os.Open(filepath.Join(storage, "overlay-images", id, name))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, 4<<20))
 }

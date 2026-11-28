@@ -399,6 +399,23 @@ func TestRefusedDockerfiles(t *testing.T) {
 	}
 }
 
+// TestOnBuildBase: a base image with ONBUILD triggers (here the old
+// official node:8-onbuild, still on Docker Hub) is not used: its triggers
+// would run steps the check of the Dockerfile never saw.
+func TestOnBuildBase(t *testing.T) {
+	bc, _ := clients(t)
+	b, log := buildImage(t, bc, "iso-img-onbuild", map[string]string{
+		"Dockerfile":   "FROM docker.io/library/node:8-onbuild\n",
+		"package.json": "{}",
+	}, "", build.Limits{}, nil)
+	if b.State != build.StateFailed || b.Reason != build.ReasonImage || !strings.Contains(b.Message, "ONBUILD") {
+		t.Errorf("%s %s %s\n%s", b.State, b.Reason, b.Message, log)
+	}
+	if strings.Contains(log, "STEP") {
+		t.Errorf("a step ran:\n%s", log)
+	}
+}
+
 // TestHugeImage: an image above the limit is not handed over.
 func TestHugeImage(t *testing.T) {
 	bc, _ := clients(t)

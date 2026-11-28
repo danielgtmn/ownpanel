@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -40,6 +41,10 @@ type ImageRun struct {
 	// Context is the build context (the workspace), Dockerfile the file
 	// to build (in the workspace, or the preset's in Control).
 	Context, Dockerfile string
+	// Bases are the images the Dockerfile builds on, references to
+	// registries (build.ParseDockerfile). The runtime fetches them first,
+	// refuses one with ONBUILD triggers, and builds without fetching more.
+	Bases []string
 	// Store is the build's own image store (in the slot), Control its
 	// control folder (the secrets, one file each).
 	Store, Control string
@@ -63,6 +68,8 @@ type ImageResult struct {
 	ImageID    string
 	ImageBytes int64
 	TooLarge   bool
+	// Refused says for people why a base image was not used.
+	Refused string
 }
 
 func (w *Worker) imagePath(id uint64) string {
@@ -81,7 +88,7 @@ func (w *Worker) executeImage(ctx context.Context, j *job, ws, ctl string, resol
 		w.log.Error("preparing an image build", "build", spec.ID, "err", err)
 		return failed(build.ReasonInternal, "the image build could not be prepared")
 	}
-	dockerfile, recipe, err := w.imageRecipe(ws, ctl, spec, base, logf)
+	dockerfile, recipe, bases, err := w.imageRecipe(ws, ctl, spec, base, logf)
 	if err != nil {
 		var ae *presets.AppError
 		switch {
@@ -125,7 +132,7 @@ func (w *Worker) executeImage(ctx context.Context, j *job, ws, ctl string, resol
 	mask := newMasker(logf, mergeSecrets(spec))
 	seen := &fullDetector{w: mask}
 	res, err := builder.BuildImage(runCtx, ImageRun{
-		ID: spec.ID, Context: ws, Dockerfile: dockerfile, Store: store, Control: ctl,
+		ID: spec.ID, Context: ws, Dockerfile: dockerfile, Bases: bases, Store: store, Control: ctl,
 		Secrets: names, Archive: w.imagePath(spec.ID), Limits: j.limits,
 		Resolvers: resolvers, Output: seen,
 	})
@@ -142,6 +149,9 @@ func (w *Worker) executeImage(ctx context.Context, j *job, ws, ctl string, resol
 	if res.Killed {
 		os.Remove(w.imagePath(spec.ID))
 		return w.killed(runCtx, j, true)
+	}
+	if res.Refused != "" {
+		return failed(build.ReasonImage, "%s", res.Refused)
 	}
 	if res.OutOfMemory {
 		return failed(build.ReasonMemory, "the build used more than its %d MB of memory and was stopped", j.limits.MemoryBytes>>20)
@@ -193,10 +203,10 @@ func (w *Worker) checkImage(j *job, res ImageResult) outcome {
 
 // imageRecipe finds what the image is built from: the tree's Dockerfile,
 // checked, or the Dockerfile of a preset, written to the control folder.
-func (w *Worker) imageRecipe(ws, ctl string, spec build.Spec, base build.Image, logf *logFile) (dockerfile, recipe string, err error) {
+func (w *Worker) imageRecipe(ws, ctl string, spec build.Spec, base build.Image, logf *logFile) (dockerfile, recipe string, bases []string, err error) {
 	root, err := os.OpenRoot(ws)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	defer root.Close()
 	for _, name := range build.DockerfileNames {
@@ -205,29 +215,30 @@ func (w *Worker) imageRecipe(ws, ctl string, spec build.Spec, base build.Image, 
 			continue
 		}
 		if err != nil {
-			return "", "", err
+			return "", "", nil, err
 		}
 		if !fi.Mode().IsRegular() {
-			return "", "", &build.DockerfileError{Msg: name + " is not a plain file"}
+			return "", "", nil, &build.DockerfileError{Msg: name + " is not a plain file"}
 		}
 		f, err := root.Open(name)
 		if err != nil {
-			return "", "", err
+			return "", "", nil, err
 		}
 		data, err := io.ReadAll(io.LimitReader(f, build.MaxDockerfileBytes+1))
 		f.Close()
 		if err != nil {
-			return "", "", err
+			return "", "", nil, err
 		}
-		if err := build.CheckDockerfile(data); err != nil {
-			return "", "", err
+		df, err := build.ParseDockerfile(data)
+		if err != nil {
+			return "", "", nil, err
 		}
 		logf.Note(fmt.Sprintf("Building the image from the site's %s.", name))
-		return filepath.Join(ws, name), build.RecipeDockerfile, nil
+		return filepath.Join(ws, name), build.RecipeDockerfile, df.Bases, nil
 	}
 	app, err := presets.DetectApp(root.FS(), w.cfg.Images, spec.Preset)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	app.Image = base.Name
 	var names []string
@@ -238,18 +249,18 @@ func (w *Worker) imageRecipe(ws, ctl string, spec build.Spec, base build.Image, 
 	}
 	text, err := presets.AppDockerfile(app, base.Ref, nil, names)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	path := filepath.Join(ctl, "Dockerfile")
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	note := fmt.Sprintf("The site has no Dockerfile: building the image as %s with %s on %s.", app.Name, app.PackageManager, base.Name)
 	for _, n := range app.Notes {
 		note += "\n" + n
 	}
 	logf.Note(note + "\nThe Dockerfile used:\n" + text)
-	return path, app.Preset, nil
+	return path, app.Preset, []string{base.Ref}, nil
 }
 
 func mergeSecrets(spec build.Spec) map[string]string {
@@ -340,4 +351,23 @@ func (w *Worker) imageSent(id uint64) {
 	}
 	w.mu.Unlock()
 	os.Remove(w.imagePath(id))
+}
+
+// hasOnBuild tells whether an image's configuration (as its registry sent
+// it) has ONBUILD triggers. Those come from the image, not the Dockerfile,
+// so the check of the Dockerfile never saw them: an image with triggers
+// is not used. A configuration that cannot be read counts as having them.
+func hasOnBuild(config []byte) bool {
+	var c struct {
+		Config struct {
+			OnBuild []string `json:"OnBuild"`
+		} `json:"config"`
+		ContainerConfig struct {
+			OnBuild []string `json:"OnBuild"`
+		} `json:"container_config"`
+	}
+	if err := json.Unmarshal(config, &c); err != nil {
+		return true
+	}
+	return len(c.Config.OnBuild) > 0 || len(c.ContainerConfig.OnBuild) > 0
 }
