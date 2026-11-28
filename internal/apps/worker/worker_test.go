@@ -28,6 +28,7 @@ type fakeRuntime struct {
 	mu         sync.Mutex
 	containers map[string]*fakeContainer
 	images     map[string]bool
+	sizes      map[string]int64
 	starts     []Start
 	envSeen    map[string]string // env file content at start, by container
 	failStart  error
@@ -107,7 +108,7 @@ func (f *fakeRuntime) Images(context.Context) ([]apps.Image, error) {
 	defer f.mu.Unlock()
 	var out []apps.Image
 	for id := range f.images {
-		out = append(out, apps.Image{ID: id, Bytes: 1})
+		out = append(out, apps.Image{ID: id, Bytes: f.sizes[id] + 1})
 	}
 	return out, nil
 }
@@ -770,6 +771,10 @@ func TestHandler(t *testing.T) {
 	if resp, _ = do("GET", "/apps/shop/nope/log", ""); resp.StatusCode != 404 {
 		t.Errorf("log of an unknown version: %d", resp.StatusCode)
 	}
+	resp, text = do("GET", "/images", "")
+	if resp.StatusCode != 200 || !strings.Contains(text, testImage) {
+		t.Errorf("images: %d %s", resp.StatusCode, text)
+	}
 	if resp, _ = do("POST", "/apps/shop/v1/stop", ""); resp.StatusCode != 200 {
 		t.Errorf("stop: %d", resp.StatusCode)
 	}
@@ -779,10 +784,6 @@ func TestHandler(t *testing.T) {
 	resp, text = do("GET", "/status", "")
 	if resp.StatusCode != 200 || !strings.Contains(text, `"available":true`) || !strings.Contains(text, `"max_apps":3`) {
 		t.Errorf("status: %d %s", resp.StatusCode, text)
-	}
-	resp, text = do("GET", "/images", "")
-	if resp.StatusCode != 200 || !strings.Contains(text, testImage) {
-		t.Errorf("images: %d %s", resp.StatusCode, text)
 	}
 }
 
@@ -826,5 +827,78 @@ func TestClientAgainstHandler(t *testing.T) {
 	st, err := c.Status(ctx)
 	if err != nil || !st.Available {
 		t.Errorf("status: %+v %v", st, err)
+	}
+}
+
+const otherImage = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+
+// An image no version uses any more goes, with Podman's copies of it; one
+// another version still uses, and one nobody ever used, stay.
+func TestImagesArePruned(t *testing.T) {
+	e := start(t, t.TempDir(), nil)
+	e.rt.mu.Lock()
+	e.rt.images[otherImage] = true
+	e.rt.images["sha256:"+strings.Repeat("3", 64)] = true // loaded for later
+	e.rt.mu.Unlock()
+	ctx := context.Background()
+	for _, ver := range []string{"v1", "v2"} {
+		if _, err := e.w.RunVersion(ctx, "shop", ver, spec()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.w.RemoveVersion(ctx, "shop", "v1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.rt.removedImages) != 0 {
+		t.Fatalf("an image v2 uses was removed: %v", e.rt.removedImages)
+	}
+	// v2 moves to another image: the first one is used by nobody now.
+	s := spec()
+	s.Image = otherImage
+	if _, err := e.w.RunVersion(ctx, "shop", "v2", s); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(e.rt.removedImages, []string{testImage}) {
+		t.Errorf("removed: %v", e.rt.removedImages)
+	}
+	if err := e.w.RemoveVersion(ctx, "shop", "v2"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(e.rt.removedImages, []string{testImage, otherImage}) {
+		t.Errorf("removed: %v", e.rt.removedImages)
+	}
+}
+
+// The images of one app's versions must fit into its share of the images
+// area (a quarter by default), so no app can fill it for the others.
+func TestImageBudgetPerApp(t *testing.T) {
+	e := start(t, t.TempDir(), nil)
+	e.rt.mu.Lock()
+	e.rt.images[otherImage] = true
+	e.rt.sizes = map[string]int64{testImage: 200 << 20, otherImage: 100 << 20} // budget: 1 GB / 4 = 256 MB
+	e.rt.mu.Unlock()
+	ctx := context.Background()
+	if _, err := e.w.RunVersion(ctx, "shop", "v1", spec()); err != nil {
+		t.Fatal(err)
+	}
+	// Another version of the same image costs nothing more.
+	if _, err := e.w.RunVersion(ctx, "shop", "v2", spec()); err != nil {
+		t.Fatal(err)
+	}
+	s := spec()
+	s.Image = otherImage
+	if _, err := e.w.RunVersion(ctx, "shop", "v3", s); !isStatus(err, statusNoSpace) {
+		t.Fatalf("over the budget: %v", err)
+	}
+	// Another app has a budget of its own.
+	if _, err := e.w.RunVersion(ctx, "blog", "1", s); err != nil {
+		t.Fatal(err)
+	}
+	// Replacing the image of the only version counts the new one only.
+	if err := e.w.RemoveVersion(ctx, "shop", "v2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.w.RunVersion(ctx, "shop", "v1", s); err != nil {
+		t.Fatalf("replacing the image: %v", err)
 	}
 }

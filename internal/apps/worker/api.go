@@ -36,6 +36,7 @@ const (
 	statusConflict    = 409
 	statusTooMany     = 429
 	statusUnavailable = 503
+	statusNoSpace     = 507
 )
 
 // Status describes the service.
@@ -157,6 +158,10 @@ func (w *Worker) RunVersion(ctx context.Context, app, ver string, spec apps.Spec
 	if !has {
 		return apps.Instance{}, errorf(statusNotFound, "the app service holds no image %s", spec.Image)
 	}
+	if err := w.checkImageBudget(ctx, app, ver, spec.Image); err != nil {
+		return apps.Instance{}, err
+	}
+	var oldImage string
 
 	w.mu.Lock()
 	limits, err := spec.Limits.Resolve(w.defaults, w.maxima)
@@ -192,6 +197,9 @@ func (w *Worker) RunVersion(ctx context.Context, app, ver string, spec apps.Spec
 		}
 		return out, nil
 	case v != nil:
+		if v.spec.Image != spec.Image {
+			oldImage = v.spec.Image
+		}
 		v.replace = v.state != apps.StateStopped
 		v.spec, v.desired = spec, apps.DesiredRunning
 		w.resetLocked(v)
@@ -224,9 +232,66 @@ func (w *Worker) RunVersion(ctx context.Context, app, ver string, spec apps.Spec
 	w.mu.Unlock()
 	w.log.Info("app version to run", "app", app, "version", ver, "image", spec.Image)
 	w.poke()
-	return w.await(ctx, app, ver, func(v *version) bool {
+	in, err := w.await(ctx, app, ver, func(v *version) bool {
 		return !v.replace && v.state != apps.StateStarting
 	})
+	if oldImage != "" && err == nil && in.State != apps.StateStarting {
+		w.pruneImage(ctx, oldImage)
+	}
+	return in, err
+}
+
+// checkImageBudget: the images the versions of an app run (each of which
+// Podman keeps a copy of with the app's user ids, so it costs its full
+// size once per app) must fit into the app's share of the images area,
+// AppImagesBytes: no single app can fill the area for the others. The
+// images themselves can only arrive through the service's owner (loaded,
+// later built, #142); containers cannot write to them (read-only root,
+// image volumes in memory).
+func (w *Worker) checkImageBudget(ctx context.Context, app, ver, image string) error {
+	imgs, err := w.cfg.Runtime.Images(ctx)
+	if err != nil {
+		return err
+	}
+	size := map[string]int64{}
+	for _, img := range imgs {
+		size[img.ID] = img.Bytes
+	}
+	used := map[string]bool{image: true}
+	w.mu.Lock()
+	for k, v := range w.versions {
+		if k.app == app && k.version != ver {
+			used[v.spec.Image] = true
+		}
+	}
+	w.mu.Unlock()
+	var total int64
+	for id := range used {
+		total += size[id]
+	}
+	if total > w.cfg.AppImagesBytes {
+		return errorf(statusNoSpace, "the images of the versions of %s would take %d MB, more than the %d MB an app may use; remove a version first", app, total>>20, w.cfg.AppImagesBytes>>20)
+	}
+	return nil
+}
+
+// pruneImage removes an image no version uses any more, with the copies
+// Podman keeps of it for the apps' user ids. An image no version ever used
+// (loaded for later) stays.
+func (w *Worker) pruneImage(ctx context.Context, id string) {
+	w.mu.Lock()
+	for _, v := range w.versions {
+		if v.spec.Image == id {
+			w.mu.Unlock()
+			return
+		}
+	}
+	w.mu.Unlock()
+	if err := w.cfg.Runtime.RemoveImage(context.WithoutCancel(ctx), id); err != nil {
+		w.log.Warn("removing an image no version uses", "image", id, "err", err)
+		return
+	}
+	w.log.Info("removed an image no version uses", "image", id)
 }
 
 func (w *Worker) resetLocked(v *version) {
@@ -392,6 +457,7 @@ func (w *Worker) RemoveVersion(ctx context.Context, app, ver string) error {
 		return err
 	}
 	name := containerName(app, ver)
+	image := w.versions[key{app, ver}].spec.Image
 	delete(w.versions, key{app, ver})
 	w.removing[name] = true
 	last := w.countVersionsLocked(app) == 0
@@ -423,6 +489,7 @@ func (w *Worker) RemoveVersion(ctx context.Context, app, ver string) error {
 		}
 	}
 	os.Remove(w.logPath(app, ver))
+	w.pruneImage(ctx, image)
 	if !last {
 		return nil
 	}

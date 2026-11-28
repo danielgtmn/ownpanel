@@ -82,6 +82,9 @@ type Config struct {
 	MaxApps     int
 	AppBytes    int64
 	ImagesBytes int64
+	// AppImagesBytes is how much of the images area the images of one
+	// app's versions may take (0: a quarter of it).
+	AppImagesBytes int64
 	// FirstPort and LastPort are the ports on the server's loopback apps
 	// are published on; the packet filter lets only the web server reach
 	// them.
@@ -186,6 +189,9 @@ func New(cfg Config) (*Worker, error) {
 	}
 	if cfg.StartWait == 0 {
 		cfg.StartWait = 90 * time.Second
+	}
+	if cfg.AppImagesBytes <= 0 || cfg.AppImagesBytes > cfg.ImagesBytes {
+		cfg.AppImagesBytes = cfg.ImagesBytes / 4
 	}
 	if cfg.HealthAddr == nil {
 		cfg.HealthAddr = defaultHealthAddr

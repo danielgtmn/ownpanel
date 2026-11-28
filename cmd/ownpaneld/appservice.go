@@ -40,6 +40,7 @@ func runAppService(args []string) error {
 	maxApps := fs.Int("max-apps", 20, "how many apps may exist (the quotas ownpanel-apps-setup sets)")
 	appSize := fs.String("app-size", "256M", "disk space of one app (the quota ownpanel-apps-setup sets)")
 	imagesSize := fs.String("images-size", "4G", "disk space of the images (the quota ownpanel-apps-setup sets)")
+	appImagesSize := fs.String("app-images-size", os.Getenv("OWNPANEL_APP_IMAGES_SIZE"), "how much of it the images of one app's versions may take (default: a quarter)")
 	ports := fs.String("ports", "20000-20999", "ports on the server's loopback apps are published on (the range of ownpanel-apps-setup's packet filter)")
 	runtimeMode := fs.Bool("runtime", false, "run the runtime agent")
 	protocol := fs.Bool("runtime-protocol", false, "print the version of the runtime agent's protocol and exit")
@@ -80,22 +81,29 @@ func runAppService(args []string) error {
 	if err != nil {
 		return fmt.Errorf("-images-size: %w", err)
 	}
+	var ais int64
+	if *appImagesSize != "" {
+		if ais, err = parseSize(*appImagesSize); err != nil {
+			return fmt.Errorf("-app-images-size: %w", err)
+		}
+	}
 	first, last, err := parsePorts(*ports)
 	if err != nil {
 		return fmt.Errorf("-ports: %w", err)
 	}
 	w, err := worker.New(worker.Config{
-		Work:        *work,
-		Resolvers:   *resolvers,
-		MaxApps:     *maxApps,
-		AppBytes:    as,
-		ImagesBytes: is,
-		FirstPort:   first,
-		LastPort:    last,
-		Runtime:     rt,
-		Disk:        worker.NewDisk(),
-		Guard:       worker.FilterGuard{},
-		Logger:      slog.Default(),
+		Work:           *work,
+		Resolvers:      *resolvers,
+		MaxApps:        *maxApps,
+		AppBytes:       as,
+		ImagesBytes:    is,
+		AppImagesBytes: ais,
+		FirstPort:      first,
+		LastPort:       last,
+		Runtime:        rt,
+		Disk:           worker.NewDisk(),
+		Guard:          worker.FilterGuard{},
+		Logger:         slog.Default(),
 	})
 	if err != nil {
 		return err
