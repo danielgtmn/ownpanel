@@ -30,10 +30,12 @@ internal/github/      GitHub App client (manifest, JWT, installations) + githubt
 internal/gitsource/   fetching a commit from any Git host (SSH, HTTPS) without running git + gitsourcetest/
 internal/backup/      the backup command; repo/ the encrypted format on a backup target (depot); target/ target settings, opening the store
 internal/build/       builds of sites: shared types, the panel's client; worker/ is the build service
+internal/apps/        apps of sites: shared types, the panel's client; worker/ is the app service
+internal/sandbox/     what the build and app services need from the server (quota disk, filter probe, cgroups, Podman)
 internal/webui/       serves the embedded web app
 internal/timeouts/    time limits of the HTTP server (Caddy has its own in caddy/)
 web/                  React app (see web/AGENTS.md)
-deploy/               systemd units, Caddy bootstrap, the root update worker, the root setup of builds
+deploy/               systemd units, Caddy bootstrap, the root update worker, the root setup of builds and apps
 install.sh update.sh  install, upgrade, update and uninstall on a server
 scripts/              dev.sh, smoke.sh, package.sh, commit-type.sh
 actions/publish/      GitHub Action that publishes a folder to a site (bash, tar, curl, jq)
@@ -89,7 +91,9 @@ Live tests run only with a build tag and credentials, e.g.
 `HETZNER_TOKEN=… HETZNER_TEST_ZONE=… go test -tags live ./internal/dns/hetzner`
 and `go test -tags caddy ./internal/caddy` (needs `bin/caddy`). The build
 isolation tests need a server with builds set up: `go test -c -tags podman
-./internal/build`, run as root there (see `wiki/Development.md`).
+./internal/build`, run as root there (see `wiki/Development.md`); the app
+isolation tests likewise need a server with apps set up: `CGO_ENABLED=0 go
+test -c -tags podman ./internal/apps`.
 
 ## Done means tested
 
@@ -117,3 +121,35 @@ could not be tested end to end, say so explicitly.
   **Not `wiki/Roadmap.md`:** it is updated when a release is prepared (a PR
   into `main` before `main → release`), so feature PRs do not all change
   the same lines.
+- **Agents may merge** a PR themselves (merge commit) once the required
+  checks are green and an independent review has no important findings
+  left. Merge as soon as a PR is ready: a PR that waits drifts. Stop and
+  ask when checks fail, findings are open, or for `main → release`.
+
+## Parallel work and stacked PRs
+
+Several agents often work on one epic at once. Merge conflicts and
+repeated rebases come from building on code that still changes, not from
+Git. So:
+
+- **Foundation first.** A PR that others build on (a format, a package
+  API, a store schema) is reviewed, fixed and merged before work on top of
+  it starts. Work in parallel only on parts that do not depend on each
+  other.
+- **Interfaces before code.** When parts are built in parallel anyway,
+  write the contract into the issue first: Go signatures, JSON shapes,
+  API routes, file formats. Nobody invents a format another PR also needs.
+  A format that is frozen once released (anything stored, like the backup
+  format) gets a design review on the issue before it is implemented.
+- **One owner per file.** Each parallel task names the files it owns.
+  Shared hot spots (`install.sh`, `update.sh`, `cmd/ownpaneld/main.go`,
+  `wiki/API.md`, `wiki/MCP.md`, the area's wiki page) belong to one task;
+  the others note what they need in their PR and it is added when merging.
+- **Hide what is not finished.** Merge parts to `main` early and keep them
+  out of sight (no navigation entry, no MCP tool) until the last part
+  lands, instead of keeping a long branch.
+- **If a stack is unavoidable,** one agent restacks the whole stack, bottom
+  up, with `git rebase --onto <new base> <old base> <branch>` (or
+  `--update-refs`), and `git config rerere.enabled true` helps with
+  repeated conflicts. Merge the stack bottom up as soon as each layer is
+  ready.

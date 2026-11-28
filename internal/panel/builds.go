@@ -135,15 +135,22 @@ func cleanDetail(s string) string {
 	return s
 }
 
-// readBuildState reads install.sh's record (build.StateFile):
+// readBuildState reads install.sh's record of the build environment
+// (build.StateFile); see readServiceState.
+func readBuildState(path string) (reason, detail string, ok bool) {
+	return readServiceState(path, knownBuildReason)
+}
+
+// readServiceState reads install.sh's record of a service it set up or
+// not (build.StateFile, apps.StateFile):
 //
 //	state=ready|unavailable
-//	reason=<build.Unavailable* code>
+//	reason=<a reason code the panel knows>
 //	detail=<text>
 //
-// ok is false when there is no record, or it says builds were set up (the
-// service is then just not answering).
-func readBuildState(path string) (reason, detail string, ok bool) {
+// ok is false when there is no record, or it says the service was set up
+// (it is then just not answering).
+func readServiceState(path string, known func(string) bool) (reason, detail string, ok bool) {
 	if path == "" {
 		return "", "", false
 	}
@@ -168,7 +175,7 @@ func readBuildState(path string) (reason, detail string, ok bool) {
 			detail = cleanDetail(value)
 		}
 	}
-	if state != "unavailable" || !knownBuildReason(reason) {
+	if state != "unavailable" || !known(reason) {
 		return "", "", false
 	}
 	return reason, detail, true

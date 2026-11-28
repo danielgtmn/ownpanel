@@ -1,0 +1,466 @@
+// Package apps is how the panel runs apps on the server: programs of a
+// site that keep running and answer requests (#32), as opposed to builds,
+// which end.
+//
+// An app runs code nobody reviewed and accepts requests from the Internet,
+// so it never runs in the panel: the panel only talks to the app service
+// (`ownpaneld app-service`, package internal/apps/worker), a separate
+// service running as the system user ownpanel-apps, over a Unix socket only
+// the panel's user can open. This package holds what both sides share (the
+// requests, the limits, the states) and the panel's side of the socket,
+// Client.
+//
+// The interface is deliberately narrow. The panel can say: run version V of
+// app A from image I (the ID of an image the service already holds), with
+// these limits (never above the service's own), these environment
+// variables, listening on container port P; stop it; start it again; remove
+// it; how is it going; give me the end of its log. It cannot name a path on
+// the server, a mount, a network, a capability, an image reference of its
+// own choosing or an option of the container runtime: the service builds
+// the runtime's command line from fixed text and validated numbers and
+// names. The host port an app is reachable on (by Caddy only) is chosen by
+// the service, never by the panel.
+//
+// The service keeps what should run on its own disk, so apps come back
+// after the service or the server restarts without the panel; the panel's
+// database stays the source of truth and tells the service again what
+// should run (#143).
+//
+// See wiki/Security.md ("Apps") for the threat model.
+package apps
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// DefaultSocket is where ownpanel-apps.service lets the service listen.
+const DefaultSocket = "/run/ownpanel-apps/apps.sock"
+
+// StateFile is where install.sh records whether it set the app service up
+// on this server, and why not. The panel reads it when the service does not
+// answer.
+const StateFile = "/etc/ownpanel/apps"
+
+// Socket endpoints (see Client for their use). Answers that are not a
+// success carry a plain-text reason meant for people: 400 invalid input,
+// 404 unknown app version or image, 409 not possible now, 429 too many
+// apps, 503 apps are unavailable on this server.
+//
+//	GET    /status                          Status
+//	GET    /images                          []Image
+//	GET    /apps                            []Instance, by app and version
+//	PUT    /apps/{app}/{version}            body Spec → Instance: run it (again)
+//	GET    /apps/{app}/{version}            Instance
+//	POST   /apps/{app}/{version}/stop       Instance: stop it, keep it known
+//	POST   /apps/{app}/{version}/start      Instance: run a stopped one again
+//	DELETE /apps/{app}/{version}            204: stop it and forget it
+//	GET    /apps/{app}/{version}/log        the end of its log as text;
+//	                                        ?bytes=N (default 64 KB, at most 1 MB)
+const (
+	PathStatus = "/status"
+	PathImages = "/images"
+	PathApps   = "/apps"
+)
+
+// What the panel wants of a version (Instance.Desired).
+const (
+	DesiredRunning = "running"
+	DesiredStopped = "stopped"
+)
+
+// States of a version of an app (Instance.State).
+const (
+	// StateStarting: its container is being made and started.
+	StateStarting = "starting"
+	// StateRunning: its container runs.
+	StateRunning = "running"
+	// StateRestarting: it ended without being asked to and starts again
+	// after a pause that grows with every crash (Instance.RetryAt).
+	StateRestarting = "restarting"
+	// StateCrashLoop: it ended CrashLoopCount times within CrashLoopWindow.
+	// It is still started again, at the longest pause, until it is stopped
+	// or replaced; the panel shows that it keeps crashing.
+	StateCrashLoop = "crash_loop"
+	// StateFailed: it could not be started at all (Instance.Message says
+	// why, e.g. its image is gone); tried again like a crash.
+	StateFailed = "failed"
+	// StateStopped: it was stopped and does not run.
+	StateStopped = "stopped"
+	// StatePaused: the service stopped it because the limits that keep apps
+	// away from the server are not in place; it starts again once they are.
+	StatePaused = "paused"
+)
+
+// Restarts after a crash: the pause starts at RestartFirst and doubles with
+// every crash up to RestartMax; a version that ran RestartReset without a
+// crash starts over. CrashLoopCount crashes within CrashLoopWindow are a
+// crash loop.
+const (
+	RestartFirst    = time.Second
+	RestartMax      = 5 * time.Minute
+	RestartReset    = 10 * time.Minute
+	CrashLoopCount  = 5
+	CrashLoopWindow = 10 * time.Minute
+)
+
+// Why apps are unavailable (Status.Reason).
+const (
+	// UnavailableOff: an administrator turned apps off (install.sh
+	// --no-apps).
+	UnavailableOff = "off"
+	// UnavailableSystem: the operating system, its version or the kernel
+	// cannot run isolated apps.
+	UnavailableSystem = "system"
+	// UnavailableRuntime: the container runtime is missing, too old (older
+	// than MinRuntime) or does not work for the app user.
+	UnavailableRuntime = "runtime"
+	// UnavailableInstall: installing the app service failed (see the
+	// output of install.sh).
+	UnavailableInstall = "install"
+	// UnavailableLimits: processor, memory and process limits cannot be
+	// enforced (the service's control group is not delegated to it).
+	UnavailableLimits = "limits"
+	// UnavailableDisk: the app disk with its size limits is not in place.
+	UnavailableDisk = "disk"
+	// UnavailableNetwork: the packet filter that keeps apps away from the
+	// server's own services and private networks, and lets only the web
+	// server reach them, is not active. Running apps are stopped.
+	UnavailableNetwork = "network"
+	// UnavailablePreparing: the service is still starting.
+	UnavailablePreparing = "preparing"
+	// UnavailableWorker: the app service does not answer.
+	UnavailableWorker = "worker"
+	// UnavailableNotConfigured: this panel was started without an app
+	// service (development setups).
+	UnavailableNotConfigured = "not_configured"
+)
+
+// MinRuntime is the oldest Podman apps run with (as for builds: Debian 12
+// ships 4.3, Ubuntu 22.04 3.4).
+var MinRuntime = [2]int{4, 3}
+
+// Limits of a running version. The zero value of a field means the
+// default; values above the service's maxima are lowered to them. Disk
+// space is the same for every app (Status.AppBytes), enforced by the
+// kernel.
+type Limits struct {
+	// CPUMillis is processor time per second in thousandths of a CPU.
+	CPUMillis int `json:"cpu_millis"`
+	// MemoryBytes is memory including swap and the files in /tmp.
+	MemoryBytes int64 `json:"memory_bytes"`
+	// Processes is the number of processes and threads.
+	Processes int `json:"processes"`
+	// LogBytes is how much of the app's output is kept; older output is
+	// dropped when it is reached.
+	LogBytes int64 `json:"log_bytes"`
+}
+
+// DefaultLimits and MaxLimits are what a version gets when it asks for
+// nothing, and the most it can ask for, on a server with enough memory and
+// processors; the service lowers both to what the machine has (Status).
+var (
+	DefaultLimits = Limits{CPUMillis: 1000, MemoryBytes: 512 << 20, Processes: 512, LogBytes: 10 << 20}
+	MaxLimits     = Limits{CPUMillis: 4000, MemoryBytes: 4 << 30, Processes: 4096, LogBytes: 100 << 20}
+)
+
+// Resolve fills the zero fields of l from def and lowers every field to
+// max. Negative values and values too small to run anything are refused.
+func (l Limits) Resolve(def, max Limits) (Limits, error) {
+	if l.CPUMillis < 0 || l.MemoryBytes < 0 || l.Processes < 0 || l.LogBytes < 0 {
+		return Limits{}, errors.New("limits must not be negative")
+	}
+	pick := func(v, d, m int64) int64 {
+		if v == 0 {
+			v = d
+		}
+		return min(v, m)
+	}
+	out := Limits{
+		CPUMillis:   int(pick(int64(l.CPUMillis), int64(def.CPUMillis), int64(max.CPUMillis))),
+		MemoryBytes: pick(l.MemoryBytes, def.MemoryBytes, max.MemoryBytes),
+		Processes:   int(pick(int64(l.Processes), int64(def.Processes), int64(max.Processes))),
+		LogBytes:    pick(l.LogBytes, def.LogBytes, max.LogBytes),
+	}
+	switch {
+	case out.CPUMillis < 100:
+		return Limits{}, errors.New("the processor limit must be at least a tenth of a CPU")
+	case out.MemoryBytes < 32<<20:
+		return Limits{}, errors.New("the memory limit must be at least 32 MB")
+	case out.Processes < 16:
+		return Limits{}, errors.New("the process limit must be at least 16")
+	case out.LogBytes < 64<<10:
+		return Limits{}, errors.New("the log limit must be at least 64 KB")
+	}
+	return out, nil
+}
+
+// Fixed limits.
+const (
+	// MaxVersionsPerApp is how many versions of one app the service knows
+	// at once (the live one, the next one while it starts, previews).
+	MaxVersionsPerApp = 4
+	// MaxEnvVars, MaxEnvNameBytes, MaxEnvValueBytes and MaxEnvBytes bound
+	// the environment variables of a version.
+	MaxEnvVars       = 100
+	MaxEnvNameBytes  = 128
+	MaxEnvValueBytes = 32 << 10
+	MaxEnvBytes      = 256 << 10
+	// MinSecretMask is the shortest secret value that is blanked out in
+	// logs; shorter ones would blank out ordinary text.
+	MinSecretMask = 4
+	// DefaultLogTail and MaxLogTail bound what Log returns.
+	DefaultLogTail = 64 << 10
+	MaxLogTail     = 1 << 20
+)
+
+// Spec is a version of an app as the panel asks for it.
+type Spec struct {
+	// Image is the ID of an image the service holds ("sha256:" and 64
+	// lower-case hex digits; see Client.Images). The service never fetches
+	// an image.
+	Image string `json:"image"`
+	// Port is the TCP port the app listens on inside its container.
+	Port int `json:"port"`
+	// Env are environment variables of the app. Secrets are more of them
+	// whose values are also blanked out in its log. Neither appears in the
+	// service's log, in process lists or in error messages.
+	Env     map[string]string `json:"env,omitempty"`
+	Secrets map[string]string `json:"secrets,omitempty"`
+	// Limits lowers (or, up to the service's maxima, raises) the limits.
+	Limits Limits `json:"limits"`
+	// Health is how the service checks that the app answers; nil for no
+	// check. Changing only the check changes no container.
+	Health *HealthCheck `json:"health,omitempty"`
+}
+
+// HealthCheck is an HTTP check of a running version: the service asks
+// GET Path on the app's port every Interval seconds and calls it healthy
+// when it answers with a status of Statuses within Timeout seconds. Until
+// it answered once, failures in the first Start seconds after it started
+// do not count; after that, HealthFailures failures in a row make it
+// unhealthy, one good answer healthy again. A failed check never restarts
+// the app (see wiki/Security.md#apps): it is reported, and the panel
+// decides (#143 switches to a new version only once it is healthy).
+type HealthCheck struct {
+	// Path is the path (and query) asked for, e.g. "/health".
+	Path string `json:"path"`
+	// Statuses is "2xx" or "2xx-3xx" (the default): which answers count.
+	Statuses string `json:"statuses,omitempty"`
+	// IntervalSeconds (default 10, 1 to 300), TimeoutSeconds (default 3, 1
+	// to 60, at most the interval) and StartSeconds (default 30, 0 to 600).
+	IntervalSeconds int `json:"interval_seconds,omitempty"`
+	TimeoutSeconds  int `json:"timeout_seconds,omitempty"`
+	StartSeconds    int `json:"start_seconds,omitempty"`
+}
+
+// Health states (Instance.Health); empty when no check is set or the
+// version does not run.
+const (
+	HealthStarting  = "starting"
+	HealthHealthy   = "healthy"
+	HealthUnhealthy = "unhealthy"
+)
+
+// HealthFailures failed checks in a row make a version unhealthy;
+// UnhealthyLong is how long it may stay so before Instance.LongUnhealthy
+// reports it.
+const (
+	HealthFailures = 3
+	UnhealthyLong  = 5 * time.Minute
+)
+
+// Resolved returns the check with its defaults filled in.
+func (h HealthCheck) Resolved() HealthCheck {
+	if h.Statuses == "" {
+		h.Statuses = "2xx-3xx"
+	}
+	if h.IntervalSeconds == 0 {
+		h.IntervalSeconds = 10
+	}
+	if h.TimeoutSeconds == 0 {
+		h.TimeoutSeconds = min(3, h.IntervalSeconds)
+	}
+	if h.StartSeconds == 0 {
+		h.StartSeconds = 30
+	}
+	return h
+}
+
+// Accepts tells whether an answer's status counts as healthy.
+func (h HealthCheck) Accepts(status int) bool {
+	if h.Resolved().Statuses == "2xx" {
+		return status >= 200 && status < 300
+	}
+	return status >= 200 && status < 400
+}
+
+var healthPathRe = regexp.MustCompile(`^/[A-Za-z0-9\-._~!$&'()*+,;=:@/%?]*$`)
+
+// Validate checks a health check; the messages repeat no value.
+func (h HealthCheck) Validate() error {
+	r := h.Resolved()
+	switch {
+	case len(h.Path) > 512 || !healthPathRe.MatchString(h.Path) || strings.HasPrefix(h.Path, "//"):
+		return errors.New("the path of the health check must start with / and hold only the characters of a URL path")
+	case r.Statuses != "2xx" && r.Statuses != "2xx-3xx":
+		return errors.New(`the statuses of the health check must be "2xx" or "2xx-3xx"`)
+	case h.IntervalSeconds < 0 || r.IntervalSeconds < 1 || r.IntervalSeconds > 300:
+		return errors.New("the interval of the health check must be between 1 and 300 seconds")
+	case h.TimeoutSeconds < 0 || r.TimeoutSeconds < 1 || r.TimeoutSeconds > 60 || r.TimeoutSeconds > r.IntervalSeconds:
+		return errors.New("the timeout of the health check must be between 1 and 60 seconds and at most its interval")
+	case h.StartSeconds < 0 || r.StartSeconds > 600:
+		return errors.New("the start period of the health check must be between 0 and 600 seconds")
+	}
+	return nil
+}
+
+// String and GoString keep the variables out of logs and error messages
+// that print a Spec.
+func (s Spec) String() string {
+	return fmt.Sprintf("app spec (image %s, port %d, %d variables)", s.Image, s.Port, len(s.Env)+len(s.Secrets))
+}
+
+// GoString is String.
+func (s Spec) GoString() string { return "apps.Spec{" + s.String() + "}" }
+
+var (
+	nameRe    = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	versionRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,62}[A-Za-z0-9])?$`)
+	imageRe   = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	envRe     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+)
+
+// ValidApp tells whether s can name an app: a site's name (lower-case
+// letters, digits, hyphens; the rule of internal/store).
+func ValidApp(s string) bool { return nameRe.MatchString(s) }
+
+// ValidVersion tells whether s can name a version: letters, digits, dots
+// and hyphens, up to 64 characters (a release ID of internal/deploy fits).
+func ValidVersion(s string) bool { return versionRe.MatchString(s) }
+
+// ValidImage tells whether s is an image ID.
+func ValidImage(s string) bool { return imageRe.MatchString(s) }
+
+// Validate checks everything of a Spec except its limits (Limits.Resolve)
+// and that the image exists (the service decides). The messages name what
+// is wrong without repeating values.
+func (s Spec) Validate() error {
+	if !ValidImage(s.Image) {
+		return errors.New("the image must be the ID of an image the app service holds (sha256:…)")
+	}
+	if s.Port < 1 || s.Port > 65535 {
+		return errors.New("the port must be between 1 and 65535")
+	}
+	if len(s.Env)+len(s.Secrets) > MaxEnvVars {
+		return fmt.Errorf("more than %d environment variables", MaxEnvVars)
+	}
+	total := 0
+	for _, vars := range []map[string]string{s.Env, s.Secrets} {
+		for name, value := range vars {
+			switch {
+			case len(name) > MaxEnvNameBytes || !envRe.MatchString(name):
+				return errors.New("the name of an environment variable is not valid (letters, digits and _, not starting with a digit)")
+			case len(value) > MaxEnvValueBytes:
+				return fmt.Errorf("the value of the environment variable %s is longer than %d KB", name, MaxEnvValueBytes>>10)
+			case strings.ContainsAny(value, "\x00\n\r"):
+				// The runtime reads variables from a file of lines.
+				return fmt.Errorf("the value of the environment variable %s contains a line break or a zero byte", name)
+			}
+			total += len(name) + len(value)
+		}
+	}
+	for name := range s.Secrets {
+		if _, twice := s.Env[name]; twice {
+			return fmt.Errorf("the environment variable %s is given twice", name)
+		}
+	}
+	if total > MaxEnvBytes {
+		return fmt.Errorf("the environment variables are larger than %d KB together", MaxEnvBytes>>10)
+	}
+	if s.Health != nil {
+		if err := s.Health.Validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Instance is the state of one version of an app.
+type Instance struct {
+	App     string `json:"app"`
+	Version string `json:"version"`
+	Image   string `json:"image"`
+	Port    int    `json:"port"`
+	// Upstream is where the web server reaches the app while it runs (empty
+	// otherwise): an address on this server's loopback that only the web
+	// server's user may connect to and only the app may answer on.
+	Upstream string `json:"upstream,omitempty"`
+	Desired  string `json:"desired"`
+	State    string `json:"state"`
+	// Since is when the state began; StartedAt when the container last
+	// started; RetryAt when a crashed version starts again.
+	Since     string `json:"since"`
+	StartedAt string `json:"started_at,omitempty"`
+	RetryAt   string `json:"retry_at,omitempty"`
+	// Restarts counts the times it was started again after it ended by
+	// itself; ExitCode and OutOfMemory say how it ended last.
+	Restarts    int  `json:"restarts"`
+	ExitCode    int  `json:"exit_code,omitempty"`
+	OutOfMemory bool `json:"out_of_memory,omitempty"`
+	// Message says for people what went wrong last.
+	Message string `json:"message,omitempty"`
+	// Health is the result of its health check (Health* constants; empty
+	// without a check or while it does not run), since HealthSince;
+	// HealthFailures counts the failed checks in a row and HealthMessage
+	// says why the last one failed. LongUnhealthy: unhealthy for
+	// UnhealthyLong or more.
+	Health         string `json:"health,omitempty"`
+	HealthSince    string `json:"health_since,omitempty"`
+	HealthFailures int    `json:"health_failures,omitempty"`
+	HealthMessage  string `json:"health_message,omitempty"`
+	LongUnhealthy  bool   `json:"long_unhealthy,omitempty"`
+	// Limits are the limits in force.
+	Limits Limits `json:"limits"`
+}
+
+// Image is an image the service holds.
+type Image struct {
+	ID        string `json:"id"`
+	Bytes     int64  `json:"bytes"`
+	CreatedAt string `json:"created_at,omitempty"`
+}
+
+// Status is what the service says about itself.
+type Status struct {
+	// Available: apps can run. Otherwise Reason (Unavailable* constants)
+	// says why not and Detail carries the technical cause for
+	// administrators (never a secret).
+	Available bool   `json:"available"`
+	Reason    string `json:"reason,omitempty"`
+	Detail    string `json:"detail,omitempty"`
+	// Runtime names the container runtime and its version.
+	Runtime string `json:"runtime,omitempty"`
+	// Apps is how many apps the service knows, MaxApps how many it may;
+	// Running how many versions run now and Failing how many keep crashing
+	// or cannot start.
+	Apps    int `json:"apps"`
+	MaxApps int `json:"max_apps"`
+	Running int `json:"running"`
+	Failing int `json:"failing"`
+	// Unhealthy is how many running versions fail their health check.
+	Unhealthy int `json:"unhealthy"`
+	// DefaultLimits and MaxLimits as lowered to this machine.
+	DefaultLimits Limits `json:"default_limits"`
+	MaxLimits     Limits `json:"max_limits"`
+	// AppBytes is the disk space of one app (its logs, later its data),
+	// ImagesBytes that of all images, DiskBytes the app disk as a whole and
+	// FreeBytes what is free on it.
+	AppBytes    int64 `json:"app_bytes"`
+	ImagesBytes int64 `json:"images_bytes"`
+	DiskBytes   int64 `json:"disk_bytes"`
+	FreeBytes   int64 `json:"free_bytes"`
+}

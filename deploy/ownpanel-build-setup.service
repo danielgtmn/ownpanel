@@ -19,6 +19,10 @@ ExecReload=/usr/local/lib/ownpanel/ownpanel-build-setup firewall
 ExecStop=/usr/local/lib/ownpanel/ownpanel-build-setup stop
 RuntimeDirectory=ownpanel-build-setup
 RuntimeDirectoryMode=0755
+# Kept when the unit stops or restarts (an update restarts it): the build
+# service has resolv.conf from here bound as its /etc/resolv.conf, and
+# Podman reads seccomp.json from here at every build.
+RuntimeDirectoryPreserve=yes
 # Making the build disk the first time formats a file of several GB.
 TimeoutStartSec=15min
 UMask=0022

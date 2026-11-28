@@ -310,8 +310,13 @@ Publish workflow (`.github/workflows/release.yml`) with `scripts/package.sh`.
 On Debian 12+ and Ubuntu 24.04+ the installer also sets up the isolated
 environment for building sites on the server (rootless Podman under a user of
 its own, a reserved build disk with quotas, a packet filter that keeps builds
-away from the server); `--no-builds` leaves it out. See
-[Security](https://github.com/danielgtmn/ownpanel/wiki/Security#builds).
+away from the server); `--no-builds` leaves it out. It also sets up the app
+service that will run sites with a program of their own (rootless Podman under
+another user, a user id range per app, a reserved app disk, a packet filter
+that keeps apps away from the server and lets only Caddy reach them);
+`--no-apps` leaves it out. See
+[Security](https://github.com/danielgtmn/ownpanel/wiki/Security#builds) and
+[Security](https://github.com/danielgtmn/ownpanel/wiki/Security#apps).
 
 The update that moves the panel's data to ablage converts `ownpanel.db` once
 at start and keeps the database as it was in

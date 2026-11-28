@@ -25,6 +25,7 @@ import { GitHubSection } from './GitHubSection.tsx'
 import { ipAccessNotice } from './rules.ts'
 import { MailSection } from './MailSection.tsx'
 import { PreviewsSection } from './PreviewsSection.tsx'
+import { AppsSection } from './AppsSection.tsx'
 import { BuildsSection } from './BuildsSection.tsx'
 import { UpdatesSection } from './UpdatesSection.tsx'
 
@@ -234,6 +235,7 @@ function Loaded({ initial }: { initial: PanelSettings }) {
       <PreviewsSection settings={settings} onSaved={setSettings} />
       <MailSection settings={settings} onSaved={setSettings} />
       <BuildsSection />
+      <AppsSection />
       <UpdatesSection />
     </>
   )
