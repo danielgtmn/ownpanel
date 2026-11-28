@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -163,5 +164,119 @@ func TestRestoreMailboxChild(t *testing.T) {
 	// Only the folder of the first restore is left in the work folder.
 	if entries, _ := os.ReadDir(work); len(entries) != 1 {
 		t.Errorf("%d entries in the work folder", len(entries))
+	}
+}
+
+func TestRestoredName(t *testing.T) {
+	b := &mailboxBuilder{top: "Restored"}
+	used := map[string]bool{"restored": true}
+	check := func(in, want string, wantRenamed bool) {
+		t.Helper()
+		got, renamed := b.restoredName(in, used)
+		if got != want || renamed != wantRenamed {
+			t.Errorf("%q: got %q %v, want %q %v", in, got, renamed, want, wantRenamed)
+		}
+		if len(got) > maxRestoreName {
+			t.Errorf("%q: %d bytes", in, len(got))
+		}
+		if _, err := storage.NormalizeFolderName(got); err != nil {
+			t.Errorf("%q: %v", got, err)
+		}
+	}
+	check("INBOX", "Restored/INBOX", false)
+	check("INBOX", "Restored/INBOX (2)", true)
+	check("inbox", "Restored/inbox (3)", true)
+	check("INBOX (2)", "Restored/INBOX (2) (2)", true)
+	long := strings.Repeat("ä", 200) // 400 bytes
+	got, renamed := b.restoredName(long, used)
+	if !renamed || len(got) > maxRestoreName || !strings.HasPrefix(got, "Restored/ää") {
+		t.Errorf("long: %q %v", got, renamed)
+	}
+	got2, _ := b.restoredName(long, used)
+	if got2 == got || !strings.HasSuffix(got2, " (2)") || len(got2) > maxRestoreName {
+		t.Errorf("long again: %q", got2)
+	}
+	// Deep parents that leave no room: the folder goes right below.
+	deep := strings.Repeat("p", 120) + "/" + strings.Repeat("q", 120) + "/leaf"
+	got3, renamed := b.restoredName(deep, used)
+	if !renamed || strings.Count(got3, "/") != 1 || len(got3) > maxRestoreName {
+		t.Errorf("deep: %q %v", got3, renamed)
+	}
+	// Too many levels are joined.
+	levels := make([]string, 25)
+	for i := range levels {
+		levels[i] = "l"
+	}
+	got4, _ := b.restoredName(strings.Join(levels, "/"), used)
+	if n := strings.Count(got4, "/"); n != maxRestoreDepth {
+		t.Errorf("depth: %d levels below in %q", n, got4)
+	}
+}
+
+// More folders than spools may be open: every message still ends up in
+// its folder, and only a few files are open at once.
+func TestRestoreSpoolsStayFew(t *testing.T) {
+	work := t.TempDir()
+	idx := &storage.BackupIndex{}
+	for i := range 40 {
+		idx.Folders = append(idx.Folders, storage.BackupFolder{Name: fmt.Sprintf("F%02d", i)})
+	}
+	b := &mailboxBuilder{work: work, top: "Restored", spools: map[int]*folderSpool{}, now: time.Now, idx: idx}
+	for round := range 3 {
+		for i := range 40 {
+			body := fmt.Appendf(nil, "Subject: %d-%d\r\n\r\nx\r\n", i, round)
+			if err := b.add(i, body, time.Now(), nil); err != nil {
+				t.Fatal(err)
+			}
+			if b.open > maxOpenSpools {
+				t.Fatalf("%d spools open", b.open)
+			}
+		}
+	}
+	if err := b.writeZip(); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.OpenReader(b.res.Zip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		if f.Name == "manifest.json" {
+			continue
+		}
+		rc, _ := f.Open()
+		data, _ := io.ReadAll(rc)
+		rc.Close()
+		if n := strings.Count(string(data), "\nSubject: "); n != 3 {
+			t.Errorf("%s: %d messages", f.Name, n)
+		}
+	}
+	if b.res.Folders != 40 || b.res.Messages != 120 {
+		t.Errorf("folders %d, messages %d", b.res.Folders, b.res.Messages)
+	}
+	entries, _ := os.ReadDir(work)
+	if len(entries) != 1 {
+		t.Errorf("work folder: %v", entries)
+	}
+}
+
+func TestCountingWriterStops(t *testing.T) {
+	calls := 0
+	cw := &countingWriter{w: io.Discard, check: func(n, total int64) error {
+		calls++
+		if total > 10 {
+			return errRestoreTooLarge
+		}
+		return nil
+	}}
+	if _, err := cw.Write(make([]byte, 8)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cw.Write(make([]byte, 8)); err != errRestoreTooLarge {
+		t.Fatalf("err = %v", err)
+	}
+	if calls != 2 {
+		t.Errorf("calls = %d", calls)
 	}
 }

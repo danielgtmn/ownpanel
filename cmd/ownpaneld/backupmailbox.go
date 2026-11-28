@@ -17,6 +17,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	backuprepo "github.com/danielgtmn/ownpanel/internal/backup/repo"
 	"github.com/danielgtmn/ownpanel/internal/backup/worker"
@@ -50,6 +51,14 @@ const (
 	// maxRestoreDepth: folders below the new folder keep at most this many
 	// levels (the import takes 20 in all); deeper levels are joined.
 	maxRestoreDepth = 19
+	// maxRestoreName is the longest folder name (bytes) the mail service
+	// takes; maxRestoreTop leaves room below the new folder.
+	maxRestoreName = 255
+	maxRestoreTop  = 200
+	// maxOpenSpools: spools kept open at once; the others are closed and
+	// opened again when a message comes for them.
+	maxOpenSpools = 16
+	spoolBuffer   = 32 << 10
 	// restoreArchiveName is the zip's name in its work folder.
 	restoreArchiveName = "restore.zip"
 	// progressPrefix starts a progress line of the child on stderr.
@@ -72,6 +81,9 @@ type mailboxArchive struct {
 	Deleted   int `json:"deleted"`
 	TooLarge  int `json:"too_large"`
 	Unindexed int `json:"unindexed"`
+	// Renamed folders got another name than in the backup: theirs was
+	// taken or too long below the new folder.
+	Renamed int `json:"renamed,omitempty"`
 	// NoIndex: the snapshot's index could not be read; every message is
 	// unindexed.
 	NoIndex bool `json:"no_index,omitempty"`
@@ -98,7 +110,7 @@ func checkMailboxRequest(req targetRequest) error {
 		return errors.New("the work folder must be an absolute path")
 	}
 	name, err := storage.NormalizeFolderName(req.Folder)
-	if err != nil || name != req.Folder || strings.Contains(name, storage.Separator) || strings.EqualFold(name, storage.Inbox) {
+	if err != nil || name != req.Folder || len(name) > maxRestoreTop || strings.Contains(name, storage.Separator) || strings.EqualFold(name, storage.Inbox) {
 		return errors.New("not a valid name for the new folder")
 	}
 	return nil
@@ -151,18 +163,24 @@ type mailboxBuilder struct {
 
 	idx     *storage.BackupIndex
 	spools  map[int]*folderSpool // by index into idx.Folders; -1 is INBOX for unindexed messages
+	open    int                  // spools with an open file
+	uses    int64                // counts adds, for the least recently used spool
 	files   int                  // message files seen
+	spooled int64                // bytes in the spools
 	written int64                // bytes written to the work folder
 	checked int64                // written when free space was last checked
 	last    time.Time            // last progress line
 	res     mailboxArchive
 }
 
-// folderSpool is the mbox file of one folder while messages are read.
+// folderSpool is the mbox file of one folder while messages are read; f
+// and w are nil while it is closed.
 type folderSpool struct {
+	path  string
 	f     *os.File
 	w     *bufio.Writer
 	count int
+	used  int64
 }
 
 // readIndex restores the snapshot's mail index into the work folder and
@@ -178,6 +196,9 @@ func (b *mailboxBuilder) readIndex(ctx context.Context, r *backuprepo.Repo, snap
 		return err
 	}
 	defer root.Close()
+	if err := b.needSpace(); err != nil {
+		return err
+	}
 	_, err = r.RestoreFiles(ctx, snapshot, root, backuprepo.RestoreOptions{Filter: backuprepo.Under("mail/mail.db"), Strip: "mail"})
 	if errors.Is(err, backuprepo.ErrNothingSelected) {
 		err = nil // no index in the backup: handled below
@@ -187,6 +208,9 @@ func (b *mailboxBuilder) readIndex(ctx context.Context, r *backuprepo.Repo, snap
 			return ctx.Err()
 		}
 		return fmt.Errorf("fetch the mail index: %w", err)
+	}
+	if err := b.needSpace(); err != nil {
+		return err
 	}
 	file := filepath.Join(dir, "mail.db")
 	if fi, err := os.Lstat(file); err != nil || !fi.Mode().IsRegular() {
@@ -228,10 +252,8 @@ func (b *mailboxBuilder) readMessages(ctx context.Context, r *backuprepo.Repo, s
 	err := b.readTar(pr, dir)
 	pr.CloseWithError(errors.New("stopped reading"))
 	wg.Wait()
-	for _, s := range b.spools {
-		if s.f != nil && err != nil {
-			s.f.Close()
-		}
+	if err != nil {
+		b.closeSpools()
 	}
 	if err == nil && restoreErr != nil {
 		err = restoreErr
@@ -300,29 +322,95 @@ func (b *mailboxBuilder) readTar(r io.Reader, dir string) error {
 
 // add appends one message to the spool of a folder.
 func (b *mailboxBuilder) add(folder int, body []byte, date time.Time, flags []string) error {
-	s := b.spools[folder]
-	if s == nil {
-		f, err := os.OpenFile(filepath.Join(b.work, fmt.Sprintf("folder-%d.mbox", folder+1)), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			return err
-		}
-		s = &folderSpool{f: f, w: bufio.NewWriterSize(f, 64<<10)}
-		b.spools[folder] = s
+	if b.spooled+int64(len(body)) > mailconfig.MaxImportBytes {
+		return errRestoreTooLarge
+	}
+	s, err := b.spool(folder)
+	if err != nil {
+		return err
 	}
 	if err := transfer.WriteMboxMessage(s.w, bytes.NewReader(body), date, flags); err != nil {
 		return err
 	}
 	s.count++
 	b.res.Messages++
-	b.written += int64(len(body)) + 128
-	return b.checkSpace()
+	b.spooled += int64(len(body)) + 128
+	return b.wrote(int64(len(body)) + 128)
 }
 
-// checkSpace stops the work before the disk gets full.
-func (b *mailboxBuilder) checkSpace() error {
+// spool returns the open spool of a folder, closing the least recently
+// used one when too many are open.
+func (b *mailboxBuilder) spool(folder int) (*folderSpool, error) {
+	b.uses++
+	s := b.spools[folder]
+	if s == nil {
+		s = &folderSpool{path: filepath.Join(b.work, fmt.Sprintf("folder-%d.mbox", folder+1))}
+		b.spools[folder] = s
+	}
+	s.used = b.uses
+	if s.f != nil {
+		return s, nil
+	}
+	if b.open >= maxOpenSpools {
+		var lru *folderSpool
+		for _, o := range b.spools {
+			if o.f != nil && (lru == nil || o.used < lru.used) {
+				lru = o
+			}
+		}
+		if err := lru.close(); err != nil {
+			return nil, err
+		}
+		b.open--
+	}
+	flag := os.O_WRONLY | os.O_APPEND | os.O_CREATE
+	if s.count == 0 {
+		flag |= os.O_EXCL
+	}
+	f, err := os.OpenFile(s.path, flag, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	s.f, s.w = f, bufio.NewWriterSize(f, spoolBuffer)
+	b.open++
+	return s, nil
+}
+
+// close flushes and closes a spool's file.
+func (s *folderSpool) close() error {
+	if s.f == nil {
+		return nil
+	}
+	err := s.w.Flush()
+	if cerr := s.f.Close(); err == nil {
+		err = cerr
+	}
+	s.f, s.w = nil, nil
+	return err
+}
+
+func (b *mailboxBuilder) closeSpools() {
+	for _, s := range b.spools {
+		s.close()
+	}
+	b.open = 0
+}
+
+var errRestoreTooLarge = &worker.TargetError{Code: worker.CodeTooLarge,
+	Msg: fmt.Sprintf("the mail of this mailbox is larger than an import takes (%d GB)", mailconfig.MaxImportBytes>>30)}
+
+// wrote counts bytes written to the work folder and checks the free space
+// every restoreSpaceEvery bytes.
+func (b *mailboxBuilder) wrote(n int64) error {
+	b.written += n
 	if b.written-b.checked < restoreSpaceEvery {
 		return nil
 	}
+	return b.needSpace()
+}
+
+// needSpace stops the work before the disk gets full.
+func (b *mailboxBuilder) needSpace() error {
 	b.checked = b.written
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(b.work, &st); err == nil && int64(st.Bavail)*int64(st.Bsize) < restoreMinFree {
@@ -343,25 +431,72 @@ func (b *mailboxBuilder) report(final bool) {
 	fmt.Fprintf(b.progress, "%s%s\n", progressPrefix, line)
 }
 
-// restoredName is the name of a folder below the new folder.
-func (b *mailboxBuilder) restoredName(name string) string {
+// restoredName is the name of a folder below the new folder, unique among
+// used (lower case) and at most maxRestoreName bytes; renamed tells
+// whether it differs from the folder's own name there.
+func (b *mailboxBuilder) restoredName(name string, used map[string]bool) (out string, renamed bool) {
 	levels := strings.Split(name, storage.Separator)
 	if len(levels) > maxRestoreDepth {
 		levels = append(levels[:maxRestoreDepth-1], strings.Join(levels[maxRestoreDepth-1:], " - "))
 	}
-	return b.top + storage.Separator + strings.Join(levels, storage.Separator)
+	parent := b.top + storage.Separator + strings.Join(levels[:len(levels)-1], storage.Separator)
+	if len(levels) > 1 {
+		parent += storage.Separator
+	}
+	leaf := levels[len(levels)-1]
+	// When the parents leave too little room, the folder goes directly
+	// below the new folder.
+	if maxRestoreName-len(parent) < 32 {
+		parent, leaf, renamed = b.top+storage.Separator, strings.Join(levels, " - "), true
+	}
+	for i := 1; ; i++ {
+		suffix := ""
+		if i > 1 {
+			suffix = fmt.Sprintf(" (%d)", i)
+		}
+		l := leaf
+		if room := maxRestoreName - len(parent) - len(suffix); len(l) > room {
+			l = strings.TrimSpace(cutUTF8(l, room))
+		}
+		if l == "" {
+			l = "Folder"
+		}
+		out = parent + l + suffix
+		if _, err := storage.NormalizeFolderName(out); err == nil && !used[strings.ToLower(out)] {
+			used[strings.ToLower(out)] = true
+			return out, renamed || l != leaf || i > 1
+		}
+	}
+}
+
+// cutUTF8 returns the longest start of s of at most n bytes that does not
+// split a character.
+func cutUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // writeZip puts the spools together into the zip, folder by folder,
 // removing each spool once it is in.
 func (b *mailboxBuilder) writeZip() error {
+	b.closeSpools()
 	out := filepath.Join(b.work, restoreArchiveName)
 	f, err := os.OpenFile(out, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	cw := &countingWriter{w: f}
+	cw := &countingWriter{w: f, check: func(n, total int64) error {
+		if total > mailconfig.MaxImportBytes {
+			return errRestoreTooLarge
+		}
+		return b.wrote(n)
+	}}
 	z := transfer.NewExportZip(cw, b.now())
 	// The new folder itself, so it exists even if a client lists only
 	// what is subscribed.
@@ -381,14 +516,12 @@ func (b *mailboxBuilder) writeZip() error {
 	if _, ok := b.spools[-1]; ok {
 		order = append(order, folder{-1, storage.Inbox})
 	}
-	names := map[string]bool{}
+	used := map[string]bool{strings.ToLower(b.top): true}
 	for _, fl := range order {
-		name := b.restoredName(fl.name)
-		if names[strings.ToLower(name)] {
-			// INBOX of the unindexed messages when the index has one too.
-			name = b.restoredName(storage.Inbox + " (2)")
+		name, renamed := b.restoredName(fl.name, used)
+		if renamed {
+			b.res.Renamed++
 		}
-		names[strings.ToLower(name)] = true
 		s := b.spools[fl.idx]
 		if s == nil {
 			if err := z.Folder(name, true, 0, nil); err != nil {
@@ -396,29 +529,13 @@ func (b *mailboxBuilder) writeZip() error {
 			}
 			continue
 		}
-		if err := s.w.Flush(); err != nil {
-			return err
-		}
-		if _, err := s.f.Seek(0, io.SeekStart); err != nil {
-			return err
-		}
-		err := z.Folder(name, true, s.count, s.f)
-		s.f.Close()
-		os.Remove(s.f.Name())
-		s.f = nil
-		if err != nil {
+		if err := b.zipSpool(z, name, s); err != nil {
 			return err
 		}
 		b.res.Folders++
-		if cw.n > mailconfig.MaxImportBytes {
-			return &worker.TargetError{Code: worker.CodeTooLarge, Msg: fmt.Sprintf("the mail of this mailbox is larger than an import takes (%d GB)", mailconfig.MaxImportBytes>>30)}
-		}
 	}
 	if err := z.Close(); err != nil {
 		return err
-	}
-	if cw.n > mailconfig.MaxImportBytes {
-		return &worker.TargetError{Code: worker.CodeTooLarge, Msg: fmt.Sprintf("the mail of this mailbox is larger than an import takes (%d GB)", mailconfig.MaxImportBytes>>30)}
 	}
 	if err := f.Sync(); err != nil {
 		return err
@@ -427,13 +544,30 @@ func (b *mailboxBuilder) writeZip() error {
 	return nil
 }
 
+// zipSpool adds one folder's spool to the zip and removes the spool.
+func (b *mailboxBuilder) zipSpool(z *transfer.ExportZip, name string, s *folderSpool) error {
+	defer os.Remove(s.path)
+	f, err := os.Open(s.path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return z.Folder(name, true, s.count, f)
+}
+
+// countingWriter counts what goes through it and calls check after each
+// write with the bytes of the write and the total.
 type countingWriter struct {
-	w io.Writer
-	n int64
+	w     io.Writer
+	n     int64
+	check func(n, total int64) error
 }
 
 func (c *countingWriter) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
 	c.n += int64(n)
+	if err == nil && c.check != nil {
+		err = c.check(int64(n), c.n)
+	}
 	return n, err
 }
