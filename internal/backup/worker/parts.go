@@ -75,10 +75,10 @@ func ValidSiteName(name string) bool { return siteNameRe.MatchString(name) }
 func ValidStorageID(id string) bool { return storageIDRe.MatchString(id) }
 
 // NormalizeParts checks a choice of parts and returns it in order with
-// PartPanel added; nil or empty means every part. Unknown names are
-// refused in words for people.
+// PartPanel added. nil (no choice made) means every part; an empty choice
+// means PartPanel only. Unknown names are refused in words for people.
 func NormalizeParts(in []string) ([]string, error) {
-	if len(in) == 0 {
+	if in == nil {
 		return slices.Clone(AllParts), nil
 	}
 	out := []string{}

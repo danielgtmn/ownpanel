@@ -13,7 +13,7 @@ func TestNormalizeParts(t *testing.T) {
 		in, want []string
 	}{
 		{nil, AllParts},
-		{[]string{}, AllParts},
+		{[]string{}, []string{PartPanel}},
 		{[]string{"mail"}, []string{"panel", "mail"}},
 		{[]string{"certificates", "panel", "sites", "sites"}, []string{"panel", "sites", "certificates"}},
 	} {
