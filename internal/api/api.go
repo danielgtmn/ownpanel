@@ -85,6 +85,7 @@ var routeGroups = []func(*Server, *http.ServeMux){
 	(*Server).sourceRoutes,
 	(*Server).siteBuildRoutes,
 	(*Server).buildRoutes,
+	(*Server).appRoutes,
 }
 
 // Handler returns the API routes.

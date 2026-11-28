@@ -52,7 +52,7 @@ import (
 // update replaces the runtime's code in place (it re-executes itself on
 // systemctl reload), so both sides speak the same one afterwards; the app
 // service refuses to work with a runtime that speaks another.
-const AgentProtocol = 2
+const AgentProtocol = 3
 
 // AgentInfo is what the agent says about itself.
 type AgentInfo struct {
@@ -84,7 +84,7 @@ type agentRequest struct {
 // cgroupRequest is an operation on the control group of one version
 // (Sub/Name, Name a container name of the service).
 type cgroupRequest struct {
-	Op   string `json:"op"` // "kill", "oom" or "place"
+	Op   string `json:"op"` // "kill", "oom", "place" or "usage"
 	Name string `json:"name"`
 	// Limits of the version, for "place".
 	Limits apps.Limits `json:"limits"`
@@ -94,6 +94,8 @@ type cgroupAnswer struct {
 	OOMKills int `json:"oom_kills"`
 	// Moved is how many helper processes "place" moved.
 	Moved int `json:"moved"`
+	// Usage is what "usage" measured.
+	Usage *cgroupUsage `json:"usage,omitempty"`
 }
 
 // Headroom of a version's control group over the limits of its
@@ -223,6 +225,13 @@ func (a *Agent) Handler() http.Handler {
 				return
 			}
 			ans.Moved = n
+		case "usage":
+			u, err := readCgroupUsage(filepath.Join(a.Cgroups.Base, a.Cgroups.Sub, req.Name))
+			if err != nil {
+				writeError(rw, errorf(statusNotFound, "the app does not run"))
+				return
+			}
+			ans.Usage = &u
 		default:
 			writeError(rw, errorf(statusBadRequest, "unknown operation"))
 			return
