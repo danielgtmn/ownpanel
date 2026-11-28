@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/build"
+	"github.com/danielgtmn/ownpanel/internal/sandbox"
 )
 
 // Project numbers on the build disk (see the package comment).
@@ -79,13 +80,7 @@ type Disk interface {
 }
 
 // Usage is what statfs reports for a folder.
-type Usage struct {
-	TotalBytes, FreeBytes int64
-	Files, FreeFiles      int64
-}
-
-// UsedBytes is TotalBytes minus FreeBytes.
-func (u Usage) UsedBytes() int64 { return u.TotalBytes - u.FreeBytes }
+type Usage = sandbox.Usage
 
 // Guard tells whether the network limits for builds are in place.
 type Guard interface {
@@ -459,13 +454,7 @@ func (w *Worker) prepareDisk() error {
 }
 
 // near: within 2 % (the file system rounds to blocks and keeps a little).
-func near(got, want int64) bool {
-	d := got - want
-	if d < 0 {
-		d = -d
-	}
-	return d <= want/50
-}
+func near(got, want int64) bool { return sandbox.Near(got, want) }
 
 // ensureProjectDir makes dir with the project, or checks the one there.
 func (w *Worker) ensureProjectDir(ctx context.Context, dir string, project uint32) error {
