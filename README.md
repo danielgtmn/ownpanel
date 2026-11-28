@@ -20,7 +20,7 @@ DNS records at Hetzner, and e-mail with its own mail server.
   going live or rolling back is an atomic symlink switch.
 
 ```
-cmd/ownpaneld        daemon entry point (serve and backup commands, flags, wiring)
+cmd/ownpaneld        daemon entry point (serve, backup, backup-target, restore and the services; flags, wiring)
 internal/panel     the panel's operations and all permission checks; every front door calls these
 internal/store     the panel's data (ablage repositories on SQLite)
 internal/caddy     Caddy config builder and admin API client
@@ -29,7 +29,7 @@ internal/dns       DNS provider interface, zone lookup, "does the domain point h
 internal/github    GitHub App client (manifest, JWT, installations, short-lived tokens); githubtest is a stand-in
 internal/api       HTTP API: authentication, then a thin adapter over internal/panel
 internal/mcp       MCP server (/mcp): the same operations as tools for AI assistants
-internal/backup    backup archives
+internal/backup    backup archives; repo/ the encrypted format on a backup target, target/ its settings
 internal/webui     serves the web interface (embedded with `-tags webui`)
 web/               web interface (React, built with Vite)
 deploy/            systemd units and Caddy bootstrap for a Linux server
@@ -195,9 +195,16 @@ claude mcp add --transport http ownpanel https://panel.example.com/mcp \
 ```
 
 Other clients need the same two things: the address and the header
-`Authorization: Bearer op_…`. Only access tokens work, never the browser
+`Authorization: Bearer op_…`. Only tokens work, never the browser
 session, and the token's rights apply: a read-only token cannot change
 anything, a token limited to some sites only sees and publishes those.
+
+With a panel domain, assistants that sign in by themselves (claude.ai
+connectors, Claude Code, ChatGPT, Cursor) need only the address
+`https://panel.example.com/mcp`: they find the panel's sign-in (OAuth), you
+sign in and allow the program, and it acts with your rights. **Connected
+programs** in the account menu lists them and disconnects one. See the
+wiki page MCP.
 
 | Tool | Does |
 |---|---|
@@ -274,7 +281,9 @@ its own, ready for a site, a redirect or e-mail, without anything at a provider.
 **Secrets.** API tokens are stored in the database encrypted (AES-256-GCM)
 with a key in `<data>/secret.key`, created on first start (mode 0600). The
 API never returns a token after it was added. Without that file the stored
-tokens cannot be used; connections then have to be added again.
+tokens cannot be used; connections then have to be added again. The same key
+encrypts the keys of two-factor sign-in (optional per account: a code from
+an authenticator app or a backup code after the password).
 
 ## Install on a server
 
@@ -341,9 +350,16 @@ The archive (mode 0600) holds a consistent copy of the database, all site
 releases, Caddy's certificates and `secret.key`. It can be made while
 everything runs; run it as root so the certificates are readable.
 
-Encrypted, incremental backups to S3, S3-compatible storage or an SFTP server
-such as a Hetzner Storage Box: `sudo ownpaneld backup-target init` and `run`
-(see [Backup and Restore](https://github.com/danielgtmn/ownpanel/wiki/Backup-and-Restore#backup-targets)).
+Encrypted, incremental backups off the server, to S3, S3-compatible storage or
+an SFTP server such as a Hetzner Storage Box: set a target up on the
+**Backups** page of the panel (administrators) and it is backed up on a
+schedule, with old backups removed by a retention rule and a mail to the
+administrators when it fails. Keep the recovery key the page shows: without it
+the backups cannot be read. The same from the command line:
+`sudo ownpaneld backup-target init` and `run`. A whole server is restored from
+a target with `sudo ownpaneld restore`; one site version or one mailbox can be
+brought back from the panel (see
+[Backup and Restore](https://github.com/danielgtmn/ownpanel/wiki/Backup-and-Restore#backup-targets)).
 
 **The backup contains secrets**: with `secret.key` next to the database,
 anyone who has the archive can decrypt the stored DNS API tokens and the

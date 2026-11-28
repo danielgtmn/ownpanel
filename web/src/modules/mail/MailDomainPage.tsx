@@ -47,6 +47,7 @@ import {
 } from './api.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { MailboxAppPasswords } from './MailboxAppPasswords.tsx'
+import { MailboxBackupSwitch } from './MailboxBackupSwitch.tsx'
 import {
   CreateAppPasswordDialog,
   CreateMailboxDialog,
@@ -69,6 +70,7 @@ import {
   clientRows,
   domainState,
   sendLimitsText,
+  showsBackupSwitch,
   senderPolicyText,
   sortAliases,
   usageShare,
@@ -265,6 +267,9 @@ function MailboxRow({
           ))}
           {isAdmin && mailbox.owner ? <li>Owner: {mailbox.owner}</li> : null}
         </ul>
+        {showsBackupSwitch(mailbox) ? (
+          <MailboxBackupSwitch mailbox={mailbox} onChanged={onMailboxChanged} />
+        ) : null}
       </div>
       <div className="record-actions">
         {shared ? null : (

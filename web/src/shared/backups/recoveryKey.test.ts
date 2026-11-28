@@ -2,11 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { request } from '../api/index.ts'
 import { getSessionState, loadSession } from '../session/index.ts'
 import {
+  checkRecoveryKeyOnce,
   clearRecoveryKey,
   fetchRecoveryKey,
   finishRecoveryKey,
   getRecoveryKey,
   hashWhileKeyPending,
+  resetRecoveryKeyCheck,
   showRecoveryKey,
   subscribeRecoveryKey,
 } from './recoveryKey.ts'
@@ -27,6 +29,7 @@ function answer(...responses: Array<Response | Error>) {
 
 afterEach(() => {
   clearRecoveryKey()
+  resetRecoveryKeyCheck()
   vi.unstubAllGlobals()
 })
 
@@ -94,5 +97,34 @@ describe('a new recovery key', () => {
     expect(await fetchRecoveryKey()).toBe('ABCDE-FGHIJ')
     expect(fetch.mock.calls[0][0]).toBe('/api/backups/recovery-key')
     expect(await fetchRecoveryKey()).toBeNull()
+  })
+
+  it('is shown once after an admin signs in, on any page', async () => {
+    const fetch = answer(json({ recovery_key_unconfirmed: true }), json({ recovery_key: 'ABCDE-FGHIJ' }))
+    await checkRecoveryKeyOnce()
+    expect(fetch.mock.calls.map((call) => call[0])).toEqual(['/api/backups', '/api/backups/recovery-key'])
+    expect(getRecoveryKey()).toBe('ABCDE-FGHIJ')
+    // Not again in the same sign-in.
+    clearRecoveryKey()
+    await checkRecoveryKeyOnce()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(getRecoveryKey()).toBeNull()
+  })
+
+  it('is not fetched after signing in when it was confirmed', async () => {
+    const fetch = answer(json({ recovery_key_unconfirmed: false }))
+    await checkRecoveryKeyOnce()
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(getRecoveryKey()).toBeNull()
+  })
+
+  it('leaves it to the backups page when the key may not be fetched', async () => {
+    answer(json({ recovery_key_unconfirmed: true }), json({ error: 'only with a password' }, 403))
+    await expect(checkRecoveryKeyOnce()).resolves.toBeUndefined()
+    expect(getRecoveryKey()).toBeNull()
+    resetRecoveryKeyCheck()
+    answer(json({ error: 'only admins' }, 403))
+    await expect(checkRecoveryKeyOnce()).resolves.toBeUndefined()
+    expect(getRecoveryKey()).toBeNull()
   })
 })

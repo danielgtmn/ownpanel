@@ -55,6 +55,9 @@ type User struct {
 	Email     string    `json:"email"`
 	Role      string    `json:"role"`
 	CreatedAt time.Time `json:"created_at"`
+	// TwoFactor: two-factor sign-in is on. Set where an admin needs it
+	// (the list of users) and for the person themselves (Me).
+	TwoFactor bool `json:"two_factor"`
 }
 
 func userView(u store.User, au sesam.User) User {
@@ -200,6 +203,15 @@ func (s *Service) refreshActor(ctx context.Context, a Actor) (Actor, error) {
 	switch a.Via {
 	case ViaToken:
 		t, u, err = s.store.TokenByHash(ctx, a.tokenHash)
+	case ViaOAuth:
+		// The program may act as long as the person has not taken its
+		// access back.
+		if u, err = s.store.User(ctx, a.UserID); err == nil {
+			var ok bool
+			if ok, err = s.programConnected(ctx, u, a.oauthClient); err == nil && !ok {
+				err = store.ErrNotFound
+			}
+		}
 	case ViaSession:
 		if u, err = s.store.User(ctx, a.UserID); err == nil {
 			var ok bool
@@ -217,8 +229,11 @@ func (s *Service) refreshActor(ctx context.Context, a Actor) (Actor, error) {
 		return Actor{}, store.ErrNotFound
 	}
 	fresh := Actor{UserID: u.ID, Name: u.Name, Admin: u.Role == store.RoleAdmin, Via: a.Via, sessionID: a.sessionID, authUserID: u.AuthUserID}
-	if a.Via == ViaToken {
+	switch a.Via {
+	case ViaToken:
 		fresh.ReadOnly, fresh.Sites, fresh.tokenName, fresh.tokenHash = t.Access != "write", t.Sites, t.Name, a.tokenHash
+	case ViaOAuth:
+		fresh.tokenName, fresh.oauthClient = a.tokenName, a.oauthClient
 	}
 	return fresh, nil
 }
@@ -236,13 +251,17 @@ func (s *Service) Me(ctx context.Context, a Actor) (User, error) {
 	if err != nil {
 		return User{}, err
 	}
-	return userView(u, au), nil
+	v := userView(u, au)
+	if v.TwoFactor, err = s.twoFactorOn(ctx, au.ID); err != nil {
+		return User{}, err
+	}
+	return v, nil
 }
 
 // Login checks a name or e-mail address and a password and starts a
-// session. It returns the user and the secret for the session cookie.
-// Failed attempts are limited per user (or unknown name) and per client
-// address.
+// session. It returns the user and the secret for the session cookie, or a
+// *TwoFactorRequired when the person has two-factor sign-in on. Failed
+// attempts are limited per user (or unknown name) and per client address.
 func (s *Service) Login(ctx context.Context, c Credentials) (User, string, error) {
 	release, err := s.passwordCheck()
 	if err != nil {
@@ -259,23 +278,23 @@ func (s *Service) Login(ctx context.Context, c Credentials) (User, string, error
 	if errors.Is(err, sesam.ErrInvalidCredentials) {
 		return User{}, "", wrong
 	}
+	var step *sesam.StepRequiredError
+	if errors.As(err, &step) {
+		// The password was right; two-factor sign-in asks for a code
+		// before the session exists (LoginTwoFactor).
+		return User{}, "", &TwoFactorRequired{Pending: step.Token, TTL: step.TTL}
+	}
 	if err != nil {
 		return User{}, "", authError(err)
 	}
-	u, err := s.store.UserByAuthID(ctx, au.ID)
-	if err != nil {
-		// A sign-in user without a panel user (left over, removed at the
-		// next start) cannot use the panel.
-		if serr := s.auth.SignOut(ctx, secret); serr != nil {
-			slog.Warn("could not end a session", "err", serr)
-		}
-		if errors.Is(err, store.ErrNotFound) {
-			return User{}, "", wrong
-		}
-		return User{}, "", newError(Internal, err)
+	return s.finishLogin(ctx, au, secret, "")
+}
+
+// endSession ends a session that was started but must not be used.
+func (s *Service) endSession(ctx context.Context, secret string) {
+	if err := s.auth.SignOut(ctx, secret); err != nil {
+		slog.Warn("could not end a session", "err", err)
 	}
-	s.record(ctx, Actor{Name: u.Name}, "account.login", u.Name, "")
-	return userView(u, au), secret, nil
 }
 
 // passwordCheck takes one of the slots for checking a password, or answers

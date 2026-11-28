@@ -1,6 +1,7 @@
 import { Drawer, DrawerBackdrop, DrawerContent, DrawerTitle, DrawerTrigger } from '@ui-sdk/react/drawer'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { modules } from '../modules/registry.ts'
+import { checkRecoveryKeyOnce, resetRecoveryKeyCheck } from '../shared/backups/index.ts'
 import {
   familyStatus,
   familySummary,
@@ -14,6 +15,8 @@ import { useSession } from '../shared/session/index.ts'
 import { EmptyState, MenuIcon } from '../shared/ui/index.ts'
 import { ChangePasswordDialog } from './ChangePasswordDialog.tsx'
 import { EmailAddressDialog } from './EmailAddressDialog.tsx'
+import { TwoFactorDialog } from './TwoFactorDialog.tsx'
+import { ProgramsDialog } from './oauth/ProgramsDialog.tsx'
 import { defaultModule, moduleFor, visibleModules } from './modules.ts'
 import { lazyPage } from './lazyPage.ts'
 import { ModulePage, PageFrame } from './ModulePage.tsx'
@@ -38,13 +41,15 @@ const FamilyPage = lazyPage<{ domain: string; data: DomainData; allHref: string 
 export function Shell() {
   const route = useRoute()
   const { segments } = route
-  const { user } = useSession()
+  const { user, isAdmin } = useSession()
   const available = useMemo(() => visibleModules(modules, user), [user])
   const data = useDomainData()
   const phone = useMediaQuery('(max-width: 760px)')
   const [menuOpen, setMenuOpen] = useState(false)
   const [changingPassword, setChangingPassword] = useState(false)
   const [changingEmail, setChangingEmail] = useState(false)
+  const [twoFactor, setTwoFactor] = useState(false)
+  const [programs, setPrograms] = useState(false)
   const [lastTile, setLastTile] = useState(ALL)
   const mainRef = useRef<HTMLElement>(null)
   const firstRender = useRef(true)
@@ -67,6 +72,14 @@ export function Shell() {
     setShownRoute(routeKey)
     setMenuOpen(false)
   }
+
+  // The shell lives as long as a sign-in: once in it, an admin is shown a
+  // recovery key nobody confirmed yet as kept safe, on whatever page.
+  useEffect(() => {
+    if (!isAdmin) return
+    void checkRecoveryKeyOnce()
+    return resetRecoveryKeyCheck
+  }, [isAdmin])
 
   useEffect(() => {
     if (!match && !familyDomain && segments.length === 0 && first) navigate(first.basePath.replace(/^\//, ''))
@@ -107,6 +120,8 @@ export function Shell() {
     },
     onChangePassword: () => setChangingPassword(true),
     onChangeEmail: () => setChangingEmail(true),
+    onTwoFactor: () => setTwoFactor(true),
+    onPrograms: () => setPrograms(true),
   }
 
   const content = familyDomain ? (
@@ -152,6 +167,8 @@ export function Shell() {
       </main>
       <ChangePasswordDialog open={changingPassword} onOpenChange={setChangingPassword} />
       <EmailAddressDialog open={changingEmail} onOpenChange={setChangingEmail} />
+      <TwoFactorDialog open={twoFactor} onOpenChange={setTwoFactor} />
+      <ProgramsDialog open={programs} onOpenChange={setPrograms} />
     </div>
   )
 }

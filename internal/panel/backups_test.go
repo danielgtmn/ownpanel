@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -321,6 +322,15 @@ func TestBackupRecoveryKeyConfirm(t *testing.T) {
 	}
 	_, err = w.svc.RecoveryKey(ctx, nobody)
 	wantKind(t, err, Unauthenticated)
+	// An admin's write token is no password sign-in: it may not see the key.
+	_, err = w.svc.RecoveryKey(ctx, rootWriteTok)
+	wantKind(t, err, Forbidden)
+	wantKind(t, w.svc.ConfirmRecoveryKey(ctx, rootWriteTok), Forbidden)
+	// Each time it was shown is in the activity log, never the key itself.
+	shown := w.activity(t, "backup.recovery_key_shown")
+	if len(shown) != 1 || shown[0].Actor != "root" || strings.Contains(shown[0].Detail, key) {
+		t.Fatalf("%+v", shown)
+	}
 
 	if err := w.svc.ConfirmRecoveryKey(ctx, admin); err != nil {
 		t.Fatal(err)
@@ -589,10 +599,19 @@ func TestBackupRunNowAndResults(t *testing.T) {
 	if _, err := w.svc.BackupRuns(ctx, admin, id, 0); err != nil || len(failMails()) != 0 {
 		t.Fatalf("mail from reading the page: %v %v", failMails(), err)
 	}
+	// The mail waits in the database, so a restart of the panel (here: its
+	// memory starts over) does not lose it.
+	if p, err := w.svc.store.PendingBackupMails(ctx); err != nil || len(p) != 1 || p[0].ID != failed.ID {
+		t.Fatalf("pending mails %+v %v", p, err)
+	}
+	w.svc.backups = newBackups(w.svc.backups.cfg)
 	w.svc.RecordBackupResults(ctx)
 	// The failure went to the admin with an address; once.
 	if to := failMails(); strings.Join(to, ",") != "carol@example.net" {
 		t.Fatalf("mail to %v", to)
+	}
+	if p, err := w.svc.store.PendingBackupMails(ctx); err != nil || len(p) != 0 {
+		t.Fatalf("pending mails after sending %+v %v", p, err)
 	}
 
 	// Taken in once only.
@@ -871,4 +890,58 @@ func TestBackupWithoutWorker(t *testing.T) {
 	svc.backups = newBackups(BackupConfig{})
 	_, err = svc.TestBackupSettings(ctx, admin, s3Settings("b1"))
 	wantKind(t, err, Conflict)
+}
+
+// A target added with an access token does not hand out the recovery key:
+// it waits for an administrator's password sign-in.
+func TestBackupAddWithTokenKeepsKey(t *testing.T) {
+	w := newBackupWorld(t)
+	ctx := context.Background()
+	added, err := w.svc.AddBackupTarget(ctx, rootWriteTok, BackupTargetInput{Name: "S3", Settings: s3Settings("b1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if added.RecoveryKey != "" {
+		t.Fatal("an access token got the recovery key")
+	}
+	st, _ := w.svc.BackupStatus(ctx, admin)
+	if !st.RecoveryKeyUnconfirmed {
+		t.Fatalf("%+v", st)
+	}
+	key, err := w.svc.RecoveryKey(ctx, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backuprepo.ParseRecoveryKey(key); err != nil {
+		t.Fatalf("recovery key %q: %v", key, err)
+	}
+}
+
+// An empty choice of parts backs up the panel only; no choice backs up
+// everything. Unticking every optional part must never send them.
+func TestBackupEmptyPartsMeansPanelOnly(t *testing.T) {
+	w := newBackupWorld(t)
+	ctx := context.Background()
+	added, err := w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "S3", Settings: s3Settings("b1"), Parts: []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(added.Target.Parts, []string{"panel"}) {
+		t.Fatalf("parts = %v", added.Target.Parts)
+	}
+	all, err := w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "S3 b", Settings: s3Settings("b2")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all.Target.Parts) != 4 {
+		t.Fatalf("no choice: parts = %v", all.Target.Parts)
+	}
+	empty := []string{}
+	got, err := w.svc.UpdateBackupTarget(ctx, admin, all.Target.ID, BackupTargetChange{Parts: &empty})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Parts, []string{"panel"}) {
+		t.Fatalf("after an empty change: parts = %v", got.Parts)
+	}
 }

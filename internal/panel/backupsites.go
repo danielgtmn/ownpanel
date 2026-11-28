@@ -83,10 +83,12 @@ type BackupSiteScan struct {
 	Truncated bool
 }
 
-// SiteBackupVersions is what SiteBackupVersions found.
+// SiteBackupVersions is what SiteBackupVersions found. Excluded: the site
+// is left out of backups, so backups made since hold none of its versions.
 type SiteBackupVersions struct {
 	Versions []SiteBackupVersion `json:"versions"`
 	Problems []SiteBackupProblem `json:"problems"`
+	Excluded bool                `json:"excluded"`
 }
 
 // RestoreSiteVersionInput chooses the version to restore.
@@ -160,15 +162,6 @@ func (j *siteJobs) done(key string) {
 	delete(j.busy, key)
 }
 
-// siteBackupsAvailable: there are backup targets the panel can look in.
-func (s *Service) siteBackupsAvailable(ctx context.Context) bool {
-	if s.backups.cfg.Targets == nil || s.secrets == nil {
-		return false
-	}
-	list, err := s.store.BackupTargets(ctx)
-	return err == nil && len(list) > 0
-}
-
 // onServer is the set of versions of a site that are on the server: kept
 // releases and the versions they were restored from.
 func (s *Service) onServer(site string) map[string]bool {
@@ -193,6 +186,7 @@ func (s *Service) SiteBackupVersions(ctx context.Context, a Actor, name string) 
 		return out, err
 	}
 	site := st.Name
+	out.Excluded = st.BackupExcluded
 	open, since := backupVersionsOpen(a, st)
 	if !open {
 		return out, nil
@@ -237,6 +231,9 @@ func (s *Service) SiteBackupVersions(ctx context.Context, a Actor, name string) 
 			continue
 		}
 		switch {
+		case len(scan.Versions) == 0 && !worker.HasPart(targetParts(t), worker.PartSites):
+			out.Problems = append(out.Problems, SiteBackupProblem{Target: t.ID, TargetName: t.Name,
+				Error: "this target does not back up the files of sites"})
 		case scan.Unread > 0:
 			out.Problems = append(out.Problems, SiteBackupProblem{Target: t.ID, TargetName: t.Name,
 				Error: "some backups on this target could not be read through, so versions in them may be missing"})
@@ -288,7 +285,8 @@ func (v SiteBackupVersion) publishedOrBackup() time.Time {
 // RestoreSiteVersion gets a version of a site back from a backup. It is
 // added as a new version that is not live, like a version published
 // without making it live; the person makes it live with MakeLive.
-func (s *Service) RestoreSiteVersion(ctx context.Context, a Actor, name string, in RestoreSiteVersionInput) (Publication, error) {
+func (s *Service) RestoreSiteVersion(ctx context.Context, a Actor, name string, in RestoreSiteVersionInput) (view Publication, _ error) {
+	defer s.offerSiteExclusion(ctx, a, &view.Site)
 	st, err := s.needSiteRestore(ctx, a, name)
 	if err != nil {
 		return Publication{}, err
@@ -358,6 +356,9 @@ func (s *Service) RestoreSiteVersion(ctx context.Context, a Actor, name string, 
 		return Publication{}, ctx.Err()
 	case childErr != nil && errors.Is(derr, childErr):
 		if worker.CodeOf(childErr) == worker.CodeNotFound {
+			if st.BackupExcluded {
+				return Publication{}, errorf(NotFound, "this version is not in that backup: the site is left out of backups")
+			}
 			return Publication{}, errorf(NotFound, "this version is not in that backup (it may have been removed meanwhile)")
 		}
 		if errors.Is(childErr, context.DeadlineExceeded) || errors.Is(rctx.Err(), context.DeadlineExceeded) {

@@ -77,7 +77,24 @@ type targetRequest struct {
 	// "site-versions" looks for and "restore-site-version" restores.
 	Site    string `json:"site,omitempty"`
 	Release string `json:"release,omitempty"`
+	// Progress: "run" also writes progress lines (progressPrefix and a
+	// runProgress) to stderr for the worker's status.
+	Progress bool `json:"progress,omitempty"`
 }
+
+// runProgress is one progress line of "run": the part of the snapshot
+// being read and the counts so far over all parts.
+type runProgress struct {
+	Part     string `json:"part"`
+	Files    int64  `json:"files"`
+	Bytes    int64  `json:"bytes"`
+	NewBytes int64  `json:"new_bytes"`
+	Uploaded int64  `json:"uploaded"`
+}
+
+// runProgressEvery is how often "run" writes a progress line (and at the
+// start of every part).
+const runProgressEvery = time.Second
 
 // restoreHead opens the stream of a restore.
 type restoreHead struct {
@@ -93,18 +110,22 @@ type partSpec struct {
 }
 
 type targetResponse struct {
-	Error     string                     `json:"error,omitempty"`
-	Code      string                     `json:"code,omitempty"` // worker.Code*
-	Test      *testResult                `json:"test,omitempty"`
-	TargetID  string                     `json:"target_id,omitempty"`
-	Backup    *backuprepo.BackupSummary  `json:"backup,omitempty"`
-	Snapshots []snapshotRow              `json:"snapshots,omitempty"`
-	Prune     *backuprepo.PruneSummary   `json:"prune,omitempty"`
-	DryRun    bool                       `json:"dry_run,omitempty"`
-	Check     *backuprepo.CheckResult    `json:"check,omitempty"`
-	Restore   *backuprepo.RestoreSummary `json:"restore,omitempty"`
-	Forgot    string                     `json:"forgot,omitempty"`
-	Mailbox   *mailboxArchive            `json:"mailbox,omitempty"`
+	Error string `json:"error,omitempty"`
+	Code  string `json:"code,omitempty"` // worker.Code*
+	// NothingWritten: the request failed before anything could have been
+	// written to the target (reading the request, connecting, a target
+	// that is set up already). Only then may init forget its key.
+	NothingWritten bool                       `json:"nothing_written,omitempty"`
+	Test           *testResult                `json:"test,omitempty"`
+	TargetID       string                     `json:"target_id,omitempty"`
+	Backup         *backuprepo.BackupSummary  `json:"backup,omitempty"`
+	Snapshots      []snapshotRow              `json:"snapshots,omitempty"`
+	Prune          *backuprepo.PruneSummary   `json:"prune,omitempty"`
+	DryRun         bool                       `json:"dry_run,omitempty"`
+	Check          *backuprepo.CheckResult    `json:"check,omitempty"`
+	Restore        *backuprepo.RestoreSummary `json:"restore,omitempty"`
+	Forgot         string                     `json:"forgot,omitempty"`
+	Mailbox        *mailboxArchive            `json:"mailbox,omitempty"`
 	// SiteVersions: what "site-versions" found, one row per version and
 	// backup that holds it.
 	SiteVersions []siteVersionRow `json:"site_versions,omitempty"`
@@ -322,7 +343,7 @@ func backupUserCredential() (*syscall.Credential, string, error) {
 	}
 	uid, err1 := strconv.ParseUint(u.Uid, 10, 32)
 	gid, err2 := strconv.ParseUint(u.Gid, 10, 32)
-	if err1 != nil || err2 != nil || uid == 0 {
+	if err1 != nil || err2 != nil || uid == 0 || gid == 0 {
 		return nil, "", fmt.Errorf("the user %s has unexpected ids", backupUser)
 	}
 	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{}}, u.HomeDir, nil
@@ -497,6 +518,7 @@ func readRequest(r io.Reader) (targetRequest, error) {
 func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writer) (resp targetResponse, err error) {
 	req, err := readRequest(in)
 	if err != nil {
+		resp.NothingWritten = true
 		return resp, err
 	}
 	if req.Op == "test" {
@@ -516,10 +538,12 @@ func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writ
 	key, err := backuprepo.ParseRecoveryKey(req.Key)
 	req.Key = ""
 	if err != nil {
+		resp.NothingWritten = true
 		return resp, err
 	}
 	store, err := req.Target.Open(ctx)
 	if err != nil {
+		resp.NothingWritten = true
 		return resp, err
 	}
 	defer store.Close()
@@ -536,6 +560,9 @@ func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writ
 	var r *backuprepo.Repo
 	if req.Op == "init" {
 		r, err = backuprepo.Init(ctx, store, key, opts)
+		// Any other error of Init may come after the config was stored
+		// (an answer lost on the way back).
+		resp.NothingWritten = errors.Is(err, backuprepo.ErrExists)
 	} else {
 		r, err = backuprepo.Open(ctx, store, key, opts)
 	}
@@ -570,7 +597,15 @@ func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writ
 			}
 		}
 		pr := &progressPrinter{w: progress, every: 10 * time.Second}
-		sum, err := r.Backup(ctx, parts, backuprepo.BackupOptions{Progress: pr.print})
+		report := pr.print
+		if req.Progress {
+			lines := &progressLines{w: progress, every: runProgressEvery}
+			report = func(b backuprepo.BackupProgress) {
+				pr.print(b)
+				lines.print(b)
+			}
+		}
+		sum, err := r.Backup(ctx, parts, backuprepo.BackupOptions{Progress: report})
 		if err != nil {
 			return resp, err
 		}
@@ -727,6 +762,30 @@ func (p *progressPrinter) print(b backuprepo.BackupProgress) {
 func (p *progressPrinter) check(c backuprepo.CheckProgress) {
 	if p.due() {
 		fmt.Fprintf(p.w, "… read %d of %d pieces\n", c.Read, c.Total)
+	}
+}
+
+// progressLines writes progress lines for the worker: at the start of
+// every part and at most every so often within one.
+type progressLines struct {
+	w     io.Writer
+	every time.Duration
+	mu    sync.Mutex
+	part  string
+	last  time.Time
+}
+
+func (p *progressLines) print(b backuprepo.BackupProgress) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now()
+	if b.Part == p.part && now.Sub(p.last) < p.every {
+		return
+	}
+	p.part, p.last = b.Part, now
+	line, err := json.Marshal(runProgress{Part: b.Part, Files: b.Files, Bytes: b.Bytes, NewBytes: b.NewBytes, Uploaded: b.Uploaded})
+	if err == nil {
+		fmt.Fprintf(p.w, "%s%s\n", progressPrefix, line)
 	}
 }
 

@@ -128,7 +128,7 @@ func newMailEnvWith(t *testing.T, mail panel.MailService) *env {
 
 var (
 	mailDomainKeys = []string{"domain", "owner", "active", "activated_at", "checked_at", "problem", "mailboxes", "aliases", "dkim_selector", "dkim_record", "created_at", "organisation"}
-	mailboxKeys    = []string{"id", "address", "domain", "local_part", "owner", "quota_bytes", "send_per_hour", "send_per_day", "created_at", "usage", "display_name", "app_passwords_only", "kind", "keep_sent_copy", "shared_with", "access_to"}
+	mailboxKeys    = []string{"id", "address", "domain", "local_part", "owner", "quota_bytes", "send_per_hour", "send_per_day", "created_at", "usage", "display_name", "app_passwords_only", "kind", "keep_sent_copy", "shared_with", "access_to", "backup_excluded", "backup_exclusion_offered"}
 	aliasKeys      = []string{"id", "address", "domain", "local_part", "catch_all", "targets", "owner", "created_at", "sender_policy", "hide_from_directory"}
 )
 
@@ -196,6 +196,14 @@ func TestMailRoutes(t *testing.T) {
 		t.Fatal("unblock not sent to the mail service")
 	}
 	wantStatus(t, e.as("GET", "/api/mail/mailboxes/x", ""), 404, "")
+	rec = e.as("PUT", "/api/mail/mailboxes/"+id+"/backup", `{"excluded":true}`)
+	wantStatus(t, rec, 200, "")
+	wantKeys(t, rec.Body.Bytes(), mailboxKeys...)
+	if m := decode[panel.Mailbox](t, rec); !m.BackupExcluded || m.ID != box.ID {
+		t.Fatalf("backup %s", rec.Body)
+	}
+	wantStatus(t, e.as("PUT", "/api/mail/mailboxes/"+id+"/backup", `{}`), 400, "excluded")
+	wantStatus(t, e.as("PUT", "/api/mail/mailboxes/x/backup", `{"excluded":true}`), 404, "")
 
 	// Aliases.
 	rec = e.as("POST", "/api/mail/domains/example.com/aliases", `{"local_part":"sales","targets":["info@example.com"]}`)

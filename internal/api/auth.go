@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/danielgtmn/ownpanel/internal/panel"
@@ -10,6 +11,7 @@ func (s *Server) sessionRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/session", s.session)
 	mux.HandleFunc("POST /api/setup", s.setup)
 	mux.HandleFunc("POST /api/login", s.login)
+	mux.HandleFunc("POST /api/login/two-factor", s.loginTwoFactor)
 	mux.HandleFunc("POST /api/logout", s.logout)
 	mux.HandleFunc("POST /api/password-reset", s.requestPasswordReset)
 	mux.HandleFunc("POST /api/password-reset/confirm", s.resetPassword)
@@ -19,6 +21,11 @@ func (s *Server) accountRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/account/password", s.changePassword)
 	mux.HandleFunc("PUT /api/account/email", s.setOwnEmail)
 	mux.HandleFunc("POST /api/account/logout-everywhere", s.logoutEverywhere)
+	mux.HandleFunc("GET /api/account/two-factor", s.twoFactorStatus)
+	mux.HandleFunc("POST /api/account/two-factor/setup", s.startTwoFactor)
+	mux.HandleFunc("POST /api/account/two-factor/enable", s.enableTwoFactor)
+	mux.HandleFunc("POST /api/account/two-factor/disable", s.disableTwoFactor)
+	mux.HandleFunc("POST /api/account/two-factor/backup-codes", s.newBackupCodes)
 }
 
 func (s *Server) session(w http.ResponseWriter, r *http.Request) {
@@ -78,12 +85,111 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, secret, err := s.Panel.Login(r.Context(), credentials(r, body.Name, body.Password))
+	var step *panel.TwoFactorRequired
+	if errors.As(err, &step) {
+		// No session yet: the waiting sign-in is kept in a short-lived
+		// cookie the page cannot read, for POST /api/login/two-factor.
+		setPendingCookie(w, r, step.Pending, step.TTL)
+		writeErrorCode(w, http.StatusAccepted, step.Error(), panel.CodeTwoFactorRequired)
+		return
+	}
 	if err != nil {
 		writeFailure(w, err)
 		return
 	}
 	setSessionCookie(w, r, secret)
 	writeJSON(w, http.StatusOK, u)
+}
+
+// loginTwoFactor finishes a sign-in that answered 202 two_factor_required
+// with a code from the authenticator app or a backup code.
+func (s *Server) loginTwoFactor(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Code string `json:"code"`
+	}
+	if !decodeJSON(w, r, &body, `{"code": "123456"}`) {
+		return
+	}
+	pending := ""
+	if c, err := r.Cookie(pendingCookieName(r)); err == nil {
+		pending = c.Value
+	}
+	u, secret, err := s.Panel.LoginTwoFactor(r.Context(), pending, body.Code, credentials(r, "", ""))
+	if err != nil {
+		if panel.CodeOf(err) == panel.CodeSignInExpired {
+			clearPendingCookie(w, r)
+		}
+		writeFailure(w, err)
+		return
+	}
+	clearPendingCookie(w, r)
+	setSessionCookie(w, r, secret)
+	writeJSON(w, http.StatusOK, u)
+}
+
+func (s *Server) twoFactorStatus(w http.ResponseWriter, r *http.Request) {
+	st, err := s.Panel.TwoFactorStatus(r.Context(), actorOf(r))
+	if err != nil {
+		writeFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) startTwoFactor(w http.ResponseWriter, r *http.Request) {
+	info, err := s.Panel.StartTwoFactor(r.Context(), actorOf(r))
+	if err != nil {
+		writeFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
+// twoFactorCode reads {"code"} for the two-factor routes that need one.
+func twoFactorCode(w http.ResponseWriter, r *http.Request) (string, bool) {
+	var body struct {
+		Code string `json:"code"`
+	}
+	ok := decodeJSON(w, r, &body, `{"code": "123456"}`)
+	return body.Code, ok
+}
+
+func (s *Server) enableTwoFactor(w http.ResponseWriter, r *http.Request) {
+	code, ok := twoFactorCode(w, r)
+	if !ok {
+		return
+	}
+	codes, err := s.Panel.EnableTwoFactor(r.Context(), actorOf(r), code)
+	if err != nil {
+		writeFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, codes)
+}
+
+func (s *Server) disableTwoFactor(w http.ResponseWriter, r *http.Request) {
+	code, ok := twoFactorCode(w, r)
+	if !ok {
+		return
+	}
+	if err := s.Panel.DisableTwoFactor(r.Context(), actorOf(r), code); err != nil {
+		writeFailure(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) newBackupCodes(w http.ResponseWriter, r *http.Request) {
+	code, ok := twoFactorCode(w, r)
+	if !ok {
+		return
+	}
+	codes, err := s.Panel.NewBackupCodes(r.Context(), actorOf(r), code)
+	if err != nil {
+		writeFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, codes)
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {

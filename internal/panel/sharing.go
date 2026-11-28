@@ -164,7 +164,8 @@ func (s *Service) mailboxWithSharing(ctx context.Context, m store.Mailbox, usage
 // loses its password and app passwords (mail programs and the self-service
 // area are signed out) and the access it had to other mailboxes; one made
 // personal needs a password.
-func (s *Service) SetMailboxKind(ctx context.Context, a Actor, id string, kind, password string) (Mailbox, error) {
+func (s *Service) SetMailboxKind(ctx context.Context, a Actor, id string, kind, password string) (view Mailbox, _ error) {
+	defer s.offerMailboxExclusion(ctx, a, &view)
 	m, err := s.visibleMailbox(ctx, a, id)
 	if err != nil {
 		return Mailbox{}, err
@@ -217,7 +218,8 @@ func (s *Service) SetMailboxKind(ctx context.Context, a Actor, id string, kind, 
 
 // SetMailboxKeepSentCopy switches whether a shared mailbox keeps a copy of
 // the mail sent as or on behalf of it in its Sent folder.
-func (s *Service) SetMailboxKeepSentCopy(ctx context.Context, a Actor, id string, on bool) (Mailbox, error) {
+func (s *Service) SetMailboxKeepSentCopy(ctx context.Context, a Actor, id string, on bool) (view Mailbox, _ error) {
+	defer s.offerMailboxExclusion(ctx, a, &view)
 	m, err := s.visibleMailbox(ctx, a, id)
 	if err != nil {
 		return Mailbox{}, err
@@ -249,7 +251,8 @@ func (s *Service) SetMailboxKeepSentCopy(ctx context.Context, a Actor, id string
 
 // SetMailboxGrant gives the personal mailbox with address grantee access to
 // the shared mailbox id with rights, or changes its rights.
-func (s *Service) SetMailboxGrant(ctx context.Context, a Actor, id string, grantee string, rights []string) (Mailbox, error) {
+func (s *Service) SetMailboxGrant(ctx context.Context, a Actor, id string, grantee string, rights []string) (view Mailbox, _ error) {
+	defer s.offerMailboxExclusion(ctx, a, &view)
 	m, err := s.visibleMailbox(ctx, a, id)
 	if err != nil {
 		return Mailbox{}, err
@@ -319,7 +322,8 @@ func (s *Service) granteeFor(ctx context.Context, m store.Mailbox, address strin
 
 // RemoveMailboxGrant takes the access of mailbox granteeID to mailbox id
 // away (a shared mailbox, or a personal one its owner shared).
-func (s *Service) RemoveMailboxGrant(ctx context.Context, a Actor, id, granteeID string) (Mailbox, error) {
+func (s *Service) RemoveMailboxGrant(ctx context.Context, a Actor, id, granteeID string) (view Mailbox, _ error) {
+	defer s.offerMailboxExclusion(ctx, a, &view)
 	m, err := s.visibleMailbox(ctx, a, id)
 	if err != nil {
 		return Mailbox{}, err

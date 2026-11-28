@@ -31,7 +31,28 @@ type backupRunInfo struct {
 	Error      string `json:"error,omitempty" jsonschema:"why it failed, or a problem after a backup that worked"`
 	Skipped    int64  `json:"skipped,omitempty" jsonschema:"files left out because they could not be read (the rest is saved)"`
 	// SkippedFirst names the first few left-out files, with the reason.
-	SkippedFirst []string `json:"skipped_first,omitempty" jsonschema:"the first few left-out files: path (reason)"`
+	SkippedFirst []string         `json:"skipped_first,omitempty" jsonschema:"the first few left-out files: path (reason)"`
+	Parts        []backupPartInfo `json:"parts" jsonschema:"size of each part it backed up (empty for a failed run)"`
+	// ExcludedSites and ExcludedMailboxes were left out by choice.
+	ExcludedSites     int `json:"excluded_sites" jsonschema:"sites left out of this backup because they are set to be left out of backups"`
+	ExcludedMailboxes int `json:"excluded_mailboxes" jsonschema:"mailboxes left out of this backup because they are set to be left out of backups"`
+}
+
+type backupPartInfo struct {
+	Name     string `json:"name" jsonschema:"panel (database and key), sites, mail or certificates"`
+	Files    int64  `json:"files"`
+	Bytes    int64  `json:"bytes" jsonschema:"size of its files"`
+	NewBytes int64  `json:"new_bytes" jsonschema:"bytes of it that were not on the target yet"`
+}
+
+type backupProgressInfo struct {
+	Part      string   `json:"part" jsonschema:"the part being backed up: panel, sites, mail or certificates"`
+	Done      []string `json:"done" jsonschema:"the parts backed up already"`
+	Files     int64    `json:"files" jsonschema:"files read so far"`
+	Bytes     int64    `json:"bytes" jsonschema:"size of the files read so far"`
+	NewBytes  int64    `json:"new_bytes" jsonschema:"bytes so far that were not on the target yet"`
+	Uploaded  int64    `json:"uploaded" jsonschema:"bytes sent to the target so far"`
+	UpdatedAt string   `json:"updated_at" jsonschema:"when this was reported, RFC 3339 (UTC)"`
 }
 
 func backupRunInfoOf(r *panel.BackupRun) *backupRunInfo {
@@ -41,7 +62,16 @@ func backupRunInfoOf(r *panel.BackupRun) *backupRunInfo {
 	return &backupRunInfo{ID: r.ID, Trigger: r.Trigger, Status: r.Status, StartedAt: backupTime(r.StartedAt),
 		FinishedAt: backupTime(r.FinishedAt), SnapshotID: r.SnapshotID, Files: r.Files, Bytes: r.Bytes,
 		NewBytes: r.NewBytes, Uploaded: r.Uploaded, Pruned: r.Pruned, Error: r.Error, Skipped: r.Skipped,
-		SkippedFirst: skippedInfo(r.SkippedFirst)}
+		SkippedFirst: skippedInfo(r.SkippedFirst), Parts: partsInfo(r.Parts),
+		ExcludedSites: r.ExcludedSites, ExcludedMailboxes: r.ExcludedMailboxes}
+}
+
+func partsInfo(list []panel.BackupRunPart) []backupPartInfo {
+	out := []backupPartInfo{}
+	for _, p := range list {
+		out = append(out, backupPartInfo{Name: p.Name, Files: p.Files, Bytes: p.Bytes, NewBytes: p.NewBytes})
+	}
+	return out
 }
 
 func skippedInfo(list []panel.BackupSkipped) []string {
@@ -60,19 +90,23 @@ func backupTime(t time.Time) string {
 }
 
 type backupTargetInfo struct {
-	ID           string         `json:"id" jsonschema:"target id; pass it to list_backup_snapshots or run_backup_now"`
-	Name         string         `json:"name" jsonschema:"name given in the panel"`
-	Type         string         `json:"type" jsonschema:"s3 or sftp"`
-	Description  string         `json:"description" jsonschema:"where the backups go, without credentials"`
-	Times        []string       `json:"times" jsonschema:"daily times of scheduled backups (server time); empty: only when asked"`
-	Retention    string         `json:"retention" jsonschema:"which backups are kept"`
-	NextRun      string         `json:"next_run,omitempty" jsonschema:"next scheduled backup, RFC 3339 (UTC)"`
-	LastRun      *backupRunInfo `json:"last_run,omitempty" jsonschema:"the newest run"`
-	LastSuccess  *backupRunInfo `json:"last_success,omitempty" jsonschema:"the newest run that worked"`
-	Overdue      bool           `json:"overdue" jsonschema:"no backup worked for longer than the alert days set in the panel"`
-	Running      bool           `json:"running" jsonschema:"a backup to this target runs now"`
-	Requested    bool           `json:"requested" jsonschema:"a backup was asked for and waits to start"`
-	RequestStuck bool           `json:"request_stuck" jsonschema:"the backup asked for has waited more than 15 minutes while no backup ran: the server's backup service does not take it up; asking again replaces it"`
+	ID           string              `json:"id" jsonschema:"target id; pass it to list_backup_snapshots or run_backup_now"`
+	Name         string              `json:"name" jsonschema:"name given in the panel"`
+	Type         string              `json:"type" jsonschema:"s3 or sftp"`
+	Description  string              `json:"description" jsonschema:"where the backups go, without credentials"`
+	Times        []string            `json:"times" jsonschema:"daily times of scheduled backups (server time); empty: only when asked"`
+	Retention    string              `json:"retention" jsonschema:"which backups are kept"`
+	Parts        []string            `json:"parts" jsonschema:"what is backed up: panel (database and key, always), sites, mail, certificates"`
+	NextRun      string              `json:"next_run,omitempty" jsonschema:"next scheduled backup, RFC 3339 (UTC)"`
+	LastRun      *backupRunInfo      `json:"last_run,omitempty" jsonschema:"the newest run"`
+	LastSuccess  *backupRunInfo      `json:"last_success,omitempty" jsonschema:"the newest run that worked"`
+	Overdue      bool                `json:"overdue" jsonschema:"no backup worked for longer than the alert days set in the panel"`
+	Running      bool                `json:"running" jsonschema:"a backup to this target runs now"`
+	Requested    bool                `json:"requested" jsonschema:"a backup was asked for and waits to start"`
+	RequestStuck bool                `json:"request_stuck" jsonschema:"the backup asked for has waited more than 15 minutes while no backup ran: the server's backup service does not take it up; asking again replaces it"`
+	Progress     *backupProgressInfo `json:"progress,omitempty" jsonschema:"how far the backup that runs now is (missing right after it started)"`
+	// ExpectedFiles is set while a backup runs.
+	ExpectedFiles *int64 `json:"expected_files,omitempty" jsonschema:"while a backup runs: files of the last backup that worked, to compare with progress.files"`
 }
 
 type backupStatusOutput struct {
@@ -83,9 +117,19 @@ type backupStatusOutput struct {
 func backupTargetInfoOf(t panel.BackupTarget) backupTargetInfo {
 	v := backupTargetInfo{ID: t.ID, Name: t.Name, Type: t.Type, Description: t.Description, Times: t.Schedule.Times,
 		Retention: retentionText(t.Retention), LastRun: backupRunInfoOf(t.LastRun), LastSuccess: backupRunInfoOf(t.LastSuccess),
-		Overdue: t.Overdue, Running: t.Running != nil, Requested: t.Requested, RequestStuck: t.RequestStuck}
+		Overdue: t.Overdue, Running: t.Running != nil, Requested: t.Requested, RequestStuck: t.RequestStuck, Parts: t.Parts}
 	if t.NextRun != nil {
 		v.NextRun = backupTime(*t.NextRun)
+	}
+	if r := t.Running; r != nil {
+		v.ExpectedFiles = r.ExpectedFiles
+		if p := r.Progress; p != nil {
+			v.Progress = &backupProgressInfo{Part: p.Part, Done: p.Done, Files: p.Files, Bytes: p.Bytes, NewBytes: p.NewBytes,
+				Uploaded: p.Uploaded, UpdatedAt: backupTime(p.UpdatedAt)}
+			if v.Progress.Done == nil {
+				v.Progress.Done = []string{}
+			}
+		}
 	}
 	return v
 }
@@ -132,6 +176,7 @@ type siteBackupProblemInfo struct {
 type siteBackupVersionsOutput struct {
 	Versions []siteBackupVersionInfo `json:"versions" jsonschema:"versions in backups that are not on the server, newest first"`
 	Problems []siteBackupProblemInfo `json:"problems" jsonschema:"backup targets that could not be read; the list may lack their versions"`
+	Excluded bool                    `json:"excluded" jsonschema:"the site is left out of backups, so backups made since hold none of its versions"`
 }
 
 type restoreSiteVersionInput struct {
@@ -150,8 +195,9 @@ func addBackupTools(s *sdk.Server, p *panel.Service) {
 	add(s, &sdk.Tool{
 		Name:  "backup_status",
 		Title: "Backup status",
-		Description: "Show the backup targets of this server (admins only): where backups go, when they run, which are kept, " +
-			"the last run and the last one that worked, and whether one runs now. Credentials are never shown.",
+		Description: "Show the backup targets of this server (admins only): where backups go, what they hold, when they run, " +
+			"which are kept, the last run (with the size of each part) and the last one that worked, and whether one runs now " +
+			"and how far it is. Credentials are never shown.",
 		Annotations: annotations("Backup status", true, false, true),
 	}, func(ctx context.Context, c call, _ struct{}) (backupStatusOutput, error) {
 		st, err := p.BackupStatus(ctx, c.actor)
@@ -187,7 +233,7 @@ func addBackupTools(s *sdk.Server, p *panel.Service) {
 	add(s, &sdk.Tool{
 		Name:  "run_backup_now",
 		Title: "Back up now",
-		Description: "Start a backup of the whole server to a backup target now (admins only). It runs in the background; " +
+		Description: "Start a backup to a backup target now, of the parts it backs up (admins only). It runs in the background; " +
 			"backup_status shows it running and then its result.",
 		Annotations: annotations("Back up now", false, false, false),
 	}, func(ctx context.Context, c call, in backupTargetIDInput) (runBackupOutput, error) {
@@ -210,7 +256,7 @@ func addBackupTools(s *sdk.Server, p *panel.Service) {
 		if err != nil {
 			return siteBackupVersionsOutput{}, err
 		}
-		out := siteBackupVersionsOutput{Versions: []siteBackupVersionInfo{}, Problems: []siteBackupProblemInfo{}}
+		out := siteBackupVersionsOutput{Versions: []siteBackupVersionInfo{}, Problems: []siteBackupProblemInfo{}, Excluded: v.Excluded}
 		for _, x := range v.Versions {
 			info := siteBackupVersionInfo{Version: x.ID, Target: x.Target, TargetName: x.TargetName, Backup: x.Backup,
 				BackupTime: backupTime(x.BackupTime), Files: x.Files, Bytes: x.Bytes}

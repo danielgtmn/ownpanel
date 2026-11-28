@@ -81,6 +81,15 @@ type BackupSummary struct {
 	Skipped      int64
 	SkippedFirst []SkippedEntry
 	Duration     time.Duration
+	// Parts are the sizes of each part, in the order given.
+	Parts []PartSummary
+}
+
+// PartSummary is the size of one part of a backup: its files, their size,
+// and the plain size of what was new on the target (its pages included).
+type PartSummary struct {
+	Name                   string
+	Files, Bytes, NewBytes int64
 }
 
 // SkippedEntry names an entry a backup left out, and why. Path is the
@@ -383,6 +392,7 @@ func (b *backupRun) part(ctx context.Context, p Part) error {
 		pw.CloseWithError(err)
 		done <- err
 	}()
+	files0, bytes0, new0 := b.sum.Files, b.sum.Bytes, b.sum.NewBytes
 	var err error
 	if p.Tar != nil {
 		err = b.readTar(ctx, p.Name, pr)
@@ -404,6 +414,8 @@ func (b *backupRun) part(ctx context.Context, p Part) error {
 	}
 	b.pw.cache.finish()
 	b.caches = append(b.caches, b.pw.cache)
+	b.sum.Parts = append(b.sum.Parts, PartSummary{Name: p.Name, Files: b.sum.Files - files0,
+		Bytes: b.sum.Bytes - bytes0, NewBytes: b.sum.NewBytes - new0})
 	return nil
 }
 

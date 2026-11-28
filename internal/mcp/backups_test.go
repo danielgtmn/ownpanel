@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -84,6 +85,33 @@ func TestBackupTools(t *testing.T) {
 	if strings.Contains(text(res), "very-secret-key") || strings.Contains(text(res), added.RecoveryKey) {
 		t.Fatal("secret in the tool's answer")
 	}
+	if tg := st.Targets[0]; strings.Join(tg.Parts, " ") != "panel sites mail certificates" || tg.Progress != nil || tg.ExpectedFiles != nil {
+		t.Fatalf("%+v", tg)
+	}
+
+	// A run that worked, and one under way with its progress.
+	start := time.Now().UTC().Add(-10 * time.Minute).Truncate(time.Second)
+	status := worker.Status{
+		Running: &worker.Running{ID: worker.NewRunID(), Target: added.Target.ID, Trigger: worker.TriggerSchedule, StartedAt: start.Add(5 * time.Minute),
+			Progress: &worker.Progress{Part: "mail", Done: []string{"panel", "sites"}, Files: 7, Bytes: 70, NewBytes: 7, Uploaded: 6, UpdatedAt: start.Add(6 * time.Minute)}},
+		Runs: []worker.Result{{ID: worker.NewRunID(), Target: added.Target.ID, Trigger: worker.TriggerManual, Status: worker.Succeeded,
+			StartedAt: start, FinishedAt: start.Add(time.Minute), SnapshotID: "20261128T030000Z-0123456789abcdef", Files: 12, Bytes: 120,
+			Parts: []worker.PartResult{{Name: "panel", Files: 2, Bytes: 20}, {Name: "mail", Files: 10, Bytes: 100, NewBytes: 4}}, ExcludedMailboxes: 1}},
+	}
+	data, _ := json.Marshal(status)
+	if err := os.WriteFile(filepath.Join(wdir, worker.StatusFile), data, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	ok(t, call_(t, cs, "backup_status", nil), &st)
+	tg := st.Targets[0]
+	if !tg.Running || tg.Progress == nil || tg.Progress.Part != "mail" || strings.Join(tg.Progress.Done, " ") != "panel sites" || tg.Progress.Files != 7 ||
+		tg.ExpectedFiles == nil || *tg.ExpectedFiles != 12 {
+		t.Fatalf("%+v %+v", tg, tg.Progress)
+	}
+	if r := tg.LastRun; r == nil || len(r.Parts) != 2 || r.Parts[1].Name != "mail" || r.Parts[1].NewBytes != 4 || r.ExcludedMailboxes != 1 {
+		t.Fatalf("%+v", tg.LastRun)
+	}
+	os.Remove(filepath.Join(wdir, worker.StatusFile))
 
 	var snaps backupSnapshotsOutput
 	ok(t, call_(t, cs, "list_backup_snapshots", map[string]any{"target": added.Target.ID}), &snaps)

@@ -46,6 +46,19 @@ const (
 // carries its change time and inode (repo.IdentityRecords) for the backup
 // cache. Call it as the owner of dir.
 func WriteMail(w io.Writer, dir string) error {
+	return WriteMailExcept(w, dir, nil)
+}
+
+// MailboxDirs are the folders of the mail data with a folder per mailbox,
+// named by its storage id: its messages, and its calendars and contacts.
+var MailboxDirs = []string{"messages", "dav"}
+
+// WriteMailExcept is WriteMail without the messages, calendars and
+// contacts of the mailboxes whose storage ids are in except (the
+// mailboxes left out of backups). They are left out silently, not
+// reported; their rows in the index stay, and a restore drops them, as it
+// does for any message whose file is missing.
+func WriteMailExcept(w io.Writer, dir string, except []string) error {
 	fi, err := os.Lstat(dir)
 	if err != nil {
 		return err
@@ -107,7 +120,7 @@ func WriteMail(w io.Writer, dir string) error {
 			// newer mail.
 			err = tw.WriteHeader(&tar.Header{Name: MailDir + "/" + RestoredMarker, Mode: 0o600, Typeflag: tar.TypeReg, ModTime: time.Now()})
 		default:
-			err = writeMailTree(tw, dir, filepath.Join(dir, n))
+			err = writeMailTree(tw, dir, filepath.Join(dir, n), except)
 		}
 		if err != nil {
 			return err
@@ -117,12 +130,21 @@ func WriteMail(w io.Writer, dir string) error {
 }
 
 // writeMailTree writes root, a file or folder in the mail directory dir,
-// and everything below it.
-func writeMailTree(tw *tar.Writer, dir, root string) error {
+// and everything below it, except the folders of the mailboxes in except.
+func writeMailTree(tw *tar.Writer, dir, root string, except []string) error {
 	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		rel, rerr := filepath.Rel(dir, p)
 		if rerr != nil {
 			return rerr
+		}
+		if len(except) > 0 {
+			top, id, ok := strings.Cut(filepath.ToSlash(rel), "/")
+			if ok && !strings.Contains(id, "/") && slices.Contains(MailboxDirs, top) && slices.Contains(except, id) {
+				if d != nil && d.IsDir() {
+					return fs.SkipDir
+				}
+				return nil
+			}
 		}
 		name := MailDir + "/" + filepath.ToSlash(rel)
 		if err != nil {

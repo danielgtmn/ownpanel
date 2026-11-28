@@ -372,3 +372,10 @@ export function forwardingStatus(
   const when = forwarding.set_at ? ` on ${formatDateTime(forwarding.set_at)}` : ''
   return `On, to ${forwarding.to}. Set by ${forwarding.set_by}${when}.`
 }
+
+// Whether a mailbox row shows the switch that leaves it out of backups: where the panel
+// offers it (the person may manage the mailbox and a target backs up mail, or it is left
+// out already). Older panels don't say, and get no switch.
+export function showsBackupSwitch(mailbox: Pick<Mailbox, 'backup_exclusion_offered'>): boolean {
+  return mailbox.backup_exclusion_offered === true
+}
