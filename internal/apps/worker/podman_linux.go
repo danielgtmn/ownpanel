@@ -4,6 +4,8 @@ package worker
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -36,6 +40,9 @@ type Podman struct {
 	client  *agentClient
 	parent  string // the control group below which containers run
 	seccomp string // the system call filter of containers
+	// subStart is the id on the server of id 1 in the app user's
+	// namespace (the first of its subordinate ids).
+	subStart int64
 }
 
 func (p *Podman) storage() string { return filepath.Join(p.Work, dirImages, "storage") }
@@ -85,6 +92,11 @@ func (p *Podman) Check(ctx context.Context, maxApps int) (RuntimeInfo, error) {
 	out, err = p.podman(ctx, 30*time.Second, "unshare", "cat", "/proc/self/uid_map")
 	if err != nil {
 		return info, unavailable(apps.UnavailableRuntime, "%v", err)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if f := strings.Fields(line); len(f) == 3 && f[0] == "1" {
+			p.subStart, _ = strconv.ParseInt(f[1], 10, 64)
+		}
 	}
 	if n, need := sandbox.SubordinateCount(string(out)), int64(maxApps)*IDsPerApp; n < need {
 		return info, unavailable(apps.UnavailableRuntime, "the app user has %d subordinate user ids (/etc/subuid); %d apps need %d", n, maxApps, need)
@@ -181,6 +193,7 @@ func (p *Podman) Start(ctx context.Context, s Start) error {
 	if err := p.cgroup(ctx, "kill", s.Name, nil); err != nil {
 		return err
 	}
+	s.Spec = p.containerHash(s)
 	if _, err := p.podman(ctx, 2*time.Minute, runArgs(s, p.parent+"/"+s.Name, p.seccomp)...); err != nil {
 		p.remove(s.Name)
 		var pe *sandbox.PodmanError
@@ -196,6 +209,122 @@ func (p *Podman) Start(ctx context.Context, s Start) error {
 		return err
 	}
 	p.tighten()
+	return nil
+}
+
+// containerHash is the label of the container of s: the hash of s's spec
+// hash and of the whole command line the runtime uses for it now, without
+// the name servers (they change without a new container) and the file of
+// variables (its path is the same, its content is in the spec hash).
+func (p *Podman) containerHash(s Start) string {
+	spec := s.Spec
+	s.Spec, s.Resolvers, s.EnvFile = "", nil, ""
+	args := runArgs(s, p.parent+"/"+s.Name, p.seccomp)
+	h := sha256.New()
+	h.Write([]byte("ownpanel container 1\x00" + spec + "\x00"))
+	for _, a := range args {
+		h.Write([]byte(a + "\x00"))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// Matches implements Runtime.
+func (p *Podman) Matches(c Container, s Start) bool {
+	return c.Spec != "" && p.parent != "" && c.Spec == p.containerHash(s)
+}
+
+// inspected is what Verify reads of `podman inspect`.
+type inspected struct {
+	Image string `json:"Image"`
+	State struct {
+		Pid     int  `json:"Pid"`
+		Running bool `json:"Running"`
+	} `json:"State"`
+	Mounts     []json.RawMessage `json:"Mounts"`
+	HostConfig struct {
+		ReadonlyRootfs bool     `json:"ReadonlyRootfs"`
+		SecurityOpt    []string `json:"SecurityOpt"`
+		NetworkMode    string   `json:"NetworkMode"`
+		PortBindings   map[string][]struct {
+			HostIP   string `json:"HostIp"`
+			HostPort string `json:"HostPort"`
+		} `json:"PortBindings"`
+		CgroupParent string            `json:"CgroupParent"`
+		Tmpfs        map[string]string `json:"Tmpfs"`
+		Binds        []string          `json:"Binds"`
+		CapAdd       []string          `json:"CapAdd"`
+		Privileged   bool              `json:"Privileged"`
+		PidMode      string            `json:"PidMode"`
+		IpcMode      string            `json:"IpcMode"`
+		UTSMode      string            `json:"UTSMode"`
+		UsernsMode   string            `json:"UsernsMode"`
+		Memory       int64             `json:"Memory"`
+		MemorySwap   int64             `json:"MemorySwap"`
+		PidsLimit    int64             `json:"PidsLimit"`
+		Devices      []json.RawMessage `json:"Devices"`
+		Ulimits      []struct {
+			Name string `json:"Name"`
+			Soft int64  `json:"Soft"`
+			Hard int64  `json:"Hard"`
+		} `json:"Ulimits"`
+	} `json:"HostConfig"`
+}
+
+// Verify implements Runtime.
+func (p *Podman) Verify(ctx context.Context, c Container, s Start) error {
+	out, err := p.podman(ctx, time.Minute, "inspect", "--type", "container", "--", c.Name)
+	if err != nil {
+		return err
+	}
+	var list []inspected
+	if err := json.Unmarshal(out, &list); err != nil || len(list) != 1 {
+		return fmt.Errorf("podman inspect: unreadable answer")
+	}
+	in := list[0]
+	hc := in.HostConfig
+	port := fmt.Sprintf("%d/tcp", s.Port)
+	binding := hc.PortBindings[port]
+	var nofile bool
+	for _, u := range hc.Ulimits {
+		if u.Name == "RLIMIT_NOFILE" && u.Soft == 65536 && u.Hard == 65536 {
+			nofile = true
+		}
+	}
+	checks := []struct {
+		ok   bool
+		what string
+	}{
+		{in.State.Running && in.State.Pid > 0, "it does not run"},
+		{"sha256:"+strings.TrimPrefix(in.Image, "sha256:") == s.Image, "another image"},
+		{hc.ReadonlyRootfs, "a writable root"},
+		{slices.Contains(hc.SecurityOpt, "no-new-privileges") && slices.Contains(hc.SecurityOpt, "seccomp="+p.seccomp), "other security options"},
+		{strings.HasPrefix(hc.NetworkMode, "slirp4netns"), "another network"},
+		{len(hc.PortBindings) == 1 && len(binding) == 1 && binding[0].HostIP == "127.0.0.1" && binding[0].HostPort == strconv.Itoa(s.HostPort), "another port"},
+		{hc.CgroupParent == p.parent+"/"+s.Name, "another control group"},
+		{len(hc.Tmpfs) == 1 && hc.Tmpfs["/tmp"] != "", "other memory file systems"},
+		{len(hc.Binds) == 0 && len(in.Mounts) == 0, "mounts"},
+		{len(hc.CapAdd) == 0 && !hc.Privileged, "capabilities"},
+		// Podman 4.3 calls a private IPC namespace "shareable": still the
+		// container's own, never the server's or another container's.
+		{hc.PidMode == "private" && (hc.IpcMode == "private" || hc.IpcMode == "shareable") && hc.UTSMode == "private" && hc.UsernsMode == "private", "shared namespaces"},
+		{hc.Memory == s.Limits.MemoryBytes && hc.MemorySwap == s.Limits.MemoryBytes && hc.PidsLimit == int64(s.Limits.Processes), "other limits"},
+		{len(hc.Devices) == 0, "devices"},
+		{nofile, "another limit of open files"},
+	}
+	for _, c := range checks {
+		if !c.ok {
+			return errors.New("the container has " + c.what)
+		}
+	}
+	// Its user ids on the server: the app's own range.
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/uid_map", in.State.Pid))
+	if err != nil {
+		return err
+	}
+	want := fmt.Sprintf("0 %d %d", p.subStart+s.IDBase-1, IDsPerApp)
+	if got := strings.Join(strings.Fields(string(data)), " "); p.subStart == 0 || got != want {
+		return fmt.Errorf("the container runs with the user ids %q instead of %q", got, want)
+	}
 	return nil
 }
 

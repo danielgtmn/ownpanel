@@ -41,6 +41,8 @@ type fakeRuntime struct {
 	removed   []string
 	// removedImages lists the images RemoveImage removed.
 	removedImages []string
+	// badVerify: containers Verify refuses.
+	badVerify map[string]bool
 }
 
 type fakeContainer struct {
@@ -129,6 +131,17 @@ func (f *fakeRuntime) HasImage(_ context.Context, id string) (bool, error) {
 }
 
 func (f *fakeRuntime) PruneVolumes(context.Context) error { return nil }
+
+func (f *fakeRuntime) Matches(c Container, s Start) bool { return c.Spec != "" && c.Spec == s.Spec }
+
+func (f *fakeRuntime) Verify(_ context.Context, c Container, s Start) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.badVerify[c.Name] {
+		return errors.New("not what it should be")
+	}
+	return nil
+}
 
 func (f *fakeRuntime) RemoveImage(_ context.Context, id string) error {
 	f.mu.Lock()
@@ -958,5 +971,29 @@ func TestFilterLostMidPass(t *testing.T) {
 	rt.mu.Unlock()
 	if starts > 1 || running != 0 {
 		t.Errorf("%d apps started and %d run without the filter", starts, running)
+	}
+}
+
+// A running container whose label matches but that the runtime finds not
+// to be what it should be (verification) is not adopted: it is made again.
+func TestUnverifiedContainerIsNotAdopted(t *testing.T) {
+	work := t.TempDir()
+	e := start(t, work, nil)
+	if _, err := e.w.RunVersion(context.Background(), "shop", "v1", spec()); err != nil {
+		t.Fatal(err)
+	}
+	e.close()
+	rt := e.rt
+	rt.mu.Lock()
+	rt.badVerify = map[string]bool{containerName("shop", "v1"): true}
+	rt.mu.Unlock()
+	starts := rt.startCount()
+	e2 := start(t, work, rt)
+	waitFor(t, "v1 to be made again", func() bool {
+		in, _ := e2.w.Get("shop", "v1")
+		return rt.startCount() == starts+1 && in.State == apps.StateRunning
+	})
+	if !slices.Contains(rt.stops, containerName("shop", "v1")) {
+		t.Error("the unverified container was not removed first")
 	}
 }

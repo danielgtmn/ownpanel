@@ -323,8 +323,9 @@ func (w *Worker) prepare(ctx context.Context) error {
 		return unavailable(apps.UnavailableRuntime, "%v", err)
 	}
 	adopted := 0
+	ports := map[int]bool{}
 	for _, c := range cs {
-		if w.adopt(c) {
+		if w.adopt(ctx, c, ports) {
 			adopted++
 			continue
 		}
@@ -380,17 +381,43 @@ func (w *Worker) wantedHashLocked(v *version) string {
 	return specHash(v.spec, v.hostPort, 1+int64(w.slots[v.app])*IDsPerApp)
 }
 
+// startLocked is what the runtime makes for a version (without its file of
+// variables).
+func (w *Worker) startLocked(v *version) Start {
+	slot := w.slots[v.app]
+	return Start{
+		Name: containerName(v.app, v.version), App: v.app, Version: v.version,
+		Image: v.spec.Image, Port: v.spec.Port, HostPort: v.hostPort,
+		IDBase: 1 + int64(slot)*IDsPerApp, Limits: v.spec.Limits, Resolvers: append([]netip.Addr(nil), w.resolv...),
+		LogPath: w.logPath(v.app, v.version), EnvFile: w.envPath(v.app, v.version),
+		Spec: w.wantedHashLocked(v),
+	}
+}
+
 // adopt takes over a running container that is exactly what should run:
-// the version is known, should run, and its container was made from the
-// same image, ports, id range, limits and variables.
-func (w *Worker) adopt(c Container) bool {
+// the version is known and should run, its container was made from the
+// same image, ports, id range, limits, variables and options of the
+// runtime, the runtime verified what it sees of it, and no other adopted
+// container has its port.
+func (w *Worker) adopt(ctx context.Context, c Container, ports map[int]bool) bool {
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	v := w.versions[key{c.App, c.Version}]
-	if v == nil || !c.Running || c.Name != containerName(v.app, v.version) || v.desired != apps.DesiredRunning ||
-		c.Spec == "" || c.Spec != w.wantedHashLocked(v) {
+	if v == nil || v.gone || !c.Running || c.Name != containerName(v.app, v.version) || v.desired != apps.DesiredRunning || ports[v.hostPort] {
+		w.mu.Unlock()
 		return false
 	}
+	s := w.startLocked(v)
+	w.mu.Unlock()
+	if !w.cfg.Runtime.Matches(c, s) {
+		return false
+	}
+	if err := w.cfg.Runtime.Verify(ctx, c, s); err != nil {
+		w.log.Warn("a running container is not what it should be; it is made again", "container", c.Name, "err", err)
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	ports[v.hostPort] = true
 	v.started = c.StartedAt
 	if v.started.IsZero() {
 		v.started = w.cfg.Now()
@@ -660,7 +687,7 @@ func (w *Worker) reconcileOne(ctx context.Context, v *version, have map[string]C
 	desired, replace, gone := v.desired, v.replace, v.gone
 	// A container made from something else (an older spec, or not by this
 	// service) is replaced.
-	if exists && c.Spec != w.wantedHashLocked(v) {
+	if exists && !w.cfg.Runtime.Matches(c, w.startLocked(v)) {
 		replace = true
 	}
 	w.mu.Unlock()
@@ -788,15 +815,8 @@ func (w *Worker) setState(v *version, state, msg string) {
 func (w *Worker) start(ctx context.Context, v *version) {
 	w.mu.Lock()
 	slot, ok := w.slots[v.app]
-	resolv := append([]netip.Addr(nil), w.resolv...)
 	spec := v.spec
-	s := Start{
-		Name: containerName(v.app, v.version), App: v.app, Version: v.version,
-		Image: spec.Image, Port: spec.Port, HostPort: v.hostPort,
-		IDBase: 1 + int64(slot)*IDsPerApp, Limits: spec.Limits, Resolvers: resolv,
-		LogPath: w.logPath(v.app, v.version), EnvFile: w.envPath(v.app, v.version),
-		Spec: w.wantedHashLocked(v),
-	}
+	s := w.startLocked(v)
 	retry := v.state == apps.StateRestarting || v.state == apps.StateCrashLoop || v.state == apps.StateFailed
 	if v.state != apps.StateStarting {
 		w.setState(v, apps.StateStarting, "")

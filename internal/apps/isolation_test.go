@@ -1355,7 +1355,9 @@ func TestAppsSurviveServiceRestarts(t *testing.T) {
 	time.Sleep(2 * time.Second)
 	run(t, "systemctl", "restart", "ownpanel-apps")
 	time.Sleep(3 * time.Second)
-	run(t, "systemctl", "kill", "--signal", "KILL", "ownpanel-apps")
+	// The main process only (systemd 252's "systemctl kill" fails on
+	// the unit's other processes).
+	run(t, "sh", "-c", "kill -9 $(systemctl show -p MainPID --value ownpanel-apps)")
 	time.Sleep(5 * time.Second)
 	run(t, "systemctl", "restart", "ownpanel-apps-setup")
 	time.Sleep(3 * time.Second)

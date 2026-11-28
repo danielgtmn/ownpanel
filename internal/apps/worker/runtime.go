@@ -42,6 +42,15 @@ type Runtime interface {
 	RemoveImage(ctx context.Context, id string) error
 	// PruneVolumes removes every volume no container uses.
 	PruneVolumes(ctx context.Context) error
+	// Matches tells whether c was made from s (its label is the hash of s
+	// and of the whole command line the runtime would use for it now: a
+	// container made with older options does not match).
+	Matches(c Container, s Start) bool
+	// Verify checks a running container that Matches against what the
+	// runtime sees of it: its image, user id range, capabilities, system
+	// call filter, read-only root, mounts, network, port, control group
+	// and limits. Only a verified container is adopted.
+	Verify(ctx context.Context, c Container, s Start) error
 	// SetResolvers gives a running container new name servers.
 	SetResolvers(ctx context.Context, name string, addrs []netip.Addr) error
 	// RemoveTree deletes a folder of the service, including files that
