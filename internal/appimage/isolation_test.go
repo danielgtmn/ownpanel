@@ -256,11 +256,20 @@ func TestDockerfileApp(t *testing.T) {
 	bc, ac := clients(t)
 	ref, _ := build.FindImage(build.Images, "node-24")
 	b, log := buildImage(t, bc, "iso-img-docker", map[string]string{
-		"Dockerfile": "FROM " + ref.Ref + "\nWORKDIR /srv\nCOPY server.js .\nRUN --mount=type=secret,id=ACME_TOKEN test \"$(cat /run/secrets/ACME_TOKEN)\" = s3cr3t-acme-value && echo secret-ok\nUSER node\nEXPOSE 8080\nCMD [\"node\", \"server.js\"]\n",
-		"server.js":  serverJS,
+		"Dockerfile": "FROM " + ref.Ref + "\nWORKDIR /srv\nCOPY server.js .\n" +
+			"RUN --mount=type=secret,id=ACME_TOKEN test \"$(cat /run/secrets/ACME_TOKEN)\" = s3cr3t-acme-value && echo secret-ok\n" +
+			// What Dockerfiles commonly do, with the capabilities steps have.
+			"RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates >/dev/null && useradd -m acme && chown acme /srv && echo packages-ok\n" +
+			// A secret for a user other than root, readable by it only.
+			"RUN --mount=type=secret,id=ACME_TOKEN,uid=1000,gid=1000,mode=0400 su node -s /bin/sh -c 'test \"$(cat /run/secrets/ACME_TOKEN)\" = s3cr3t-acme-value' && stat -c 'mode %a uid %u' /run/secrets/ACME_TOKEN\n" +
+			"USER node\nEXPOSE 8080\nCMD [\"node\", \"server.js\"]\n",
+		"server.js": serverJS,
 	}, "", build.Limits{}, map[string]string{"ACME_TOKEN": "s3cr3t-acme-value"})
 	if b.State != build.StateSucceeded {
 		t.Fatalf("build: %+v\n%s", b, log)
+	}
+	if !strings.Contains(log, "packages-ok") || !strings.Contains(log, "mode 400 uid 1000") {
+		t.Errorf("packages or the secret's owner and mode:\n%s", log)
 	}
 	if !strings.Contains(log, "secret-ok") || strings.Contains(log, "s3cr3t-acme-value") {
 		t.Errorf("the secret did not reach the step, or its value is in the log:\n%s", log)
@@ -353,6 +362,11 @@ for (const [h, p] of targets) {
 	}
 	if strings.Contains(log, "\nUNSHARE-ALLOWED") || strings.Contains(log, "\nNETNS-ALLOWED") {
 		t.Errorf("a step could make a namespace")
+	}
+	// Only CHOWN, DAC_OVERRIDE, FOWNER, SETGID and SETUID, inside the
+	// build user's namespace.
+	if !strings.Contains(log, "CapEff:\t00000000000000cb") {
+		t.Errorf("the steps have other capabilities")
 	}
 	if !strings.Contains(log, "Seccomp:\t2") {
 		t.Errorf("the steps do not run with the filter")

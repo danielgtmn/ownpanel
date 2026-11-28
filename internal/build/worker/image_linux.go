@@ -35,7 +35,7 @@ import (
 // without the server's loopback) and the build user's packet filter.
 // Podman writes into the build's own store in its slot, with its own
 // configuration and run root: nothing of another build is in reach.
-var imageCaps = "CHOWN,DAC_OVERRIDE,FOWNER,FSETID,KILL,SETGID,SETUID"
+var imageCaps = "CHOWN,DAC_OVERRIDE,FOWNER,SETGID,SETUID"
 
 // imageNoNewPrivs is the oldest Podman whose builds take no-new-privileges
 // (Podman 4.3 of Debian 12 refuses the option for builds; 4.9 of Ubuntu
