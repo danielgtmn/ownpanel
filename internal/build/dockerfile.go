@@ -473,11 +473,12 @@ func (s *stages) add(text string, line int) error {
 				return dockerfileErrorf(line, "ADD --from is not supported; use COPY --from")
 			}
 			if n, err := strconv.Atoi(value); err == nil {
-				// s.count includes the stage this COPY is in.
-				if n >= 0 && n < s.count-1 {
+				// s.count includes the stage this COPY is in; only plain
+				// numbers (no +0, 00).
+				if n >= 0 && n < s.count-1 && strconv.Itoa(n) == value {
 					continue
 				}
-				return dockerfileErrorf(line, "COPY --from=%d names no earlier stage", n)
+				return dockerfileErrorf(line, "COPY --from=%s names no earlier stage", value)
 			}
 			if s.names[strings.ToLower(value)] {
 				continue
@@ -497,10 +498,12 @@ func (s *stages) add(text string, line int) error {
 // stage (by name or number) or an image in a registry.
 func (s *stages) fromValue(value string, line int) error {
 	if n, err := strconv.Atoi(value); err == nil {
-		if n >= 0 && n < s.count {
+		// The file's last stage cannot be copied from, by itself or by an
+		// earlier one; and only plain numbers (no +0, 00).
+		if n >= 0 && n < s.count-1 && strconv.Itoa(n) == value {
 			return nil
 		}
-		return dockerfileErrorf(line, "--from=%d names no stage", n)
+		return dockerfileErrorf(line, "--from=%s names no earlier stage", value)
 	}
 	if s.names[strings.ToLower(value)] {
 		return nil

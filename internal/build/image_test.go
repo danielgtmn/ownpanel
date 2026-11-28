@@ -118,7 +118,12 @@ func TestDockerfileImages(t *testing.T) {
 		"FROM node\nCOPY --from=oci-archive:/x.tar / /\n",
 		"FROM node\nCOPY --from=$X / /\n",
 		"FROM node\nCOPY --from=5 / /\n",
-		"FROM node\nCOPY --from=0 / /\n", // its own stage (review 2)
+		"FROM node\nCOPY --from=0 / /\n",             // its own stage (review 2)
+		"FROM node\nFROM node\nCOPY --from=+0 / /\n", // only plain numbers (final review)
+		"FROM node\nFROM node\nCOPY --from=00 / /\n",
+		"FROM node\nFROM node\nRUN echo \\\nCOPY --from=1 / /\n", // the last stage, on a continuation line
+		"FROM\u00a0oci-archive:x\n",                              // not an instruction to Buildah either: no FROM
+		"FROM node\nRUN true\r",                                  // a carriage return without a line end
 		"FROM node\nFROM node\nCOPY --from=1 / /\n",
 		"FROM node\nADD --from=node / /\n",
 		"FROM --platform=$BUILDPLATFORM node\n",

@@ -32,11 +32,11 @@ func appendRaw(t *testing.T, e *env, app, ver string, lines ...string) {
 
 func readLogText(t *testing.T, e *env, app, ver string, n int) string {
 	t.Helper()
-	var b strings.Builder
-	if err := e.w.Log(app, ver, n, &b); err != nil {
+	text, _, err := e.w.logEnd(app, ver, n, false)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return b.String()
+	return text
 }
 
 // What an app prints is kept cleaned, with its secrets blanked out, before
