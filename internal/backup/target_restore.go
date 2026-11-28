@@ -100,6 +100,21 @@ const (
 	// maxTop bounds the names a restore creates directly in one directory
 	// (a few for each part; the listing is not trusted).
 	maxTop = 10000
+	// maxDepth bounds the folders of one path.
+	maxDepth = 4096
+	// maxLinkHops is how many links one link may lead through (Linux
+	// follows 40 at most).
+	maxLinkHops = 40
+)
+
+// Bounds of what a restore keeps per destination, as the streams are not
+// trusted: the folders and links it creates (files are not kept), the bytes
+// of their names and targets, and the bytes of names that following the
+// links may look at. Variables for the tests.
+var (
+	maxKept      = 1 << 20
+	maxKeptBytes = 256 << 20
+	maxLinkWalk  = 64 << 20
 )
 
 // destination is one directory a restore writes into.
@@ -109,7 +124,8 @@ type destination struct {
 	strip    string   // folder of the snapshot that becomes dir
 	parts    []string // parts that go here
 	top      []string // names the restore creates directly in dir
-	database string   // SQLite database among top, if any
+	topSet   map[string]bool
+	database string // SQLite database dir may hold
 }
 
 // WriteListing writes the entries of s that filter selects (nil: all) to w
@@ -202,7 +218,7 @@ func RestoreTarget(ctx context.Context, src RestoreSource, l Layout, o TargetRes
 		}
 		// A database moves together with its journals; journals without
 		// their database are stale and would be applied to the restored one.
-		if d.database != "" {
+		if d.database != "" && d.topSet[d.database] {
 			moving := slices.Contains(inTheWay, filepath.Join(d.dir, d.database))
 			for _, j := range dbJournals {
 				p := filepath.Join(d.dir, d.database+j)
@@ -243,7 +259,7 @@ func RestoreTarget(ctx context.Context, src RestoreSource, l Layout, o TargetRes
 			return rep, err
 		}
 		defer root.Close()
-		ex.dests = append(ex.dests, &extractDest{destination: &dests[i], root: root, own: owners[i], linkSet: map[string]bool{}})
+		ex.dests = append(ex.dests, &extractDest{destination: &dests[i], root: root, own: owners[i], tree: newTree(dests[i].strip != "")})
 	}
 	if err := ex.run(ctx, src.Content); err != nil {
 		return rep, err
@@ -261,7 +277,7 @@ func RestoreTarget(ctx context.Context, src RestoreSource, l Layout, o TargetRes
 // in '/') and returns it without the slash, with its part and the rest.
 func entryName(name string) (p, part, rest string, err error) {
 	p = strings.TrimSuffix(name, "/")
-	bad := p == "" || len(p) > maxEntryPath || strings.ContainsRune(p, 0)
+	bad := p == "" || len(p) > maxEntryPath || strings.ContainsRune(p, 0) || strings.Count(p, "/") >= maxDepth
 	for seg := range strings.SplitSeq(p, "/") {
 		bad = bad || seg == "" || seg == "." || seg == ".."
 	}
@@ -274,8 +290,9 @@ func entryName(name string) (p, part, rest string, err error) {
 
 // checkEntry checks what a restore needs of one entry, from the listing or
 // the content: the files that are parts are files, the top of a part is a
-// folder, links stay inside their part, nothing else but files, folders
-// and links.
+// folder, nothing else but files, folders and links, and a link's target
+// is relative and does not leave its part as text. Where a link leads
+// through other links is checked once all are known (tree.checkLinks).
 func checkEntry(hdr *tar.Header, part, rest string) error {
 	switch hdr.Typeflag {
 	case tar.TypeReg, tar.TypeDir, tar.TypeSymlink:
@@ -292,25 +309,27 @@ func checkEntry(hdr *tar.Header, part, rest string) error {
 			return fmt.Errorf("restore: %s in the backup is not a folder", part)
 		}
 	}
-	if hdr.Typeflag == tar.TypeSymlink && !linkInside(strings.TrimSuffix(hdr.Name, "/"), hdr.Linkname) {
+	if hdr.Typeflag == tar.TypeSymlink && (len(hdr.Linkname) > maxEntryPath || !linkInside(strings.TrimSuffix(hdr.Name, "/"), hdr.Linkname)) {
 		return fmt.Errorf("restore: the link %q in the backup points outside its part (%q)", hdr.Name, hdr.Linkname)
 	}
 	return nil
 }
 
 // plan decides which parts go where, from the parts and the listing, and
-// checks the snapshot's shape.
+// checks the snapshot's shape, including where its links lead.
 func plan(parts []string, listing io.Reader, l Layout, noMail bool) (dests []destination, skipped []string, listed int64, err error) {
-	data := destination{dir: l.Data, user: l.DataUser}
+	data := destination{dir: l.Data, user: l.DataUser, database: DBFile}
 	caddy := destination{dir: l.CaddyStorage, user: l.CaddyUser, strip: CaddyDir, parts: []string{CaddyDir}}
 	mail := destination{dir: l.Mail, user: l.MailUser, strip: MailDir, parts: []string{MailDir}, database: mailDB}
-	for _, p := range parts {
+	for i, p := range parts {
+		if slices.Contains(parts[:i], p) {
+			return nil, nil, 0, fmt.Errorf("restore: the backup names the part %q twice", p)
+		}
 		switch p {
 		case DBFile, SecretKeyFile, SitesDir, MailTLSDir:
 			data.parts = append(data.parts, p)
-			data.top = append(data.top, p)
-			if p == DBFile {
-				data.database = DBFile
+			if err := data.addTop(p); err != nil {
+				return nil, nil, 0, err
 			}
 		case CaddyDir:
 		case MailDir:
@@ -322,6 +341,7 @@ func plan(parts []string, listing io.Reader, l Layout, noMail bool) (dests []des
 		}
 	}
 	has := func(p string) bool { return slices.Contains(parts, p) && !slices.Contains(skipped, p) }
+	trees := map[*destination]*tree{&data: newTree(false), &caddy: newTree(true), &mail: newTree(true)}
 	tr := tar.NewReader(listing)
 	for {
 		hdr, err := tr.Next()
@@ -331,7 +351,7 @@ func plan(parts []string, listing io.Reader, l Layout, noMail bool) (dests []des
 		if err != nil {
 			return nil, nil, 0, fmt.Errorf("restore: read the list of files: %w", err)
 		}
-		_, part, rest, err := entryName(hdr.Name)
+		p, part, rest, err := entryName(hdr.Name)
 		if err != nil {
 			return nil, nil, 0, err
 		}
@@ -342,18 +362,24 @@ func plan(parts []string, listing io.Reader, l Layout, noMail bool) (dests []des
 			return nil, nil, 0, err
 		}
 		listed++
-		if rest == "" {
-			continue
-		}
-		var add error
+		d, name := &data, p
 		switch part {
 		case CaddyDir:
-			add = caddy.addTop(rest)
+			d, name = &caddy, rest
 		case MailDir:
-			add = mail.addTop(rest)
+			d, name = &mail, rest
 		}
-		if add != nil {
-			return nil, nil, 0, add
+		if name == "" {
+			continue // the top folder of a part: the directory itself
+		}
+		if d != &data {
+			top, _, _ := strings.Cut(name, "/")
+			if err := d.addTop(top); err != nil {
+				return nil, nil, 0, err
+			}
+		}
+		if err := trees[d].add(name, hdr); err != nil {
+			return nil, nil, 0, fmt.Errorf("restore: %w", err)
 		}
 	}
 	if len(data.parts) > 0 {
@@ -378,6 +404,11 @@ func plan(parts []string, listing io.Reader, l Layout, noMail bool) (dests []des
 		}
 		dests = append(dests, mail)
 	}
+	for _, d := range []*destination{&data, &caddy, &mail} {
+		if err := trees[d].checkLinks(d.topSet); err != nil {
+			return nil, nil, 0, fmt.Errorf("restore: %w", err)
+		}
+	}
 	for i := range dests {
 		for j := range i {
 			if filepath.Clean(dests[i].dir) == filepath.Clean(dests[j].dir) {
@@ -388,14 +419,25 @@ func plan(parts []string, listing io.Reader, l Layout, noMail bool) (dests []des
 	return dests, skipped, listed, nil
 }
 
-func (d *destination) addTop(rest string) error {
-	top, _, _ := strings.Cut(rest, "/")
-	if slices.Contains(d.top, top) {
+// addTop notes a name the restore creates directly in d.dir. Journals of
+// the database there are never restored: they belong to the database that
+// is there, or are stale.
+func (d *destination) addTop(top string) error {
+	if d.topSet[top] {
 		return nil
 	}
-	if len(d.top) >= maxTop {
-		return fmt.Errorf("restore: too many files directly in %s", d.strip)
+	for _, j := range dbJournals {
+		if d.database != "" && top == d.database+j {
+			return fmt.Errorf("restore: the backup holds the database journal %q", top)
+		}
 	}
+	if len(d.top) >= maxTop {
+		return fmt.Errorf("restore: too many files directly in %s", d.dir)
+	}
+	if d.topSet == nil {
+		d.topSet = map[string]bool{}
+	}
+	d.topSet[top] = true
 	d.top = append(d.top, top)
 	return nil
 }
@@ -411,15 +453,157 @@ func linkInside(p, link string) bool {
 	return t == part || strings.HasPrefix(t, part+"/")
 }
 
+// tree is what a restore knows of one destination from a stream: the
+// folders and links it creates there (not the files). The stream creates
+// every folder below a part itself, before what lies in it, so what is in
+// such a folder is exactly what the stream names. That makes it possible
+// to follow a link as the file system will, through the other links.
+type tree struct {
+	root node
+	// open is true when the destination is a part itself (caddy, mail): its
+	// directory exists and holds more than the backup; only the names the
+	// restore creates there (top) are known. Otherwise the parts are in the
+	// root and a link must stay inside its part (sites, say).
+	open        bool
+	kept, bytes int
+}
+
+type node struct {
+	parent *node
+	depth  int
+	kids   map[string]*node // folders and links
+	link   string
+	isLink bool
+}
+
+func newTree(open bool) *tree { return &tree{open: open} }
+
+// add notes one entry, a name relative to the destination: its folder must
+// be a folder the stream created before it (or the destination), never a
+// link, and no name comes twice.
+func (t *tree) add(name string, hdr *tar.Header) error {
+	dir, base := path.Split(name)
+	parent := &t.root
+	if dir != "" {
+		for seg := range strings.SplitSeq(strings.TrimSuffix(dir, "/"), "/") {
+			k := parent.kids[seg]
+			if k == nil {
+				return fmt.Errorf("%q comes without its folder before it", name)
+			}
+			if k.isLink {
+				return fmt.Errorf("%q lies below a link", name)
+			}
+			parent = k
+		}
+	}
+	if parent.kids[base] != nil {
+		return fmt.Errorf("%q is in the backup twice", name)
+	}
+	if hdr.Typeflag != tar.TypeDir && hdr.Typeflag != tar.TypeSymlink {
+		return nil
+	}
+	t.kept++
+	t.bytes += len(name) + len(hdr.Linkname)
+	if t.kept > maxKept || t.bytes > maxKeptBytes {
+		return errors.New("too many folders and links")
+	}
+	if parent.kids == nil {
+		parent.kids = map[string]*node{}
+	}
+	parent.kids[base] = &node{parent: parent, depth: parent.depth + 1, link: hdr.Linkname, isLink: hdr.Typeflag == tar.TypeSymlink}
+	return nil
+}
+
+// checkLinks follows every link as the file system will, component by
+// component, through the other links of the tree, and refuses a link that
+// leaves its part, that leads through more than maxLinkHops links, or (in
+// an open destination) to a name directly there that is not the backup's.
+// top is the set of names the restore creates directly in the destination.
+func (t *tree) checkLinks(top map[string]bool) error {
+	budget := maxLinkWalk
+	var walk func(n *node, name string) error
+	walk = func(n *node, name string) error {
+		if n.isLink {
+			if err := t.follow(n, name, top, &budget); err != nil {
+				return err
+			}
+		}
+		for k, kid := range n.kids {
+			if err := walk(kid, path.Join(name, k)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return walk(&t.root, "")
+}
+
+func (t *tree) follow(link *node, name string, top map[string]bool, budget *int) error {
+	floor := 1 // the part: the folder directly in the destination
+	if t.open {
+		floor = 0 // the destination itself
+	}
+	outside := fmt.Errorf("the link %q in the backup leads outside its part (%q)", name, link.link)
+	var stack []string // what is left to follow, next on top
+	push := func(target string) {
+		segs := strings.Split(target, "/")
+		for i := len(segs) - 1; i >= 0; i-- {
+			stack = append(stack, segs[i])
+		}
+	}
+	cur, hops := link.parent, 0
+	push(link.link)
+	for len(stack) > 0 {
+		seg := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if *budget -= len(seg) + 1; *budget < 0 {
+			return errors.New("the links in the backup are too many to follow")
+		}
+		if cur.depth < floor {
+			return outside
+		}
+		switch seg {
+		case "", ".":
+			continue
+		case "..":
+			if cur.depth <= floor {
+				return outside
+			}
+			cur = cur.parent
+			continue
+		}
+		k := cur.kids[seg]
+		switch {
+		case k == nil:
+			if t.open && cur == &t.root && !top[seg] {
+				// Something already in the destination: unknown.
+				return outside
+			}
+			// A file of the backup, or nothing: the file system stops here.
+			return nil
+		case k.isLink:
+			if hops++; hops > maxLinkHops {
+				return fmt.Errorf("the link %q in the backup leads through too many links", name)
+			}
+			if k.link == "" || path.IsAbs(k.link) {
+				return outside
+			}
+			push(k.link)
+		default:
+			cur = k
+		}
+	}
+	return nil
+}
+
 // extractDest is a destination being written.
 type extractDest struct {
 	*destination
 	root  *os.Root
 	own   owner
+	tree  *tree
 	dirs  []dirMeta
 	links []linkEntry
-	// links that will be created, so nothing is written below one.
-	linkSet map[string]bool
 }
 
 type dirMeta struct {
@@ -496,46 +680,30 @@ func (x *extractor) run(ctx context.Context, content io.Reader) error {
 // write creates one entry below d.root.
 func (d *extractDest) write(r io.Reader, hdr *tar.Header, name string, x *extractor) error {
 	top, _, _ := strings.Cut(name, "/")
-	if !slices.Contains(d.top, top) {
+	if !d.topSet[top] {
 		// Everything that is created was checked not to exist.
 		return fmt.Errorf("%q is not in the list of files", name)
 	}
-	for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
-		if d.linkSet[dir] {
-			return fmt.Errorf("%q lies below a link", name)
-		}
-	}
-	if dir := path.Dir(name); dir != "." {
-		if err := d.root.MkdirAll(dir, 0o700); err != nil {
-			return err
-		}
+	// Its folder was created by the stream (and so has the right owner),
+	// it is not a link, and the name is new.
+	if err := d.tree.add(name, hdr); err != nil {
+		return err
 	}
 	mode := fs.FileMode(hdr.Mode).Perm()
 	switch hdr.Typeflag {
 	case tar.TypeDir:
-		err := d.root.Mkdir(name, 0o700)
-		switch {
-		case err == nil:
-			// Only folders made here get the mode and time of the backup.
-			d.dirs = append(d.dirs, dirMeta{name, mode, hdr.ModTime})
-			if err := d.chown(name); err != nil {
-				return err
-			}
-		case errors.Is(err, fs.ErrExist):
-			if fi, err := d.root.Lstat(name); err != nil || !fi.IsDir() {
-				return fmt.Errorf("%q exists and is not a folder", name)
-			}
-		default:
+		if err := d.root.Mkdir(name, 0o700); err != nil {
+			return err
+		}
+		// Folders get the mode and time of the backup at the end.
+		d.dirs = append(d.dirs, dirMeta{name, mode, hdr.ModTime})
+		if err := d.chown(name); err != nil {
 			return err
 		}
 		x.sum.Dirs++
 	case tar.TypeSymlink:
-		// Created last, after every file and folder, so nothing is written
-		// through one.
-		if d.linkSet[name] {
-			return fmt.Errorf("%q is in the backup twice", name)
-		}
-		d.linkSet[name] = true
+		// Created last, after every file and folder and once all are known
+		// to stay inside their part, so nothing is written through one.
 		d.links = append(d.links, linkEntry{name, hdr.Linkname})
 	case tar.TypeReg:
 		if err := d.writeFile(r, name, mode, hdr.ModTime); err != nil {
@@ -577,6 +745,9 @@ func (d *extractDest) writeFile(r io.Reader, name string, mode fs.FileMode, mtim
 // finish creates the links, gives the new folders their mode and time and
 // leaves the mail service's marker.
 func (d *extractDest) finish(sum *repo.RestoreSummary) error {
+	if err := d.tree.checkLinks(d.topSet); err != nil {
+		return err
+	}
 	for _, l := range d.links {
 		if err := d.root.Symlink(l.target, l.name); err != nil {
 			return err

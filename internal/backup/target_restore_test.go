@@ -415,3 +415,176 @@ func TestRestoreTargetRawAndLongNames(t *testing.T) {
 		}
 	}
 }
+
+// restoreStreams restores a listing and the same entries as content.
+func restoreStreams(t *testing.T, l Layout, parts []string, files ...tfile) (TargetRestoreReport, error) {
+	t.Helper()
+	return RestoreTarget(context.Background(), RestoreSource{
+		Parts: parts, Listing: tarStream(t, files...), Content: tarStream(t, files...),
+	}, l, TargetRestoreOptions{})
+}
+
+// A link is followed as the file system will, through the other links of
+// the backup: text that stays inside its part can still lead out of it.
+func TestRestoreTargetFollowsLinks(t *testing.T) {
+	site := []tfile{{name: "sites", dir: true}, {name: "sites/a", dir: true}, {name: "sites/a/y", link: "."}}
+	for _, c := range []struct {
+		name  string
+		files []tfile
+		want  string
+	}{
+		{"to secret.key", []tfile{{name: "sites/a/x", link: "y/y/../../secret.key"}}, "outside"},
+		{"out of the data directory", []tfile{{name: "sites/a/out", link: "y/y/y/../../../outside"}}, "outside"},
+		{"through a link to the part", []tfile{{name: "sites/a/up", link: ".."}, {name: "sites/a/x", link: "up/../.."}}, "outside"},
+		{"loop", []tfile{{name: "sites/a/l1", link: "l2"}, {name: "sites/a/l2", link: "l1"}}, "too many links"},
+		{"inside", []tfile{{name: "sites/a/b", dir: true}, {name: "sites/a/b/f", body: "f"}, {name: "sites/a/x", link: "y/y/b/../b/f"}, {name: "sites/a/z", link: "x"}}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l := testLayout(t)
+			// The listing alone is refused before anything is written.
+			_, err := RestoreTarget(context.Background(), RestoreSource{
+				Parts: []string{SitesDir}, Listing: tarStream(t, append(slices.Clone(site), c.files...)...), Content: tarStream(t),
+			}, l, TargetRestoreOptions{})
+			if c.want != "" {
+				if err == nil || !strings.Contains(err.Error(), c.want) {
+					t.Fatalf("listing: err = %v, want %q", err, c.want)
+				}
+				if _, err := os.Lstat(l.Data); !errors.Is(err, os.ErrNotExist) {
+					t.Error("something was written")
+				}
+			}
+			// So is the content, even after an honest listing.
+			l = testLayout(t)
+			_, err = RestoreTarget(context.Background(), RestoreSource{
+				Parts:   []string{SitesDir},
+				Listing: tarStream(t, append(slices.Clone(site), tfileNames(c.files)...)...),
+				Content: tarStream(t, append(slices.Clone(site), c.files...)...),
+			}, l, TargetRestoreOptions{})
+			if c.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("content: err = %v, want %q", err, c.want)
+			}
+			if _, err := os.Lstat(filepath.Join(l.Data, "sites/a/y")); !errors.Is(err, os.ErrNotExist) {
+				t.Error("a link was created")
+			}
+		})
+	}
+}
+
+// tfileNames is files with harmless links: a listing that lies about where
+// they point.
+func tfileNames(files []tfile) []tfile {
+	out := slices.Clone(files)
+	for i := range out {
+		if out[i].link != "" {
+			out[i].link = "."
+		}
+	}
+	return out
+}
+
+// In a destination that is a part itself, a link may only lead to the
+// names the backup creates there, not to what is already there.
+func TestRestoreTargetLinksInOpenDestination(t *testing.T) {
+	l := testLayout(t)
+	os.MkdirAll(l.CaddyStorage, 0o700)
+	os.WriteFile(filepath.Join(l.CaddyStorage, "other"), []byte("x"), 0o600)
+	_, err := restoreStreams(t, l, []string{CaddyDir},
+		tfile{name: "caddy", dir: true}, tfile{name: "caddy/a", link: "other"})
+	if err == nil || !strings.Contains(err.Error(), "outside") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := restoreStreams(t, l, []string{CaddyDir},
+		tfile{name: "caddy", dir: true}, tfile{name: "caddy/b", body: "b"}, tfile{name: "caddy/a", link: "b"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Without -move-aside, the journals of a database the backup does not
+// replace stay; a backup cannot bring journals of its own.
+func TestRestoreTargetKeepsJournalsOfOtherDatabase(t *testing.T) {
+	l := testLayout(t)
+	os.MkdirAll(l.Mail, 0o700)
+	os.WriteFile(filepath.Join(l.Mail, "mail.db"), []byte("live"), 0o600)
+	os.WriteFile(filepath.Join(l.Mail, "mail.db-wal"), []byte("live wal"), 0o600)
+	rep, err := restoreStreams(t, l, []string{MailDir},
+		tfile{name: "mail", dir: true}, tfile{name: "mail/messages", dir: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readBody(t, filepath.Join(l.Mail, "mail.db-wal")); got != "live wal" || len(rep.Removed) != 0 {
+		t.Errorf("-wal %q, removed %v", got, rep.Removed)
+	}
+	for _, j := range dbJournals {
+		_, err := restoreStreams(t, testLayout(t), []string{MailDir},
+			tfile{name: "mail", dir: true}, tfile{name: "mail/mail.db" + j, body: "x"})
+		if err == nil || !strings.Contains(err.Error(), "journal") {
+			t.Errorf("%s: err = %v", j, err)
+		}
+	}
+}
+
+// Every folder an entry lies in comes from the stream first (and gets the
+// right owner); nothing is created on the side.
+func TestRestoreTargetNeedsFoldersFirst(t *testing.T) {
+	l := testLayout(t)
+	_, err := restoreStreams(t, l, []string{SitesDir},
+		tfile{name: "sites", dir: true}, tfile{name: "sites/a/b/f", body: "x"})
+	if err == nil || !strings.Contains(err.Error(), "without its folder") {
+		t.Fatalf("err = %v", err)
+	}
+	// The content alone, after an honest listing.
+	l = testLayout(t)
+	_, err = RestoreTarget(context.Background(), RestoreSource{
+		Parts:   []string{SitesDir},
+		Listing: tarStream(t, tfile{name: "sites", dir: true}, tfile{name: "sites/a", dir: true}, tfile{name: "sites/a/f", body: "x"}),
+		Content: tarStream(t, tfile{name: "sites", dir: true}, tfile{name: "sites/a/f", body: "x"}, tfile{name: "sites/a", dir: true}),
+	}, l, TargetRestoreOptions{})
+	if err == nil || !strings.Contains(err.Error(), "without its folder") {
+		t.Fatalf("content: err = %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(l.Data, "sites/a")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("sites/a was created")
+	}
+}
+
+// What a restore keeps of the streams is bounded.
+func TestRestoreTargetBounds(t *testing.T) {
+	deep := "sites"
+	files := []tfile{{name: deep, dir: true}}
+	for range maxDepth {
+		deep += "/d"
+		files = append(files, tfile{name: deep, dir: true})
+	}
+	if _, err := restoreStreams(t, testLayout(t), []string{SitesDir}, files...); err == nil || !strings.Contains(err.Error(), "bad name") {
+		t.Errorf("deep path: err = %v", err)
+	}
+	old := maxKept
+	maxKept = 3
+	defer func() { maxKept = old }()
+	_, err := restoreStreams(t, testLayout(t), []string{SitesDir},
+		tfile{name: "sites", dir: true}, tfile{name: "sites/a", dir: true}, tfile{name: "sites/b", link: "a"}, tfile{name: "sites/c", dir: true})
+	if err == nil || !strings.Contains(err.Error(), "too many") {
+		t.Errorf("many folders: err = %v", err)
+	}
+}
+
+// A part named twice is refused before anything is moved.
+func TestRestoreTargetPartTwice(t *testing.T) {
+	l := testLayout(t)
+	os.MkdirAll(filepath.Join(l.Data, "sites"), 0o755)
+	_, err := RestoreTarget(context.Background(), RestoreSource{
+		Parts: []string{SitesDir, SitesDir}, Listing: tarStream(t, tfile{name: "sites", dir: true}), Content: tarStream(t, tfile{name: "sites", dir: true}),
+	}, l, TargetRestoreOptions{MoveAside: true})
+	if err == nil || !strings.Contains(err.Error(), "twice") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(l.Data, "sites")); err != nil {
+		t.Errorf("sites was moved: %v", err)
+	}
+}
