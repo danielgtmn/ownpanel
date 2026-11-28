@@ -113,7 +113,8 @@ func containerName(app, version string) string { return "ownpanel-app-" + app + 
 
 // runArgs is the complete command line (after podman's global options) of
 // a version: fixed options, the limits as numbers, validated names and the
-// service's own paths. The order is fixed; tests compare it.
+// service's own paths; cgroupParent is the version's own control group
+// below the service's. The order is fixed; tests compare it.
 func runArgs(s Start, cgroupParent string) []string {
 	l := s.Limits
 	ids := fmt.Sprintf("0:%d:%d", s.IDBase, IDsPerApp)

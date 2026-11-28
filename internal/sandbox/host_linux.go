@@ -309,6 +309,54 @@ func (c *Cgroups) Kill(match string) {
 	}
 }
 
+// KillTree kills every process in the control group Sub/name and the
+// groups below it at once, and removes them. name is one path element.
+func (c *Cgroups) KillTree(name string) {
+	if c == nil || c.Base == "" || name == "" || strings.ContainsAny(name, "/\x00") || name == "." || name == ".." {
+		return
+	}
+	root := filepath.Join(c.Base, c.Sub, name)
+	var dirs []string
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			dirs = append(dirs, path)
+		}
+		return nil
+	})
+	if len(dirs) == 0 {
+		return
+	}
+	_ = os.WriteFile(filepath.Join(root, "cgroup.kill"), []byte("1"), 0)
+	for i := len(dirs) - 1; i >= 0; i-- {
+		for try := 0; try < 50; try++ {
+			if err := os.Remove(dirs[i]); err == nil || errors.Is(err, os.ErrNotExist) {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+}
+
+// OOMKills is the number of processes the kernel's OOM killer killed in
+// the control group Sub/name and below it (memory.events is hierarchical),
+// or 0.
+func (c *Cgroups) OOMKills(name string) int {
+	if c == nil || c.Base == "" || name == "" || strings.ContainsAny(name, "/\x00") || name == "." || name == ".." {
+		return 0
+	}
+	data, err := os.ReadFile(filepath.Join(c.Base, c.Sub, name, "memory.events"))
+	if err != nil {
+		return 0
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if v, ok := strings.CutPrefix(line, "oom_kill "); ok {
+			n, _ := strconv.Atoi(strings.TrimSpace(v))
+			return n
+		}
+	}
+	return 0
+}
+
 // Populated lists the control groups below Sub whose path contains match
 // and that still hold processes.
 func (c *Cgroups) Populated(match string) []string {

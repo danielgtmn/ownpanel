@@ -138,7 +138,11 @@ func (p *Podman) Start(ctx context.Context, s Start) error {
 	if s.Name != containerName(s.App, s.Version) || !apps.ValidApp(s.App) || !apps.ValidVersion(s.Version) || !apps.ValidImage(s.Image) {
 		return errors.New("the app's names are not valid")
 	}
-	if _, err := p.podman(ctx, 2*time.Minute, runArgs(s, p.cgroups.Parent)...); err != nil {
+	// A control group of its own per version, below the service's: its
+	// memory.events tell whether the kernel stopped it at its memory
+	// limit (Ended), and Stop removes it by its exact name.
+	p.cgroups.KillTree(s.Name)
+	if _, err := p.podman(ctx, 2*time.Minute, runArgs(s, p.cgroups.Parent+"/"+s.Name)...); err != nil {
 		p.remove(s.Name)
 		var pe *sandbox.PodmanError
 		if errors.As(err, &pe) {
@@ -160,28 +164,23 @@ func (p *Podman) Ended(ctx context.Context, name string) (Ended, error) {
 	if _, err := fmt.Sscan(string(out), &oom, &e.ExitCode); err != nil {
 		return Ended{ExitCode: -1}, err
 	}
-	e.OutOfMemory = oom == "true"
+	// Podman does not notice the kernel's OOM killer for a container that
+	// runs detached; the version's control group does.
+	e.OutOfMemory = oom == "true" || p.cgroups.OOMKills(name) > 0
 	return e, nil
 }
 
 // Stop implements Runtime: the app gets SIGTERM and 10 seconds, then
 // everything of it is killed, its container removed, and every process
-// left in its control groups killed at once (cgroup.kill).
+// left in its control group killed at once (cgroup.kill).
 func (p *Podman) Stop(ctx context.Context, name string) error {
-	out, err := p.podman(ctx, time.Minute, "inspect", "--type", "container", "--format", "{{.Id}}", "--", name)
-	id := strings.TrimSpace(string(out))
-	if err != nil {
-		id = ""
-	}
 	if _, err := p.podman(ctx, time.Minute, "stop", "--ignore", "--time", "10", "--", name); err != nil {
 		p.Log.Warn("stopping an app", "container", name, "err", err)
 	}
 	if err := p.remove(name); err != nil {
 		return err
 	}
-	if id != "" {
-		p.cgroups.Kill(id)
-	}
+	p.cgroups.KillTree(name)
 	return nil
 }
 
