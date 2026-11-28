@@ -25,7 +25,8 @@ import (
 // (clone into the group, so nothing escapes it by forking first): its
 // memory, processors and processes are the build's limits, and killing the
 // group ends everything at once. The containers of the Dockerfile's steps
-// get the same limits each, no-new-privileges, the shared system call
+// get the same limits each, no-new-privileges (Podman 4.9 and newer), the
+// shared system call
 // filter (no new namespaces) and only these capabilities (inside the
 // build user's namespace, as Dockerfiles need them for package managers
 // and chown); each step has its own user-space network (slirp4netns
@@ -33,6 +34,12 @@ import (
 // Podman writes into the build's own store in its slot, with its own
 // configuration and run root: nothing of another build is in reach.
 var imageCaps = "CHOWN,DAC_OVERRIDE,FOWNER,FSETID,KILL,SETGID,SETUID"
+
+// imageNoNewPrivs is the oldest Podman whose builds take no-new-privileges
+// (Podman 4.3 of Debian 12 refuses the option for builds; 4.9 of Ubuntu
+// 24.04 takes it). Older ones run the steps without it, with the same
+// capabilities, filter and limits.
+var imageNoNewPrivs = [2]int{4, 9}
 
 // imageGroup is the name of the control group of an image build.
 func imageGroup(id uint64) string { return fmt.Sprintf("image-%d", id) }
@@ -67,7 +74,11 @@ func (p *Podman) imageBuildArgs(r ImageRun, parent, iidFile string) []string {
 		"--dns-search", ".",
 		"--cap-drop", "all",
 		"--cap-add", imageCaps,
-		"--security-opt", "no-new-privileges",
+	)
+	if sandbox.AtLeast(p.version, imageNoNewPrivs) {
+		args = append(args, "--security-opt", "no-new-privileges")
+	}
+	args = append(args,
 		"--security-opt", "seccomp="+p.seccompPath(),
 		"--cgroup-parent", parent,
 		"--memory", strconv.FormatInt(l.MemoryBytes, 10),

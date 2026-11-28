@@ -39,6 +39,7 @@ type Podman struct {
 
 	cgroups *sandbox.Cgroups // the unit's control group, delegated to the worker
 	parent  string           // the control group under which builds run
+	version string           // Podman's version, as Check found it
 }
 
 func (p *Podman) storage() string { return filepath.Join(p.Work, dirImages, "storage") }
@@ -94,6 +95,7 @@ func (p *Podman) Check(ctx context.Context) (RuntimeInfo, error) {
 	if err != nil {
 		return info, unavailable(build.UnavailableRuntime, "%v", err)
 	}
+	p.version = version
 	info.Name = "podman " + version
 	if !sandbox.AtLeast(version, build.MinRuntime) {
 		return info, unavailable(build.UnavailableRuntime, "podman %s is too old; builds need %d.%d or newer", version, build.MinRuntime[0], build.MinRuntime[1])
