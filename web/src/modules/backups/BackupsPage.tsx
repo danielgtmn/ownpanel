@@ -3,6 +3,7 @@ import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
 import { useEffect, useState } from 'react'
 import { ApiError, errorMessage } from '../../shared/api/index.ts'
+import { showRecoveryKey } from '../../shared/backups/index.ts'
 import { usePageTitle, useResource } from '../../shared/hooks/index.ts'
 import { EmptyState, ErrorState, LoadingState, PageHeader } from '../../shared/ui/index.ts'
 import {
@@ -17,8 +18,7 @@ import {
   type BackupStatus,
   type BackupTarget,
 } from './api.ts'
-import { RecoveryKeyDialog } from './RecoveryKeyDialog.tsx'
-import { explainError, isBusy } from './rules.ts'
+import { explainError, isBusy, targetChange } from './rules.ts'
 import { ScheduleDialog, type ScheduleChange } from './ScheduleDialog.tsx'
 import { TargetCard } from './TargetCard.tsx'
 import { TargetDialog, type SaveRequest } from './TargetDialog.tsx'
@@ -50,10 +50,13 @@ export function BackupsPage() {
   const [dialog, setDialog] = useState<Dialog>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [scheduleFor, setScheduleFor] = useState<BackupTarget | null>(null)
-  const [recoveryKey, setRecoveryKey] = useState<string | null>(null)
+  // The last list that loaded: a failed look again keeps it on screen (and polling going) with a notice.
+  const [shown, setShown] = useState<BackupStatus | null>(null)
+  if (backups.status === 'ready' && backups.data !== shown) setShown(backups.data)
   usePageTitle(TITLE)
 
-  const status = backups.status === 'ready' ? backups.data : null
+  const status = shown
+  const reloadFailed = backups.status === 'error' && status !== null
   const anyBusy = status?.targets.some(isBusy) ?? false
   const { reload } = backups
 
@@ -71,17 +74,15 @@ export function BackupsPage() {
 
   async function save(request: SaveRequest) {
     if (dialog?.kind === 'edit') {
-      const target = dialog.target
-      const change: { name?: string; settings?: SaveRequest['settings'] } = {}
-      if (request.name !== target.name) change.name = request.name
-      if (request.settingsChanged) change.settings = request.settings
-      if (change.name !== undefined || change.settings) await updateTarget(target.id, change)
+      const change = targetChange(dialog.target, request.name, request.settings, request.settingsChanged)
+      if (change) await updateTarget(dialog.target.id, change)
       setDialogOpen(false)
       toast.success(`${request.name} was saved.`)
     } else {
       const added = await addTarget({ name: request.name, settings: request.settings })
       setDialogOpen(false)
-      if (added.recovery_key) setRecoveryKey(added.recovery_key)
+      // Shown above the pages, so it survives this page being left meanwhile.
+      if (added.recovery_key) showRecoveryKey(added.recovery_key)
       else toast.success(`${request.name} is set up. The first backup runs at the next scheduled time.`)
     }
     await reload()
@@ -129,11 +130,15 @@ export function BackupsPage() {
 
   async function saveSchedule(change: ScheduleChange) {
     if (!scheduleFor) return
-    if (change.schedule) await setSchedule(scheduleFor.id, change.schedule)
-    if (change.retention) await setRetention(scheduleFor.id, change.retention)
-    setScheduleFor(null)
-    if (change.schedule || change.retention) toast.success('Saved.')
-    await reload()
+    try {
+      if (change.schedule) await setSchedule(scheduleFor.id, change.schedule)
+      if (change.retention) await setRetention(scheduleFor.id, change.retention)
+      setScheduleFor(null)
+      if (change.schedule || change.retention) toast.success('Saved.')
+    } finally {
+      // Even if only part of it was saved, the page shows what is stored now.
+      await reload()
+    }
   }
 
   const canAdd = status?.can_connect ?? false
@@ -149,12 +154,20 @@ export function BackupsPage() {
           ) : null
         }
       />
-      {backups.status === 'loading' ? <LoadingState label="Loading backups…" /> : null}
-      {backups.status === 'error' ? (
+      {backups.status === 'loading' && !status ? <LoadingState label="Loading backups…" /> : null}
+      {backups.status === 'error' && !status ? (
         <ErrorState title="Couldn't load the backups" message={errorMessage(backups.error)} onRetry={backups.retry} />
       ) : null}
       {status ? (
         <>
+          {reloadFailed ? (
+            <p className="notice backup-notice" role="status">
+              Couldn't load the latest state of the backups, so what you see may be out of date.{' '}
+              <Button data-variant="ghost" onClick={() => void reload()}>
+                Try again
+              </Button>
+            </p>
+          ) : null}
           <Notices status={status} />
           {hasTargets ? (
             <div className="backup-targets">
@@ -194,14 +207,6 @@ export function BackupsPage() {
         onSubmit={save}
       />
       <ScheduleDialog target={scheduleFor} onClose={() => setScheduleFor(null)} onSubmit={saveSchedule} />
-      <RecoveryKeyDialog
-        recoveryKey={recoveryKey}
-        serverName={window.location.hostname}
-        onDone={() => {
-          setRecoveryKey(null)
-          toast.success('Backups are set up. The first one runs at the next scheduled time, or start one now.')
-        }}
-      />
     </>
   )
 }

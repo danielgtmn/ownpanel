@@ -24,7 +24,10 @@ search `node_modules/@ui-sdk/react/docs/core.md` by heading, and read
   the inline icons; there is no icon library), `families/` (domain families,
   their status and the row type of the sidebar), `dns/` (connected accounts
   and the domains managed in the panel: requests, types and helpers used by
-  the DNS module, Settings and the domain page).
+  the DNS module, Settings and the domain page), `backups/` (a new
+  recovery key: kept in memory above the pages and shown by the shell until
+  the person confirms they saved it, so going back or being signed out can't
+  lose it).
 - `src/modules/<name>/` is one self-contained area of the panel (for example
   `sites`). A module exports a single `PanelModule` from its `index.ts` and is
   listed in `src/modules/registry.ts`. Modules never import from each other.

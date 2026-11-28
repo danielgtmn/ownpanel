@@ -107,13 +107,17 @@ export function RunRow({ run }: { run: BackupRun }) {
 function Runs({ target }: { target: BackupTarget }) {
   const [runs, setRuns] = useState<BackupRun[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
   const lastRun = target.last_run?.id ?? ''
 
   useEffect(() => {
     let live = true
     listRuns(target.id)
       .then((next) => {
-        if (live) setRuns(next)
+        if (live) {
+          setRuns(next)
+          setError(null)
+        }
       })
       .catch((caught: unknown) => {
         if (live) setError(errorMessage(caught))
@@ -121,9 +125,16 @@ function Runs({ target }: { target: BackupTarget }) {
     return () => {
       live = false
     }
-  }, [target.id, lastRun])
+  }, [target.id, lastRun, attempt])
 
-  if (error) return <p className="form-error">{error}</p>
+  if (error) {
+    return (
+      <div className="backup-run-error">
+        <p className="form-error">{error}</p>
+        <Button onClick={() => { setError(null); setRuns(null); setAttempt((n) => n + 1) }}>Try again</Button>
+      </div>
+    )
+  }
   if (!runs) return <p className="muted">Loading…</p>
   if (runs.length === 0) return <p className="muted">No backups have run yet.</p>
   return (

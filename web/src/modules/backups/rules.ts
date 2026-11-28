@@ -122,8 +122,11 @@ function cleanLines(text: string): string[] {
     .filter((line) => line !== '' && !line.startsWith('#'))
 }
 
-// editing: secrets left empty keep the stored ones.
-export function validateDraft(draft: Draft, editing: boolean): DraftErrors {
+// stored: the secrets already saved for the place being changed (credentials_set),
+// or null for a new place. Secrets left empty keep the stored ones, so only a
+// sign-in method without a stored secret needs one.
+export function validateDraft(draft: Draft, stored: string[] | null): DraftErrors {
+  const editing = stored !== null
   const errors: DraftErrors = {}
   if (!draft.name.trim()) errors.name = 'Give this place a name.'
   else if (draft.name.trim().length > 100) errors.name = 'Use at most 100 characters.'
@@ -150,10 +153,9 @@ export function validateDraft(draft: Draft, editing: boolean): DraftErrors {
   const port = Number(draft.port.trim() || '22')
   if (!Number.isInteger(port) || port < 1 || port > 65535) errors.port = 'Enter a number from 1 to 65535.'
   if (!draft.user.trim()) errors.user = 'Enter the user name.'
-  if (!editing) {
-    if (draft.auth === 'password' && !draft.password) errors.password = 'Enter the password.'
-    if (draft.auth === 'key' && !draft.privateKey.trim()) errors.privateKey = 'Paste the private key.'
-  }
+  const needs = (secret: string) => !stored?.includes(secret)
+  if (draft.auth === 'password' && !draft.password && needs('password')) errors.password = 'Enter the password.'
+  if (draft.auth === 'key' && !draft.privateKey.trim() && needs('private_key')) errors.privateKey = 'Paste the private key.'
   if (draft.auth === 'key' && draft.privateKey.trim() && !/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(draft.privateKey)) {
     errors.privateKey = 'Paste the whole private key, from the line with BEGIN to the line with END.'
   }
@@ -201,6 +203,22 @@ export function settingsFromDraft(draft: Draft): TargetSettings {
     if (draft.passphrase) settings.private_key_passphrase = draft.passphrase
   }
   return settings
+}
+
+export type TargetChange = { name?: string; settings?: TargetSettings }
+
+// What saving the form changes on an existing place, or null if nothing.
+export function targetChange(target: BackupTarget, name: string, settings: TargetSettings, settingsChanged: boolean): TargetChange | null {
+  const change: TargetChange = {}
+  if (name !== target.name) change.name = name
+  if (settingsChanged) change.settings = settings
+  return change.name !== undefined || change.settings ? change : null
+}
+
+// A form dialog stays open while it saves: closed early, the answer (like a
+// new recovery key) would arrive with nobody there to show it.
+export function mayClose(nextOpen: boolean, saving: boolean): boolean {
+  return nextOpen || !saving
 }
 
 // Where the backups go, in words: "u12345.your-storagebox.de, folder ownpanel".
@@ -381,11 +399,4 @@ export function runSummary(run: BackupRun): string {
   const parts = [`${run.files.toLocaleString()} files, ${formatSize(run.bytes)}`]
   parts.push(run.uploaded > 0 ? `${formatSize(run.new_bytes)} new` : 'nothing new to send')
   return parts.join(', ')
-}
-
-export function recoveryKeyGroups(key: string): string[] {
-  return key
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '')
-    .match(/.{1,5}/g) ?? []
 }

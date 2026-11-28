@@ -1,6 +1,7 @@
 import { OverlayHost } from '@ui-sdk/react/overlays'
 import { useEffect, useSyncExternalStore } from 'react'
 import { accountHost } from '../account/accountHost.ts'
+import { PendingRecoveryKey } from '../shared/backups/index.ts'
 import { ErrorState, LoadingState } from '../shared/ui/index.ts'
 import { getSessionState, loadSession, SessionProvider, subscribeSession } from '../shared/session/index.ts'
 import { replaceHash, useRoute } from '../shared/routing/index.ts'
@@ -89,7 +90,11 @@ export function App() {
           <AccountScreen host={mailHost} />
         </PageFrame>
       ) : (
-        <Screen />
+        <>
+          <Screen />
+          {/* Above the pages, so going back or being signed out can't lose a new recovery key. */}
+          <PendingRecoveryKey serverName={window.location.hostname} />
+        </>
       )}
       <OverlayHost />
     </>

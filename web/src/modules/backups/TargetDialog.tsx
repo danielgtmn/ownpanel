@@ -18,6 +18,7 @@ import {
   PROVIDERS,
   settingsFromDraft,
   storageBoxHost,
+  mayClose,
   validateDraft,
   type Draft,
   type DraftErrors,
@@ -349,14 +350,16 @@ export type SaveRequest = { name: string; settings: ReturnType<typeof settingsFr
 type FormProps = {
   target: BackupTarget | null
   onSubmit: (request: SaveRequest) => Promise<void>
+  onSavingChange: (saving: boolean) => void
 }
 
 function secretsEntered(draft: Draft): boolean {
   return draft.provider === 's3' ? draft.secretAccessKey !== '' : draft.password !== '' || draft.privateKey.trim() !== ''
 }
 
-function TargetForm({ target, onSubmit }: FormProps) {
+function TargetForm({ target, onSubmit, onSavingChange }: FormProps) {
   const editing = target !== null
+  const stored = target ? (target.credentials_set ?? []) : null
   const [initial] = useState(() => (target ? draftFromTarget(target) : emptyDraft()))
   const [draft, setDraft] = useState<Draft>(initial)
   const [errors, setErrors] = useState<DraftErrors>({})
@@ -384,13 +387,13 @@ function TargetForm({ target, onSubmit }: FormProps) {
   }
 
   function check(): boolean {
-    const found = validateDraft(draft, editing)
+    const found = validateDraft(draft, stored)
     setErrors(found)
     return !hasErrors(found)
   }
 
   async function test() {
-    const found = validateDraft(draft, editing)
+    const found = validateDraft(draft, stored)
     delete found.name
     setErrors(found)
     if (hasErrors(found)) return
@@ -416,11 +419,14 @@ function TargetForm({ target, onSubmit }: FormProps) {
     event.preventDefault()
     if (!check()) return
     setBusy('save')
+    onSavingChange(true)
     try {
       await onSubmit({ name: draft.name.trim(), settings: settingsFromDraft(draft), settingsChanged })
     } catch (error) {
       setErrors({ form: errorMessage(error) })
       setBusy(null)
+    } finally {
+      onSavingChange(false)
     }
   }
 
@@ -476,12 +482,14 @@ type TargetDialogProps = {
 }
 
 export function TargetDialog({ open, target, first, onOpenChange, onSubmit }: TargetDialogProps) {
+  const [saving, setSaving] = useState(false)
   let description = 'Backups are encrypted on this server before they leave it. The storage only ever sees scrambled data.'
   if (target) description = 'Changes are tested before they are saved. They must lead to the same place, with the same backups.'
   else if (first) description += ' After setting it up you get a recovery key: keep it ready to write down.'
   return (
-    <FormDialog open={open} onOpenChange={onOpenChange} title={target ? `Change ${target.name}` : 'Where should backups go?'} description={description}>
-      <TargetForm target={target} onSubmit={onSubmit} />
+    <FormDialog open={open} onOpenChange={(next, details) => (mayClose(next, saving) ? onOpenChange(next) : details.cancel())}
+      title={target ? `Change ${target.name}` : 'Where should backups go?'} description={description}>
+      <TargetForm target={target} onSubmit={onSubmit} onSavingChange={setSaving} />
     </FormDialog>
   )
 }

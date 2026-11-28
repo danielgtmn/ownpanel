@@ -183,6 +183,9 @@ type ScheduleDialogProps = {
 }
 
 export function ScheduleDialog({ target, onClose, onSubmit }: ScheduleDialogProps) {
+  // The last target stays in the dialog while it fades out after closing.
+  const [shown, setShown] = useState(target)
+  if (target !== null && target !== shown) setShown(target)
   return (
     <FormDialog
       open={target !== null}
@@ -190,9 +193,9 @@ export function ScheduleDialog({ target, onClose, onSubmit }: ScheduleDialogProp
         if (!open) onClose()
       }}
       title="When to back up"
-      description={target ? `When ${target.name} gets a backup, and which ones stay there.` : ''}
+      description={shown ? `When ${shown.name} gets a backup, and which ones stay there.` : ''}
     >
-      {target ? <ScheduleForm target={target} onSubmit={onSubmit} /> : null}
+      {shown ? <ScheduleForm target={shown} onSubmit={onSubmit} /> : null}
     </FormDialog>
   )
 }

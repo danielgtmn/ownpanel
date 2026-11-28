@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { BackupRun } from './api.ts'
 import { Notices } from './BackupsPage.tsx'
-import { RecoveryKeyView } from './RecoveryKeyDialog.tsx'
+import { RecoveryKeyView } from '../../shared/backups/index.ts'
 import { targetFixture } from './testing.ts'
 import { RunRow, TargetCard } from './TargetCard.tsx'
 

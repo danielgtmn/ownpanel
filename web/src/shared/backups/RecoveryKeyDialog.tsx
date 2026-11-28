@@ -2,15 +2,11 @@ import { Button } from '@ui-sdk/react/button'
 import { Checkbox, CheckboxIndicator } from '@ui-sdk/react/checkbox'
 import { Dialog, DialogBackdrop, DialogContent, DialogDescription, DialogTitle } from '@ui-sdk/react/dialog'
 import { Field, FieldLabel } from '@ui-sdk/react/field'
+import { toast } from '@ui-sdk/react/toast'
 import { useEffect, useState } from 'react'
-import { copyText } from '../../shared/ui/index.ts'
-import { recoveryKeyGroups } from './rules.ts'
-
-type RecoveryKeyDialogProps = {
-  recoveryKey: string | null
-  serverName: string
-  onDone: () => void
-}
+import { replaceHash } from '../routing/index.ts'
+import { copyText } from '../ui/index.ts'
+import { clearRecoveryKey, hashWhileKeyPending, recoveryKeyGroups, usePendingRecoveryKey } from './recoveryKey.ts'
 
 export function RecoveryKeyView({ recoveryKey }: { recoveryKey: string }) {
   const groups = recoveryKeyGroups(recoveryKey)
@@ -23,16 +19,8 @@ export function RecoveryKeyView({ recoveryKey }: { recoveryKey: string }) {
   )
 }
 
-function RecoveryKeyContent({ recoveryKey, serverName, onDone }: { recoveryKey: string; serverName: string; onDone: () => void }) {
+function RecoveryKeyContent({ recoveryKey, serverName }: { recoveryKey: string; serverName: string }) {
   const [saved, setSaved] = useState(false)
-
-  // Leaving the page would lose the key for good.
-  useEffect(() => {
-    if (saved) return
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [saved])
 
   return (
     <>
@@ -62,7 +50,14 @@ function RecoveryKeyContent({ recoveryKey, serverName, onDone }: { recoveryKey: 
         <FieldLabel>I saved the recovery key somewhere other than this server</FieldLabel>
       </Field>
       <div className="form-actions">
-        <Button data-variant="solid" disabled={!saved} onClick={onDone}>
+        <Button
+          data-variant="solid"
+          disabled={!saved}
+          onClick={() => {
+            clearRecoveryKey()
+            toast.success('Backups are set up. The first one runs at the next scheduled time, or start one now.')
+          }}
+        >
           Done
         </Button>
       </div>
@@ -70,10 +65,33 @@ function RecoveryKeyContent({ recoveryKey, serverName, onDone }: { recoveryKey: 
   )
 }
 
-export function RecoveryKeyDialog({ recoveryKey, serverName, onDone }: RecoveryKeyDialogProps) {
+// Shows a new recovery key over whatever is on screen until the person
+// confirms they saved it. The shell renders it once, above the pages.
+export function PendingRecoveryKey({ serverName }: { serverName: string }) {
+  const recoveryKey = usePendingRecoveryKey()
+  const pending = recoveryKey !== null
+
+  // Going back or following a link would leave the page that shows the key:
+  // the address goes straight back to it. Reloading or closing the tab asks first.
+  useEffect(() => {
+    if (!pending) return
+    const stay = () => {
+      const back = hashWhileKeyPending(window.location.hash)
+      if (back !== null) replaceHash(back)
+    }
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
+    stay()
+    window.addEventListener('hashchange', stay)
+    window.addEventListener('beforeunload', warn)
+    return () => {
+      window.removeEventListener('hashchange', stay)
+      window.removeEventListener('beforeunload', warn)
+    }
+  }, [pending])
+
   return (
     <Dialog
-      open={recoveryKey !== null}
+      open={pending}
       onOpenChange={(next, details) => {
         // Only "Done" closes it, after the person confirmed they saved the key.
         if (!next) details.cancel()
@@ -81,7 +99,7 @@ export function RecoveryKeyDialog({ recoveryKey, serverName, onDone }: RecoveryK
     >
       <DialogBackdrop />
       <DialogContent className="recovery-key-dialog">
-        {recoveryKey ? <RecoveryKeyContent recoveryKey={recoveryKey} serverName={serverName} onDone={onDone} /> : null}
+        {recoveryKey ? <RecoveryKeyContent key={recoveryKey} recoveryKey={recoveryKey} serverName={serverName} /> : null}
       </DialogContent>
     </Dialog>
   )

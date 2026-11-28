@@ -9,15 +9,17 @@ import {
   partsText,
   placeText,
   providerLabel,
-  recoveryKeyGroups,
   retentionProblem,
   retentionText,
   scheduleProblem,
   scheduleText,
   settingsFromDraft,
   targetState,
+  mayClose,
+  targetChange,
   validateDraft,
 } from './rules.ts'
+import { recoveryKeyGroups } from '../../shared/backups/index.ts'
 import { HOST_KEY, targetFixture } from './testing.ts'
 
 describe('words', () => {
@@ -91,13 +93,13 @@ describe('errors in plain words', () => {
 
 describe('the setup form', () => {
   it('asks for what a server needs', () => {
-    const errors = validateDraft(emptyDraft('storagebox'), false)
+    const errors = validateDraft(emptyDraft('storagebox'), null)
     expect(Object.keys(errors).sort()).toEqual(['host', 'hostKeys', 'name', 'password', 'user'])
   })
 
   it('keeps stored secrets when editing', () => {
     const draft = { ...draftFromTarget(targetFixture()) }
-    expect(validateDraft(draft, true)).toEqual({})
+    expect(validateDraft(draft, ['password'])).toEqual({})
     expect(settingsFromDraft(draft)).toEqual({
       type: 'sftp',
       addr: 'u12345.your-storagebox.de:23',
@@ -109,7 +111,7 @@ describe('the setup form', () => {
 
   it('refuses a fingerprint that is not one', () => {
     const draft = { ...draftFromTarget(targetFixture()), hostKeys: 'hello' }
-    expect(validateDraft(draft, true).hostKeys).toMatch(/key type/)
+    expect(validateDraft(draft, ['password']).hostKeys).toMatch(/key type/)
   })
 
   it('builds cloud storage settings', () => {
@@ -123,7 +125,7 @@ describe('the setup form', () => {
       accessKeyId: 'AK',
       secretAccessKey: 'SK',
     }
-    expect(validateDraft(draft, false)).toEqual({})
+    expect(validateDraft(draft, null)).toEqual({})
     expect(settingsFromDraft(draft)).toEqual({
       type: 's3',
       endpoint: 'https://fsn1.your-objectstorage.com',
@@ -134,8 +136,8 @@ describe('the setup form', () => {
       access_key_id: 'AK',
       secret_access_key: 'SK',
     })
-    expect(validateDraft({ ...draft, endpoint: 'http://example.com' }, false).endpoint).toMatch(/https/)
-    expect(validateDraft({ ...draft, bucket: 'b' }, false).bucket).toMatch(/3 to 63/)
+    expect(validateDraft({ ...draft, endpoint: 'http://example.com' }, null).endpoint).toMatch(/https/)
+    expect(validateDraft({ ...draft, bucket: 'b' }, null).bucket).toMatch(/3 to 63/)
   })
 })
 
@@ -173,5 +175,33 @@ describe('target state', () => {
     expect(targetState(targetFixture({ requested: true })).label).toBe('Waiting to start')
     expect(targetState(targetFixture({ last_run: run, last_success: { ...run, status: 'succeeded' } })).label).toBe('Last backup failed')
     expect(targetState(targetFixture({ last_run: run, running: { trigger: 'manual', started_at: run.started_at } })).label).toBe('Backing up')
+  })
+})
+
+describe('changing a place', () => {
+  const target = targetFixture()
+  const settings = settingsFromDraft(draftFromTarget(target))
+
+  it('wants the secret of a sign-in method that has none stored', () => {
+    const toKey = { ...draftFromTarget(target), auth: 'key' as const }
+    expect(validateDraft(toKey, ['password']).privateKey).toBe('Paste the private key.')
+    expect(validateDraft(toKey, ['private_key'])).toEqual({})
+    const toPassword = { ...draftFromTarget(targetFixture({ credentials_set: ['private_key'] })), auth: 'password' as const }
+    expect(toPassword.password).toBe('')
+    expect(validateDraft(toPassword, ['private_key']).password).toBe('Enter the password.')
+    expect(validateDraft({ ...toPassword, password: 'new' }, ['private_key'])).toEqual({})
+  })
+
+  it('sends only what changed', () => {
+    expect(targetChange(target, target.name, settings, false)).toBeNull()
+    expect(targetChange(target, 'Offsite', settings, false)).toEqual({ name: 'Offsite' })
+    expect(targetChange(target, target.name, settings, true)).toEqual({ settings })
+    expect(targetChange(target, 'Offsite', settings, true)).toEqual({ name: 'Offsite', settings })
+  })
+
+  it('keeps the form open while it saves', () => {
+    expect(mayClose(false, true)).toBe(false)
+    expect(mayClose(false, false)).toBe(true)
+    expect(mayClose(true, true)).toBe(true)
   })
 })
