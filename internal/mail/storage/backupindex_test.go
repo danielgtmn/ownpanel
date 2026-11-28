@@ -2,6 +2,8 @@ package storage
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -104,5 +106,96 @@ func TestReadBackupIndex(t *testing.T) {
 	os.WriteFile(junk, []byte("not a database at all, just text"), 0o600)
 	if _, err := ReadBackupIndex(ctx, junk, idA); err == nil {
 		t.Error("junk was read as an index")
+	}
+}
+
+// backupDB makes a mail.db by hand with the given statements.
+func backupDB(t *testing.T, stmts ...string) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "mail.db")
+	db, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, s := range stmts {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	return file
+}
+
+// An index of an older version, with only the columns that are read, still
+// reads; flags that are no longer valid are dropped.
+func TestReadBackupIndexOlderSchema(t *testing.T) {
+	date := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
+	file := backupDB(t,
+		`CREATE TABLE folders (id TEXT PRIMARY KEY, storage_id TEXT, name TEXT, special_use TEXT, subscribed INTEGER)`,
+		`CREATE TABLE messages (id TEXT PRIMARY KEY, folder_id TEXT, storage_id TEXT, file TEXT, internal_date INTEGER,
+			seen INTEGER, answered INTEGER, flagged INTEGER, deleted INTEGER, draft INTEGER, keywords TEXT)`,
+		`INSERT INTO folders VALUES ('f1', '`+idA+`', 'INBOX', '', 1), ('f2', '`+idA+`', 'Old', '\Bogus', 0)`,
+		fmt.Sprintf(`INSERT INTO messages VALUES ('m1', 'f1', '%s', '%s', %d, 1, 0, 0, 0, 0, '["$Work","bad keyword"]'),
+			('m2', 'f2', '%s', '%s', %d, 0, 0, 0, 0, 0, NULL)`,
+			idA, "1.0123456789abcdef", date.UnixMicro(), idA, "2.fedcba9876543210", date.UnixMicro()),
+	)
+	idx, err := ReadBackupIndex(context.Background(), file, idA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(idx.Folders) != 2 || idx.Folders[1].SpecialUse != "" {
+		t.Fatalf("folders = %+v", idx.Folders)
+	}
+	ms := idx.Messages["1.0123456789abcdef"]
+	if len(ms) != 1 || !ms[0].Date.Equal(date) || !slices.Equal(ms[0].Flags, []string{"$Work", FlagSeen}) {
+		t.Fatalf("messages = %+v", idx.Messages)
+	}
+}
+
+// Views, virtual tables and triggers are not read.
+func TestReadBackupIndexRefusesCraftedSchemas(t *testing.T) {
+	msgs := `CREATE TABLE messages (id TEXT PRIMARY KEY, folder_id TEXT, storage_id TEXT, file TEXT, internal_date INTEGER,
+		seen INTEGER, answered INTEGER, flagged INTEGER, deleted INTEGER, draft INTEGER, keywords TEXT)`
+	folders := `CREATE TABLE folders (id TEXT PRIMARY KEY, storage_id TEXT, name TEXT, special_use TEXT, subscribed INTEGER)`
+	for name, stmts := range map[string][]string{
+		"view": {msgs, `CREATE VIEW folders AS WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r)
+			SELECT 'x' AS id, '` + idA + `' AS storage_id, 'INBOX' AS name, '' AS special_use, 0 AS subscribed FROM r`},
+		"trigger":    {msgs, folders, `CREATE TABLE other (x)`, `CREATE TRIGGER t AFTER INSERT ON other BEGIN SELECT 1; END`},
+		"other view": {msgs, folders, `CREATE VIEW v AS SELECT 1`},
+		"missing":    {folders},
+		"huge value": {msgs, folders, `INSERT INTO folders VALUES ('f', '` + idA + `', hex(randomblob(600000)), '', 0)`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ReadBackupIndex(context.Background(), backupDB(t, stmts...), idA); err == nil {
+				t.Error("read")
+			}
+		})
+	}
+}
+
+// Many messages with the same flags share one flag list, and an over-long
+// keyword list is not read.
+func TestReadBackupIndexFlagLists(t *testing.T) {
+	stmts := []string{
+		`CREATE TABLE folders (id TEXT PRIMARY KEY, storage_id TEXT, name TEXT, special_use TEXT, subscribed INTEGER)`,
+		`CREATE TABLE messages (id TEXT PRIMARY KEY, folder_id TEXT, storage_id TEXT, file TEXT, internal_date INTEGER,
+			seen INTEGER, answered INTEGER, flagged INTEGER, deleted INTEGER, draft INTEGER, keywords TEXT)`,
+		`INSERT INTO folders VALUES ('f1', '` + idA + `', 'INBOX', '', 1)`,
+	}
+	for i := range 3 {
+		stmts = append(stmts, fmt.Sprintf(`INSERT INTO messages VALUES ('m%d', 'f1', '%s', '%d.0123456789abcdef', 0, 1, 0, 0, 0, 0, '["$A"]')`, i, idA, i))
+	}
+	stmts = append(stmts, fmt.Sprintf(`INSERT INTO messages VALUES ('m9', 'f1', '%s', '%d.0123456789abcdef', 0, 1, 0, 0, 0, 0, '["%s"]')`,
+		idA, 9, strings.Repeat("x", maxBackupKeywordsField)))
+	idx, err := ReadBackupIndex(context.Background(), backupDB(t, stmts...), idA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := idx.Messages[fmt.Sprintf("%d.0123456789abcdef", 0)][0].Flags, idx.Messages[fmt.Sprintf("%d.0123456789abcdef", 2)][0].Flags
+	if !slices.Equal(a, []string{"$A", FlagSeen}) || &a[0] != &b[0] {
+		t.Errorf("flags %v %v not shared", a, b)
+	}
+	if long := idx.Messages[fmt.Sprintf("%d.0123456789abcdef", 9)][0].Flags; !slices.Equal(long, []string{FlagSeen}) {
+		t.Errorf("long keywords: %v", long)
 	}
 }
