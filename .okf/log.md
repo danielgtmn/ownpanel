@@ -1,0 +1,7 @@
+# Update Log
+
+## 2026-11-28
+* **Update**: every concept's `sources` now point to public files, issues, pull requests and commits of the repository, and claims without such a source were removed or reworded to what the code shows — [index](/index.md).
+* **Update**: the `okf` and `okf-validate` skills are vendored in `.claude/skills/` and `AGENTS.md` says when to update this bundle — [Documentation](/conventions/documentation.md), [Component map](/architecture/components.md).
+* **Creation**: first version of the bundle, distilled from `AGENTS.md`, the wiki, the code at commit `f82a557` and the commit history — [index](/index.md).
+* **Note**: the bundle describes the repository at `f82a557`, where the apps runtime, mailbox restore and backup follow-ups are merged and the panel tests run in 5 shards — [Apps runtime](/subsystems/apps-runtime.md), [Testing](/conventions/testing.md).
