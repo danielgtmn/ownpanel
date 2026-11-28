@@ -6,6 +6,7 @@
 //	ownpaneld backup-target init|run|list|prune|check|forget [flags]
 //	                                             back up to S3, SFTP or a directory
 //	ownpaneld backup-worker [flags]              scheduled backups set in the panel (root, run by systemd)
+//	ownpaneld restore -target <t> -snapshot <id> restore a server from a backup target (or -list)
 //	ownpaneld mail [flags]                       run the mail service
 //	ownpaneld build-worker [flags]               run the build service
 //	ownpaneld app-service [flags]                run the app service
@@ -80,6 +81,8 @@ func main() {
 		err = runBackupTargetChild(args)
 	case backupReadCommand:
 		err = runBackupRead(args)
+	case "restore":
+		err = runRestore(args)
 	case backupMailCommand:
 		err = runBackupMail(args)
 	case backupDBCommand:
@@ -95,7 +98,7 @@ func main() {
 	case "version":
 		fmt.Println(version)
 	default:
-		err = fmt.Errorf("unknown command %q (use serve, backup, backup-target, mail, build-worker, app-service or version)", cmd)
+		err = fmt.Errorf("unknown command %q (use serve, backup, backup-target, backup-worker, restore, mail, build-worker, app-service or version)", cmd)
 	}
 	if err != nil {
 		slog.Error("fatal", "err", err)

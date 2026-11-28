@@ -55,7 +55,8 @@ CADDY_DATA=/var/lib/ownpanel-caddy
 MAIL_DATA=/var/lib/ownpanel-mail
 # Backups to a target (ownpaneld backup-target): root reads the parts as
 # their owners and pipes them into a child running as this user, which
-# encrypts and uploads them, so root never talks to the network. Its home
+# encrypts and uploads them, so root never talks to the network. A restore
+# (ownpaneld restore) downloads and decrypts as this user too. Its home
 # belongs to root (0755), so root never works in a directory this user
 # controls; in it, only cache (0700) is the user's (backup-target -cache):
 # which files were unchanged, and the id that lets it take over its own
