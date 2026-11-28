@@ -275,6 +275,7 @@ type inspected struct {
 		Tmpfs        map[string]string `json:"Tmpfs"`
 		Binds        []string          `json:"Binds"`
 		CapAdd       []string          `json:"CapAdd"`
+		CapDrop      []string          `json:"CapDrop"`
 		Privileged   bool              `json:"Privileged"`
 		PidMode      string            `json:"PidMode"`
 		IpcMode      string            `json:"IpcMode"`
@@ -319,13 +320,13 @@ func (p *Podman) Verify(ctx context.Context, c Container, s Start) error {
 		{in.State.Running && in.State.Pid > 0, "it does not run"},
 		{"sha256:"+strings.TrimPrefix(in.Image, "sha256:") == s.Image, "another image"},
 		{hc.ReadonlyRootfs, "a writable root"},
-		{slices.Contains(hc.SecurityOpt, "no-new-privileges") && slices.Contains(hc.SecurityOpt, "seccomp="+p.seccomp), "other security options"},
+		{sameSet(hc.SecurityOpt, []string{"no-new-privileges", "seccomp=" + p.seccomp}), "other security options"},
 		{strings.HasPrefix(hc.NetworkMode, "slirp4netns"), "another network"},
 		{len(hc.PortBindings) == 1 && len(binding) == 1 && binding[0].HostIP == "127.0.0.1" && binding[0].HostPort == strconv.Itoa(s.HostPort), "another port"},
 		{hc.CgroupParent == p.parent+"/"+s.Name, "another control group"},
 		{len(hc.Tmpfs) == 1 && hc.Tmpfs["/tmp"] != "", "other memory file systems"},
 		{len(hc.Binds) == 0 && len(in.Mounts) == 0, "mounts"},
-		{len(hc.CapAdd) == 0 && !hc.Privileged, "capabilities"},
+		{len(hc.CapAdd) == 0 && !hc.Privileged && containsAll(hc.CapDrop, defaultCapabilities), "capabilities"},
 		// Podman 4.3 calls a private IPC namespace "shareable": still the
 		// container's own, never the server's or another container's.
 		{hc.PidMode == "private" && (hc.IpcMode == "private" || hc.IpcMode == "shareable") && hc.UTSMode == "private" && hc.UsernsMode == "private", "shared namespaces"},
@@ -338,6 +339,11 @@ func (p *Podman) Verify(ctx context.Context, c Container, s Start) error {
 			return errors.New("the container has " + c.what)
 		}
 	}
+	// What the kernel says about its first process: no capabilities at
+	// all, no way to gain privileges, and a system call filter.
+	if err := checkProcess(in.State.Pid); err != nil {
+		return err
+	}
 	// Its user ids on the server: the app's own range.
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/uid_map", in.State.Pid))
 	if err != nil {
@@ -348,6 +354,56 @@ func (p *Podman) Verify(ctx context.Context, c Container, s Start) error {
 		return fmt.Errorf("the container runs with the user ids %q instead of %q", got, want)
 	}
 	return nil
+}
+
+// defaultCapabilities are those Podman gives a container unless told not
+// to (containers.conf's default_capabilities); `--cap-drop all` drops them.
+var defaultCapabilities = []string{"CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_FOWNER", "CAP_FSETID", "CAP_KILL", "CAP_NET_BIND_SERVICE", "CAP_SETFCAP", "CAP_SETGID", "CAP_SETPCAP", "CAP_SETUID", "CAP_SYS_CHROOT"}
+
+// checkProcess reads /proc/pid/status of a container's first process.
+func checkProcess(pid int) error {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+	if err != nil {
+		return err
+	}
+	return checkStatus(string(data))
+}
+
+// checkStatus checks a process's status: every capability set empty,
+// no_new_privs set, a system call filter in place (mode 2).
+func checkStatus(status string) error {
+	want := map[string]string{
+		"CapInh": "0000000000000000", "CapPrm": "0000000000000000", "CapEff": "0000000000000000",
+		"CapBnd": "0000000000000000", "CapAmb": "0000000000000000",
+		"NoNewPrivs": "1", "Seccomp": "2",
+	}
+	seen := map[string]bool{}
+	for _, line := range strings.Split(status, "\n") {
+		k, v, ok := strings.Cut(line, ":")
+		if w, known := want[k]; ok && known {
+			if strings.TrimSpace(v) != w {
+				return fmt.Errorf("the container's process has %s %s instead of %s", k, strings.TrimSpace(v), w)
+			}
+			seen[k] = true
+		}
+	}
+	if len(seen) != len(want) {
+		return errors.New("the container's process does not show its capabilities, privileges and filter")
+	}
+	return nil
+}
+
+func sameSet(a, b []string) bool {
+	return len(a) == len(b) && containsAll(a, b) && containsAll(b, a)
+}
+
+func containsAll(have, want []string) bool {
+	for _, w := range want {
+		if !slices.Contains(have, w) {
+			return false
+		}
+	}
+	return true
 }
 
 // Ended implements Runtime.
