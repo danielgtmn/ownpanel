@@ -3,6 +3,7 @@ package worker
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http/httptest"
@@ -248,5 +249,32 @@ func TestHasOnBuild(t *testing.T) {
 		if got := hasOnBuild([]byte(config)); got != want {
 			t.Errorf("%s: %v", config, got)
 		}
+	}
+}
+
+// TestImageBuildsWithoutIsolation: when the service cannot make the
+// isolated view, image builds are refused without running; other builds
+// go on (the final review, L1).
+func TestImageBuildsWithoutIsolation(t *testing.T) {
+	e := newEnv(t, 1)
+	e.rt.mu.Lock()
+	e.rt.isolationErr = errors.New("no user namespaces")
+	e.rt.mu.Unlock()
+	e.w.checkIsolation(context.Background())
+	ran := false
+	e.rt.buildImage = func(context.Context, ImageRun) (ImageResult, error) {
+		ran = true
+		return ImageResult{}, nil
+	}
+	s := imageSpec("acme-noiso")
+	e.startWith(t, s, map[string]string{"Dockerfile": "FROM node:24-slim\n"})
+	b := e.wait(t, s.ID)
+	if b.State != build.StateFailed || b.Reason != build.ReasonInternal || strings.Contains(b.Message, "/") || ran {
+		t.Errorf("%+v (ran %v)", b, ran)
+	}
+	files := spec("acme-files")
+	e.start(t, files)
+	if b := e.wait(t, files.ID); b.State != build.StateSucceeded {
+		t.Errorf("a static build: %+v", b)
 	}
 }

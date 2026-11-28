@@ -84,6 +84,12 @@ func (w *Worker) executeImage(ctx context.Context, j *job, ws, ctl string, resol
 	if !ok {
 		return failed(build.ReasonInternal, "this build service cannot build app images")
 	}
+	w.mu.Lock()
+	noIsolation := w.noIsolation
+	w.mu.Unlock()
+	if noIsolation != "" {
+		return failed(build.ReasonInternal, "app images cannot be built on this server: the build service cannot isolate them (see its log)")
+	}
 	if err := readableTree(ws); err != nil {
 		w.log.Error("preparing an image build", "build", spec.ID, "err", err)
 		return failed(build.ReasonInternal, "the image build could not be prepared")
@@ -382,4 +388,29 @@ func hasOnBuild(config []byte) bool {
 		return true
 	}
 	return len(c.Config.OnBuild) > 0 || len(c.ContainerConfig.OnBuild) > 0
+}
+
+// IsolationChecker tells whether the image builds of a slot can be
+// isolated (isolate.go); the real runtime has it.
+type IsolationChecker interface {
+	CheckIsolation(ctx context.Context, slot string) error
+}
+
+// checkIsolation tries the isolated view once when the service prepares:
+// without it, image builds are refused (static builds do not need it).
+func (w *Worker) checkIsolation(ctx context.Context) {
+	c, ok := w.cfg.Runtime.(IsolationChecker)
+	if !ok {
+		return
+	}
+	err := c.CheckIsolation(ctx, w.slotDir(0))
+	w.mu.Lock()
+	w.noIsolation = ""
+	if err != nil {
+		w.noIsolation = err.Error()
+	}
+	w.mu.Unlock()
+	if err != nil {
+		w.log.Error("image builds are unavailable: their isolated view cannot be made", "err", err)
+	}
 }

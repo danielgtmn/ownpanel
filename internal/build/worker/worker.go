@@ -143,23 +143,25 @@ type Worker struct {
 	cfg Config
 	log *slog.Logger
 
-	mu        sync.Mutex
-	builds    map[uint64]*job
-	queue     []*job // started, waiting for a slot, oldest first
-	slots     []*job // nil: free
-	ready     bool
-	down      *Unavailable // why builds cannot run now; nil when ready
-	info      RuntimeInfo
-	images    []build.ImageStatus
-	defaults  build.Limits
-	maxima    build.Limits
-	clearing  map[string]bool // sites whose cache is being deleted
-	broken    string          // why builds stay off until a restart (a slot could not be emptied)
-	preparing atomic.Bool
-	prepared  atomic.Bool
-	wake      chan struct{}
-	closing   bool
-	running   sync.WaitGroup
+	mu       sync.Mutex
+	builds   map[uint64]*job
+	queue    []*job // started, waiting for a slot, oldest first
+	slots    []*job // nil: free
+	ready    bool
+	down     *Unavailable // why builds cannot run now; nil when ready
+	info     RuntimeInfo
+	images   []build.ImageStatus
+	defaults build.Limits
+	maxima   build.Limits
+	clearing map[string]bool // sites whose cache is being deleted
+	broken   string          // why builds stay off until a restart (a slot could not be emptied)
+	// noIsolation says why image builds cannot be isolated (image.go).
+	noIsolation string
+	preparing   atomic.Bool
+	prepared    atomic.Bool
+	wake        chan struct{}
+	closing     bool
+	running     sync.WaitGroup
 }
 
 // job is one build.
@@ -366,6 +368,7 @@ func (w *Worker) prepare(ctx context.Context) error {
 	if err := w.checkCaches(ctx); err != nil {
 		return unavailable(build.UnavailableDisk, "checking the caches: %v", err)
 	}
+	w.checkIsolation(ctx)
 	images, err := w.cfg.Runtime.Images(ctx, w.cfg.Images)
 	w.mu.Lock()
 	w.images = images

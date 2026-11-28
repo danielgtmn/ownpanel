@@ -101,6 +101,36 @@ func (p *Podman) imageBuildArgs(r ImageRun, parent, iidFile string) []string {
 	return append(args, r.Context)
 }
 
+// errIsolation: the isolated view of the build could not be made.
+var errIsolation = errors.New("the isolated view of the image build could not be made (build-isolate exited with " + strconv.Itoa(IsolateFailed) + ")")
+
+// CheckIsolation implements IsolationChecker: build-isolate runs /bin/true
+// in the view of slot, with its details on failure.
+func (p *Podman) CheckIsolation(ctx context.Context, slot string) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	cmd := p.base().Command(ctx, append([]string{"unshare", "--"}, IsolateArgs(self, p.Work, slot, p.hidden(), []string{"/bin/true"})...)...)
+	cmd.Env = append(cmd.Env, "OWNPANEL_ISOLATE_DETAIL=1")
+	var out bytes.Buffer
+	cmd.Stdout = &sandbox.LimitedBuffer{B: &out, N: 4 << 10}
+	cmd.Stderr = cmd.Stdout
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%v: %s", err, strings.TrimSpace(out.String()))
+	}
+	return nil
+}
+
+// hidden are the folders the view empties besides the build disk: the
+// build service's runtime folder (the panel's socket, the Podman state of
+// other builds), its home, and its private /tmp.
+func (p *Podman) hidden() []string {
+	return []string{filepath.Dir(p.RunDir), p.Home, "/tmp"}
+}
+
 // BuildImage implements ImageBuilder.
 func (p *Podman) BuildImage(ctx context.Context, r ImageRun) (ImageResult, error) {
 	if p.cgroups == nil {
@@ -141,7 +171,7 @@ func (p *Podman) BuildImage(ctx context.Context, r ImageRun) (ImageResult, error
 	isolated := func(args ...string) []string {
 		inner := append(append([]string{store.Binary()}, store.Global()...), args...)
 		outer := append(append([]string{store.Binary()}, store.Global()...), "unshare", "--")
-		return append(outer, IsolateArgs(self, p.Work, slot, []string{filepath.Dir(p.RunDir), p.Home}, inner)...)
+		return append(outer, IsolateArgs(self, p.Work, slot, p.hidden(), inner)...)
 	}
 	procs, err := p.imageCgroup(group, r.Limits)
 	if err != nil {
@@ -163,7 +193,7 @@ func (p *Podman) BuildImage(ctx context.Context, r ImageRun) (ImageResult, error
 			}
 			return pres, err
 		}
-		out, err := p.outputInGroup(ctx, isolated("image", "inspect", "--format", "{{.ID}}", "--", ref), store, procs)
+		out, err := p.outputInGroup(ctx, "image inspect", isolated("image", "inspect", "--format", "{{.ID}}", "--", ref), store, procs)
 		if err != nil {
 			return ImageResult{}, err
 		}
@@ -192,7 +222,7 @@ func (p *Podman) BuildImage(ctx context.Context, r ImageRun) (ImageResult, error
 	}
 
 	// Its size, then the archive.
-	out, err := p.outputInGroup(ctx, isolated("image", "inspect", "--format", "{{.Size}}", res.ImageID), store, procs)
+	out, err := p.outputInGroup(ctx, "image inspect", isolated("image", "inspect", "--format", "{{.Size}}", res.ImageID), store, procs)
 	if err != nil {
 		return res, err
 	}
@@ -332,19 +362,22 @@ func (p *Podman) runInGroup2(ctx context.Context, argv []string, store *sandbox.
 	if res.ExitCode < 0 && !res.Killed {
 		return res, err
 	}
+	if res.ExitCode == IsolateFailed && !res.Killed {
+		return res, errIsolation
+	}
 	return res, nil
 }
 
 // outputInGroup runs a quick podman command like runInGroup and returns
 // what it printed (at most 64 KB); errors carry its first line.
-func (p *Podman) outputInGroup(ctx context.Context, argv []string, store *sandbox.Podman, procs *os.File) ([]byte, error) {
+func (p *Podman) outputInGroup(ctx context.Context, what string, argv []string, store *sandbox.Podman, procs *os.File) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	var out, errOut bytes.Buffer
 	res, err := p.runInGroup2(ctx, argv, store, procs, &sandbox.LimitedBuffer{B: &out, N: 64 << 10}, &sandbox.LimitedBuffer{B: &errOut, N: 4 << 10})
 	if err == nil && (res.Killed || res.ExitCode != 0) {
 		first, _, _ := strings.Cut(strings.TrimSpace(errOut.String()), "\n")
-		err = fmt.Errorf("podman image inspect: %s", first)
+		err = fmt.Errorf("podman %s: %s", what, first)
 	}
 	if err != nil {
 		return nil, err
