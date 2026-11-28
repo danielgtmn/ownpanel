@@ -550,6 +550,45 @@ func TestIsolatedPodman(t *testing.T) {
 		t.Errorf("the service's runtime folder is visible:\n%s", ls)
 	}
 	t.Logf("the isolated view:\n%s", ls)
+
+	// Through /proc: the root of a process outside the view (its parent,
+	// the build service) shows the whole disk unless the view has a process
+	// namespace and a /proc of its own (the final review of #176).
+	workerPID := strings.TrimSpace(run(t, "systemctl", "show", "-p", "MainPID", "--value", "ownpanel-build"))
+	hide := []string{"/run/ownpanel-build", "/var/lib/ownpanel-build/home", "/tmp"}
+	for _, probe := range []string{
+		"cat /proc/$PPID/root" + plant + " | head -c 100 | wc -c",
+		"ls /proc/" + workerPID + "/root" + work + "/results",
+		"ls /proc/1/root" + work + "/results",
+		"for p in /proc/[0-9]*; do ls $p/root" + work + "/results 2>/dev/null; done; echo scanned",
+	} {
+		out, _ := as(own, append(outer, worker.IsolateArgs("/usr/local/bin/ownpaneld", work, own, hide, []string{"/bin/sh", "-c", probe})...)...)
+		reached := false
+		for _, line := range strings.Split(out, "\n") {
+			// A listing names the file alone; the read counts 100 bytes.
+			if l := strings.TrimSpace(line); l == "iso-plant-image.tar" || l == "100" {
+				reached = true
+			}
+		}
+		if reached {
+			t.Errorf("reached outside the view through /proc with %q:\n%s", probe, out)
+		}
+		t.Logf("%s:\n%s", probe, out)
+	}
+	// The processes the view sees: its init, the shell, ps.
+	out, _ = as(own, append(outer, worker.IsolateArgs("/usr/local/bin/ownpaneld", work, own, hide, []string{"/bin/sh", "-c", "ls -d /proc/[0-9]* | wc -l"})...)...)
+	if n, err := strconv.Atoi(strings.TrimSpace(out)); err != nil || n > 4 {
+		t.Errorf("the view sees %q processes", strings.TrimSpace(out))
+	}
+}
+
+func run(t *testing.T, name string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command(name, args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s %v: %v %s", name, args, err, out)
+	}
+	return string(out)
 }
 
 // TestOnBuildBase: a base image with ONBUILD triggers (here the old
