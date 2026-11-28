@@ -125,3 +125,21 @@ func firstLine(log, has string) string {
 	}
 	return ""
 }
+
+// TestKeepNoisyApp leaves a noisy app running for a look through the
+// panel: OWNPANEL_APPTEST_KEEP=<site>/<version> runs it as that site's app
+// and keeps it (remove it with the socket's DELETE). Skipped otherwise.
+func TestKeepNoisyApp(t *testing.T) {
+	keep := os.Getenv("OWNPANEL_APPTEST_KEEP")
+	app, ver, ok := strings.Cut(keep, "/")
+	if !ok {
+		t.Skip("OWNPANEL_APPTEST_KEEP=<site>/<version> is not set")
+	}
+	c := client(t)
+	in, err := c.Run(context.Background(), app, ver, apps.Spec{Image: image(t), Port: appPort,
+		Env: map[string]string{modeEnv: "noisy", idEnv: "kept"}, Secrets: map[string]string{"APP_SECRET": secretVal},
+		Limits: apps.Limits{MemoryBytes: 256 << 20}})
+	if err != nil || in.State != apps.StateRunning {
+		t.Fatalf("run: %+v %v", in, err)
+	}
+}
