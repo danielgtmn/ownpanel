@@ -8,8 +8,13 @@ export type Site = {
   versions?: Version[]
   /** Versions can be opened on an address of their own. */
   preview_addresses?: boolean
-  /** Older versions can be looked for in backups. */
+  /**
+   * Older versions can be looked for in backups: backups are set up and the
+   * person may change the site. Only in the answer for one site.
+   */
   backups?: boolean
+  /** The site's files are left out of every backup. Older panels don't send it. */
+  backup_excluded?: boolean
 }
 
 export type Version = {
@@ -40,6 +45,8 @@ export type BackupVersion = {
 export type BackupVersions = {
   versions: BackupVersion[]
   problems: { target: string; target_name: string; error: string }[]
+  /** The site is left out of backups, so backups made since hold none of its versions. */
+  excluded?: boolean
 }
 
 /** The answer to publishing: the site and the new version. */

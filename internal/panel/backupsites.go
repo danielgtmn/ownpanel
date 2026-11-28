@@ -163,6 +163,8 @@ func (j *siteJobs) done(key string) {
 }
 
 // siteBackupsAvailable: there are backup targets the panel can look in.
+// Any target counts, also one that no longer backs up sites: backups it
+// made before can still hold versions of them.
 func (s *Service) siteBackupsAvailable(ctx context.Context) bool {
 	if s.backups.cfg.Targets == nil || s.secrets == nil {
 		return false

@@ -66,6 +66,8 @@ export type Mailbox = {
   shared_with: MailboxAccessor[]
   // Mailboxes this one has access to.
   access_to: MailboxAccess[]
+  // Its mail, calendars and contacts are left out of every backup. Older panels don't send it.
+  backup_excluded?: boolean
 }
 
 export type MailboxKind = 'personal' | 'shared'
