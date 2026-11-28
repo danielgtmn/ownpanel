@@ -205,6 +205,9 @@ func runArgs(s Start, cgroupParent, seccomp string) []string {
 		"--ulimit", "nofile=65536:65536",
 		"--systemd", "false",
 		"--restart", "no",
+		// The image's HEALTHCHECK is the image author's command, run
+		// inside the app by Podman; the service has its own HTTP check.
+		"--no-healthcheck",
 		"--stop-timeout", "10",
 		"--log-driver", "k8s-file",
 		"--log-opt", "path="+s.LogPath,
@@ -238,4 +241,15 @@ func specHash(spec apps.Spec, hostPort int, idBase int64) string {
 	}{spec.Image, spec.Port, hostPort, idBase, spec.Limits, norm(spec.Env), norm(spec.Secrets)})
 	sum := sha256.Sum256(append([]byte("ownpanel app spec 1\n"), data...))
 	return hex.EncodeToString(sum[:])
+}
+
+// healthcheck is what `podman inspect` says of a container's own check.
+type healthcheck struct {
+	Test []string `json:"Test"`
+}
+
+// noHealthcheck: the container runs no check of its image's (none, or
+// "NONE", as --no-healthcheck leaves it).
+func noHealthcheck(h *healthcheck) bool {
+	return h == nil || len(h.Test) == 0 || (len(h.Test) == 1 && h.Test[0] == "NONE")
 }

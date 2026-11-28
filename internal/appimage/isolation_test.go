@@ -399,6 +399,63 @@ func TestRefusedDockerfiles(t *testing.T) {
 	}
 }
 
+// TestImageVolumeAndHealthcheck: an image's VOLUME is memory and its
+// HEALTHCHECK is not run, and a container of such an image passes the app
+// service's checks: it is adopted, not made again, when the service
+// restarts.
+func TestImageVolumeAndHealthcheck(t *testing.T) {
+	bc, ac := clients(t)
+	ref, _ := build.FindImage(build.Images, "node-24")
+	b, log := buildImage(t, bc, "iso-img-volume", map[string]string{
+		"Dockerfile": "FROM " + ref.Ref + "\nWORKDIR /srv\nCOPY server.js .\nVOLUME /data\nHEALTHCHECK --interval=1s CMD touch /tmp/health-ran\nUSER node\nEXPOSE 8080\nCMD [\"node\", \"server.js\"]\n",
+		"server.js":  `require("http").createServer((q, r) => { r.end("health ran: " + require("fs").existsSync("/tmp/health-ran")) }).listen(8080, "0.0.0.0")` + "\n",
+	}, "", build.Limits{}, nil)
+	if b.State != build.StateSucceeded {
+		t.Fatalf("build: %+v\n%s", b, log)
+	}
+	ctx := context.Background()
+	img, err := appimage.HandOver(ctx, bc, ac, b.ID, "iso-img-volume", "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ac.Remove(ctx, "iso-img-volume", "v1")
+	if _, err := ac.Run(ctx, "iso-img-volume", "v1", apps.Spec{Image: img.ID, Port: 8080}); err != nil {
+		t.Fatal(err)
+	}
+	var before apps.Instance
+	for i := 0; ; i++ {
+		before, _ = ac.Get(ctx, "iso-img-volume", "v1")
+		if before.State == apps.StateRunning && before.Upstream != "" {
+			break
+		}
+		if i > 120 {
+			t.Fatalf("not running: %+v", before)
+		}
+		time.Sleep(time.Second)
+	}
+	time.Sleep(3 * time.Second)
+	if out := asCaddy(t, "http://"+before.Upstream+"/"); !strings.Contains(out, "health ran: false") {
+		t.Errorf("the image's health check ran, or the app did not answer: %s", out)
+	}
+	if out, err := exec.Command("systemctl", "restart", "ownpanel-apps").CombinedOutput(); err != nil {
+		t.Fatalf("restart: %v %s", err, out)
+	}
+	time.Sleep(5 * time.Second)
+	for i := 0; ; i++ {
+		after, err := ac.Get(ctx, "iso-img-volume", "v1")
+		if err == nil && after.State == apps.StateRunning {
+			if after.StartedAt != before.StartedAt || after.Restarts != before.Restarts {
+				t.Errorf("the container was made again after the restart (not adopted): %+v, was %+v", after, before)
+			}
+			break
+		}
+		if i > 120 {
+			t.Fatalf("not running after the restart: %+v %v", after, err)
+		}
+		time.Sleep(time.Second)
+	}
+}
+
 // TestOnBuildBase: a base image with ONBUILD triggers (here the old
 // official node:8-onbuild, still on Docker Hub) is not used: its triggers
 // would run steps the check of the Dockerfile never saw.
