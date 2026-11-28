@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.astro/
+# Fetched at build time from the latest stable release, see scripts/install-script.mjs
+public/install.sh
+src/generated/

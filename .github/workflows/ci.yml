@@ -2,7 +2,8 @@
 # required status checks in the branch protection rules; renaming one
 # means updating the rules as well. "go" only sums up the parallel Go jobs
 # "go (vet)" and "go (<group>)". The action job (the publish GitHub
-# Action against a real ownpaneld) is not required.
+# Action against a real ownpaneld) and the website job (website/, the
+# ownpanel.dev site) are not required.
 #
 # On pull requests, jobs run only when files they check changed (a skipped
 # job counts as passed for the branch rules). Pushes to main and release,
@@ -35,6 +36,7 @@ jobs:
       lint: ${{ steps.filter.outputs.lint }}
       build: ${{ steps.filter.outputs.build }}
       action: ${{ steps.filter.outputs.action }}
+      website: ${{ steps.filter.outputs.website }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,7 +51,7 @@ jobs:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
         run: |
-          all() { for k in go web lint build action; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; }
+          all() { for k in go web lint build action website; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; }
           if [ "$EVENT" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             files="$(git diff --name-only "$BEFORE" "$AFTER")"
           elif [ "$EVENT" != "pull_request" ]; then
@@ -72,6 +74,9 @@ jobs:
           lint="$(has '(\.sh$|^deploy/|^\.github/workflows/)')"
           # The action talks to the API, so API changes test it as well.
           action="$(has '(^actions/|^internal/(api|panel|deploy)/.*\.go$)')"
+          # The website is separate from the panel: it never runs the Go,
+          # web or build jobs (and release.yml publishes nothing for it).
+          website="$(has '^website/')"
           build=false
           if [ "$go" = true ] || [ "$web" = true ] || [ "$(has '^(Makefile|scripts/package\.sh)$')" = true ]; then
             build=true
@@ -82,6 +87,7 @@ jobs:
             echo "lint=$lint"
             echo "build=$build"
             echo "action=$action"
+            echo "website=$website"
           } | tee -a "$GITHUB_OUTPUT"
 
   # The Go checks are split into jobs that run in parallel: go-vet (format,
@@ -291,3 +297,31 @@ jobs:
           cache: true
       - name: Publish action against a real ownpaneld
         run: actions/publish/publish_test.sh
+
+  # Builds the ownpanel.dev site. Its build fetches the installer of the
+  # latest stable release from GitHub (website/scripts/install-script.mjs).
+  # Publishing it is in website.yml.
+  website:
+    needs: changes
+    if: needs.changes.outputs.website == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: website/.nvmrc
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Build
+        env:
+          ASTRO_TELEMETRY_DISABLED: "1"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: npm run build

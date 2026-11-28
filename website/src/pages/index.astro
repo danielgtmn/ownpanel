@@ -1,0 +1,533 @@
+---
+import Base from '../layouts/Base.astro';
+import Command from '../components/Command.astro';
+import Screen from '../components/Screen.astro';
+import Reveal from '../components/Reveal.astro';
+import { installCommand, links } from '../site';
+import sitesLight from '../assets/screens/sites-light.png';
+import sitesDark from '../assets/screens/sites-dark.png';
+import siteLight from '../assets/screens/site-light.png';
+import siteDark from '../assets/screens/site-dark.png';
+import redirectsLight from '../assets/screens/redirects-light.png';
+import redirectsDark from '../assets/screens/redirects-dark.png';
+
+// Only what is on main today. Planned things are marked as planned.
+// nightly: on main and in the nightly build, not yet in a stable release
+// (the latest, v0.2.0, came before them). Remove these marks once a stable
+// release contains them; see website/README.md.
+const features: { title: string; text: string; nightly?: boolean }[] = [
+  {
+    title: 'Static sites with HTTPS',
+    text: 'Create a site, give it its domains, and the certificate is requested and renewed for you.',
+  },
+  {
+    title: 'Versions you can go back to',
+    text: 'Every publish is a new version and earlier ones are kept. Make any of them live again with one click.',
+  },
+  {
+    title: 'Previews before going live',
+    text: 'Publish a version without making it live, open it at an address of its own, and make it live when it looks right.',
+    nightly: true,
+  },
+  {
+    title: 'Builds from your repository',
+    text: 'Link a site to GitHub or any Git host. Each push is built on the server, every build in a container of its own, cut off from the panel and from the other sites.',
+    nightly: true,
+  },
+  {
+    title: 'DNS at Hetzner',
+    text: 'Add domains, edit their records, see whether a domain points at the server and fix it with one click. Domains elsewhere work too.',
+  },
+  {
+    title: 'Redirects',
+    text: 'Choose between the address with or without www, send old paths to new ones, or a whole domain to another address.',
+  },
+  {
+    title: 'Your own e-mail',
+    text: 'A mail server of its own: mailboxes for any mail program, forwarding, signed outgoing mail, spam checks and sending limits. Nothing goes through an outside sending service.',
+  },
+  {
+    title: 'Shared mailboxes and calendars',
+    text: 'Mailboxes such as info@ that several people read, filters and out of office, calendars and contacts that sync to phones and computers.',
+    nightly: true,
+  },
+  {
+    title: 'People and access tokens',
+    text: 'Administrators and members sign in to the panel. Scripts and CI get tokens that can be read only and limited to some sites. Every change lands in the activity log.',
+  },
+  {
+    title: 'Tools for AI agents',
+    text: 'An MCP server offers the same operations to assistants such as Claude Code, under the same permission rules as the panel.',
+  },
+  {
+    title: 'Updates from the panel',
+    text: 'One button installs the new release, with a backup first and an automatic rollback if it does not start. Optionally at night, on its own.',
+  },
+];
+
+const faq = [
+  {
+    q: 'What does it cost?',
+    a: `Nothing. ownpanel is open source under the AGPL 3.0. There is no account with us and nothing runs on our side: the panel and everything it stores live on your server.`,
+  },
+  {
+    q: 'What kind of server do I need?',
+    a: `A Linux server with Debian 12 or newer or Ubuntu 22.04 or newer, amd64 or arm64, root access, a public address and ports 80 and 443 open. Building sites on the server needs Debian 12+ or Ubuntu 24.04+ and 12 GB of free disk space.`,
+  },
+  {
+    q: 'Can it run WordPress, Node or other apps?',
+    a: `Not yet. Today ownpanel hosts static sites: plain files, or the output of a build. Apps in containers are planned.`,
+  },
+  {
+    q: 'Do I need Hetzner?',
+    a: `No. Hetzner is the only DNS provider the panel can change records at. A domain whose DNS is somewhere else works just as well; you set its records there yourself, and the panel tells you which.`,
+  },
+  {
+    q: 'Is it ready for production?',
+    a: `It is early. The installer and updates have been tested on one real server and in containers, and e-mail has not run on a public server yet. There is no second sign in factor. Read the security page for what is protected and what is not, and try it on a throwaway server first.`,
+  },
+  {
+    q: 'How do I get rid of it?',
+    a: `Run the installer again with <code>--uninstall</code>. It removes ownpanel and keeps your data; <code>--purge</code> deletes the data too.`,
+  },
+];
+---
+
+<Base
+  title="ownpanel: a hosting panel for your own server"
+  description="Open source hosting panel for one Linux server: static sites with HTTPS and versions, DNS, redirects, your own e-mail, access tokens and tools for AI agents."
+  current="home"
+>
+  <section class="hero wrap" aria-labelledby="hero-title">
+    <h1 id="hero-title">Host your sites and mail<br /> on a server you own</h1>
+    <p class="lede">
+      ownpanel is an open source panel for one Linux server. It publishes your sites with HTTPS, keeps every
+      version so you can always go back, and runs your DNS, redirects and e-mail.
+    </p>
+    <div class="hero-command">
+      <Command command={installCommand} label="Install command" />
+      <p class="muted small">
+        On a fresh Debian or Ubuntu server, as root. <a href="/install/">What it does and what you need</a>
+      </p>
+    </div>
+    <ul class="facts" aria-label="At a glance">
+      <li>Open source, AGPL 3.0</li>
+      <li>Debian 12+ and Ubuntu 22.04+</li>
+      <li>amd64 and arm64</li>
+      <li>No account, no tracking</li>
+    </ul>
+  </section>
+
+  <div class="wrap">
+    <figure class="hero-shot">
+      <Screen
+        light={sitesLight}
+        dark={sitesDark}
+        alt="The panel's list of sites: four sites, each live, with their domains and when they were published. A sidebar groups everything by domain."
+        sizes="(max-width: 1120px) calc(100vw - 48px), 1072px"
+        eager
+      />
+    </figure>
+  </div>
+
+  <section class="section" aria-labelledby="features-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="features-title">What it does today</h2>
+        <p>
+          Everything below is in the current code. Items marked Nightly are in the build of every merged change and
+          come with the next stable release; planned ones are not built yet.
+        </p>
+      </div>
+      <ul class="features">
+        {
+          features.map((f) => (
+            <li>
+              <h3>
+                {f.title} {f.nightly && <span class="tag-nightly">Nightly</span>}
+              </h3>
+              <p>{f.text}</p>
+            </li>
+          ))
+        }
+        <li class="planned">
+          <h3>
+            Apps in containers <span class="tag-planned">Planned</span>
+          </h3>
+          <p>
+            Run applications next to your sites, not only static files. Not built yet:{' '}
+            <a href={`${links.issues}/32`}>issue #32</a>.
+          </p>
+        </li>
+        <li class="planned">
+          <h3>
+            Webmail <span class="tag-planned">Planned</span>
+          </h3>
+          <p>
+            Read mail in the browser. Until then mailboxes work with any mail program:{' '}
+            <a href={`${links.issues}/30`}>issue #30</a>.
+          </p>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <Reveal lines={['Your sites and your mail on one server you control.', 'No account with us, no service in between.']} />
+
+  <section class="section" aria-labelledby="look-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="look-title">A closer look</h2>
+      </div>
+      <div class="shots">
+        <figure>
+          <Screen
+            light={siteLight}
+            dark={siteDark}
+            alt="A site's page: drop an archive to publish, a switch to make it live right away, and the list of versions with a button to make an earlier one live."
+            sizes="(max-width: 860px) calc(100vw - 48px), 524px"
+          />
+          <figcaption>Publish an archive, or keep it as a preview. Earlier versions stay one click away.</figcaption>
+        </figure>
+        <figure>
+          <Screen
+            light={redirectsLight}
+            dark={redirectsDark}
+            alt="The redirects page: a domain sent to another address permanently, keeping the path and the query, with a note that its address record is missing."
+            sizes="(max-width: 860px) calc(100vw - 48px), 524px"
+          />
+          <figcaption>Redirects, with a check whether the domain points at your server yet.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="how-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="how-title">From a fresh server to your first site</h2>
+      </div>
+      <ol class="steps">
+        <li>
+          <h3>Run the installer</h3>
+          <p>
+            One command downloads the latest release, checks it against its checksums and sets up the panel, the web
+            server and the mail service.
+          </p>
+        </li>
+        <li>
+          <h3>Open the panel</h3>
+          <p>
+            Enter the one time setup code the installer printed, create the first administrator and choose the
+            panel's own domain.
+          </p>
+        </li>
+        <li>
+          <h3>Publish a site</h3>
+          <p>
+            Create a site, point its domain at the server, then upload an archive or publish it from a GitHub
+            workflow.
+          </p>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="status-title">
+    <div class="wrap status">
+      <div class="section-head">
+        <h2 id="status-title">Early, and open about it</h2>
+        <p>
+          ownpanel works end to end for static sites, but it is young and not hardened for production yet. The
+          documentation lists what is protected, how, and what is not.
+        </p>
+      </div>
+      <ul class="status-links">
+        <li><a href={links.security}>What is protected and what is not</a></li>
+        <li><a href={links.roadmap}>What is done and what is next</a></li>
+        <li><a href={links.securityPolicy}>Report a security problem</a></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="faq-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="faq-title">Questions</h2>
+      </div>
+      <dl class="faq">
+        {
+          faq.map((item) => (
+            <div>
+              <dt>{item.q}</dt>
+              <dd set:html={item.a} />
+            </div>
+          ))
+        }
+      </dl>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="cta-title">
+    <div class="wrap final">
+      <h2 id="cta-title">Try it on a spare server</h2>
+      <p class="muted">The same command as above. It prints the address to open and your setup code.</p>
+      <Command command={installCommand} label="Install command" />
+      <p class="final-links">
+        <a class="button quiet" href="/install/">Read the install guide</a>
+        <a class="button quiet" href={links.repo}>
+          <svg viewBox="0 0 256 256" width="16" height="16" aria-hidden="true" fill="currentColor"
+            ><path
+              d="M208.31,75.68A59.78,59.78,0,0,0,202.93,28,8,8,0,0,0,196,24a59.75,59.75,0,0,0-48,24H124A59.75,59.75,0,0,0,76,24a8,8,0,0,0-6.93,4,59.78,59.78,0,0,0-5.38,47.68A58.14,58.14,0,0,0,56,104v8a56.06,56.06,0,0,0,48.44,55.47A39.8,39.8,0,0,0,96,192v8H72a24,24,0,0,1-24-24A40,40,0,0,0,8,136a8,8,0,0,0,0,16,24,24,0,0,1,24,24,40,40,0,0,0,40,40H96v16a8,8,0,0,0,16,0V192a24,24,0,0,1,48,0v40a8,8,0,0,0,16,0V192a39.8,39.8,0,0,0-8.44-24.53A56.06,56.06,0,0,0,216,112v-8A58.14,58.14,0,0,0,208.31,75.68ZM200,112a40,40,0,0,1-40,40H112a40,40,0,0,1-40-40v-8a41.74,41.74,0,0,1,6.9-22.48A8,8,0,0,0,80,73.83a43.81,43.81,0,0,1,.79-33.58,43.88,43.88,0,0,1,32.32,20.06A8,8,0,0,0,119.82,64h32.35a8,8,0,0,0,6.74-3.69,43.87,43.87,0,0,1,32.32-20.06A43.81,43.81,0,0,1,192,73.83a8.09,8.09,0,0,0,1,7.65A41.72,41.72,0,0,1,200,104Z"
+            ></path></svg
+          >
+          Source on GitHub
+        </a>
+      </p>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .hero {
+    padding-top: 64px;
+  }
+
+  h1 {
+    font-size: 3rem;
+    line-height: 1;
+    max-width: 680px;
+    background: linear-gradient(90deg, var(--head-from), var(--head-to));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    padding-bottom: 4px;
+  }
+
+  .lede {
+    margin-top: 24px;
+    max-width: 680px;
+    font-size: 1.25rem;
+    line-height: 1.75rem;
+    color: var(--muted);
+  }
+
+  .hero-command {
+    margin-top: 32px;
+    max-width: 960px;
+  }
+
+  .small {
+    margin-top: 12px;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+  }
+
+  .facts {
+    list-style: none;
+    margin: 32px 0 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+  }
+
+  .facts li {
+    background: var(--surface);
+    border-radius: 9999px;
+    padding: 4px 12px;
+  }
+
+  .hero-shot {
+    margin: 64px 0 0;
+    border-radius: 16px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    background: var(--surface);
+  }
+
+  .features {
+    list-style: none;
+    margin: 48px 0 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 40px 32px;
+  }
+
+  .features h3 {
+    font-size: 1.125rem;
+    line-height: 1.75rem;
+  }
+
+  .features p {
+    margin-top: 8px;
+    color: var(--muted);
+  }
+
+  .shots {
+    margin-top: 48px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px;
+  }
+
+  .shots figure {
+    margin: 0;
+  }
+
+  .shots :global(picture img) {
+    border-radius: 12px;
+    border: 1px solid var(--line);
+  }
+
+  figcaption {
+    margin-top: 12px;
+    color: var(--muted);
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+  }
+
+  .steps {
+    list-style: none;
+    counter-reset: step;
+    margin: 48px 0 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 32px;
+  }
+
+  .steps li {
+    counter-increment: step;
+  }
+
+  .steps li::before {
+    content: counter(step);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 9999px;
+    background: var(--accent);
+    color: var(--accent-text);
+    font-weight: 600;
+    margin-bottom: 16px;
+  }
+
+  .steps h3 {
+    font-size: 1.125rem;
+    line-height: 1.75rem;
+  }
+
+  .steps p {
+    margin-top: 8px;
+    color: var(--muted);
+  }
+
+  .status {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 32px;
+    align-items: end;
+  }
+
+  .status-links {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 12px;
+  }
+
+  .faq {
+    margin: 48px 0 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 32px 48px;
+  }
+
+  .faq dt {
+    font-weight: 600;
+    font-size: 1.125rem;
+    line-height: 1.75rem;
+  }
+
+  .faq dd {
+    margin: 8px 0 0;
+    color: var(--muted);
+  }
+
+  .final > * {
+    max-width: 960px;
+  }
+
+  .final h2 {
+    font-size: 1.875rem;
+    line-height: 2.25rem;
+  }
+
+  .final > p.muted {
+    margin: 12px 0 24px;
+    font-size: 1.125rem;
+    line-height: 1.75rem;
+  }
+
+  .final-links {
+    margin-top: 24px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  @media (max-width: 860px) {
+    .features,
+    .steps,
+    .faq,
+    .shots {
+      grid-template-columns: 1fr;
+    }
+
+    .status {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (min-width: 861px) and (max-width: 1040px) {
+    .features {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 640px) {
+    .hero {
+      padding-top: 32px;
+    }
+
+    h1 {
+      font-size: 2.25rem;
+      line-height: 2.5rem;
+    }
+
+    h1 br {
+      display: none;
+    }
+
+    .lede {
+      font-size: 1.125rem;
+      line-height: 1.75rem;
+    }
+
+    .hero-shot {
+      margin-top: 48px;
+      border-radius: 12px;
+    }
+
+    .section {
+      padding-top: 80px;
+    }
+  }
+</style>

@@ -1,0 +1,94 @@
+---
+// The one moving moment of the page: a statement whose words turn from a
+// muted tone to the full text colour, one after another, as they cross a
+// line in the middle of the screen. The text is fully readable without
+// scripts and with reduced motion; the effect only starts once the script
+// has marked the section.
+interface Props {
+  lines: string[];
+}
+
+const { lines } = Astro.props;
+---
+
+<section class="reveal-section">
+  <div class="wrap">
+    <p class="visually-hidden">{lines.join(' ')}</p>
+    <p class="reveal" aria-hidden="true">
+      {
+        lines.map((line) => (
+          <span class="line">
+            {line.split(' ').map((word) => (
+              <>
+                <span class="word">{word}</span>{' '}
+              </>
+            ))}
+          </span>
+        ))
+      }
+    </p>
+  </div>
+</section>
+
+<script>
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const block = document.querySelector<HTMLElement>('.reveal');
+  if (block && !reduced && 'IntersectionObserver' in window) {
+    block.classList.add('armed');
+    // Each word lights up when it crosses a line at 55 % of the viewport
+    // height, and dims again when scrolled back below it.
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const above = entry.boundingClientRect.top < (entry.rootBounds?.bottom ?? innerHeight);
+          entry.target.classList.toggle('lit', entry.isIntersecting || above);
+        }
+      },
+      { rootMargin: '0px 0px -45% 0px' },
+    );
+    for (const word of block.querySelectorAll('.word')) observer.observe(word);
+  }
+</script>
+
+<style>
+  .reveal-section {
+    padding: 96px 0 0;
+  }
+
+  .reveal {
+    max-width: 880px;
+    font-size: 3rem;
+    line-height: 1;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  .line {
+    display: block;
+    text-wrap: balance;
+  }
+
+  .line + .line {
+    margin-top: 16px;
+  }
+
+  .reveal.armed .word {
+    color: color-mix(in srgb, var(--text) 30%, transparent);
+    transition: color 900ms var(--ease);
+  }
+
+  .reveal.armed .word.lit {
+    color: var(--text);
+  }
+
+  @media (max-width: 640px) {
+    .reveal-section {
+      padding-top: 80px;
+    }
+
+    .reveal {
+      font-size: 2.25rem;
+      line-height: 2.5rem;
+    }
+  }
+</style>

@@ -1,0 +1,52 @@
+---
+// A screenshot of the panel that follows the visitor's light or dark
+// setting: AVIF and WebP in several widths for each scheme, PNG as the
+// fallback, with width and height so nothing moves while it loads.
+import type { ImageMetadata } from 'astro';
+import { getImage } from 'astro:assets';
+
+interface Props {
+  light: ImageMetadata;
+  dark: ImageMetadata;
+  alt: string;
+  sizes: string;
+  eager?: boolean;
+}
+
+const { light, dark, alt, sizes, eager = false } = Astro.props;
+const widths = [480, 960, 1440].filter((w) => w <= light.width);
+
+async function srcset(src: ImageMetadata, format: 'avif' | 'webp' | 'png') {
+  const quality = format === 'png' ? undefined : format === 'avif' ? 60 : 80;
+  const images = await Promise.all(widths.map((width) => getImage({ src, width, format, quality })));
+  return images.map((image, i) => `${image.src} ${widths[i]}w`).join(', ');
+}
+
+const sources = [];
+for (const [scheme, src] of [
+  ['dark', dark],
+  ['light', light],
+] as const) {
+  for (const format of ['avif', 'webp'] as const) {
+    sources.push({
+      media: scheme === 'dark' ? '(prefers-color-scheme: dark)' : undefined,
+      type: `image/${format}`,
+      srcset: await srcset(src, format),
+    });
+  }
+}
+const fallback = await getImage({ src: light, width: 1440, format: 'png' });
+---
+
+<picture>
+  {sources.map((s) => <source media={s.media} type={s.type} srcset={s.srcset} sizes={sizes} />)}
+  <img
+    src={fallback.src}
+    alt={alt}
+    width={light.width}
+    height={light.height}
+    loading={eager ? 'eager' : 'lazy'}
+    fetchpriority={eager ? 'high' : 'auto'}
+    decoding="async"
+  />
+</picture>
