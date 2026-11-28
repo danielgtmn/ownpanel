@@ -1,0 +1,79 @@
+---
+// Frame of the German legal pages (imprint, privacy). The rest of the site is
+// English, so only the article carries lang="de".
+import Base from '../layouts/Base.astro';
+
+interface Props {
+  title: string;
+  description: string;
+  current: 'imprint' | 'privacy';
+}
+
+const { title, description, current } = Astro.props;
+---
+
+<Base title={`${title} · ownpanel`} description={description} current={current}>
+  <article class="wrap legal-page" lang="de">
+    <h1>{title}</h1>
+    <slot />
+  </article>
+</Base>
+
+<style>
+  .legal-page {
+    max-width: 776px;
+    padding-top: 64px;
+  }
+
+  h1 {
+    font-size: 3rem;
+    line-height: 1;
+    background: linear-gradient(90deg, var(--head-from), var(--head-to));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    padding-bottom: 4px;
+    /* German compounds are long; let them break on narrow screens. */
+    hyphens: auto;
+    overflow-wrap: break-word;
+  }
+
+  .legal-page :global(h2) {
+    margin-top: 48px;
+    font-size: 1.5rem;
+    line-height: 2rem;
+    hyphens: auto;
+  }
+
+  .legal-page :global(h2 + *) {
+    margin-top: 16px;
+  }
+
+  .legal-page :global(:is(p, ul) + :is(p, ul)) {
+    margin-top: 16px;
+  }
+
+  .legal-page :global(p),
+  .legal-page :global(li) {
+    hyphens: auto;
+    overflow-wrap: break-word;
+  }
+
+  .legal-page :global(ul) {
+    margin-bottom: 0;
+    padding-left: 24px;
+    display: grid;
+    gap: 8px;
+  }
+
+  @media (max-width: 640px) {
+    .legal-page {
+      padding-top: 32px;
+    }
+
+    h1 {
+      font-size: 2.25rem;
+      line-height: 2.5rem;
+    }
+  }
+</style>

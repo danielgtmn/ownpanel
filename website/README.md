@@ -99,6 +99,12 @@ each stable release (Build now, or a push).
 - Pages: `src/pages/index.astro` (landing page), `src/pages/install/`
   (install page), `404.astro`, `sitemap.xml.ts`. Addresses and the install
   command are in `src/site.ts`.
+- Legal pages, in German: `src/pages/imprint/` (Impressum) and
+  `src/pages/privacy/` (Datenschutzerklärung), linked in the footer of every
+  page. The identity and contact details are the same as on gietmanic.com and
+  danielgtmn.com and change together with them. The privacy page describes
+  what this site does (no cookies, nothing from other servers, no access log in
+  Caddy, the hosting provider): when that changes, change the page with it.
 - Only claim what is on `main`. Features that are on `main` but not yet in a
   stable release carry the **Nightly** mark (`nightly: true` in
   `index.astro`, and "in the nightly build for now" on the install page):

@@ -1,7 +1,7 @@
-// The sitemap: two pages, so it is written out here instead of with a plugin.
+// The sitemap: a handful of pages, so it is written out here instead of with a plugin.
 import type { APIRoute } from 'astro';
 
-const pages = ['/', '/install/'];
+const pages = ['/', '/install/', '/imprint/', '/privacy/'];
 
 export const GET: APIRoute = ({ site }) => {
   const urls = pages.map((path) => `  <url><loc>${new URL(path, site)}</loc></url>`).join('\n');
