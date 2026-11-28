@@ -22,6 +22,12 @@ const (
 	CodeLocked       = "locked"        // another backup or clean-up runs
 	CodeDamaged      = "damaged"       // data on the target is damaged or unknown
 	CodeRemoved      = "objects_removed"
+	CodeNotFound     = "not_found" // no such backup, or not what was asked for in it
+
+	// Codes of a restore on this server.
+	CodeNoMail     = "no_mail"     // the backup holds no mail of the mailbox
+	CodeServerFull = "server_full" // not enough space on this server for the restore
+	CodeTooLarge   = "too_large"   // more than a restore can take
 
 	CodeUnreachable = "unreachable"     // address not found or not reachable
 	CodeTimeout     = "timeout"         // no answer in time
@@ -71,7 +77,12 @@ func CodeFor(err error) string {
 	if err == nil {
 		return ""
 	}
+	if te := (*TargetError)(nil); errors.As(err, &te) && te.Code != "" {
+		return te.Code
+	}
 	switch {
+	case errors.Is(err, backuprepo.ErrSnapshotNotFound), errors.Is(err, backuprepo.ErrNothingSelected):
+		return CodeNotFound
 	case errors.Is(err, backuprepo.ErrExists):
 		return CodeExists
 	case errors.Is(err, backuprepo.ErrNoRepository):

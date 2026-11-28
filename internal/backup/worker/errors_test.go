@@ -46,6 +46,9 @@ func TestCodeFor(t *testing.T) {
 		{&s3.Error{StatusCode: 500}, CodeRefused},
 		{fmt.Errorf("open: %w", backuprepo.ErrWrongKey), CodeWrongKey},
 		{fmt.Errorf("open: %w", backuprepo.ErrFormat), CodeDamaged},
+		{fmt.Errorf("restore: %w", backuprepo.ErrNothingSelected), CodeNotFound},
+		{backuprepo.ErrSnapshotNotFound, CodeNotFound},
+		{fmt.Errorf("wrapped: %w", &TargetError{Code: CodeNoMail, Msg: "x"}), CodeNoMail},
 		{errors.New("something else"), ""},
 		{&TargetError{Code: CodeLocked, Msg: "x"}, CodeLocked},
 	} {
