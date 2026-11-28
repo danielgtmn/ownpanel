@@ -424,7 +424,8 @@ type gitDeliveryRow struct {
 }
 
 // backupTargetRow is a place backups go to (#162): S3 or S3-compatible
-// storage, an SFTP server or a local directory. Kind and Settings (JSON of
+// storage or an SFTP server (a local directory is only for the command
+// line, never stored here). Kind and Settings (JSON of
 // the settings that are not secret, in the form of internal/backup/target)
 // are checked by the panel; Credentials is the JSON of the secret settings
 // (keys, passwords), sealed by the panel (internal/panel/backups.go names
