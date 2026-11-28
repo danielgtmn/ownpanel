@@ -57,12 +57,10 @@ function TextField({ name, label, value, error, description, placeholder, inputM
 
 function TestOutcome({ result }: { result: TestResult }) {
   if (!result.ok) {
-    const { summary, detail } = explainError(result.error ?? '')
     return (
       <div className="backup-test" data-tone="warning" role="status">
         <StatusBadge tone="warning">Couldn't connect</StatusBadge>
-        <p>{summary}</p>
-        {detail && detail !== summary ? <p className="muted backup-detail">{detail}</p> : null}
+        <p>{explainError(result.error ?? '')}</p>
       </div>
     )
   }
@@ -90,19 +88,10 @@ function TestOutcome({ result }: { result: TestResult }) {
 }
 
 function FormError({ message }: { message: string }) {
-  const { summary, detail } = explainError(message)
-  if (summary === 'Something went wrong.') {
-    return (
-      <p className="form-error" role="alert">
-        {message}
-      </p>
-    )
-  }
   return (
-    <div role="alert">
-      <p className="form-error">{summary}</p>
-      <p className="muted backup-detail">{detail}</p>
-    </div>
+    <p className="form-error" role="alert">
+      {explainError(message)}
+    </p>
   )
 }
 

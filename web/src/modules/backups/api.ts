@@ -44,6 +44,8 @@ export type BackupRun = {
   uploaded: number
   pruned: number
   error: string
+  skipped?: number
+  skipped_first?: { path: string; reason: string }[] | null
 }
 
 export type BackupTarget = {

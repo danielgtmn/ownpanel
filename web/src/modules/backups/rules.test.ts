@@ -3,6 +3,7 @@ import {
   draftFromTarget,
   emptyDraft,
   explainError,
+  pruneProblem,
   formatDuration,
   formatSize,
   partsText,
@@ -64,20 +65,27 @@ describe('words', () => {
 })
 
 describe('errors in plain words', () => {
-  it('leads with what it means and keeps the detail', () => {
-    const raw = 'could not use the backup target: dial tcp 127.0.0.1:2222: connect: connection refused'
-    expect(explainError(raw)).toEqual({
-      summary: 'Nothing answered at this address. Check the server name and port, and that the storage is turned on.',
-      detail: raw,
-    })
-    expect(explainError('ssh: handshake failed: ssh: unable to authenticate').summary).toMatch(/refused the sign-in/)
-    expect(explainError('ssh: handshake failed: ssh: unexpected message type 51 (expected 60)').summary).toMatch(/refused the sign-in/)
-    expect(explainError('ssh: handshake failed: knownhosts: key mismatch').summary).toMatch(/fingerprint/)
-    expect(explainError('the backups there were made with another recovery key').summary).toMatch(/another server/)
+  it('turns the panel words into what to check', () => {
+    expect(explainError('the address of the target cannot be reached; check the host name or address and the port')).toBe(
+      'Nothing answered at this address. Check the server name and port, and that the storage is turned on.',
+    )
+    expect(explainError('the target refused the sign-in; check the user name, password or key')).toMatch(/refused the sign-in/)
+    expect(explainError("the server's host key does not match the one given; check the host key")).toMatch(/fingerprint/)
+    expect(explainError('the backups there were made with another recovery key')).toMatch(/another server/)
   })
 
-  it('falls back to the message itself', () => {
-    expect(explainError('weird')).toEqual({ summary: 'Something went wrong.', detail: 'weird' })
+  it('falls back to the message itself, as a sentence', () => {
+    expect(explainError('the backup target could not be used; the server log has the details')).toBe(
+      'The backup target could not be used; the server log has the details.',
+    )
+    expect(explainError('')).toBe('Something went wrong.')
+  })
+
+  it('finds why old backups could not be removed', () => {
+    expect(pruneProblem('the backup worked, but old backups could not be removed: there is no space left on the target')).toBe(
+      'there is no space left on the target',
+    )
+    expect(pruneProblem('the target did not answer in time')).toBeNull()
   })
 })
 

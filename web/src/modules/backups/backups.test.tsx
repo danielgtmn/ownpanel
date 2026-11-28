@@ -49,11 +49,20 @@ describe('a run', () => {
 
   it('explains a failure in plain words', () => {
     const html = renderToStaticMarkup(
-      <RunRow run={{ ...run, status: 'failed', error: 'dial tcp 10.0.0.1:23: connect: connection refused' }} />,
+      <RunRow run={{ ...run, status: 'failed', error: 'the address of the target cannot be reached; check the host name or address and the port' }} />,
     )
     expect(html).toContain('Failed')
     expect(html).toContain('Nothing answered at this address')
+    expect(html).not.toContain('host name or address and the port')
     expect(html).not.toContain('45 MB')
+  })
+
+  it('says when old backups could not be removed', () => {
+    const html = renderToStaticMarkup(
+      <RunRow run={{ ...run, error: 'the backup worked, but old backups could not be removed: there is no space left on the target' }} />,
+    )
+    expect(html).toContain('removing old backups did not')
+    expect(html).toContain('The storage is full.')
   })
 })
 
@@ -71,17 +80,27 @@ describe('a target', () => {
     expect(html).toContain('Only by hand on this server')
   })
 
+  it('names the files a backup left out', () => {
+    const html = renderToStaticMarkup(
+      <RunRow run={{ ...run, skipped: 7, skipped_first: [{ path: 'sites/blog/releases/1/sock', reason: 'special file' }] }} />,
+    )
+    expect(html).toContain('7 files couldn&#x27;t be read and were left out')
+    expect(html).toContain('sites/blog/releases/1/sock')
+    expect(html).toContain('and 6 more')
+  })
+
   it('shows the last failure', () => {
-    const html = card({ last_run: { ...run, status: 'failed', error: 'ssh: unable to authenticate' } })
+    const html = card({ last_run: { ...run, status: 'failed', error: 'the target refused the sign-in; check the user name, password or key' } })
     expect(html).toContain('The last backup failed')
     expect(html).toContain('refused the sign-in')
   })
 
   it('does not repeat a failed connection test that says the same', () => {
-    const failed = { ...run, status: 'failed' as const, error: 'connection refused' }
-    const same = card({ last_run: failed, checked_at: run.finished_at, check_error: 'dial: connection refused' })
+    const unreachable = 'the address of the target cannot be reached; check the host name or address and the port'
+    const failed = { ...run, status: 'failed' as const, error: unreachable }
+    const same = card({ last_run: failed, checked_at: run.finished_at, check_error: unreachable })
     expect(same).not.toContain('The last connection test failed')
-    const other = card({ checked_at: run.finished_at, check_error: 'ssh: unable to authenticate' })
+    const other = card({ checked_at: run.finished_at, check_error: 'the target refused the sign-in; check the user name, password or key' })
     expect(other).toContain('The last connection test failed')
   })
 })

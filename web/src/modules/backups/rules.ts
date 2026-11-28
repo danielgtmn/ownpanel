@@ -311,32 +311,51 @@ export function partsText(parts: string[] | null): string {
   return words.length ? `Holds ${listWords(words)}` : ''
 }
 
-// The panel's messages say what failed, sometimes followed by what the
-// network or the storage answered. This leads with what it means for the person.
-export function explainError(raw: string): { summary: string; detail: string } {
-  const text = raw.trim()
+// The panel describes problems with a target in plain words (the technical
+// details stay in the server log). This turns them into sentences that say
+// what to check; anything else is shown as the panel wrote it.
+export function explainError(message: string): string {
+  const text = message.trim()
   const lower = text.toLowerCase()
   const known: [RegExp, string][] = [
     [/another recovery key/, 'This place holds backups of another server or an older setup. Choose another folder, or another bucket or folder in the bucket.'],
-    [/no backups there|not set up/, "The backups are no longer there. Check that the settings still point at the right place."],
-    [/using the target right now|locked/, 'Another backup or clean-up was using this place. The next one will try again.'],
-    [/did not answer in time|timeout|timed out|deadline exceeded/, "The storage didn't answer in time. Check the server name and port, and that it is reachable."],
-    [/host key|knownhosts|key mismatch/, "The server's fingerprint doesn't match the one you entered. Check it again before you continue."],
-    // "message type 51" is the server's "sign-in failed" answer to a password.
-    [/unable to authenticate|unexpected message type 51|permission denied \(|auth.*fail|invalidaccesskeyid|signaturedoesnotmatch|access ?denied|forbidden|\b403\b|\b401\b/, 'The storage refused the sign-in or the access. Check the user name, password or key.'],
-    [/connection refused/, 'Nothing answered at this address. Check the server name and port, and that the storage is turned on.'],
-    [/no such host|server misbehaving|name resolution/, "This server name couldn't be found. Check it for typos."],
-    [/network is unreachable|no route to host|connection reset|eof/, "The connection to the storage broke off. Check that it's reachable and try again."],
-    [/nosuchbucket|bucket.*(not exist|not found)/, "This bucket doesn't exist. Create it first, or check its name and region."],
-    [/no such file|not exist|not found/, "A folder doesn't exist on the storage. Create it first, or check its name."],
-    [/certificate|x509|tls/, "The storage's address couldn't be verified securely. Check the address."],
-    [/no space|quota|insufficient storage/, 'The storage is full.'],
-    [/backups need|secret key/, 'The panel is missing its own key. Check the server installation.'],
+    [/no backups there|not set up/, 'The backups are no longer there. Check that the settings still point at the right place.'],
+    [/using the target right now/, 'Another backup or clean-up was using this place. The next one will try again.'],
+    [/did not answer in time/, "The storage didn't answer in time. Check the server name and port, and that it is reachable."],
+    [/host key does not match/, "The server's fingerprint doesn't match the one you entered. Check it again before you continue."],
+    [/refused the sign-in/, 'The storage refused the sign-in. Check the user name, password or key.'],
+    [/cannot be reached/, "Nothing answered at this address. Check the server name and port, and that the storage is turned on."],
+    [/broke off/, "The connection to the storage broke off. Check that it's reachable and try again."],
+    [/bucket does not exist/, "This bucket doesn't exist. Create it first, or check its name and region."],
+    [/folder on the server does not exist/, "The folder doesn't exist on the storage. Create it first, or check its name."],
+    [/certificate/, "The storage's address couldn't be verified securely. Check the address."],
+    [/does not allow this/, "The storage doesn't allow this. Check the permissions of the account or key."],
+    [/no space left/, 'The storage is full.'],
+    [/damaged/, "Data on the storage is damaged or wasn't written by this panel."],
+    [/stopped before it was done/, 'The backup was stopped before it was done. The next one will try again.'],
+    [/other backups than when it was set up/, 'This place holds other backups than when it was set up. Were its settings changed?'],
   ]
   for (const [pattern, summary] of known) {
-    if (pattern.test(lower)) return { summary, detail: text }
+    if (pattern.test(lower)) return summary
   }
-  return { summary: 'Something went wrong.', detail: text }
+  if (text === '') return 'Something went wrong.'
+  const sentence = text.charAt(0).toUpperCase() + text.slice(1)
+  return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`
+}
+
+// The panel's message for a backup that worked but whose clean-up failed
+// starts with this; the rest says why.
+const prunePrefix = 'the backup worked, but old backups could not be removed: '
+
+export function pruneProblem(message: string): string | null {
+  return message.toLowerCase().startsWith(prunePrefix) ? message.slice(prunePrefix.length) : null
+}
+
+export function skippedText(run: BackupRun): string | null {
+  if (!run.skipped) return null
+  return run.skipped === 1
+    ? "1 file couldn't be read and was left out. Everything else is saved."
+    : `${run.skipped.toLocaleString()} files couldn't be read and were left out. Everything else is saved.`
 }
 
 export type TargetState =

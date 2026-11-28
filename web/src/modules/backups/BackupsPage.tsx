@@ -102,7 +102,7 @@ export function BackupsPage() {
     try {
       const result = await testTarget(target.id)
       if (result.ok) toast.success(`${target.name} can be reached and its backups are there.`)
-      else toast.error(explainError(result.error ?? '').summary)
+      else toast.error(explainError(result.error ?? ''))
     } catch (error) {
       toast.error(errorMessage(error))
     }

@@ -14,8 +14,10 @@ import {
   placeText,
   providerLabel,
   retentionText,
+  pruneProblem,
   runSummary,
   scheduleText,
+  skippedText,
   targetState,
 } from './rules.ts'
 
@@ -53,12 +55,27 @@ export function Progress({ target }: { target: BackupTarget }) {
 }
 
 export function ErrorText({ error }: { error: string }) {
-  const { summary, detail } = explainError(error)
+  return <p className="backup-error-summary">{explainError(error)}</p>
+}
+
+function Skipped({ run }: { run: BackupRun }) {
+  const text = skippedText(run)
+  if (!text) return null
+  const first = run.skipped_first ?? []
   return (
-    <>
-      <p className="backup-error-summary">{summary}</p>
-      {detail && detail !== summary ? <p className="muted backup-detail">{detail}</p> : null}
-    </>
+    <div className="backup-skipped">
+      <p className="muted">{text}</p>
+      {first.length > 0 ? (
+        <ul className="backup-skipped-list">
+          {first.map((file) => (
+            <li key={file.path}>
+              <code>{file.path}</code> <span className="muted">({file.reason})</span>
+            </li>
+          ))}
+          {(run.skipped ?? 0) > first.length ? <li className="muted">and {((run.skipped ?? 0) - first.length).toLocaleString()} more</li> : null}
+        </ul>
+      ) : null}
+    </div>
   )
 }
 
@@ -76,10 +93,11 @@ export function RunRow({ run }: { run: BackupRun }) {
         <li>Took {formatDuration(run.started_at, run.finished_at)}</li>
         {run.pruned > 0 ? <li>{run.pruned === 1 ? '1 old backup removed' : `${run.pruned} old backups removed`}</li> : null}
       </ul>
+      <Skipped run={run} />
       {run.error ? (
         <div className="backup-run-error">
-          {failed ? null : <p className="muted">The backup worked, but removing old backups did not:</p>}
-          <ErrorText error={run.error} />
+          {failed || pruneProblem(run.error) === null ? null : <p className="muted">The backup worked, but removing old backups did not:</p>}
+          <ErrorText error={failed ? run.error : (pruneProblem(run.error) ?? run.error)} />
         </div>
       ) : null}
     </li>
@@ -190,7 +208,7 @@ export function TargetCard({ target, scheduled, onRun, onEdit, onSchedule, onTes
   const busy = isBusy(target)
   const failed = target.last_run?.status === 'failed' ? target.last_run : null
   const checkRepeats =
-    failed !== null && !busy && explainError(target.check_error).summary === explainError(failed.error).summary
+    failed !== null && !busy && explainError(target.check_error) === explainError(failed.error)
   return (
     <article className="backup-target" aria-labelledby={`backup-${target.id}`}>
       <div className="backup-target-head">
