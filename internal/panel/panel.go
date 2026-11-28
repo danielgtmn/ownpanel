@@ -142,6 +142,9 @@ type Service struct {
 	// syncMu serializes Sync so concurrent changes cannot load configs out
 	// of order.
 	syncMu sync.Mutex
+	// siteJobs are the scans of and restores from backups per site in
+	// flight (backupsites.go).
+	siteJobs siteJobs
 	// unhealthyRetry is how soon Run retries while the web server is out of
 	// sync. A field so tests can lower it.
 	unhealthyRetry time.Duration
@@ -440,7 +443,9 @@ func (s *Service) Site(ctx context.Context, a Actor, name string) (Site, error) 
 		return Site{}, err
 	}
 	v := s.view(site)
-	v.Backups = s.siteBackupsAvailable(ctx)
+	if ok, _ := backupVersionsOpen(a, site); ok && !a.ReadOnly {
+		v.Backups = s.siteBackupsAvailable(ctx)
+	}
 	return v, nil
 }
 

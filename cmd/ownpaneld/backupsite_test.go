@@ -55,6 +55,11 @@ func TestChildTargetsSiteVersions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A version that is there but holds no files (only a folder).
+	empty := "20200101T000000.000Z-eeeeee"
+	if err := os.MkdirAll(filepath.Join(sites, "blog", "releases", empty, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	resp, err := runTargetChild(ctx, targetRequest{Op: "run", Target: c, Key: key.Reveal(), Parts: []partSpec{{Name: "sites"}}},
 		[]sourcePart{{name: "sites", write: func(w io.Writer) error { return backup.WriteTree(w, sites, "sites") }}})
 	if err != nil {
@@ -66,14 +71,18 @@ func TestChildTargetsSiteVersions(t *testing.T) {
 	if err := os.RemoveAll(m.ReleaseDir("blog", v1)); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.RemoveAll(m.ReleaseDir("blog", empty)); err != nil {
+		t.Fatal(err)
+	}
 
 	var ct panel.BackupTargets = childTargets{}
-	found, err := ct.SiteVersions(ctx, c, key.Reveal(), "blog")
+	scan, err := ct.SiteVersions(ctx, c, key.Reveal(), "blog")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(found) != 2 {
-		t.Fatalf("%+v", found)
+	found := scan.Versions
+	if len(found) != 3 || scan.Unread != 0 || scan.Truncated {
+		t.Fatalf("%+v", scan)
 	}
 	byID := map[string]panel.BackupSiteVersion{}
 	for _, f := range found {
@@ -116,6 +125,16 @@ func TestChildTargetsSiteVersions(t *testing.T) {
 		if b, err := os.ReadFile(filepath.Join(m.ReleaseDir("blog", id2), raw)); err != nil || string(b) != "latin-1" {
 			t.Fatalf("raw name: %q %v", b, err)
 		}
+	}
+
+	// There but without files: an empty stream, which the unpacking
+	// refuses in its own words.
+	buf.Reset()
+	if err := ct.RestoreSiteVersion(ctx, c, key.Reveal(), snap, "blog", empty, &buf); err != nil {
+		t.Fatalf("empty version: %v", err)
+	}
+	if _, err := m.AddRestored(ctx, "blog", bytes.NewReader(buf.Bytes()), empty); !errors.Is(err, deploy.ErrEmptyArchive) {
+		t.Fatalf("empty version unpacked: %v", err)
 	}
 
 	// Not there: not found.

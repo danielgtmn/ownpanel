@@ -75,6 +75,9 @@ func (e *archiveError) Error() string        { return e.err.Error() }
 func (e *archiveError) Unwrap() error        { return e.err }
 func (e *archiveError) Is(target error) bool { return target == ErrBadArchive }
 
+// ErrEmptyArchive is the ErrBadArchive of an archive without any file.
+var ErrEmptyArchive = errors.New("archive contains no files")
+
 func badArchive(format string, args ...any) error {
 	return &archiveError{fmt.Errorf(format, args...)}
 }
@@ -1022,7 +1025,7 @@ func checkHasFile(dir string) error {
 		return err
 	}
 	if !hasFile {
-		return badArchive("archive contains no files")
+		return &archiveError{ErrEmptyArchive}
 	}
 	return nil
 }

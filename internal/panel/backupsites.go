@@ -7,10 +7,12 @@ import (
 	"log/slog"
 	"regexp"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/backup/worker"
 	"github.com/danielgtmn/ownpanel/internal/deploy"
+	"github.com/danielgtmn/ownpanel/internal/store"
 )
 
 // Versions of a site that are in a backup but no longer on the server
@@ -23,6 +25,12 @@ import (
 // that talks to them, running as the panel's own user; root is never
 // involved). What comes back is untrusted: ids are checked here, the files
 // are unpacked like an upload.
+//
+// A site name can be used again once the site is deleted, and the backups
+// still hold the versions of the earlier site under that name. So a site
+// offers only the versions published at or after it was created (their id
+// starts with the time). Sites whose creation time is not known offer
+// their versions only to admins (unrestricted), who may see every site.
 
 // backupRestoreTimeout bounds restoring one version.
 const backupRestoreTimeout = time.Hour
@@ -65,6 +73,16 @@ type SiteBackupProblem struct {
 	Error      string `json:"error"`
 }
 
+// BackupSiteScan is what BackupTargets.SiteVersions found on one target.
+type BackupSiteScan struct {
+	Versions []BackupSiteVersion
+	// Unread is how many backups could not be read through, so versions
+	// in them may be missing; Truncated means there were more versions
+	// than could be listed.
+	Unread    int
+	Truncated bool
+}
+
 // SiteBackupVersions is what SiteBackupVersions found.
 type SiteBackupVersions struct {
 	Versions []SiteBackupVersion `json:"versions"`
@@ -79,15 +97,64 @@ type RestoreSiteVersionInput struct {
 }
 
 // needSiteRestore: the actor may publish versions of the site.
-func (s *Service) needSiteRestore(ctx context.Context, a Actor, name string) (string, error) {
+func (s *Service) needSiteRestore(ctx context.Context, a Actor, name string) (store.Site, error) {
 	site, err := s.visibleSite(ctx, a, name)
 	if err != nil {
-		return "", err
+		return store.Site{}, err
 	}
 	if err := needWrite(a); err != nil {
-		return "", err
+		return store.Site{}, err
 	}
-	return site.Name, nil
+	return site, nil
+}
+
+// backupVersionsOpen says whether the actor may see the versions of site
+// in the backups at all, and from when on versions are the site's own
+// (zero: all of them, for a site whose creation time is not known).
+func backupVersionsOpen(a Actor, site store.Site) (bool, time.Time) {
+	if site.CreatedAt.IsZero() {
+		return a.administers(), time.Time{}
+	}
+	return true, site.CreatedAt
+}
+
+// ownVersion: a version with this id belongs to the site as it is since
+// since (see backupVersionsOpen). An id that does not tell its time is
+// not taken when there is a time to compare with.
+func ownVersion(id string, since time.Time) bool {
+	if since.IsZero() {
+		return true
+	}
+	pt := deploy.ReleaseTime(id)
+	return !pt.IsZero() && !pt.Before(since)
+}
+
+// siteJobs keeps at most one scan of the backups and one restore per site
+// in flight: both are long and load the target, and two restores of the
+// same version would add it twice.
+type siteJobs struct {
+	mu   sync.Mutex
+	busy map[string]bool
+}
+
+// start marks the job key as running; false if it runs already.
+func (j *siteJobs) start(key string) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.busy[key] {
+		return false
+	}
+	if j.busy == nil {
+		j.busy = map[string]bool{}
+	}
+	j.busy[key] = true
+	return true
+}
+
+func (j *siteJobs) done(key string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	delete(j.busy, key)
 }
 
 // siteBackupsAvailable: there are backup targets the panel can look in.
@@ -118,9 +185,14 @@ func (s *Service) onServer(site string) map[string]bool {
 // Problems; the others are listed all the same.
 func (s *Service) SiteBackupVersions(ctx context.Context, a Actor, name string) (SiteBackupVersions, error) {
 	out := SiteBackupVersions{Versions: []SiteBackupVersion{}, Problems: []SiteBackupProblem{}}
-	site, err := s.needSiteRestore(ctx, a, name)
+	st, err := s.needSiteRestore(ctx, a, name)
 	if err != nil {
 		return out, err
+	}
+	site := st.Name
+	open, since := backupVersionsOpen(a, st)
+	if !open {
+		return out, nil
 	}
 	targets := s.backups.cfg.Targets
 	if targets == nil || s.secrets == nil {
@@ -138,6 +210,10 @@ func (s *Service) SiteBackupVersions(ctx context.Context, a Actor, name string) 
 		return out, newError(Internal, err)
 	}
 	key := k.Reveal()
+	if !s.siteJobs.start("scan " + site) {
+		return out, errorf(Conflict, "the backups of this site are being looked through already; try again when that is done")
+	}
+	defer s.siteJobs.done("scan " + site)
 	have := s.onServer(site)
 	best := map[string]SiteBackupVersion{}
 	for _, t := range list {
@@ -148,7 +224,7 @@ func (s *Service) SiteBackupVersions(ctx context.Context, a Actor, name string) 
 			continue
 		}
 		lctx, cancel := context.WithTimeout(ctx, backupListTimeout)
-		found, err := targets.SiteVersions(lctx, c, key, site)
+		scan, err := targets.SiteVersions(lctx, c, key, site)
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil {
@@ -157,8 +233,17 @@ func (s *Service) SiteBackupVersions(ctx context.Context, a Actor, name string) 
 			out.Problems = append(out.Problems, SiteBackupProblem{Target: t.ID, TargetName: t.Name, Error: backupFailure(err, c, key).Msg})
 			continue
 		}
-		for _, v := range found {
-			if !deploy.ValidReleaseID(v.Release) || !backupSnapshotRe.MatchString(v.Snapshot) || v.Files < 0 || v.Bytes < 0 || have[v.Release] {
+		switch {
+		case scan.Unread > 0:
+			out.Problems = append(out.Problems, SiteBackupProblem{Target: t.ID, TargetName: t.Name,
+				Error: "some backups on this target could not be read through, so versions in them may be missing"})
+		case scan.Truncated:
+			out.Problems = append(out.Problems, SiteBackupProblem{Target: t.ID, TargetName: t.Name,
+				Error: "this target holds more versions of the site than can be listed, so some are missing"})
+		}
+		for _, v := range scan.Versions {
+			if !deploy.ValidReleaseID(v.Release) || !backupSnapshotRe.MatchString(v.Snapshot) || v.Files < 0 || v.Bytes < 0 ||
+				have[v.Release] || !ownVersion(v.Release, since) {
 				continue
 			}
 			if old, ok := best[v.Release]; ok && !v.SnapshotTime.After(old.BackupTime) {
@@ -201,15 +286,21 @@ func (v SiteBackupVersion) publishedOrBackup() time.Time {
 // added as a new version that is not live, like a version published
 // without making it live; the person makes it live with MakeLive.
 func (s *Service) RestoreSiteVersion(ctx context.Context, a Actor, name string, in RestoreSiteVersionInput) (Publication, error) {
-	site, err := s.needSiteRestore(ctx, a, name)
+	st, err := s.needSiteRestore(ctx, a, name)
 	if err != nil {
 		return Publication{}, err
 	}
+	site := st.Name
 	if !deploy.ValidReleaseID(in.Version) {
 		return Publication{}, errorf(Invalid, "choose a version to restore")
 	}
 	if !backupSnapshotRe.MatchString(in.Backup) {
 		return Publication{}, errorf(Invalid, "choose the backup to restore it from")
+	}
+	if open, since := backupVersionsOpen(a, st); !open || !ownVersion(in.Version, since) {
+		// A version of an earlier site of that name, or one of a site
+		// only admins may restore from: as if it were not there.
+		return Publication{}, errorf(NotFound, "this version is not in that backup")
 	}
 	targets := s.backups.cfg.Targets
 	if targets == nil || s.secrets == nil {
@@ -222,6 +313,10 @@ func (s *Service) RestoreSiteVersion(ctx context.Context, a Actor, name string, 
 		}
 		return Publication{}, storeError(err)
 	}
+	if !s.siteJobs.start("restore " + site) {
+		return Publication{}, errorf(Conflict, "a version of this site is being restored already; try again when that is done")
+	}
+	defer s.siteJobs.done("restore " + site)
 	if s.onServer(site)[in.Version] {
 		return Publication{}, errorf(Conflict, "this version is on the server already")
 	}
@@ -254,6 +349,10 @@ func (s *Service) RestoreSiteVersion(ctx context.Context, a Actor, name string, 
 	<-done
 	switch {
 	case derr == nil:
+	case ctx.Err() != nil:
+		// The person went away (the request ended): not the target's
+		// fault, nothing to report.
+		return Publication{}, ctx.Err()
 	case childErr != nil && errors.Is(derr, childErr):
 		if worker.CodeOf(childErr) == worker.CodeNotFound {
 			return Publication{}, errorf(NotFound, "this version is not in that backup (it may have been removed meanwhile)")
@@ -262,6 +361,9 @@ func (s *Service) RestoreSiteVersion(ctx context.Context, a Actor, name string, 
 			return Publication{}, errorf(Unavailable, "restoring the version took too long")
 		}
 		return Publication{}, backupFailure(childErr, c, key)
+	case errors.Is(derr, deploy.ErrEmptyArchive):
+		return Publication{}, &Error{Kind: Invalid, Err: derr,
+			Msg: "this version in the backup holds no files that can be restored"}
 	case errors.Is(derr, deploy.ErrBadArchive):
 		// What the unpacking refused (a link, a file name or size beyond
 		// what a site may hold) is in the log, with the file's name.
@@ -269,14 +371,11 @@ func (s *Service) RestoreSiteVersion(ctx context.Context, a Actor, name string, 
 		return Publication{}, &Error{Kind: Invalid, Err: derr,
 			Msg: "this version in the backup cannot be restored: it holds something a published site cannot hold, such as a link or more or larger files than allowed"}
 	default:
-		if ctx.Err() != nil {
-			return Publication{}, ctx.Err()
-		}
 		return Publication{}, newError(Internal, derr)
 	}
 	slog.Info("restored a version from a backup", "site", site, "release", id, "from", in.Version, "backup", in.Backup)
 	s.record(ctx, a, "site.restore-version", site, id+" from "+in.Version+" ("+t.Name+")")
-	st, err := s.store.Site(ctx, site)
+	st, err = s.store.Site(ctx, site)
 	if err != nil {
 		return Publication{}, storeError(err)
 	}

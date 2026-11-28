@@ -156,7 +156,9 @@ A version that is no longer kept on the server can still be in a backup, when th
 
 A restored version is added as a **new version that is not live**, exactly like a version published with `live: false`: it gets a new id, nothing on the server is overwritten, and visitors keep seeing the live version until you make it live as above. Its entry says which version it was restored from (`restored_from`), and that version is no longer offered. Like any new version it counts toward the five that are kept, so restoring can push out the oldest kept one (which a backup then offers in turn).
 
-Looking through the backups connects to every backup target and can take a while. The files that come back are checked like an upload: only files and folders (no links), every name stays inside the version, and the limits of an archive apply. A target that cannot be reached is reported and the others are still listed.
+Looking through the backups connects to every backup target and can take a while. The files that come back are checked like an upload: only files and folders (no links), every name stays inside the version, and the limits of an archive apply. A target that cannot be reached is reported and the others are still listed; so is a target where some backups could not be read through (versions in them may be missing). One look through the backups and one restore run per site at a time; a second one is told to wait until the first is done.
+
+Only the versions published **since the site was created** are offered. A site name can be used again after a site is deleted, and the backups still hold the versions of the earlier site under that name: they are not offered to the new site, not even to admins. Sites from panels too old to have kept the time they were created offer their versions in backups only to admins (signed in, or with an unrestricted write token).
 
 ## Previews
 

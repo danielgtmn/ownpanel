@@ -41,13 +41,14 @@ func (f *mcpTargets) Snapshots(context.Context, target.Config, string) ([]panel.
 		Host: "srv", Parts: []string{"sites"}, Files: 2, Bytes: 20}}, nil
 }
 
-func (f *mcpTargets) SiteVersions(_ context.Context, _ target.Config, _, site string) ([]panel.BackupSiteVersion, error) {
-	return []panel.BackupSiteVersion{{Snapshot: "20261128T030000Z-0123456789abcdef", SnapshotTime: time.Date(2026, 11, 28, 3, 0, 0, 0, time.UTC),
-		Release: "20261001T120000.000Z-abcdef", Files: 1, Bytes: 3}}, nil
+func (f *mcpTargets) SiteVersions(_ context.Context, _ target.Config, _, site string) (panel.BackupSiteScan, error) {
+	// Published after the site was created (only those are its own).
+	return panel.BackupSiteScan{Versions: []panel.BackupSiteVersion{{Snapshot: "20261128T030000Z-0123456789abcdef", SnapshotTime: time.Date(2026, 11, 28, 3, 0, 0, 0, time.UTC),
+		Release: "20991001T120000.000Z-abcdef", Files: 1, Bytes: 3}}}, nil
 }
 
 func (f *mcpTargets) RestoreSiteVersion(_ context.Context, _ target.Config, _, _, _, version string, w io.Writer) error {
-	if version != "20261001T120000.000Z-abcdef" {
+	if version != "20991001T120000.000Z-abcdef" {
 		return &worker.TargetError{Code: worker.CodeNotFound, Msg: "this version is not in the backup"}
 	}
 	tw := tar.NewWriter(w)
@@ -111,7 +112,7 @@ func TestBackupTools(t *testing.T) {
 	ok(t, call_(t, cs, "create_site", map[string]any{"name": "blog", "domains": []string{"blog.example.com"}}), &created)
 	var found siteBackupVersionsOutput
 	ok(t, call_(t, cs, "list_site_versions_in_backups", map[string]any{"site": "blog"}), &found)
-	if len(found.Versions) != 1 || found.Versions[0].Version != "20261001T120000.000Z-abcdef" || found.Versions[0].PublishedAt != "2026-10-01T12:00:00Z" ||
+	if len(found.Versions) != 1 || found.Versions[0].Version != "20991001T120000.000Z-abcdef" || found.Versions[0].PublishedAt != "2099-10-01T12:00:00Z" ||
 		found.Versions[0].Target != added.Target.ID || found.Versions[0].Backup != "20261128T030000Z-0123456789abcdef" {
 		t.Fatalf("%+v", found)
 	}
@@ -120,7 +121,7 @@ func TestBackupTools(t *testing.T) {
 	var pub publishOutput
 	ok(t, call_(t, cs, "restore_site_version_from_backup", args), &pub)
 	if pub.Live || pub.Version == "" || len(pub.Site.Versions) != 1 || !pub.Site.Versions[0].NeverLive ||
-		pub.Site.Versions[0].RestoredFrom != "20261001T120000.000Z-abcdef" {
+		pub.Site.Versions[0].RestoredFrom != "20991001T120000.000Z-abcdef" {
 		t.Fatalf("%+v", pub)
 	}
 	refused(t, call_(t, cs, "restore_site_version_from_backup", args), "already")

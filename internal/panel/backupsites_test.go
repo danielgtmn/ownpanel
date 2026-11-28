@@ -15,6 +15,8 @@ import (
 
 	"github.com/danielgtmn/ownpanel/internal/backup/target"
 	"github.com/danielgtmn/ownpanel/internal/backup/worker"
+	"github.com/danielgtmn/ownpanel/internal/deploy"
+	"github.com/danielgtmn/ownpanel/internal/store"
 	"github.com/danielgtmn/panzerschrank"
 )
 
@@ -25,16 +27,19 @@ type fakeSiteBackups struct {
 	files      map[string]map[string]string   // backup/site/version -> files
 	restoreErr error
 	raw        []byte // a stream to send as it is
+	unread     int
+	// block, when set, holds a restore until it is closed.
+	block chan struct{}
 }
 
-func (f *fakeTargets) SiteVersions(_ context.Context, c target.Config, key, site string) ([]BackupSiteVersion, error) {
+func (f *fakeTargets) SiteVersions(_ context.Context, c target.Config, key, site string) (BackupSiteScan, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "site-versions "+place(c)+" "+site)
 	if f.fail != nil {
-		return nil, f.fail
+		return BackupSiteScan{}, f.fail
 	}
-	return f.sites.versions[site], nil
+	return BackupSiteScan{Versions: f.sites.versions[site], Unread: f.sites.unread}, nil
 }
 
 func (f *fakeTargets) RestoreSiteVersion(_ context.Context, c target.Config, key, backup, site, version string, w io.Writer) error {
@@ -42,6 +47,9 @@ func (f *fakeTargets) RestoreSiteVersion(_ context.Context, c target.Config, key
 	f.calls = append(f.calls, "restore "+place(c)+" "+backup+" "+site+" "+version)
 	sb := f.sites
 	f.mu.Unlock()
+	if sb.block != nil {
+		<-sb.block
+	}
 	if sb.restoreErr != nil {
 		return sb.restoreErr
 	}
@@ -90,7 +98,9 @@ func newSiteBackupWorld(t *testing.T) *siteBackupWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := "20250101T000000.000Z-aaaaaa"
+	// After the sites were created (versions of a site are those published
+	// since it exists).
+	old := time.Now().UTC().Add(time.Hour).Format("20060102T150405.000Z") + "-aaaaaa"
 	t1 := time.Date(2026, 1, 1, 3, 0, 0, 0, time.UTC)
 	t2 := t1.AddDate(0, 0, 1)
 	ft.sites = fakeSiteBackups{
@@ -122,7 +132,7 @@ func TestSiteBackupVersions(t *testing.T) {
 	}
 	v := got.Versions[0]
 	if v.ID != w.old || v.Backup != "20260102T030000Z-0002" || v.Target != w.target || v.TargetName != "Box" ||
-		v.PublishedAt == nil || v.PublishedAt.Year() != 2025 || v.Files != 1 || v.Bytes != 3 {
+		v.PublishedAt == nil || !v.PublishedAt.Equal(deploy.ReleaseTime(w.old)) || v.Files != 1 || v.Bytes != 3 {
 		t.Fatalf("%+v", v)
 	}
 
@@ -277,10 +287,190 @@ func TestSiteBackupPermissions(t *testing.T) {
 			wantKind(t, op(nobody, "bobsite"), Unauthenticated)
 		})
 	}
+	// Only those who may restore are told the site has backups to look in.
+	if v, err := w.svc.Site(ctx, bob, "bobsite"); err != nil || !v.Backups {
+		t.Fatalf("%+v %v", v, err)
+	}
+	for _, a := range []Actor{bobRead, rootRead} {
+		if v, err := w.svc.Site(ctx, a, "bobsite"); err != nil || v.Backups {
+			t.Fatalf("%s: %+v %v", a.tokenName, v, err)
+		}
+	}
 	// Nothing reached the target for them.
 	for _, c := range w.targets.calls {
 		if strings.HasPrefix(c, "site-versions") || strings.HasPrefix(c, "restore") {
 			t.Fatalf("called the target: %v", w.targets.calls)
 		}
+	}
+}
+
+// A site name used again does not offer the versions of the earlier site
+// that are in the backups.
+func TestSiteBackupVersionsOfReusedName(t *testing.T) {
+	w := newSiteBackupWorld(t)
+	ctx := context.Background()
+	if err := w.svc.DeleteSite(ctx, bob, "bobsite"); err != nil {
+		t.Fatal(err)
+	}
+	u := addUser(t, w.svc, "carol", store.RoleMember)
+	carol := Actor{UserID: u.ID, Name: "carol", Via: ViaSession}
+	later := time.Now().Add(2 * time.Hour)
+	w.svc.store.Now = func() time.Time { return later }
+	if _, err := w.svc.SaveSite(ctx, carol, "bobsite", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []Actor{carol, admin} {
+		got, err := w.svc.SiteBackupVersions(ctx, a, "bobsite")
+		if err != nil || len(got.Versions) != 0 {
+			t.Fatalf("%s: %+v %v", a.Name, got, err)
+		}
+		_, err = w.svc.RestoreSiteVersion(ctx, a, "bobsite", RestoreSiteVersionInput{Target: w.target, Backup: "20260102T030000Z-0002", Version: w.old})
+		wantKind(t, err, NotFound)
+	}
+	for _, c := range w.targets.calls {
+		if strings.HasPrefix(c, "restore") {
+			t.Fatalf("restored a version of the earlier site: %v", w.targets.calls)
+		}
+	}
+
+	// A version without a time in its id is not offered either.
+	w.targets.sites.versions["bobsite"] = []BackupSiteVersion{{Snapshot: "20260102T030000Z-0002", SnapshotTime: later, Release: "undated", Files: 1, Bytes: 1}}
+	got, err := w.svc.SiteBackupVersions(ctx, carol, "bobsite")
+	if err != nil || len(got.Versions) != 0 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	_, err = w.svc.RestoreSiteVersion(ctx, carol, "bobsite", RestoreSiteVersionInput{Target: w.target, Backup: "20260102T030000Z-0002", Version: "undated"})
+	wantKind(t, err, NotFound)
+}
+
+// A site from before the panel kept the creation time offers its versions
+// in the backups only to admins.
+func TestSiteBackupVersionsWithoutCreationTime(t *testing.T) {
+	w := newSiteBackupWorld(t)
+	ctx := context.Background()
+	if err := w.svc.DeleteSite(ctx, bob, "bobsite"); err != nil {
+		t.Fatal(err)
+	}
+	w.svc.store.Now = func() time.Time { return time.Time{} }
+	if _, err := w.svc.SaveSite(ctx, bob, "bobsite", nil); err != nil {
+		t.Fatal(err)
+	}
+	w.svc.store.Now = time.Now
+	if st, err := w.svc.store.Site(ctx, "bobsite"); err != nil || !st.CreatedAt.IsZero() {
+		t.Fatalf("%+v %v", st, err)
+	}
+	in := RestoreSiteVersionInput{Target: w.target, Backup: "20260102T030000Z-0002", Version: w.old}
+
+	// The owner: nothing, and the site does not offer the backups.
+	got, err := w.svc.SiteBackupVersions(ctx, bob, "bobsite")
+	if err != nil || len(got.Versions) != 0 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	_, err = w.svc.RestoreSiteVersion(ctx, bob, "bobsite", in)
+	wantKind(t, err, NotFound)
+	if v, err := w.svc.Site(ctx, bob, "bobsite"); err != nil || v.Backups {
+		t.Fatalf("%+v %v", v, err)
+	}
+	// A site-limited admin token neither.
+	limited := rootLimited
+	limited.Sites = []string{"bobsite"}
+	got, err = w.svc.SiteBackupVersions(ctx, limited, "bobsite")
+	if err != nil || len(got.Versions) != 0 {
+		t.Fatalf("%+v %v", got, err)
+	}
+
+	// An admin: every version, also the one published before the site was
+	// deleted.
+	if v, err := w.svc.Site(ctx, admin, "bobsite"); err != nil || !v.Backups {
+		t.Fatalf("%+v %v", v, err)
+	}
+	got, err = w.svc.SiteBackupVersions(ctx, rootWriteTok, "bobsite")
+	if err != nil || len(got.Versions) != 2 || got.Versions[0].ID != w.old || got.Versions[1].ID != w.release {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if _, err := w.svc.RestoreSiteVersion(ctx, admin, "bobsite", in); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Backups that could not be read through are reported along with what was
+// found in the others.
+func TestSiteBackupVersionsUnread(t *testing.T) {
+	w := newSiteBackupWorld(t)
+	w.targets.sites.unread = 1
+	got, err := w.svc.SiteBackupVersions(context.Background(), bob, "bobsite")
+	if err != nil || len(got.Versions) != 1 || len(got.Problems) != 1 || !strings.Contains(got.Problems[0].Error, "missing") {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// One restore per site at a time: a second one, of the same version or
+// another, is told to wait; after the first, the version is there.
+func TestRestoreSiteVersionOneAtATime(t *testing.T) {
+	w := newSiteBackupWorld(t)
+	ctx := context.Background()
+	block := make(chan struct{})
+	w.targets.sites.block = block
+	in := RestoreSiteVersionInput{Target: w.target, Backup: "20260102T030000Z-0002", Version: w.old}
+	first := make(chan error, 1)
+	go func() {
+		_, err := w.svc.RestoreSiteVersion(ctx, bob, "bobsite", in)
+		first <- err
+	}()
+	// Wait until the first restore reached the target.
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		w.targets.mu.Lock()
+		n := len(w.targets.calls)
+		reached := n > 0 && strings.HasPrefix(w.targets.calls[n-1], "restore")
+		w.targets.mu.Unlock()
+		if reached {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the first restore did not start")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	_, err := w.svc.RestoreSiteVersion(ctx, bob, "bobsite", in)
+	wantKind(t, err, Conflict)
+	if !strings.Contains(err.Error(), "already") {
+		t.Fatalf("%v", err)
+	}
+	close(block)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.svc.RestoreSiteVersion(ctx, bob, "bobsite", in)
+	wantKind(t, err, Conflict) // on the server now
+	if n := len(w.svc.deploys.Releases("bobsite")); n != 2 {
+		t.Fatalf("%d releases", n)
+	}
+}
+
+// The person going away during a restore is not a problem of the target.
+func TestRestoreSiteVersionCanceled(t *testing.T) {
+	w := newSiteBackupWorld(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	w.targets.sites.restoreErr = context.Canceled
+	cancel()
+	_, err := w.svc.RestoreSiteVersion(ctx, bob, "bobsite", RestoreSiteVersionInput{Target: w.target, Backup: "20260102T030000Z-0002", Version: w.old})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("%v", err)
+	}
+}
+
+// A version that is in the backup but holds no files is told apart from
+// one that is not there.
+func TestRestoreSiteVersionEmpty(t *testing.T) {
+	w := newSiteBackupWorld(t)
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	tw.WriteHeader(&tar.Header{Name: "sub/", Typeflag: tar.TypeDir, Mode: 0o755})
+	tw.Close()
+	w.targets.sites.raw = buf.Bytes()
+	_, err := w.svc.RestoreSiteVersion(context.Background(), bob, "bobsite", RestoreSiteVersionInput{Target: w.target, Backup: "20260102T030000Z-0002", Version: w.old})
+	wantKind(t, err, Invalid)
+	if !strings.Contains(err.Error(), "no files") {
+		t.Fatalf("%v", err)
 	}
 }

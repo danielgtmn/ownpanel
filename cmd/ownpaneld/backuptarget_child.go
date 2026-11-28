@@ -103,6 +103,10 @@ type targetResponse struct {
 	// SiteVersions: what "site-versions" found, one row per version and
 	// backup that holds it.
 	SiteVersions []siteVersionRow `json:"site_versions,omitempty"`
+	// SiteVersionsUnread: how many backups could not be read through;
+	// SiteVersionsTruncated: there were more versions than were listed.
+	SiteVersionsUnread    int  `json:"site_versions_unread,omitempty"`
+	SiteVersionsTruncated bool `json:"site_versions_truncated,omitempty"`
 }
 
 type siteVersionRow struct {
@@ -590,11 +594,11 @@ func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writ
 		}
 		resp.Forgot = req.ID
 	case "site-versions":
-		rows, err := siteVersions(ctx, r, req.Site)
+		scan, err := siteVersions(ctx, r, req.Site)
 		if err != nil {
 			return resp, err
 		}
-		resp.SiteVersions = rows
+		resp.SiteVersions, resp.SiteVersionsUnread, resp.SiteVersionsTruncated = scan.Rows, scan.Unread, scan.Truncated
 	case "restore-site-version":
 		if err := restoreSiteVersion(ctx, r, req); err != nil {
 			return resp, err

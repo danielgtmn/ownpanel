@@ -50,16 +50,17 @@ func (f *apiTargets) Snapshots(context.Context, target.Config, string) ([]panel.
 		Host: "srv", Parts: []string{"ownpanel.db", "sites"}, Files: 3, Bytes: 300}}, nil
 }
 
-func (f *apiTargets) SiteVersions(_ context.Context, _ target.Config, _, site string) ([]panel.BackupSiteVersion, error) {
+func (f *apiTargets) SiteVersions(_ context.Context, _ target.Config, _, site string) (panel.BackupSiteScan, error) {
 	if site != "blog" {
-		return nil, nil
+		return panel.BackupSiteScan{}, nil
 	}
-	return []panel.BackupSiteVersion{{Snapshot: "20261128T030000Z-0123456789abcdef", SnapshotTime: time.Date(2026, 11, 28, 3, 0, 0, 0, time.UTC),
-		Release: "20261001T120000.000Z-abcdef", Files: 1, Bytes: 3}}, nil
+	// Published after the site was created (only those are its own).
+	return panel.BackupSiteScan{Versions: []panel.BackupSiteVersion{{Snapshot: "20261128T030000Z-0123456789abcdef", SnapshotTime: time.Date(2026, 11, 28, 3, 0, 0, 0, time.UTC),
+		Release: "20991001T120000.000Z-abcdef", Files: 1, Bytes: 3}}}, nil
 }
 
 func (f *apiTargets) RestoreSiteVersion(_ context.Context, _ target.Config, _, backup, site, version string, w io.Writer) error {
-	if site != "blog" || version != "20261001T120000.000Z-abcdef" {
+	if site != "blog" || version != "20991001T120000.000Z-abcdef" {
 		return &worker.TargetError{Code: worker.CodeNotFound, Msg: "this version is not in the backup"}
 	}
 	tw := tar.NewWriter(w)
@@ -235,13 +236,13 @@ func TestSiteBackupVersionEndpoints(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	for _, want := range []string{`"id":"20261001T120000.000Z-abcdef"`, `"published_at":"2026-10-01T12:00:00Z"`, `"target":"` + tid + `"`,
+	for _, want := range []string{`"id":"20991001T120000.000Z-abcdef"`, `"published_at":"2099-10-01T12:00:00Z"`, `"target":"` + tid + `"`,
 		`"target_name":"S3"`, `"backup":"20261128T030000Z-0123456789abcdef"`, `"files":1`, `"bytes":3`} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("answer lacks %s: %s", want, rec.Body)
 		}
 	}
-	body := `{"target":"` + tid + `","backup":"20261128T030000Z-0123456789abcdef","version":"20261001T120000.000Z-abcdef"}`
+	body := `{"target":"` + tid + `","backup":"20261128T030000Z-0123456789abcdef","version":"20991001T120000.000Z-abcdef"}`
 	if rec := e.as("POST", "/api/sites/blog/backup-versions/restore", `{"target":`); rec.Code != 400 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
@@ -250,7 +251,7 @@ func TestSiteBackupVersionEndpoints(t *testing.T) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	p := decode[panel.Publication](t, rec)
-	if p.Live || p.Release == "" || len(p.Versions) != 1 || p.Versions[0].RestoredFrom != "20261001T120000.000Z-abcdef" || !p.Versions[0].Pending {
+	if p.Live || p.Release == "" || len(p.Versions) != 1 || p.Versions[0].RestoredFrom != "20991001T120000.000Z-abcdef" || !p.Versions[0].Pending {
 		t.Fatalf("%s", rec.Body)
 	}
 	if rec := e.as("POST", "/api/sites/blog/backup-versions/restore", body); rec.Code != 409 {

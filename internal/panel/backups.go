@@ -91,7 +91,7 @@ type BackupTargets interface {
 	Snapshots(ctx context.Context, t target.Config, key string) ([]BackupSnapshot, error)
 	// SiteVersions lists the versions of a site in every backup on the
 	// target (one entry per version and backup).
-	SiteVersions(ctx context.Context, t target.Config, key, site string) ([]BackupSiteVersion, error)
+	SiteVersions(ctx context.Context, t target.Config, key, site string) (BackupSiteScan, error)
 	// RestoreSiteVersion writes the files of a version of a site in a
 	// backup to w as an uncompressed tar stream, with names relative to
 	// the version's folder. Untrusted, like an upload. Errors with

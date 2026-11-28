@@ -39,27 +39,37 @@ func checkSiteName(site string) error {
 	return nil
 }
 
+// siteVersionScan is what siteVersions found: the rows, how many backups
+// could not be read through (their versions may be missing or counted
+// short) and whether there were more rows than maxSiteVersionRows.
+type siteVersionScan struct {
+	Rows      []siteVersionRow
+	Unread    int
+	Truncated bool
+}
+
 // siteVersions lists, for every backup, the versions of site it holds,
 // with how many files and bytes each has.
-func siteVersions(ctx context.Context, r *backuprepo.Repo, site string) ([]siteVersionRow, error) {
+func siteVersions(ctx context.Context, r *backuprepo.Repo, site string) (siteVersionScan, error) {
+	scan := siteVersionScan{Rows: []siteVersionRow{}}
 	if err := checkSiteName(site); err != nil {
-		return nil, err
+		return scan, err
 	}
 	infos, err := r.Snapshots(ctx)
 	if err != nil {
-		return nil, err
+		return scan, err
 	}
 	siteDir := "sites/" + site
 	prefix := siteDir + "/releases/"
-	rows := []siteVersionRow{}
 	for _, info := range infos {
 		s, err := r.Snapshot(ctx, info.ID)
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				return scan, ctx.Err()
 			}
 			// A backup whose list cannot be read offers no versions; the
-			// others still do.
+			// others still do. The panel says some may be missing.
+			scan.Unread++
 			continue
 		}
 		byRelease := map[string]int{}
@@ -67,8 +77,11 @@ func siteVersions(ctx context.Context, r *backuprepo.Repo, site string) ([]siteV
 		for e, err := range s.Entries(ctx) {
 			if err != nil {
 				if ctx.Err() != nil {
-					return nil, ctx.Err()
+					return scan, ctx.Err()
 				}
+				// What was read of this backup until here is kept, but
+				// it may be short.
+				scan.Unread++
 				break
 			}
 			if e.Path != siteDir && !strings.HasPrefix(e.Path, siteDir+"/") {
@@ -87,11 +100,12 @@ func siteVersions(ctx context.Context, r *backuprepo.Repo, site string) ([]siteV
 			release, below, _ := strings.Cut(rest, "/")
 			if below == "" {
 				if e.Mode.IsDir() && deploy.ValidReleaseID(release) {
-					if len(rows) >= maxSiteVersionRows {
-						return rows, nil
+					if len(scan.Rows) >= maxSiteVersionRows {
+						scan.Truncated = true
+						return scan, nil
 					}
-					byRelease[release] = len(rows)
-					rows = append(rows, siteVersionRow{Snapshot: info.ID, SnapshotTime: s.Time, Release: release})
+					byRelease[release] = len(scan.Rows)
+					scan.Rows = append(scan.Rows, siteVersionRow{Snapshot: info.ID, SnapshotTime: s.Time, Release: release})
 				}
 				continue
 			}
@@ -99,15 +113,17 @@ func siteVersions(ctx context.Context, r *backuprepo.Repo, site string) ([]siteV
 			if !ok || !e.Mode.IsRegular() {
 				continue
 			}
-			rows[i].Files++
-			rows[i].Bytes += e.Size
+			scan.Rows[i].Files++
+			scan.Rows[i].Bytes += e.Size
 		}
 	}
-	return rows, nil
+	return scan, nil
 }
 
 // restoreSiteVersion writes the files of one version as a tar stream to
-// restoreFD, with names relative to the version's folder.
+// restoreFD, with names relative to the version's folder. A version that
+// is there but holds no files gives an empty stream: the panel refuses it
+// with its own words (deploy.ErrEmptyArchive).
 func restoreSiteVersion(ctx context.Context, r *backuprepo.Repo, req targetRequest) error {
 	if err := checkSiteName(req.Site); err != nil {
 		return err
@@ -124,26 +140,27 @@ func restoreSiteVersion(ctx context.Context, r *backuprepo.Repo, req targetReque
 		return errors.New("no place to write the restored files to")
 	}
 	dir := "sites/" + req.Site + "/releases/" + req.Release
-	sum, err := r.RestoreTar(ctx, req.Snapshot, out, backuprepo.RestoreOptions{Filter: backuprepo.Under(dir), Strip: dir})
+	_, err := r.RestoreTar(ctx, req.Snapshot, out, backuprepo.RestoreOptions{Filter: backuprepo.Under(dir), Strip: dir})
+	if errors.Is(err, backuprepo.ErrNothingSelected) {
+		return &worker.TargetError{Code: worker.CodeNotFound, Msg: "this version is not in the backup"}
+	}
 	if err != nil {
 		return err
-	}
-	if sum.Files == 0 {
-		return &worker.TargetError{Code: worker.CodeNotFound, Msg: "this version is not in the backup"}
 	}
 	return out.Close()
 }
 
 // ---- the panel's side ----
 
-func (childTargets) SiteVersions(ctx context.Context, c target.Config, key, site string) ([]panel.BackupSiteVersion, error) {
+func (childTargets) SiteVersions(ctx context.Context, c target.Config, key, site string) (panel.BackupSiteScan, error) {
 	resp, err := runTargetChild(ctx, targetRequest{Op: "site-versions", Target: c, Key: key, Site: site}, nil)
 	if err != nil {
-		return nil, err
+		return panel.BackupSiteScan{}, err
 	}
-	out := make([]panel.BackupSiteVersion, 0, len(resp.SiteVersions))
+	out := panel.BackupSiteScan{Versions: make([]panel.BackupSiteVersion, 0, len(resp.SiteVersions)),
+		Unread: max(resp.SiteVersionsUnread, 0), Truncated: resp.SiteVersionsTruncated}
 	for _, v := range resp.SiteVersions {
-		out = append(out, panel.BackupSiteVersion{Snapshot: clean(v.Snapshot), SnapshotTime: v.SnapshotTime,
+		out.Versions = append(out.Versions, panel.BackupSiteVersion{Snapshot: clean(v.Snapshot), SnapshotTime: v.SnapshotTime,
 			Release: clean(v.Release), Files: v.Files, Bytes: v.Bytes})
 	}
 	return out, nil

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/danielgtmn/ablage"
 )
@@ -16,6 +17,9 @@ type Site struct {
 	Domains []string
 	OwnerID string // "" while nobody owns it (imported before the first admin)
 	Owner   string // the owner's user name, "" if none
+	// CreatedAt is when the site was created (whole seconds); zero if not
+	// known.
+	CreatedAt time.Time
 }
 
 var errSiteNotFound = notFoundf("site not found")
@@ -53,7 +57,7 @@ func querySites(ctx context.Context, r repos, where ablage.Cond) ([]Site, error)
 	names := make([]string, len(rows))
 	owners := make([]string, 0, len(rows))
 	for i, row := range rows {
-		out[i] = Site{Name: row.ID, Domains: []string{}, OwnerID: deref(row.OwnerID)}
+		out[i] = Site{Name: row.ID, Domains: []string{}, OwnerID: deref(row.OwnerID), CreatedAt: row.CreatedAt}
 		index[row.ID] = i
 		names[i] = row.ID
 		owners = append(owners, out[i].OwnerID)
