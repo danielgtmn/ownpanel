@@ -1,0 +1,98 @@
+/* The recovery key */
+
+.recovery-key {
+  display: grid;
+  grid-template-columns: repeat(4, max-content);
+  justify-content: center;
+  gap: 0.5rem 1rem;
+  margin: 0;
+  padding: 1rem;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-muted);
+  font-family: var(--ui-font-mono, ui-monospace, monospace);
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  list-style: none;
+  user-select: all;
+}
+
+.recovery-key-print-title {
+  display: none;
+}
+
+.recovery-key-note {
+  margin: 0.75rem 0 0;
+  font-size: 0.875rem;
+}
+
+.recovery-key-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.recovery-key-confirm {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 0.625rem;
+}
+
+.recovery-key-confirm [data-slot='checkbox'] {
+  flex: none;
+  margin-top: 0.2rem;
+}
+
+.recovery-key-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+@media (max-width: 480px) {
+  .recovery-key {
+    grid-template-columns: repeat(3, max-content);
+    gap: 0.5rem 0.75rem;
+    font-size: 1.0625rem;
+  }
+}
+
+/* Printing while the key is shown prints only the key. Other pages print as usual. */
+@media print {
+  /* The page under the dialog is taken out entirely, not just hidden: a long page would otherwise still print as
+     many empty sheets, with the key on one of them. */
+  body:has(.recovery-key-print) > :not(:has(.recovery-key-print)),
+  body:has(.recovery-key-print) #root > :not(:has(.recovery-key-print)) {
+    display: none;
+  }
+
+  body:has(.recovery-key-print) * {
+    visibility: hidden;
+  }
+
+  body:has(.recovery-key-print) .recovery-key-print,
+  body:has(.recovery-key-print) .recovery-key-print * {
+    visibility: visible;
+  }
+
+  .recovery-key-print {
+    position: fixed;
+    inset: 0;
+    padding: 2rem;
+    color: black;
+    background: white;
+  }
+
+  .recovery-key-print-title {
+    display: block;
+    font-size: 1.25rem;
+    font-weight: 650;
+  }
+
+  .recovery-key {
+    border-color: black;
+    background: white;
+    color: black;
+  }
+}

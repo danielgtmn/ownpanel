@@ -50,9 +50,9 @@ Every id the API returns or takes is a **string**: `"id": "42"`, `"connection_id
 
 ## Objects
 
-**Site:** `{"name", "domains": [..], "owner", "current_release", "releases": [..], "versions": [Version, …], "preview_addresses": bool}`. `releases` lists version ids oldest first; `current_release` is empty until a version is live. `versions` lists the same versions newest first with their state; `preview_addresses` tells whether versions can be opened on an address of their own (an admin set a domain for previews).
+**Site:** `{"name", "domains": [..], "owner", "current_release", "releases": [..], "versions": [Version, …], "preview_addresses": bool, "backups": bool}`. `backups` is only in the answer to `GET /api/sites/{name}`: true when backup targets are set up and the caller may restore versions of the site (not for read-only tokens), so older versions can be looked for in backups. `releases` lists version ids oldest first; `current_release` is empty until a version is live. `versions` lists the same versions newest first with their state; `preview_addresses` tells whether versions can be opened on an address of their own (an admin set a domain for previews).
 
-**Version:** `{"id", "live": bool, "pending": bool, "preview_url", "pull_request"}`. `pending` is true for a version published without making it live that has not been live since. `preview_url` opens the version (live or not) and works for anyone who has it; `""` without a domain for previews. `pull_request` is the number of the pull request the version is the preview of (left out for other versions); such a version is removed when the pull request is closed, unless it was made live. See [[Sites and Publishing|Sites-and-Publishing#previews-of-pull-requests]].
+**Version:** `{"id", "live": bool, "pending": bool, "preview_url", "pull_request", "restored_from"}`. `restored_from` is the id of the version in a backup this one was restored from (left out for other versions). `pending` is true for a version published without making it live that has not been live since. `preview_url` opens the version (live or not) and works for anyone who has it; `""` without a domain for previews. `pull_request` is the number of the pull request the version is the preview of (left out for other versions); such a version is removed when the pull request is closed, unless it was made live. See [[Sites and Publishing|Sites-and-Publishing#previews-of-pull-requests]].
 
 **Publication** (the answer to publishing): a Site plus `{"published_release", "published_live": bool, "preview_url"}` for the new version. When only the web server could not be updated (`502`), the answer carries the Publication next to `error`: the version exists.
 
@@ -154,6 +154,8 @@ Domains whose DNS is managed elsewhere: kept in your panel as domains of their o
 | `DELETE` | `/api/sites/{name}` | write, unrestricted | | `204` |
 | `POST` | `/api/sites/{name}/deployments` | write, own site | raw `.zip` or `.tar.gz` body; `?live=false` adds the version without making it live | `201` Publication |
 | `POST` | `/api/sites/{name}/rollback` | write, own site | optional `{"release": "<id>"}`; no body means the last earlier version that was live | Site |
+| `GET` | `/api/sites/{name}/backup-versions` | write, own site | | `{"versions": [{"id", "published_at", "target", "target_name", "backup", "backup_time", "files", "bytes"}, …], "problems": [{"target", "target_name", "error"}, …]}`: the versions in backups that are not on the server, newest first, each with the newest backup that holds it. Connects to every backup target; one that cannot be read is in `problems`, with what is wrong in plain words (details in the server log). Only versions published since the site was created; `409` while the backups of the site are being looked through already. Empty lists without backup targets. See [[Sites and Publishing\|Sites-and-Publishing#getting-an-older-version-back-from-a-backup]] |
+| `POST` | `/api/sites/{name}/backup-versions/restore` | write, own site | `{"target", "backup", "version"}` from the list | `201` Publication: the version is added as a new one that is not live (`published_live: false`). `404` when the target, the backup or the version in it is not there, `409` when the version is on the server already or another version of the site is being restored, `400` when what came back is not a valid version, `503` when the target cannot be reached |
 | `GET` | `/api/sites/{name}/icon` | anyone, own site | | the icon of the live version: a `<link rel="icon">` (or `shortcut icon`, `apple-touch-icon`) in `index.html` pointing at a file in the same version or a `data:` URL up to 64 KB, else `favicon.svg`, `favicon.png`, `favicon.ico` or `apple-touch-icon.png`; PNG, ICO, SVG, WebP, GIF or JPEG up to 256 KB. Nothing is fetched from elsewhere. `404` if there is none |
 | `POST` | `/api/sites/{name}/builds` | admins (signed in, or an unrestricted write token) | `multipart/form-data` with two parts in this order: `settings` (JSON `{"command", "output", "image", "env": {..}, "secrets": {..}, "live"}`) and `source` (the source tree as `.tar.gz`, up to 512 MB) | `201` Build result once the build has ended. A build that ran and failed answers `422` with `"code": "build_failed"` next to the result; one replaced by a newer build of the site before it started `409` with `"code": "build_replaced"`. `429` when the build service is busy, `502` when it is unavailable. See [[Sites and Publishing\|Sites-and-Publishing#building-a-site-from-its-source]] |
 | `GET` | `/api/sites/{name}/source` | anyone, own site | | Site source. Asks GitHub (through the list kept for a minute) whether the repository is still there and refreshes its name |
@@ -232,6 +234,37 @@ Domains whose DNS is managed elsewhere: kept in your panel as domains of their o
 | `POST` | `/api/redirects` | write; domain redirects need a token that is not limited to sites | `{"source_domain", "source_path", "target", "code", "keep_path", "keep_query"}` | `201` Redirect |
 | `PUT` | `/api/redirects/{id}` | write; owner, admin, or (path redirects) whoever may change the site | same as `POST` | Redirect |
 | `DELETE` | `/api/redirects/{id}` | same | | `204` |
+
+### Backups
+
+Scheduled backups to S3 or SFTP ([[Backup and Restore|Backup-and-Restore#scheduled-backups-in-the-panel]]). Admins only (a password sign-in or an unrestricted `write` token); members and other tokens get `403` (`404` for the recovery key).
+
+| Method | Path | Request | Response |
+|---|---|---|---|
+| `GET` | `/api/backups` | | `{"scheduled", "can_connect", "recovery_key_set", "recovery_key_unconfirmed", "targets": [Backup target, …]}`. `recovery_key_set`: targets use a recovery key (a failed first try does not count); `recovery_key_unconfirmed`: nobody confirmed yet that it is kept safe, so the page can fetch it again. `scheduled` is false when the server was not installed with `install.sh`: then nothing runs on a schedule and "back up now" answers `409` |
+| `POST` | `/api/backups/test` | Target settings | `{"ok", "state", "error"}`: writes, reads and deletes a small object. `state` is `empty` (nothing set up there), `ours` (backups this server's recovery key opens) or `other` (backups made with another key). A failed connection is `200` with `ok: false` and `error`, in plain words (details in the server log) |
+| `POST` | `/api/backups/targets` | `{"name", "settings": Target settings, "schedule": Schedule (optional), "retention": Retention (optional)}` | `201` `{"target": Backup target, "recovery_key"}`. Sets the target up. `recovery_key` is there until an admin confirms it is kept safe (below); after that it is never shown again. `409` for a name in use or a place with backups made with another key, `503` when the target cannot be reached |
+| `GET` | `/api/backups/targets/{id}` | | Backup target |
+| `PATCH` | `/api/backups/targets/{id}` | `{"name"}` and/or `{"settings": Target settings}` | Backup target. Secret settings left empty keep the stored ones (as long as the type stays). New settings are tested and must lead to the same backups (`409` otherwise) |
+| `DELETE` | `/api/backups/targets/{id}` | | `204`. The backups on the target stay |
+| `POST` | `/api/backups/targets/{id}/test` | | `{"ok", "state", "error"}` as above; `ok` only when the target's own backups are there. The result is kept in `checked_at`, `check_error` |
+| `PUT` | `/api/backups/targets/{id}/schedule` | Schedule | Backup target |
+| `PUT` | `/api/backups/targets/{id}/retention` | Retention | Backup target |
+| `POST` | `/api/backups/targets/{id}/run` | | `202` Backup target with `requested: true`. `409` while another "back up now" waits or a backup to this target runs. A request that waited more than 15 minutes while no backup ran (`request_stuck`) is replaced |
+| `GET` | `/api/backups/targets/{id}/runs?limit=20` | `limit` 1 to 100 | `{"runs": [Backup run, …]}`, newest first |
+| `GET` | `/api/backups/recovery-key` | | `{"recovery_key"}` while nobody confirmed it is kept safe; `404` before the first target and after it was confirmed (and for anyone but an admin) |
+| `POST` | `/api/backups/recovery-key/confirm` | | `204`. An admin keeps the key safe: it is not handed out again. Confirming again changes nothing; `404` before there is a key |
+| `GET` | `/api/backups/targets/{id}/snapshots` | | `{"snapshots": [{"id", "time", "host", "parts", "files", "bytes", "error"}, …]}`, newest first; connects to the target. `409` while a clean-up holds it |
+
+**Target settings:** `{"type": "s3" or "sftp", …}` with the fields of the settings file ([[Backup and Restore|Backup-and-Restore#settings]]), except that an SFTP key is given as `private_key` (its text) instead of `private_key_file`. `secret_access_key`, `password`, `private_key` and `private_key_passphrase` are only ever written, never returned.
+
+**Schedule:** `{"times": ["03:00", "15:30"], "alert_after_days": 3}`: daily times in the server's time zone (empty: only when asked); mail the admins when no backup worked for that many days (0: never). Default for a new target: `03:00`, 3 days.
+
+**Retention:** `{"last": 0, "daily": 7, "weekly": 4, "monthly": 6}` (the default): keep the newest `last`, and the newest of each of the last `daily` days, `weekly` weeks and `monthly` months. At least one must be above 0.
+
+**Backup target:** `{"id", "name", "type", "description", "settings", "credentials_set", "repository_id", "schedule", "retention", "next_run", "last_run", "last_success", "overdue", "running", "requested", "request_stuck", "checked_at", "check_error", "created_by", "created_at", "updated_at"}`. `settings` has no secrets; `credentials_set` names the stored ones (`["secret_access_key"]`). `running` is `{"trigger", "started_at"}` or `null`; `requested` means "back up now" waits for the worker; `request_stuck` means it waited more than 15 minutes while no backup ran (the server's backup service does not take it up), and asking again replaces it.
+
+**Backup run:** `{"id", "trigger", "status", "started_at", "finished_at", "snapshot_id", "files", "bytes", "new_bytes", "uploaded", "pruned", "error", "skipped", "skipped_first": [{"path", "reason"}, …]}`. `trigger` is `schedule` or `manual`, `status` `succeeded` or `failed`; `error` on a run that succeeded says what went wrong after the backup (removing old ones). `error` describes the problem in plain words (the address cannot be reached, the sign-in was refused, the host key does not match, the bucket does not exist, …); the technical details are in the server log. `skipped` counts the files the backup left out because they could not be read (or are special files such as sockets), `skipped_first` names the first five; the rest of the backup is complete.
 
 ### GitHub
 
@@ -318,6 +351,15 @@ Connecting an account is a browser flow with a stop at GitHub ([[GitHub|GitHub]]
 | `GET` | `/imports/{id}` | mail read, own | | Import with `failures` |
 | `DELETE` | `/imports/{id}` | mail write, own | | `204`; cancels an unfinished import (copied mail stays) or removes a finished one from the list |
 | `GET` | `/export` | mail write, own | | `application/zip`, attachment `mail-<address>-<date>.zip`, streamed: `manifest.json` and one mboxrd file per folder. One export per mailbox at a time (`409`), four in the service (`429`). A connection cut before the end means the zip is incomplete |
+
+**Restoring a mailbox from a backup** (see [[Backup and Restore|Backup-and-Restore#restore-one-mailbox]]): mail write and owning the mail domain or being an admin, like importing; another person's mailbox answers `404`. **Mailbox backups:** `{"backups": [{"target", "target_name", "snapshot", "time"}], "unavailable": [{"target", "target_name", "error"}]}`, newest first. **Restore:** `{"id", "address", "state", "target", "target_name", "snapshot", "snapshot_time", "folder", "fetched", "fetched_bytes", "size", "sent", "import", "messages", "copied", "skipped", "failed", "left_out", "renamed", "no_index", "error", "started_by", "started_at", "finished_at"}`; `state` is `fetching` (from the backup), `handover` (to the mail server, `sent` of `size` bytes), `importing`, `done`, `failed` or `cancelled`; `import` is the mail server's Import once there is one.
+
+| Method | Path below `/api/mail/domains/{domain}/mailboxes/{local_part}` | Who | Body | Answer |
+|---|---|---|---|---|
+| `GET` | `/backups` | mail write, own | | Mailbox backups: the backups with mail made after the mailbox was created. Reads every target |
+| `POST` | `/restore` | mail write, own | `{"target", "snapshot", "folder"}`; `folder` (no `/`, not INBOX, at most 100 characters) defaults to `Restored <date>` | `202` Restore. `409` while one runs for the mailbox or when restoring is not available, `429` when two run on the server already |
+| `GET` | `/restore` | mail read, own | | the Restore under way or the last one, `null` when there was none since the panel started |
+| `DELETE` | `/restore` | mail write, own | | `204`; stops it (mail put back so far stays). `404` when none runs |
 
 A change that is saved but could not be sent to the mail service answers `502` with "saved, but the mail server could not be updated yet"; the panel keeps retrying. Without a mail service (`-mail-admin` not set) everything is stored, and `GET /api/mail/status` says the service is not set up.
 

@@ -289,7 +289,7 @@ func (s *Service) versionsView(site string) []Version {
 	for _, r := range slices.Backward(releases) {
 		_, pr, _ := parsePreviewTag(s.deploys.Tag(site, r))
 		out = append(out, Version{ID: r, Live: r == cur, Pending: s.deploys.Pending(site, r), PreviewURL: s.previewURL(site, r),
-			PullRequest: pr})
+			PullRequest: pr, RestoredFrom: s.deploys.RestoredFrom(site, r)})
 	}
 	return out
 }

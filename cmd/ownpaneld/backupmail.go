@@ -93,6 +93,15 @@ func asOwner(ctx context.Context, fi fs.FileInfo, what string, args ...string) (
 	if !ok || os.Geteuid() != 0 || st.Uid == 0 {
 		return nil, nil
 	}
+	return asUser(ctx, st.Uid, st.Gid, what, args...)
+}
+
+// asUser is asOwner for a given uid and gid (never 0), with no extra
+// groups.
+func asUser(ctx context.Context, uid, gid uint32, what string, args ...string) (func(w io.Writer) error, error) {
+	if uid == 0 {
+		return nil, fmt.Errorf("%s: refusing to run it as root", what)
+	}
 	self, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -103,7 +112,7 @@ func asOwner(ctx context.Context, fi fs.FileInfo, what string, args ...string) (
 		cmd.Dir = "/"
 		cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "TMPDIR=" + os.TempDir()}
 		cmd.Stdout, cmd.Stderr = w, &cleanWriter{w: os.Stderr}
-		cmd.SysProcAttr = childAttr(&syscall.Credential{Uid: st.Uid, Gid: st.Gid, Groups: []uint32{}})
+		cmd.SysProcAttr = childAttr(&syscall.Credential{Uid: uid, Gid: gid, Groups: []uint32{}})
 		if err := cmd.Run(); err != nil {
 			if ctx.Err() != nil {
 				return fmt.Errorf("%s: %w", what, ctx.Err())

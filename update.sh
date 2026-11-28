@@ -196,7 +196,7 @@ previous_files() {
   printf '%s\n' "$BIN/ownpaneld" "$BIN/caddy" "$UNITS/ownpaneld.service" "$UNITS/ownpanel-caddy.service" \
     "$UNITS/ownpanel-mail.service" "$UNITS/ownpanel-build.service" "$UNITS/ownpanel-build-setup.service" \
     "$UNITS/ownpanel-apps.service" "$UNITS/ownpanel-apps-runtime.service" "$UNITS/ownpanel-apps-setup.service" \
-    "$ETC/caddy-bootstrap.json" "$RELEASE_FILE" "$ENV_FILE"
+    "$UNITS/ownpanel-backup.service" "$ETC/caddy-bootstrap.json" "$RELEASE_FILE" "$ENV_FILE"
 }
 
 keep_previous() {
@@ -274,6 +274,11 @@ rollback() {
     systemctl disable --now ownpanel-apps-resolvers.path ownpanel-apps ownpanel-apps-runtime ownpanel-apps-setup 2>/dev/null || true
     rm -f -- "${UNITS:?}/ownpanel-apps.service" "${UNITS:?}/ownpanel-apps-runtime.service" "${UNITS:?}/ownpanel-apps-setup.service" "${UNITS:?}/nftables.service.d/ownpanel-apps.conf" \
       "${UNITS:?}/ownpanel-apps-resolvers.path" "${UNITS:?}/ownpanel-apps-resolvers.service"
+  fi
+  # Nor a version from before scheduled backups the backup worker.
+  if [ ! -f "$UNITS/ownpanel-backup.service.previous" ] && [ -f "$UNITS/ownpanel-backup.service" ]; then
+    systemctl disable --now ownpanel-backup.path ownpanel-backup.timer 2>/dev/null || true
+    rm -f -- "${UNITS:?}/ownpanel-backup.service" "${UNITS:?}/ownpanel-backup.path" "${UNITS:?}/ownpanel-backup.timer"
   fi
   systemctl daemon-reload
   systemctl start ownpanel-caddy ownpaneld || true

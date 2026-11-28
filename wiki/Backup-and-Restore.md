@@ -67,7 +67,7 @@ Notes:
 
 ## Backup targets
 
-`ownpaneld backup-target` backs the server up to a place off the server: S3 or S3-compatible object storage (AWS, Hetzner Object Storage, Backblaze B2, MinIO), an SFTP server such as a Hetzner Storage Box, or a local directory (a mounted disk). Backups there are encrypted and incremental: after the first run, only new and changed files are sent. Restoring from a target with the command line and scheduled backups in the panel are being built (issue #158).
+`ownpaneld backup-target` backs the server up to a place off the server: S3 or S3-compatible object storage (AWS, Hetzner Object Storage, Backblaze B2, MinIO), an SFTP server such as a Hetzner Storage Box, or a local directory (a mounted disk). Backups there are encrypted and incremental: after the first run, only new and changed files are sent. A server is restored from a target with `ownpaneld restore` (see [below](#restore-from-a-backup-target)). To back up on a schedule, set the target up in the panel instead (see [Scheduled backups in the panel](#scheduled-backups-in-the-panel)).
 
 ```sh
 sudo ownpaneld backup-target init  -data /var/lib/ownpanel   # once: set up the target, shows the recovery key
@@ -211,3 +211,91 @@ A backup target holds only encrypted data:
 - **Safe to interrupt.** The list of files is written last, after checking that every piece it needs is on the target. A backup that stops leaves no snapshot, only pieces nobody uses; the next clean-up removes them.
 - **Clean-up.** Old snapshots are removed by a retention rule (for example 7 daily, 4 weekly, 6 monthly), then every piece that no remaining snapshot uses. Only one backup or clean-up writes at a time. A lock left by a crashed run is taken over after it was not renewed for 30 minutes, judged by the storage's own clock. It is taken over at once only by the same installation of ownpanel, in the same boot of the server, under the same host name and in the same process namespace, when its process is gone; another server that happens to have the same name, or a second installation in a container on the same machine, waits the full 30 minutes. A snapshot that can no longer be read stops the clean-up (nothing is deleted then); once you know it is damaged for good, you can forget that one snapshot and the clean-up goes on.
 - **Restore** can take a whole snapshot or only a part, such as one mailbox or one site version, and never overwrites existing files; folders that exist keep their permissions. A restore of a part that is not in the snapshot fails instead of restoring nothing. A snapshot that would place a file below a link is refused, so a restore never writes outside the part you chose.
+
+### Restore from a backup target
+
+Restores a whole server from a backup on a backup target. It needs only the target's settings and the recovery key: the old server and its `secret.key` may be gone.
+
+1. Install ownpanel on the new server with `install.sh` (see [[Installation|Installation]]), so the users (`ownpanel-backup` among them), units and directories exist.
+2. Write the target's settings to `/etc/ownpanel/backup-target.json` as described under [Settings](#settings) (root, mode 0600; with an SSH key, that file too). It is the same file the backups were made with; copy it from your notes or the old server.
+3. Stop the services: `systemctl stop ownpaneld ownpanel-mail ownpanel-caddy`. The restore refuses to run while one of them runs.
+4. List the backups and restore one; the command asks for the recovery key:
+
+```sh
+sudo ownpaneld restore -list
+sudo ownpaneld restore -snapshot latest -move-aside
+```
+
+5. Start the services again: `systemctl start ownpanel-caddy ownpanel-mail ownpaneld`, restore your `ownpaneld.env` flags (`-server-ip` in particular if the address changed), and check that you can sign in, the sites answer and the mailboxes are there.
+6. To go on backing up to the same target from the new server, copy `/etc/ownpanel/backup-target.key` from the old server if you still have it (it is sealed with `secret.key`, which the restore brought back), or give the recovery key to each `backup-target` run in `OWNPANEL_BACKUP_RECOVERY_KEY`. `backup-target init` refuses a target that is set up already.
+
+| Flag | Default | |
+|---|---|---|
+| `-target` | `/etc/ownpanel/backup-target.json` | the settings, as for `backup-target`; `OWNPANEL_BACKUP_*` variables override them |
+| `-list` | | show the backups (time in UTC, the server they came from, number of files, size, parts) and stop |
+| `-snapshot` | | the backup to restore: its id from `-list`, or `latest` |
+| `-recovery-key-file` | | read the recovery key from this file. Without it, the key comes from `OWNPANEL_BACKUP_RECOVERY_KEY`, else the command asks for it (it is not shown while you type), or reads the first line of its input when that is not a terminal. There is no flag for the key itself, so it does not end up in the shell history or the process list |
+| `-move-aside` | off | rename data that is in the way instead of stopping (see below) |
+| `-no-mail` | off | leave the stored mail out (it is not downloaded either) |
+| `-data` | `/var/lib/ownpanel` | data directory of the daemon |
+| `-mail-data` | `/var/lib/ownpanel-mail` | data directory of the mail service |
+| `-caddy-storage` | `/var/lib/ownpanel-caddy/storage` | Caddy's certificates; if `/var/lib/ownpanel-caddy` does not exist, `caddy` in the data directory |
+
+What it does:
+
+- **Who does what.** As with a backup, root never connects to the target: downloading and decrypting happen in a process running as the user `ownpanel-backup`, which passes the backup on to root as one stream, first the list of files, then their content. Root only writes that stream below the data directories.
+- **Never overwrites.** Before it writes anything, it checks from the list of files that none of what the backup holds exists yet: `ownpanel.db`, `secret.key`, `sites` and `mail-tls` in the data directory, the files and folders of Caddy's storage, and those of the mail data. A freshly installed server that ran once has its own database, key, certificates and mail index already, so the restore stops and names them. Remove them yourself, or add `-move-aside`: each one is then renamed to `<name>.before-restore-<UTC time>` next to where it was (a database together with its `-wal` and `-shm` files). Delete those copies once the restored server runs. Other files in these directories stay as they are.
+- **Owners.** Run as root, everything restored belongs to the owner of the directory it goes into (`ownpanel`, `ownpanel-mail`, `caddy`); a directory that does not exist yet is created for that user (mode 0700). Modes and times come from the backup.
+- **Stale journals.** `-wal`, `-shm` and `-journal` files of a database that is no longer there are removed, so SQLite does not apply them to the restored database.
+- **Mail.** It leaves the empty file `restored` in the mail data, as the archive restore does: the mail service renumbers its folders at the next start, so mail programs load them again. Mail that arrived after the backup is lost unless the sending servers deliver it again.
+- **Everything from the target is untrusted,** and so is what the `ownpanel-backup` process passes on. Every piece is checked against its encrypted name before it is passed on; root checks every entry again: files are written only below the directory they belong in, never below a link, only into folders the backup created before them, and only under names the list of files promised. Every link is followed as the file system will follow it, through the other links in the backup; one that leads outside its part (outside `sites`, say), through more than 40 links, or to something that was already there is refused, from the list before anything is written. Journals of a database (`-wal`, `-shm`, `-journal`) are never restored, and those next to a database the restore does not replace stay. A stream that ends before the list is complete is an error.
+- If it stops in the middle (a lost connection, a full disk), what it wrote stays. Remove it (or move it aside again) and run the restore once more.
+
+## Scheduled backups in the panel
+
+Administrators set backup targets up in the panel (the API and the web page; agents can see the state, list backups and start one). The server then backs up to each target on its own, at the times set for it, and removes old backups by its retention rule. The backups are the same as those of `ownpaneld backup-target`: encrypted, incremental, in the format described above.
+
+The **Backups** page (in the rail, administrators only) does all of it: choose a Hetzner Storage Box, another server you can sign in to, or cloud storage, fill in the settings (it shows where to find the Storage Box's fingerprint and the address and region of common providers) and test the connection before saving. After the first place is set up, the page shows the recovery key in groups of five, with copy and print; it only closes after you confirm you saved it, and until then it comes back when the page is opened again (after a reload, a lost answer, or for another administrator). Each place then shows when it is backed up, which backups are kept, the last good backup, "back up now" with its progress (and a warning when the request was not taken up for 15 minutes), the recent runs (size, how long they took, what went wrong in plain words, and the files a backup had to leave out) and the backups stored there. Removing a place keeps the backups at the provider.
+
+- **Targets:** S3 or S3-compatible storage and SFTP servers, with the settings of the table above (a private key is pasted in, not given as a file). A local directory can only be used from the command line. Before a target is added the panel tests it: it writes, reads back and deletes a small object, which also checks the credentials and, for SFTP, the server's host key.
+- **The recovery key** is made when the first target is set up and shown in the answer to adding it. Write it down and keep it somewhere other than the server: without it nobody can read the backups. Until an admin confirms it is kept safe, the panel shows it again (after a reload, or when the answer got lost); after that, never. Every target uses the same key. The panel keeps it only sealed with the server's `secret.key`.
+- A target that already holds backups made with this server's recovery key (one that was removed from the panel and is added again) is taken as it is. One with backups made with another key is refused: choose another bucket or folder.
+- **Schedule:** daily times in the server's time zone (default `03:00`; several are allowed, none means only when asked). A new target waits for its first time. A backup starts within about five minutes after its time.
+- **Retention:** after each backup, old ones are removed: by default the newest of each of the last 7 days, 4 weeks and 6 months; also the newest *n* (`last`).
+- **Back up now** starts a backup at once (the root-side worker picks it up within seconds).
+- **Results:** every run is in the activity log (`backup.run`) and in the target's history (the newest 100), with the files it had to leave out (count and the first five by name). A problem is described in plain words (the address cannot be reached, the sign-in was refused, the host key does not match, the bucket or folder does not exist, no permission, the target is full, …); the technical error is only in the server log (`journalctl -u ownpaneld`, without credentials). When a backup fails, the administrators get a mail (at most one per target every 12 hours); when no backup worked for longer than the set number of days (default 3, 0 turns it off), they get one too, and again after as many days if it stays so. Mails go to every administrator with an e-mail address, from `no-reply@` the panel's domain (or a parent domain of it) when that is an active mail domain of this server, like password reset mails. When no mail can be sent, the activity log says so (`backup.alert_failed`, or in the `backup.overdue` entry).
+- Removing a target from the panel keeps the backups on it.
+
+### How the panel hands the work over
+
+The panel runs without root and never backs up itself. Like updates, it leaves files for a root-side worker, `ownpanel-backup.service`, in `/var/lib/ownpanel-backup-worker/requests` (root:ownpanel, mode 1770):
+
+| File | Written by | What |
+|---|---|---|
+| `job` | the panel, mode 0600 | the targets with their settings and credentials, the schedules, the retention rules and the recovery key, **sealed** with the panel's `secret.key`; written again on every change and when the panel starts |
+| `request.json` | the panel | "back up now": exactly `{"id":"<32 hex>","target":"<id>"}` |
+| `status.json` | the worker, mode 0640 | the backup under way and the results of the last 50 runs, which the panel takes into its database |
+
+`ownpanel-backup.timer` starts the worker every five minutes and `ownpanel-backup.path` when a request appears. The worker (`ownpaneld backup-worker`) first renames `request.json` into its own directory (so it cannot be swapped afterwards) and accepts only a small regular file of the panel's user in exactly that form. It reads `job` and `secret.key` through a process running as the panel's user, so root never opens a file in a place the panel controls, and only uses the job after it opened with the key (it was written by the panel, unchanged) and every value passed the same checks as the settings file (unknown fields are refused). Credentials and the recovery key are never on disk in the clear and never in a file anyone else can read. Then it works like `ownpaneld backup-target run` and `prune`: the parts are read by processes running as their owners, and only a process running as `ownpanel-backup` talks to the target. Its own state (when each target was last due, the results) is in `/var/lib/ownpanel-backup-worker/state` (root, 0700).
+
+Testing a target, setting it up and listing its backups happen in the panel itself, through the same process the worker uses, running as the panel's user.
+
+### Restoring a site version from the panel
+
+Whoever may publish to a site can get back a version of it that is no longer on the server but still in a backup (see [[Sites and Publishing|Sites-and-Publishing#getting-an-older-version-back-from-a-backup]]). It is added as a new version that is not live; nothing on the server is overwritten.
+
+It goes the way listing backups does, never through root: the panel starts the same process that talks to the target (`ownpaneld backup-target-child`), as its own user, with the target's settings and the recovery key on a pipe. To find versions it reads the lists of files of every backup (only the part `sites/<site>/releases/`); to restore one, it writes the version's files as a tar stream to a second pipe. The panel trusts nothing that comes back: ids are checked, and the stream is unpacked like an uploaded archive (only files and folders, names inside the version, the size and file limits of a release) before the version is put in place. A restore runs for at most an hour. It is recorded in the activity log (`site.restore-version`).
+
+### Restore one mailbox
+
+On a mailbox's row (**Mail** → the domain → **Restore from backup**), choose a backup and a name for a new folder (default `Restored <today's date>`). The mail the mailbox had in that backup is put back below the new folder, with its folders (`Restored 2026-11-28/INBOX`, `Restored 2026-11-28/Projects/…`), read and other marks and received dates. Nothing in the mailbox is overwritten or deleted; restoring the same backup into the same folder again adds nothing. Messages that were marked as deleted in the backup are left out. The restore runs in the background with its progress on the mailbox's row, and ends with an entry in the activity log (`mail.mailbox.restored`, or `mail.mailbox.restore-failed`/`-cancelled`).
+
+- **Who:** whoever may import mail into the mailbox: administrators and the owner of the mail domain, signed in or with an unrestricted write token. Others get "not found". Agents can do it too (`restore_mailbox`).
+- **Which backups:** those of every target that hold mail and were made after the mailbox was created (a mailbox's mail is kept under an id that is never used again, so older backups cannot hold it).
+- **How it gets there:** the panel runs the same process as for listing backups, as its own user. It fetches the mailbox's messages and the backup's mail index, reads the index of only this mailbox (read-only, every name and mark checked, at most 5 million messages and 10,000 folders), and writes a file in the form of **Download all mail** into the panel's temporary folder (`/var/lib/ownpanel/tmp`). The panel then hands that file to the mail service through its import of uploaded files, which puts the mail into the mailbox like any import (quota, message size limit, free space). The panel never writes into the mail service's data. Messages larger than 256 MB are left out, the work stops before less than 1 GB is free on the disk, and a mailbox whose mail packs to more than 20 GB cannot be restored this way.
+- Messages that arrived after the backup's copy of the index was taken go to `INBOX (2)` below the new folder, without marks.
+- A folder whose name is taken below the new folder gets `(2)`, `(3)`, … added; one whose name would be longer than 255 bytes there is shortened (and goes right below the new folder if its parents already fill the name). The restore says how many folders got another name. The new folder's own name may be at most 100 characters and 200 bytes, so the backup's folders have room below it.
+- Only folders below the new folder are imported: no name in the restored mail leads into the mailbox's other folders.
+- The work stops as soon as the fetched mail passes 20 GB, and free space is checked while the index is fetched and while the file for the mail service is written, not only while messages are fetched. The backup's index is read only from plain tables, with each value at most 1 MB and for at most ten minutes; otherwise the messages go into one folder without marks.
+- The list of backups on the restore dialog is kept for 30 seconds per mailbox, and only one is made at a time, as making it reads every backup target.
+- A restore lives in the panel's memory: after a restart of the panel it is gone from the page, but an import that had started goes on and shows under the mailbox's imports.

@@ -32,6 +32,7 @@ import { RunsSection } from './RunsSection.tsx'
 import { SiteFormDialog } from './SiteFormDialog.tsx'
 import { SourceSection } from './SourceSection.tsx'
 import { VersionsSection } from './VersionsSection.tsx'
+import { BackupVersionsSection } from './BackupVersionsSection.tsx'
 import type { Site } from './types.ts'
 
 const backLink = (
@@ -108,6 +109,7 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
       <AppSection site={site.name} />
       <PublishSection name={site.name} previewAddresses={site.preview_addresses === true} onPublished={reload} />
       <VersionsSection site={site} onChanged={reload} />
+      {site.backups ? <BackupVersionsSection site={site.name} onRestored={reload} /> : null}
       <SourceSection site={site.name} />
       <RunsSection site={site.name} />
       <Section

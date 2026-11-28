@@ -113,7 +113,7 @@ Values given as installer options (`--panel-domain`, `--server-ip`, `--acme-emai
 | `/var/lib/ownpanel-update` | the updater's directory, owned by root (0755) |
 | `/var/lib/ownpanel-update/requests` | `root:ownpanel`, mode 1770: update requests from the panel and the update status |
 | `/var/lib/ownpanel-update/backups` | root only: the backups made before each update (the last three) |
-| User `ownpanel-backup` | system user with its own group, home `/var/lib/ownpanel-backup` (root, 0755) with only `cache` in it the user's (0700). Backups to a target encrypt and upload as this user, so root never talks to the network ([[Backup and Restore\|Backup-and-Restore#backup-targets]]); `--purge` removes it |
+| User `ownpanel-backup` | system user with its own group, home `/var/lib/ownpanel-backup` (root, 0755) with only `cache` in it the user's (0700). Backups to a target encrypt and upload as this user, and restores from one download and decrypt as it, so root never talks to the network ([[Backup and Restore\|Backup-and-Restore#backup-targets]]); `--purge` removes it |
 | User `ownpanel-build` | system user with its own group and 65536 subordinate user and group ids (`/etc/subuid`, `/etc/subgid`), home `/var/lib/ownpanel-build/home`; `ownpanel` is in its group. Only when builds are set up |
 | `/var/lib/ownpanel-build` | root (0755): `home` (the build user's, 0700), `disk.img` (the build disk, root 0600) and `work` (its mount point) |
 | `/etc/systemd/system/ownpanel-build-setup.service`, `ownpanel-build.service` | the root unit that mounts the build disk and sets the packet filter for builds, and the build service (runs as `ownpanel-build`), see [Building sites](#building-sites) |

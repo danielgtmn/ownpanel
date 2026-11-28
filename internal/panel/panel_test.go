@@ -635,3 +635,47 @@ func countingIDs() func() string {
 		return strconv.Itoa(n)
 	}
 }
+
+// A site cannot be deleted while a version of it is being restored from a
+// backup: the restore would otherwise land in a new site of the same name.
+func TestDeleteSiteWhileRestoring(t *testing.T) {
+	svc, _, _ := newService(t)
+	ctx := context.Background()
+	if _, err := svc.SaveSite(ctx, admin, "blog", []string{"blog.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if !svc.siteJobs.start("restore blog") {
+		t.Fatal("restore slot taken")
+	}
+	wantKind(t, svc.DeleteSite(ctx, admin, "blog"), Conflict)
+	svc.siteJobs.done("restore blog")
+	if err := svc.DeleteSite(ctx, admin, "blog"); err != nil {
+		t.Fatal(err)
+	}
+	if !svc.siteJobs.start("restore blog") {
+		t.Fatal("DeleteSite kept the restore slot")
+	}
+}
+
+// Versions from the first second of a site are not its own: an earlier
+// site of the same name may have published in that second.
+func TestOwnVersionSkipsFirstSecond(t *testing.T) {
+	since := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	cases := map[time.Duration]bool{
+		-time.Millisecond:      false,
+		400 * time.Millisecond: false,
+		time.Second:            true,
+		time.Hour:              true,
+	}
+	for d, want := range cases {
+		id := releaseIDAt(t, since.Add(d))
+		if got := ownVersion(id, since); got != want {
+			t.Errorf("%v after creation: %v, want %v", d, got, want)
+		}
+	}
+}
+
+func releaseIDAt(t *testing.T, at time.Time) string {
+	t.Helper()
+	return at.UTC().Format("20060102T150405.000Z") + "-abcdef"
+}

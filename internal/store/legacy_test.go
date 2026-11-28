@@ -151,8 +151,8 @@ func TestConvertLegacy(t *testing.T) {
 	// Sites and domains; the ownerless site stays ownerless.
 	sites, _ := s.Sites(ctx)
 	wantSites := []Site{
-		{Name: "bobsite", Domains: []string{"bob.example.com", "www.bob.example.com"}, OwnerID: "10", Owner: "bob"},
-		{Name: "orphan", Domains: []string{"orphan.example.org"}},
+		{Name: "bobsite", Domains: []string{"bob.example.com", "www.bob.example.com"}, OwnerID: "10", Owner: "bob", CreatedAt: unix(1700000300)},
+		{Name: "orphan", Domains: []string{"orphan.example.org"}, CreatedAt: unix(1700000301)},
 	}
 	if !reflect.DeepEqual(sites, wantSites) {
 		t.Fatalf("sites %+v", sites)
