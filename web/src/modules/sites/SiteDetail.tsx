@@ -23,6 +23,7 @@ import {
 } from '../../shared/ui/index.ts'
 import { deleteSite, getSite, saveSite } from './api.ts'
 import { BackupExclusionSection } from './BackupExclusionSection.tsx'
+import { showsSiteBackupSwitch } from './backupExclusion.ts'
 import { BackupVersionsSection } from './BackupVersionsSection.tsx'
 import { DomainsStatus } from './DomainsStatus.tsx'
 import { MainAddressSection } from './MainAddressSection.tsx'
@@ -140,7 +141,7 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
         onChanged={mainAddressChanged}
       />
       <PathRedirectsSection site={site} redirects={pathRedirects} onChanged={redirectsChanged} />
-      {site.backups ? <BackupExclusionSection site={site} onChanged={reload} /> : null}
+      {showsSiteBackupSwitch(site) ? <BackupExclusionSection site={site} onChanged={reload} /> : null}
       <Section
         title="Delete site"
         description="Takes the site offline and removes its files and all versions."

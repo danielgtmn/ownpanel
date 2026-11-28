@@ -5,8 +5,8 @@ import { changeMailboxBackup } from './backupExclusion.ts'
 import type { Mailbox } from './types.ts'
 
 // MailboxBackupSwitch leaves a mailbox out of every backup, or takes it in
-// again. The page shows it only while backups are set up (or not known to
-// be missing) and for a mailbox that is already left out.
+// again. The page shows it only where the panel offers it
+// (mailbox.backup_exclusion_offered).
 export function MailboxBackupSwitch({ mailbox, onChanged }: { mailbox: Mailbox; onChanged: () => Promise<void> }) {
   const [busy, setBusy] = useState(false)
   const excluded = mailbox.backup_excluded === true

@@ -43,6 +43,10 @@ type Mailbox struct {
 	// BackupExcluded: its mail, calendars and contacts are left out of
 	// every backup.
 	BackupExcluded bool `json:"backup_excluded"`
+	// BackupExclusionOffered: the actor may leave the mailbox out of
+	// backups (or take it in again) and it matters: a target backs up
+	// mail, or the mailbox is left out already.
+	BackupExclusionOffered bool `json:"backup_exclusion_offered"`
 }
 
 // MailboxUsage is the stored mail and the sending block of a mailbox, as
@@ -206,11 +210,17 @@ func (s *Service) Mailboxes(ctx context.Context, a Actor, domain string) ([]Mail
 			out = append(out, mailboxView(m, usage))
 		}
 	}
+	views := make([]*Mailbox, len(out))
+	for i := range out {
+		views[i] = &out[i]
+	}
+	s.offerMailboxExclusion(ctx, a, views...)
 	return s.addSharing(ctx, out)
 }
 
 // MailboxOf returns one mailbox.
-func (s *Service) MailboxOf(ctx context.Context, a Actor, id string) (Mailbox, error) {
+func (s *Service) MailboxOf(ctx context.Context, a Actor, id string) (view Mailbox, _ error) {
+	defer s.offerMailboxExclusion(ctx, a, &view)
 	m, err := s.visibleMailbox(ctx, a, id)
 	if err != nil {
 		return Mailbox{}, err
@@ -288,7 +298,8 @@ func localPart(v string, catchAll bool) (string, error) {
 }
 
 // CreateMailbox adds a mailbox to a mail domain the actor may change.
-func (s *Service) CreateMailbox(ctx context.Context, a Actor, domain string, in MailboxInput) (Mailbox, error) {
+func (s *Service) CreateMailbox(ctx context.Context, a Actor, domain string, in MailboxInput) (view Mailbox, _ error) {
+	defer s.offerMailboxExclusion(ctx, a, &view)
 	md, err := s.visibleMailDomain(ctx, a, domain)
 	if err != nil {
 		return Mailbox{}, err
@@ -380,7 +391,8 @@ func (s *Service) SetMailboxPassword(ctx context.Context, a Actor, id string, pa
 
 // SetMailboxLimits changes a mailbox's quota and send limits. Only admins
 // may raise them.
-func (s *Service) SetMailboxLimits(ctx context.Context, a Actor, id string, in MailboxLimits) (Mailbox, error) {
+func (s *Service) SetMailboxLimits(ctx context.Context, a Actor, id string, in MailboxLimits) (view Mailbox, _ error) {
+	defer s.offerMailboxExclusion(ctx, a, &view)
 	m, err := s.visibleMailbox(ctx, a, id)
 	if err != nil {
 		return Mailbox{}, err

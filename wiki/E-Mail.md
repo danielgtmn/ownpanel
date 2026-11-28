@@ -712,14 +712,16 @@ left out of every backup: switch on **Leave out of backups** on its row.
 Its mail, calendars and contacts are then not in backups made from now on,
 so they cannot be brought back from there; backups made before keep what
 they hold. Switch it off to back it up again from the next backup on. The
-switch is there while backups are set up (administrators see it only when
-a backup target backs up mail; for others the panel cannot tell, so it is
-always there), and on a mailbox that is left out already. Switching it on
+switch is there when a backup target backs up mail, for everyone who may
+manage the mailbox, and on a mailbox that is left out already, so it can
+be taken in again. At most 10,000 mailboxes can be left out. Switching it on
 asks first; switching it off happens at once. The owner of the mail
 domain and administrators can change it; the activity log notes it
 (`mailbox.backup_excluded`). Restoring a mailbox that is left out answers
 that it is left out of backups. API: `PUT /api/mail/mailboxes/{id}/backup`
-with `{"excluded": true}` (see [[API|API#e-mail]]); see also
+with `{"excluded": true}`, the mailbox's `backup_exclusion_offered` tells
+whether the switch applies (see [[API|API#e-mail]]); MCP:
+`set_mailbox_backup_excluded` (see [[MCP|MCP#backups]]); see also
 [[Backup and Restore|Backup-and-Restore#what-is-backed-up]].
 
 ## New server address: warm it up

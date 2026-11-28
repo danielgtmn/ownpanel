@@ -386,6 +386,10 @@ type Site struct {
 	Backups bool `json:"backups,omitempty"`
 	// BackupExcluded: the site's files are left out of every backup.
 	BackupExcluded bool `json:"backup_excluded"`
+	// BackupExclusionOffered: the actor may leave the site out of backups
+	// (or take it in again) and it matters: a target backs up sites, or
+	// the site is left out already.
+	BackupExclusionOffered bool `json:"backup_exclusion_offered"`
 }
 
 // Version is one kept release of a site.
@@ -458,6 +462,11 @@ func (s *Service) Sites(ctx context.Context, a Actor) ([]Site, error) {
 			out = append(out, s.view(site))
 		}
 	}
+	views := make([]*Site, len(out))
+	for i := range out {
+		views[i] = &out[i]
+	}
+	s.offerSiteExclusion(ctx, a, views...)
 	return out, nil
 }
 
@@ -468,16 +477,22 @@ func (s *Service) Site(ctx context.Context, a Actor, name string) (Site, error) 
 		return Site{}, err
 	}
 	v := s.view(site)
+	// One look at the targets for both: Backups counts any target (older
+	// backups of one that no longer backs up sites can still hold
+	// versions); the switch only one that backs up sites now.
+	c := s.backupCover(ctx)
 	if ok, _ := backupVersionsOpen(a, site); ok && !a.ReadOnly {
-		v.Backups = s.siteBackupsAvailable(ctx)
+		v.Backups = c.Any
 	}
+	v.BackupExclusionOffered = needWrite(a) == nil && (c.Sites || v.BackupExcluded)
 	return v, nil
 }
 
 // SaveSite creates a site (owned by the actor) or replaces its domains. If
 // only the web server update fails, the site is saved: it is returned
 // together with a NotSynced error.
-func (s *Service) SaveSite(ctx context.Context, a Actor, name string, domains []string) (Site, error) {
+func (s *Service) SaveSite(ctx context.Context, a Actor, name string, domains []string) (view Site, _ error) {
+	defer s.offerSiteExclusion(ctx, a, &view)
 	if err := needAuth(a); err != nil {
 		return Site{}, err
 	}
@@ -625,7 +640,8 @@ type Publication struct {
 // none keeps showing that it has no content yet) and the new one can be
 // opened as a preview and made live later with MakeLive. If only the web
 // server update fails, the publication is returned with a NotSynced error.
-func (s *Service) PublishVersion(ctx context.Context, a Actor, name string, archive io.Reader, live bool) (Publication, error) {
+func (s *Service) PublishVersion(ctx context.Context, a Actor, name string, archive io.Reader, live bool) (view Publication, _ error) {
+	defer s.offerSiteExclusion(ctx, a, &view.Site)
 	return s.publishVersion(ctx, a, name, archive, live, "", "site.publish", "site.publish-not-live")
 }
 
@@ -676,7 +692,8 @@ func (s *Service) publishVersion(ctx context.Context, a Actor, name string, arch
 
 // MakeLive switches a site to an existing release; an empty release means the
 // one before the current that was live itself.
-func (s *Service) MakeLive(ctx context.Context, a Actor, name, release string) (Site, error) {
+func (s *Service) MakeLive(ctx context.Context, a Actor, name, release string) (view Site, _ error) {
+	defer s.offerSiteExclusion(ctx, a, &view)
 	site, err := s.visibleSite(ctx, a, name)
 	if err != nil {
 		return Site{}, err

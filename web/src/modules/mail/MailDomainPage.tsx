@@ -26,7 +26,6 @@ import { AliasDialog } from './AliasDialog.tsx'
 import {
   activateMailDomain,
   appleProfileHref,
-  mailBackedUp,
   checkMailDomain,
   createAlias,
   createAppPassword,
@@ -71,8 +70,8 @@ import {
   clientRows,
   domainState,
   sendLimitsText,
-  senderPolicyText,
   showsBackupSwitch,
+  senderPolicyText,
   sortAliases,
   usageShare,
   usageText,
@@ -168,7 +167,6 @@ function StatusSection({
 function MailboxRow({
   mailbox,
   isAdmin,
-  backups,
   importsVersion,
   restoreVersion,
   appsVersion,
@@ -190,8 +188,6 @@ function MailboxRow({
 }: {
   mailbox: Mailbox
   isAdmin: boolean
-  // Mail is backed up (true), is not (false) or it isn't known (null).
-  backups: boolean | null
   importsVersion: number
   restoreVersion: number
   appsVersion: number
@@ -271,7 +267,7 @@ function MailboxRow({
           ))}
           {isAdmin && mailbox.owner ? <li>Owner: {mailbox.owner}</li> : null}
         </ul>
-        {showsBackupSwitch(backups, mailbox) ? (
+        {showsBackupSwitch(mailbox) ? (
           <MailboxBackupSwitch mailbox={mailbox} onChanged={onMailboxChanged} />
         ) : null}
       </div>
@@ -386,9 +382,6 @@ function startDownload(href: string) {
 function MailboxesSection({ domain, onChange }: { domain: string; onChange: () => void }) {
   const mailboxes = useResource(() => listMailboxes(domain), `mailboxes:${domain}`)
   const { isAdmin } = useSession()
-  // Only admins can see whether a backup target backs up mail; for others it isn't known.
-  const backupTargets = useResource(() => (isAdmin ? mailBackedUp() : Promise.resolve(null)), `mail-backed-up:${isAdmin}`)
-  const backups = backupTargets.status === 'ready' ? backupTargets.data : isAdmin ? false : null
   const [creating, setCreating] = useState(false)
   const [passwordFor, setPasswordFor] = useState<Mailbox | null>(null)
   const [limitsFor, setLimitsFor] = useState<Mailbox | null>(null)
@@ -535,7 +528,6 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
               key={mailbox.id}
               mailbox={mailbox}
               isAdmin={isAdmin}
-              backups={backups}
               importsVersion={importsVersion}
               restoreVersion={restoreVersion}
               appsVersion={appsVersion}

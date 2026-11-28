@@ -302,7 +302,8 @@ type MailboxAccount struct {
 
 // SetMailboxAccount changes the display name and "mail programs only with
 // app passwords" of a mailbox.
-func (s *Service) SetMailboxAccount(ctx context.Context, a Actor, id string, in MailboxAccount) (Mailbox, error) {
+func (s *Service) SetMailboxAccount(ctx context.Context, a Actor, id string, in MailboxAccount) (view Mailbox, _ error) {
+	defer s.offerMailboxExclusion(ctx, a, &view)
 	m, err := s.visibleMailbox(ctx, a, id)
 	if err != nil {
 		return Mailbox{}, err

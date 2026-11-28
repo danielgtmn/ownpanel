@@ -295,11 +295,28 @@ func TestBackupPartsAndSiteExclusionEndpoints(t *testing.T) {
 	if rec := e.as("PUT", "/api/sites/blog", `{"domains":["blog.example.com"]}`); rec.Code != 200 && rec.Code != 201 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
+	// The target backs up sites: the switch is offered, not to a read-only token.
+	if rec := e.as("GET", "/api/sites/blog", ""); !strings.Contains(rec.Body.String(), `"backups":true`) ||
+		!strings.Contains(rec.Body.String(), `"backup_exclusion_offered":true`) {
+		t.Fatalf("%s", rec.Body)
+	}
+	_, ro := e.createToken("read", "null")
+	if rec := e.do(req{method: "GET", path: "/api/sites/blog", token: ro}); !strings.Contains(rec.Body.String(), `"backup_exclusion_offered":false`) {
+		t.Fatalf("read token: %s", rec.Body)
+	}
+	// It backs up only mail: no switch, but versions can still be looked for.
+	wantStatus(t, e.as("PATCH", "/api/backups/targets/"+id, `{"parts":["mail"]}`), 200, "")
+	if rec := e.as("GET", "/api/sites/blog", ""); !strings.Contains(rec.Body.String(), `"backups":true`) ||
+		!strings.Contains(rec.Body.String(), `"backup_exclusion_offered":false`) {
+		t.Fatalf("%s", rec.Body)
+	}
 	rec = e.as("PUT", "/api/sites/blog/backup", `{"excluded":true}`)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"backup_excluded":true`) || !strings.Contains(rec.Body.String(), `"name":"blog"`) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	if rec := e.as("GET", "/api/sites/blog", ""); !strings.Contains(rec.Body.String(), `"backup_excluded":true`) {
+	// Left out: the switch stays, so it can be taken in again.
+	if rec := e.as("GET", "/api/sites/blog", ""); !strings.Contains(rec.Body.String(), `"backup_excluded":true`) ||
+		!strings.Contains(rec.Body.String(), `"backup_exclusion_offered":true`) {
 		t.Fatalf("%s", rec.Body)
 	}
 	wantStatus(t, e.as("PUT", "/api/sites/blog/backup", `{"excluded":"yes"}`), 400, "")

@@ -162,17 +162,6 @@ func (j *siteJobs) done(key string) {
 	delete(j.busy, key)
 }
 
-// siteBackupsAvailable: there are backup targets the panel can look in.
-// Any target counts, also one that no longer backs up sites: backups it
-// made before can still hold versions of them.
-func (s *Service) siteBackupsAvailable(ctx context.Context) bool {
-	if s.backups.cfg.Targets == nil || s.secrets == nil {
-		return false
-	}
-	list, err := s.store.BackupTargets(ctx)
-	return err == nil && len(list) > 0
-}
-
 // onServer is the set of versions of a site that are on the server: kept
 // releases and the versions they were restored from.
 func (s *Service) onServer(site string) map[string]bool {
@@ -296,7 +285,8 @@ func (v SiteBackupVersion) publishedOrBackup() time.Time {
 // RestoreSiteVersion gets a version of a site back from a backup. It is
 // added as a new version that is not live, like a version published
 // without making it live; the person makes it live with MakeLive.
-func (s *Service) RestoreSiteVersion(ctx context.Context, a Actor, name string, in RestoreSiteVersionInput) (Publication, error) {
+func (s *Service) RestoreSiteVersion(ctx context.Context, a Actor, name string, in RestoreSiteVersionInput) (view Publication, _ error) {
+	defer s.offerSiteExclusion(ctx, a, &view.Site)
 	st, err := s.needSiteRestore(ctx, a, name)
 	if err != nil {
 		return Publication{}, err
