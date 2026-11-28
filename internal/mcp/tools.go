@@ -29,11 +29,13 @@ type versionInfo struct {
 }
 
 type siteInfo struct {
-	Name        string        `json:"name" jsonschema:"site name"`
-	Domains     []string      `json:"domains" jsonschema:"domains the site is served on"`
-	Owner       string        `json:"owner" jsonschema:"user who owns the site"`
-	LiveVersion string        `json:"live_version" jsonschema:"id of the live version; empty until something was published"`
-	Versions    []versionInfo `json:"versions" jsonschema:"all kept versions, newest first"`
+	Name                   string        `json:"name" jsonschema:"site name"`
+	Domains                []string      `json:"domains" jsonschema:"domains the site is served on"`
+	Owner                  string        `json:"owner" jsonschema:"user who owns the site"`
+	LiveVersion            string        `json:"live_version" jsonschema:"id of the live version; empty until something was published"`
+	Versions               []versionInfo `json:"versions" jsonschema:"all kept versions, newest first"`
+	BackupExcluded         bool          `json:"backup_excluded" jsonschema:"whether the site's versions are left out of backups (set_site_backup_excluded)"`
+	BackupExclusionOffered bool          `json:"backup_exclusion_offered" jsonschema:"whether leaving the site out of backups applies: you may change the site and a backup target backs up sites, or it is left out already"`
 }
 
 type siteOutput struct {
@@ -45,7 +47,8 @@ type sitesOutput struct {
 }
 
 func siteView(s panel.Site) siteInfo {
-	out := siteInfo{Name: s.Name, Domains: s.Domains, Owner: s.Owner, LiveVersion: s.Current, Versions: []versionInfo{}}
+	out := siteInfo{Name: s.Name, Domains: s.Domains, Owner: s.Owner, LiveVersion: s.Current, Versions: []versionInfo{},
+		BackupExcluded: s.BackupExcluded, BackupExclusionOffered: s.BackupExclusionOffered}
 	if out.Domains == nil {
 		out.Domains = []string{}
 	}

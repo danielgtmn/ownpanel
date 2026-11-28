@@ -92,6 +92,7 @@ func Handler(p *panel.Service, version string, opts ...Option) http.Handler {
 	addMailRestoreTools(srv, p)
 	addMailAccountTools(srv, p)
 	addSharingTools(srv, p)
+	addBackupExclusionTools(srv, p)
 	addMailRulesTools(srv, p)
 	addDNSTools(srv, p)
 	addDomainTools(srv, p)
