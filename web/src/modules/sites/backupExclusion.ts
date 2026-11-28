@@ -2,6 +2,7 @@ import { confirm } from '@ui-sdk/react/alert-dialog'
 import { toast } from '@ui-sdk/react/toast'
 import { errorMessage } from '../../shared/api/index.ts'
 import { setSiteBackupExcluded } from './api.ts'
+import type { Site } from './types.ts'
 
 /**
  * Leaves a site out of backups (after asking) or takes it in again (at
@@ -26,4 +27,14 @@ export async function changeSiteBackup(name: string, excluded: boolean, onChange
   }
   await onChanged()
   return true
+}
+
+/**
+ * Whether the site page shows the switch that leaves the site out of
+ * backups: where the panel offers it (the person may change the site and a
+ * target backs up sites, or it is left out already). Not the same as
+ * site.backups, which also counts targets that no longer back up sites.
+ */
+export function showsSiteBackupSwitch(site: Site): boolean {
+  return site.backup_exclusion_offered === true
 }

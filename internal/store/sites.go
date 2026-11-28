@@ -234,6 +234,20 @@ func (s *Store) SetSiteBackupExcluded(ctx context.Context, name string, excluded
 	return missing(s.r.sites.Patch(ctx, name, ablage.Row{"backup_excluded": excluded}), errSiteNotFound)
 }
 
+// BackupExclusionCounts returns how many sites and mailboxes are left out
+// of every backup.
+func (s *Store) BackupExclusionCounts(ctx context.Context) (sites, mailboxes int, err error) {
+	ns, err := s.r.sites.Count(ctx, ablage.Eq("backup_excluded", true))
+	if err != nil {
+		return 0, 0, err
+	}
+	nm, err := s.r.mailboxes.Count(ctx, ablage.Eq("backup_excluded", true))
+	if err != nil {
+		return 0, 0, err
+	}
+	return int(ns), int(nm), nil
+}
+
 // BackupExclusions returns the names of the sites and the storage ids of
 // the mailboxes left out of every backup, sorted.
 func (s *Store) BackupExclusions(ctx context.Context) (sites, mailboxes []string, err error) {

@@ -7,8 +7,9 @@ import type { Site } from './types.ts'
 
 /**
  * Leaves the site out of every backup, or takes it in again. The page shows
- * it only while a target backs up sites and the person may change the site
- * (site.backups).
+ * it only where the panel offers it (site.backup_exclusion_offered): the
+ * person may change the site and a target backs up sites, or the site is
+ * left out already.
  */
 export function BackupExclusionSection({ site, onChanged }: { site: Site; onChanged: () => Promise<void> }) {
   const [busy, setBusy] = useState(false)

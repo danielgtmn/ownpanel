@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { BackupExclusionSection } from './BackupExclusionSection.tsx'
-import { changeSiteBackup } from './backupExclusion.ts'
+import { changeSiteBackup, showsSiteBackupSwitch } from './backupExclusion.ts'
 import { BackupVersionList } from './BackupVersionsSection.tsx'
 import { backupVersionLabel, backupVersionPhrase, capitalized, formatSize, releasePhrase, versionContents } from './releases.ts'
 import type { BackupVersion } from './types.ts'
@@ -99,6 +99,13 @@ describe('versions in backups', () => {
 describe('leaving a site out of backups', () => {
   const site = { name: 'blog', owner: 'anna', domains: [], current_release: '', releases: [], backups: true }
   const done = async () => undefined
+
+  it('shows the switch where the panel offers it, not wherever backups can be looked in', () => {
+    expect(showsSiteBackupSwitch({ ...site, backup_exclusion_offered: true })).toBe(true)
+    // A target that no longer backs up sites: versions can be looked for, but leaving out would change nothing.
+    expect(showsSiteBackupSwitch({ ...site, backups: true, backup_exclusion_offered: false })).toBe(false)
+    expect(showsSiteBackupSwitch({ ...site })).toBe(false)
+  })
 
   it('says what leaving out means, and shows the state', () => {
     let html = renderToStaticMarkup(<BackupExclusionSection site={{ ...site, backup_excluded: false }} onChanged={done} />)

@@ -373,9 +373,9 @@ export function forwardingStatus(
   return `On, to ${forwarding.to}. Set by ${forwarding.set_by}${when}.`
 }
 
-// Whether a mailbox row shows the switch that leaves it out of backups:
-// while backups are set up or it isn't known (only admins can see that),
-// and always for a mailbox that is left out already, so it can be taken in again.
-export function showsBackupSwitch(backups: boolean | null, mailbox: Pick<Mailbox, 'backup_excluded'>): boolean {
-  return backups !== false || mailbox.backup_excluded === true
+// Whether a mailbox row shows the switch that leaves it out of backups: where the panel
+// offers it (the person may manage the mailbox and a target backs up mail, or it is left
+// out already). Older panels don't say, and get no switch.
+export function showsBackupSwitch(mailbox: Pick<Mailbox, 'backup_exclusion_offered'>): boolean {
+  return mailbox.backup_exclusion_offered === true
 }

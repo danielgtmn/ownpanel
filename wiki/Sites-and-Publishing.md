@@ -167,14 +167,17 @@ in backups. On the site's page, **Backups** → **Leave out of backups**
 leaves its files out of every backup made from now on, so its versions
 cannot be brought back from there; backups made before keep what they
 hold. Switch it off to back it up again from the next backup on. The switch
-is only there when backup targets are set up and you may change the
-site (its owner and admins; not a read-only token). Switching
+is only there when a backup target backs up sites and you may change the
+site (its owner and admins; not a read-only token), and on a site that is
+left out already, so it can be taken in again. At most 10,000 sites can be
+left out. Switching
 it on asks first; switching it off happens at once. While a site is left out,
 **Older versions in backups** says so: it can only offer versions from
 backups made before. The activity log notes the change
 (`site.backup_excluded`).
 
-- API: `PUT /api/sites/{name}/backup` with `{"excluded": true}` or `false`; the site's `backup_excluded` shows the state (see [[API|API#sites]]).
+- API: `PUT /api/sites/{name}/backup` with `{"excluded": true}` or `false`; the site's `backup_excluded` shows the state and `backup_exclusion_offered` whether the switch applies (see [[API|API#sites]]).
+- MCP: `set_site_backup_excluded` (see [[MCP|MCP#backups]]).
 - See also [[Backup and Restore|Backup-and-Restore#what-is-backed-up]].
 
 ## Previews

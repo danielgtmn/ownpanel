@@ -9,12 +9,19 @@ export type Site = {
   /** Versions can be opened on an address of their own. */
   preview_addresses?: boolean
   /**
-   * Older versions can be looked for in backups: backups are set up and the
-   * person may change the site. Only in the answer for one site.
+   * Older versions can be looked for in backups: backup targets are set up
+   * (also ones that no longer back up sites) and the person may change the
+   * site. Only in the answer for one site.
    */
   backups?: boolean
   /** The site's files are left out of every backup. Older panels don't send it. */
   backup_excluded?: boolean
+  /**
+   * The switch that leaves the site out of backups applies: the person may
+   * change the site and a backup target backs up sites, or it is left out
+   * already. Older panels don't send it.
+   */
+  backup_exclusion_offered?: boolean
 }
 
 export type Version = {

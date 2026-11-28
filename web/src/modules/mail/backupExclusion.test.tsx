@@ -1,6 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mailBackedUp } from './api.ts'
 import { changeMailboxBackup } from './backupExclusion.ts'
 import { MailboxBackupSwitch } from './MailboxBackupSwitch.tsx'
 import { showsBackupSwitch } from './rules.ts'
@@ -41,15 +40,13 @@ const mailbox: Mailbox = {
 }
 
 describe('leaving a mailbox out of backups', () => {
-  it('shows the switch while backups are set up or it is not known', () => {
-    expect(showsBackupSwitch(true, mailbox)).toBe(true)
-    expect(showsBackupSwitch(null, mailbox)).toBe(true)
-    expect(showsBackupSwitch(false, mailbox)).toBe(false)
-    expect(showsBackupSwitch(false, { backup_excluded: undefined })).toBe(false)
+  it('shows the switch where the panel offers it', () => {
+    expect(showsBackupSwitch({ ...mailbox, backup_exclusion_offered: true })).toBe(true)
+    expect(showsBackupSwitch({ ...mailbox, backup_exclusion_offered: false })).toBe(false)
   })
 
-  it('keeps the switch for a mailbox that is left out, so it can be taken in again', () => {
-    expect(showsBackupSwitch(false, { ...mailbox, backup_excluded: true })).toBe(true)
+  it('shows no switch when an older panel does not say', () => {
+    expect(showsBackupSwitch({ backup_exclusion_offered: undefined })).toBe(false)
   })
 
   it('says in plain words what leaving out means, and shows the state', () => {
@@ -107,23 +104,5 @@ describe('switching a mailbox out of backups and back', () => {
   it('names the mailbox for screen readers', () => {
     const html = renderToStaticMarkup(<MailboxBackupSwitch mailbox={mailbox} onChanged={reload} />)
     expect(html).toContain('Leave<span class="visually-hidden"> info@example.com</span> out of backups')
-  })
-})
-
-describe('whether mail is backed up', () => {
-  beforeEach(() => vi.clearAllMocks())
-
-  it('needs a target that backs up mail', async () => {
-    ui.request.mockResolvedValue({ targets: [{ parts: ['panel', 'sites'] }] })
-    expect(await mailBackedUp()).toBe(false)
-    ui.request.mockResolvedValue({ targets: [{ parts: ['panel', 'sites'] }, { parts: ['panel', 'mail'] }] })
-    expect(await mailBackedUp()).toBe(true)
-    ui.request.mockResolvedValue({ targets: [] })
-    expect(await mailBackedUp()).toBe(false)
-  })
-
-  it('is not known when asking fails', async () => {
-    ui.request.mockRejectedValue(new Error('forbidden'))
-    expect(await mailBackedUp()).toBeNull()
   })
 })
