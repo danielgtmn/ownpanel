@@ -30,7 +30,7 @@ var held []byte
 
 func noisy() {
 	fmt.Println("noisy started, the secret is", os.Getenv("APP_SECRET"))
-	fmt.Println("\x1b[31mred\x1b[0m \x1b]0;window title\x07 ‮evil done")
+	fmt.Println("\x1b[31mred\x1b[0m \x1b]0;window title\x07 \u202eevil done")
 	fmt.Println(strings.Repeat("L", 40000))
 	held = make([]byte, 60<<20)
 	for i := range held {
@@ -67,7 +67,7 @@ func TestStatusUsageAndLogs(t *testing.T) {
 	if strings.Contains(log, secretVal) || !strings.Contains(log, "the secret is ***") {
 		t.Errorf("the secret is not blanked out")
 	}
-	if strings.ContainsAny(log, "\x1b\x07‮") || !strings.Contains(log, "red  evil done") {
+	if strings.ContainsAny(log, "\x1b\x07\u202e") || !strings.Contains(log, "red  evil done") {
 		t.Errorf("escape sequences are left: %q", firstLine(log, "red"))
 	}
 	long := firstLine(log, "LLLL")
