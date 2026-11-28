@@ -113,6 +113,9 @@ func Copy(w io.Writer, r io.Reader, lim Limits) (Info, error) {
 		if entries > lim.MaxLayers+8 {
 			return Info{}, refuse("it holds more files than an image with %d layers", lim.MaxLayers)
 		}
+		if sparse(h) {
+			return Info{}, refuse("it holds a sparse file")
+		}
 		name := strings.TrimSuffix(h.Name, "/")
 		if seen[name] {
 			return Info{}, refuse("a name is there twice")
@@ -343,4 +346,19 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	}
 	c.left -= int64(n)
 	return n, err
+}
+
+// sparse tells whether a tar entry is a sparse file (GNU or PAX style):
+// its size in the archive is not what it unpacks to, and Podman writes
+// none.
+func sparse(h *tar.Header) bool {
+	if h.Typeflag == tar.TypeGNUSparse {
+		return true
+	}
+	for k := range h.PAXRecords {
+		if strings.HasPrefix(k, "GNU.sparse.") {
+			return true
+		}
+	}
+	return false
 }

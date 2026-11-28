@@ -74,6 +74,11 @@ func TestCopyRefuses(t *testing.T) {
 			tw.Write([]byte("{}"))
 		}},
 		"too many layers": {Layers: [][]byte{{1}, {2}, {3}, {4}, {5}}},
+		"sparse": {Extra: func(tw *tar.Writer) {
+			tw.WriteHeader(&tar.Header{Name: "blobs/sha256/sparse", Typeflag: tar.TypeReg, Size: 1, Format: tar.FormatPAX,
+				PAXRecords: map[string]string{"GNU.sparse.major": "1", "GNU.sparse.minor": "0", "GNU.sparse.name": "x", "GNU.sparse.realsize": "1000000000"}})
+			tw.Write([]byte{0})
+		}},
 		"other processor": {Architecture: "s390x"},
 	} {
 		archive, _ := appimagetest.Archive(img)

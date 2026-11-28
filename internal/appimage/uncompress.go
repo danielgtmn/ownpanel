@@ -33,6 +33,9 @@ func Uncompress(dst io.Writer, src io.ReaderAt, size int64, lim Limits) (Info, e
 		if err != nil {
 			return Info{}, refuse("it is not a complete tar archive")
 		}
+		if sparse(h) {
+			return Info{}, refuse("it holds a sparse file")
+		}
 		if h.Typeflag != tar.TypeReg {
 			continue
 		}
