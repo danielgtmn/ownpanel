@@ -1,0 +1,266 @@
+package backup
+
+import (
+	"archive/tar"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/danielgtmn/depot/local"
+	"github.com/danielgtmn/ownpanel/internal/backup/repo"
+)
+
+type tfile struct {
+	name, body, link string
+	dir              bool
+}
+
+func tarPart(files ...tfile) func(io.Writer) error {
+	return func(w io.Writer) error {
+		tw := tar.NewWriter(w)
+		for _, f := range files {
+			hdr := &tar.Header{Name: f.name, Mode: 0o640, ModTime: time.Unix(1700000000, 0), Typeflag: tar.TypeReg, Size: int64(len(f.body))}
+			switch {
+			case f.dir:
+				hdr.Typeflag, hdr.Size, hdr.Name, hdr.Mode = tar.TypeDir, 0, f.name+"/", 0o750
+			case f.link != "":
+				hdr.Typeflag, hdr.Size, hdr.Linkname = tar.TypeSymlink, 0, f.link
+			}
+			if err := tw.WriteHeader(hdr); err != nil {
+				return err
+			}
+			if hdr.Typeflag == tar.TypeReg {
+				io.WriteString(tw, f.body)
+			}
+		}
+		return tw.Close()
+	}
+}
+
+func filePart(body string) func(io.Writer) error {
+	return func(w io.Writer) error { _, err := io.WriteString(w, body); return err }
+}
+
+// serverParts is a small server as the backup to a target stores it.
+func serverParts(sitesExtra ...tfile) []repo.Part {
+	sites := append([]tfile{
+		{name: "sites", dir: true},
+		{name: "sites/blog", dir: true},
+		{name: "sites/blog/releases", dir: true},
+		{name: "sites/blog/releases/r1", dir: true},
+		{name: "sites/blog/releases/r1/index.html", body: "<h1>blog</h1>"},
+		{name: "sites/blog/current", link: "releases/r1"},
+	}, sitesExtra...)
+	return []repo.Part{
+		{Name: DBFile, File: filePart("panel database")},
+		{Name: SecretKeyFile, File: filePart("secret")},
+		{Name: SitesDir, Tar: tarPart(sites...)},
+		{Name: CaddyDir, Tar: tarPart(
+			tfile{name: "caddy", dir: true},
+			tfile{name: "caddy/certificates", dir: true},
+			tfile{name: "caddy/certificates/a.crt", body: "cert"},
+		)},
+		{Name: MailTLSDir, Tar: tarPart(tfile{name: "mail-tls", dir: true}, tfile{name: "mail-tls/cert.pem", body: "mail cert"})},
+		{Name: MailDir, Tar: tarPart(
+			tfile{name: "mail", dir: true},
+			tfile{name: "mail/mail.db", body: "mail index"},
+			tfile{name: "mail/messages", dir: true},
+			tfile{name: "mail/messages/1", dir: true},
+			tfile{name: "mail/messages/1/m.eml", body: "Subject: hi"},
+		)},
+	}
+}
+
+func backupTo(t *testing.T, parts []repo.Part) (*repo.Repo, string) {
+	t.Helper()
+	ctx := context.Background()
+	s, err := local.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	r, err := repo.Init(ctx, s, repo.NewRecoveryKey(), repo.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := r.Backup(ctx, parts, repo.BackupOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r, sum.SnapshotID
+}
+
+func testLayout(t *testing.T) Layout {
+	base := t.TempDir()
+	return Layout{
+		Data:         filepath.Join(base, "data"),
+		Mail:         filepath.Join(base, "mail"),
+		CaddyStorage: filepath.Join(base, "caddy", "storage"),
+	}
+}
+
+func readBody(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestRestoreTargetIntoEmptyLayout(t *testing.T) {
+	r, id := backupTo(t, serverParts())
+	l := testLayout(t)
+	if err := os.MkdirAll(l.Data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Journals of a database that is gone are stale.
+	os.WriteFile(filepath.Join(l.Data, "ownpanel.db-wal"), []byte("old"), 0o600)
+	rep, err := RestoreTarget(context.Background(), r, id, l, TargetRestoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]string{
+		filepath.Join(l.Data, "ownpanel.db"):                   "panel database",
+		filepath.Join(l.Data, "secret.key"):                    "secret",
+		filepath.Join(l.Data, "sites/blog/current/index.html"): "<h1>blog</h1>",
+		filepath.Join(l.Data, "mail-tls/cert.pem"):             "mail cert",
+		filepath.Join(l.CaddyStorage, "certificates/a.crt"):    "cert",
+		filepath.Join(l.Mail, "mail.db"):                       "mail index",
+		filepath.Join(l.Mail, "messages/1/m.eml"):              "Subject: hi",
+		filepath.Join(l.Mail, RestoredMarker):                  "",
+	} {
+		if got := readBody(t, p); got != want {
+			t.Errorf("%s = %q, want %q", p, got, want)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(l.Data, "ownpanel.db-wal")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("stale -wal still there: %v", err)
+	}
+	if len(rep.Removed) != 1 || len(rep.Moved) != 0 {
+		t.Errorf("removed %v, moved %v", rep.Removed, rep.Moved)
+	}
+	if fi, _ := os.Stat(filepath.Join(l.Data, "sites/blog")); fi.Mode().Perm() != 0o750 {
+		t.Errorf("folder mode %v", fi.Mode())
+	}
+	if fi, _ := os.Stat(filepath.Join(l.Mail)); fi.Mode().Perm() != 0o700 {
+		t.Errorf("new mail directory mode %v", fi.Mode())
+	}
+	want := []string{DBFile, SecretKeyFile, SitesDir, MailTLSDir, CaddyDir, MailDir}
+	slices.Sort(want)
+	got := slices.Sorted(slices.Values(rep.Parts))
+	if !slices.Equal(got, want) {
+		t.Errorf("parts %v, want %v", got, want)
+	}
+}
+
+func TestRestoreTargetRefusesDataInTheWay(t *testing.T) {
+	r, id := backupTo(t, serverParts())
+	l := testLayout(t)
+	os.MkdirAll(l.Mail, 0o700)
+	os.WriteFile(filepath.Join(l.Mail, "mail.db"), []byte("new server"), 0o600)
+	_, err := RestoreTarget(context.Background(), r, id, l, TargetRestoreOptions{})
+	if !errors.Is(err, ErrInTheWay) || !strings.Contains(err.Error(), filepath.Join(l.Mail, "mail.db")) {
+		t.Fatalf("err = %v", err)
+	}
+	// Nothing was written.
+	if _, err := os.Lstat(l.Data); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("data directory was created: %v", err)
+	}
+	if got := readBody(t, filepath.Join(l.Mail, "mail.db")); got != "new server" {
+		t.Errorf("mail.db = %q", got)
+	}
+}
+
+func TestRestoreTargetMovesAside(t *testing.T) {
+	r, id := backupTo(t, serverParts())
+	l := testLayout(t)
+	os.MkdirAll(filepath.Join(l.Data, "sites"), 0o755)
+	os.WriteFile(filepath.Join(l.Data, "ownpanel.db"), []byte("fresh"), 0o600)
+	os.WriteFile(filepath.Join(l.Data, "ownpanel.db-wal"), []byte("fresh wal"), 0o600)
+	os.WriteFile(filepath.Join(l.Data, "setup-code"), []byte("x"), 0o600)
+	os.MkdirAll(l.Mail, 0o700)
+	os.WriteFile(filepath.Join(l.Mail, RestoredMarker), nil, 0o600)
+	now := func() time.Time { return time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC) }
+	rep, err := RestoreTarget(context.Background(), r, id, l, TargetRestoreOptions{MoveAside: true, Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const stamp = ".before-restore-20261128T100000Z"
+	if got := readBody(t, filepath.Join(l.Data, "ownpanel.db"+stamp)); got != "fresh" {
+		t.Errorf("moved database = %q", got)
+	}
+	// The journal moves with its database, so SQLite still finds it.
+	if got := readBody(t, filepath.Join(l.Data, "ownpanel.db"+stamp+"-wal")); got != "fresh wal" {
+		t.Errorf("moved journal = %q", got)
+	}
+	if _, err := os.Lstat(filepath.Join(l.Data, "ownpanel.db-wal")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("-wal next to the restored database: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(l.Data, "sites"+stamp)); err != nil {
+		t.Error(err)
+	}
+	if got := readBody(t, filepath.Join(l.Data, "ownpanel.db")); got != "panel database" {
+		t.Errorf("database = %q", got)
+	}
+	// Unrelated files stay.
+	if got := readBody(t, filepath.Join(l.Data, "setup-code")); got != "x" {
+		t.Errorf("setup-code = %q", got)
+	}
+	if len(rep.Moved) != 4 {
+		t.Errorf("moved %v", rep.Moved)
+	}
+}
+
+func TestRestoreTargetRejectsLinksOutside(t *testing.T) {
+	for _, link := range []string{"/etc", "../../../../etc", "../../.."} {
+		r, id := backupTo(t, serverParts(tfile{name: "sites/evil", link: link}))
+		l := testLayout(t)
+		_, err := RestoreTarget(context.Background(), r, id, l, TargetRestoreOptions{})
+		if err == nil || !strings.Contains(err.Error(), "outside") {
+			t.Errorf("link %q: err = %v", link, err)
+		}
+		if _, err := os.Lstat(l.Data); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("link %q: something was written", link)
+		}
+	}
+}
+
+func TestRestoreTargetNoMail(t *testing.T) {
+	r, id := backupTo(t, serverParts())
+	l := testLayout(t)
+	rep, err := RestoreTarget(context.Background(), r, id, l, TargetRestoreOptions{NoMail: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(l.Mail); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("mail restored: %v", err)
+	}
+	if !slices.Equal(rep.Skipped, []string{MailDir}) {
+		t.Errorf("skipped %v", rep.Skipped)
+	}
+}
+
+func TestLinkInside(t *testing.T) {
+	for _, c := range []struct {
+		p, link string
+		ok      bool
+	}{
+		{"sites/blog/current", "releases/r1", true},
+		{"sites/blog/releases/r1/a", "../../current", true},
+		{"sites/blog/current", "/var/lib", false},
+		{"sites/blog/current", "../../../etc", false},
+		{"sites/x", "..", false},
+		{"sites/x", ".", true},
+	} {
+		if got := linkInside(c.p, c.link); got != c.ok {
+			t.Errorf("linkInside(%q, %q) = %v", c.p, c.link, got)
+		}
+	}
+}
