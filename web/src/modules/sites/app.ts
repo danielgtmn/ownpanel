@@ -241,8 +241,17 @@ export function lineTime(time: string): string {
 }
 
 /** The newest lines of a log, at most max. */
-export function keepNewest(lines: AppLogLine[], max: number): AppLogLine[] {
-  return lines.length > max ? lines.slice(lines.length - max) : lines
+export function keepNewest(lines: AppLogLine[], max: number, maxChars = Infinity): AppLogLine[] {
+  let start = Math.max(0, lines.length - max)
+  let chars = 0
+  for (let i = lines.length - 1; i >= start; i--) {
+    chars += lines[i].text.length + lines[i].time.length
+    if (chars > maxChars) {
+      start = i + 1
+      break
+    }
+  }
+  return start > 0 ? lines.slice(start) : lines
 }
 
 /** Parses a "line" event of the live output; null for anything else. */

@@ -123,6 +123,9 @@ describe('the output of an app', () => {
     }))
     expect(keepNewest(lines, 3).map((l) => l.text)).toEqual(['2', '3', '4'])
     expect(keepNewest(lines, 10)).toBe(lines)
+    // Also by size: long lines push out old ones before the line count does.
+    const long = Array.from({ length: 5 }, (_, i) => ({ time: 't', text: String(i).repeat(100) }))
+    expect(keepNewest(long, 10, 250).map((l) => l.text[0])).toEqual(['3', '4'])
   })
 
   it('shows what the app printed as text, never as markup', () => {

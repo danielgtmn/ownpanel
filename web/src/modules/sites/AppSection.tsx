@@ -27,6 +27,7 @@ import {
 // lines of output the page holds.
 const REFRESH_MS = 5000
 const MAX_LINES = 2000
+const MAX_CHARS = 1_000_000
 
 /** Reads the site's app again and again; null while it isn't one (or not known yet). */
 function useSiteApp(site: string): {
@@ -141,7 +142,7 @@ function useAppOutput(site: string, version: string): LogState {
             (log) =>
               !closed &&
               setState({
-                lines: keepNewest(log.lines, MAX_LINES),
+                lines: keepNewest(log.lines, MAX_LINES, MAX_CHARS),
                 live: false,
                 note: '',
               }),
@@ -169,7 +170,7 @@ function useAppOutput(site: string, version: string): LogState {
         if (!line) return
         setState((s) => {
           // A new connection sends the end of the output again.
-          const lines = fresh ? [line] : keepNewest([...s.lines, line], MAX_LINES)
+          const lines = fresh ? [line] : keepNewest([...s.lines, line], MAX_LINES, MAX_CHARS)
           fresh = false
           return { lines, live: true, note: '' }
         })
