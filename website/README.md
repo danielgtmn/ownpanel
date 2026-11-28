@@ -101,8 +101,8 @@ each stable release (Build now, or a push).
   command are in `src/site.ts`.
 - Legal pages, in German: `src/pages/imprint/` (Impressum) and
   `src/pages/privacy/` (Datenschutzerklärung), linked in the footer of every
-  page. The identity and contact details are the same as on gietmanic.com and
-  danielgtmn.com and change together with them. The privacy page describes
+  page. The identity and contact details are the maintainer's and change
+  together with his other imprints. The privacy page describes
   what this site does (no cookies, nothing from other servers, no access log in
   Caddy, the hosting provider): when that changes, change the page with it.
 - Only claim what is on `main`. Features that are on `main` but not yet in a
