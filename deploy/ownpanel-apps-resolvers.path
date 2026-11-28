@@ -1,0 +1,15 @@
+[Unit]
+Description=Watch the name servers of this server for ownpanel apps
+Documentation=https://github.com/danielgtmn/ownpanel/wiki/Security#apps
+
+[Path]
+# The packet filter for apps lets DNS through only to the name servers the
+# server used when it was set, and the app service hands those to apps.
+# When they change (e.g. by DHCP), ownpanel-apps-resolvers.service sets
+# them again; running apps get them within a minute.
+PathChanged=/run/systemd/resolve/resolv.conf
+PathChanged=/etc/resolv.conf
+Unit=ownpanel-apps-resolvers.service
+
+[Install]
+WantedBy=paths.target

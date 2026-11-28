@@ -5,6 +5,8 @@
 //	ownpaneld backup -data <dir> -out <file>     write a backup archive (with -mail-data, -no-mail)
 //	ownpaneld mail [flags]                       run the mail service
 //	ownpaneld build-worker [flags]               run the build service
+//	ownpaneld app-service [flags]                run the app service
+//	ownpaneld seccomp-profile -out FILE          write the system call filter of builds and apps (root)
 //	ownpaneld version                            print the version
 package main
 
@@ -24,6 +26,7 @@ import (
 	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/api"
+	"github.com/danielgtmn/ownpanel/internal/apps"
 	"github.com/danielgtmn/ownpanel/internal/backup"
 	"github.com/danielgtmn/ownpanel/internal/build"
 	"github.com/danielgtmn/ownpanel/internal/caddy"
@@ -74,10 +77,14 @@ func main() {
 		err = runMail(args)
 	case "build-worker":
 		err = runBuildWorker(args)
+	case "app-service":
+		err = runAppService(args)
+	case "seccomp-profile":
+		err = runSeccompProfile(args)
 	case "version":
 		fmt.Println(version)
 	default:
-		err = fmt.Errorf("unknown command %q (use serve, backup, mail, build-worker or version)", cmd)
+		err = fmt.Errorf("unknown command %q (use serve, backup, mail, build-worker, app-service or version)", cmd)
 	}
 	if err != nil {
 		slog.Error("fatal", "err", err)
@@ -133,6 +140,7 @@ func serve(args []string) error {
 		releasesAPI = fs.String("releases-api", "https://api.github.com", "GitHub API address used to look for new releases (change it only for testing)")
 		mailAdmin   = fs.String("mail-admin", "", "admin socket of the mail service as unix:///absolute/path.sock (optional; without it e-mail is only stored, not served)")
 		buildWorker = fs.String("build-worker", "", "socket of the build service as unix:///absolute/path.sock (optional; without it sites cannot be built on this server)")
+		appService  = fs.String("app-service", "", "socket of the app service as unix:///absolute/path.sock (optional; without it apps cannot run on this server)")
 		mailHost    = fs.String("mail-host", "", "name of the mail server, e.g. mail.example.com (optional; overrides the panel settings)")
 		mailWeb     = fs.String("mail-web", "", "web socket of the mail service as unix:///absolute/path.sock (optional; without it mailbox users have no sign-in page on the mail server's name)")
 		githubURL   = fs.String("github-url", github.DefaultURL, "address of GitHub for connecting repositories (change it only for testing; http only on a loopback address)")
@@ -191,6 +199,14 @@ func serve(args []string) error {
 			return fmt.Errorf("-build-worker: %q must be unix:///absolute/path/to.sock", *buildWorker)
 		}
 		buildService = build.NewClient(path)
+	}
+	var appSvc panel.AppService
+	if *appService != "" {
+		path, ok := strings.CutPrefix(*appService, "unix://")
+		if !ok || !filepath.IsAbs(path) || filepath.Clean(path) != path {
+			return fmt.Errorf("-app-service: %q must be unix:///absolute/path/to.sock", *appService)
+		}
+		appSvc = apps.NewClient(path)
 	}
 	if *mailHost != "" {
 		if _, err := store.NormalizeDomain(*mailHost); err != nil {
@@ -265,6 +281,8 @@ func serve(args []string) error {
 		Mail:            mailService,
 		Builds:          buildService,
 		BuildsStateFile: build.StateFile,
+		Apps:            appSvc,
+		AppsStateFile:   apps.StateFile,
 		MailHost:        *mailHost,
 		MailTLSDir:      filepath.Join(data, "mail-tls"),
 		GitHub:          githubClient,

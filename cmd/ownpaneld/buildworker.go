@@ -26,6 +26,7 @@ func runBuildWorker(args []string) error {
 	work := fs.String("work", "/var/lib/ownpanel-build/work", "mount point of the build disk (set up by ownpanel-build-setup)")
 	resolvers := fs.String("resolvers", "/run/ownpanel-build-setup/resolvers", "file with the name servers for builds (written by ownpanel-build-setup)")
 	runDir := fs.String("run-dir", "/run/ownpanel-build/podman", "private runtime directory of the container runtime")
+	seccomp := fs.String("seccomp", "/run/ownpanel-build-setup/seccomp.json", "the system call filter of builds (written by ownpanel-build-setup, root's)")
 	slots := fs.Int("slots", 1, "how many builds run at once")
 	workspace := fs.String("workspace-size", "4G", "disk space of one build (the quota ownpanel-build-setup sets)")
 	cacheSize := fs.String("cache-size", "1G", "disk space of one site's build cache (the quota ownpanel-build-setup sets)")
@@ -56,7 +57,7 @@ func runBuildWorker(args []string) error {
 	if err := os.Chmod(*runDir, 0o700); err != nil {
 		return err
 	}
-	rt := &worker.Podman{Home: home, RunDir: *runDir, Work: *work, Log: slog.Default()}
+	rt := &worker.Podman{Home: home, RunDir: *runDir, Work: *work, Seccomp: *seccomp, Log: slog.Default()}
 	w, err := worker.New(worker.Config{
 		Work:           *work,
 		Resolvers:      *resolvers,

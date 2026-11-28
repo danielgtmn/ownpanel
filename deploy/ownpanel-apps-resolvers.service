@@ -1,0 +1,10 @@
+[Unit]
+Description=Hand changed name servers to ownpanel apps
+Documentation=https://github.com/danielgtmn/ownpanel/wiki/Security#apps
+
+# Started by ownpanel-apps-resolvers.path. Reloading ownpanel-apps-setup
+# sets the packet filter for apps again and rewrites the name servers of
+# the app service; nothing happens while it is not running.
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl try-reload-or-restart ownpanel-apps-setup.service

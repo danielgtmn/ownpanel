@@ -1,0 +1,241 @@
+package worker
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/netip"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/danielgtmn/ownpanel/internal/apps"
+)
+
+// Runtime is what the service needs from the container runtime. The real
+// one is Podman (podman_linux.go); tests use a fake so everything around it
+// (the socket, the restarts, the state, the files) is tested without one.
+type Runtime interface {
+	// Check tells whether apps can run here: the runtime exists and is new
+	// enough, it works for this user with enough subordinate ids for
+	// maxApps apps, and the limits of a container can be enforced. A
+	// reason why not comes back as *Unavailable.
+	Check(ctx context.Context, maxApps int) (RuntimeInfo, error)
+	// Containers lists every container of the service.
+	Containers(ctx context.Context) ([]Container, error)
+	// Start makes and starts the container of a version, detached. On an
+	// error nothing of it is left.
+	Start(ctx context.Context, s Start) error
+	// Ended says how the container name ended.
+	Ended(ctx context.Context, name string) (Ended, error)
+	// Stop stops the container name (the app gets a moment to finish) and
+	// removes it with every process of it. A missing one is fine. It fails
+	// while a process of it is left.
+	Stop(ctx context.Context, name string) error
+	// Images lists the images the service holds; HasImage tells whether it
+	// holds id (an apps.ValidImage).
+	Images(ctx context.Context) ([]apps.Image, error)
+	HasImage(ctx context.Context, id string) (bool, error)
+	// RemoveImage removes an image no container uses any more (with its
+	// copies for the apps' id ranges).
+	RemoveImage(ctx context.Context, id string) error
+	// PruneVolumes removes every volume no container uses.
+	PruneVolumes(ctx context.Context) error
+	// Sweep ends every process of a version that is not one of keep (the
+	// names of the containers the service adopted), also of versions whose
+	// container is gone, and fails while one is left.
+	Sweep(ctx context.Context, keep []string) error
+	// Matches tells whether c was made from s (its label is the hash of s
+	// and of the whole command line the runtime would use for it now: a
+	// container made with older options does not match).
+	Matches(c Container, s Start) bool
+	// Verify checks a running container that Matches against what the
+	// runtime sees of it: its image, user id range, capabilities, system
+	// call filter, read-only root, mounts, network, port, control group
+	// and limits. Only a verified container is adopted.
+	Verify(ctx context.Context, c Container, s Start) error
+	// SetResolvers gives a running container new name servers.
+	SetResolvers(ctx context.Context, name string, addrs []netip.Addr) error
+	// RemoveTree deletes a folder of the service, including files that
+	// belong to other users inside its containers. dir is always one of
+	// the service's own folders.
+	RemoveTree(ctx context.Context, dir string) error
+}
+
+// RuntimeInfo describes the machine and the runtime.
+type RuntimeInfo struct {
+	// Name is the runtime and its version, e.g. "podman 4.9.3".
+	Name string
+	// CPUs and MemoryBytes are what the machine has.
+	CPUs        int
+	MemoryBytes int64
+}
+
+// Unavailable is why apps cannot run (apps.Unavailable* and a technical
+// detail for administrators).
+type Unavailable struct {
+	Reason string
+	Detail string
+}
+
+func (u *Unavailable) Error() string { return u.Reason + ": " + u.Detail }
+
+func unavailable(reason, format string, args ...any) *Unavailable {
+	return &Unavailable{Reason: reason, Detail: fmt.Sprintf(format, args...)}
+}
+
+// Container is a container of the service as the runtime lists it.
+type Container struct {
+	Name, ID     string
+	App, Version string
+	// Spec is the hash of what the container was made from (specHash);
+	// the service adopts a running container only when it is the one it
+	// wants.
+	Spec      string
+	Running   bool
+	StartedAt time.Time
+}
+
+// Ended is how a container ended.
+type Ended struct {
+	ExitCode    int
+	OutOfMemory bool
+}
+
+// Start is one version for the runtime. Every path is the service's own,
+// made from its directories and the validated app and version names.
+type Start struct {
+	Name         string
+	App, Version string
+	// Image is a validated image ID the service holds.
+	Image string
+	// Port is the app's port in the container; HostPort the port on the
+	// server's loopback it is published on (from the service's range).
+	Port, HostPort int
+	// IDBase is where the app's 65536 user and group ids start in the
+	// service's user namespace (1 + slot × 65536): root in the container
+	// is a subordinate id of its own on the server, never the service's
+	// user, and no two apps share one.
+	IDBase int64
+	Limits apps.Limits
+	// Resolvers are the name servers of the container.
+	Resolvers []netip.Addr
+	// LogPath is the app's log (in its folder on the app disk); EnvFile
+	// the file with its variables, read when the container is made.
+	LogPath string
+	EnvFile string
+	// Spec is specHash of the version, kept as a label of the container.
+	Spec string
+}
+
+// Labels of the service's containers.
+const (
+	labelApp     = "ownpanel.app"
+	labelVersion = "ownpanel.version"
+	labelSpec    = "ownpanel.spec"
+)
+
+// IDsPerApp is the size of the user and group id range of one app.
+const IDsPerApp = 65536
+
+func containerName(app, version string) string { return "ownpanel-app-" + app + "_" + version }
+
+// runArgs is the complete command line (after podman's global options) of
+// a version: fixed options, the limits as numbers, validated names and the
+// service's own paths; cgroupParent is the version's own control group
+// below the service's; seccomp the runtime's system call filter. The order
+// is fixed; tests compare it.
+func runArgs(s Start, cgroupParent, seccomp string) []string {
+	l := s.Limits
+	ids := fmt.Sprintf("0:%d:%d", s.IDBase, IDsPerApp)
+	args := []string{
+		"run",
+		"--detach",
+		"--name", s.Name,
+		"--label", labelApp + "=" + s.App,
+		"--label", labelVersion + "=" + s.Version,
+		"--label", labelSpec + "=" + s.Spec,
+		"--pull", "never",
+		// Its own network stack in user space, without access to the
+		// server's loopback (allow_host_loopback=false); the packet filter
+		// of the app user decides what else is reachable.
+		"--network", "slirp4netns:allow_host_loopback=false",
+		// Published on loopback only; the packet filter lets only the web
+		// server's user connect to the service's ports.
+		"--publish", fmt.Sprintf("127.0.0.1:%d:%d/tcp", s.HostPort, s.Port),
+	}
+	for _, a := range s.Resolvers {
+		args = append(args, "--dns", a.String())
+	}
+	args = append(args,
+		"--dns-search", ".",
+		"--no-hosts",
+		"--hostname", "app",
+		"--http-proxy=false",
+		// A user namespace of its own: the app's ids are a range of
+		// subordinate ids no other app and not the service's user has.
+		"--uidmap", ids,
+		"--gidmap", ids,
+		"--cap-drop", "all",
+		"--security-opt", "no-new-privileges",
+		// Podman's filter without new namespaces (sandbox.SeccompProfile).
+		"--security-opt", "seccomp="+seccomp,
+		"--read-only",
+		"--read-only-tmpfs=false",
+		// A VOLUME of the image becomes memory (counted against the
+		// memory limit), never a volume on the disk that would outlive
+		// the container and fill the images area.
+		"--image-volume", "tmpfs",
+		// /tmp is memory, counted against the memory limit.
+		"--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777,size="+strconv.FormatInt(l.MemoryBytes, 10),
+		"--ipc", "private",
+		"--pid", "private",
+		"--uts", "private",
+		"--cgroupns", "private",
+		"--cgroups", "enabled",
+		"--cgroup-parent", cgroupParent,
+		"--memory", strconv.FormatInt(l.MemoryBytes, 10),
+		"--memory-swap", strconv.FormatInt(l.MemoryBytes, 10),
+		"--cpus", strconv.FormatFloat(float64(l.CPUMillis)/1000, 'f', 3, 64),
+		"--pids-limit", strconv.Itoa(l.Processes),
+		"--ulimit", "core=0:0",
+		// Not the runtime unit's limit (high, for the port forwarders).
+		"--ulimit", "nofile=65536:65536",
+		"--systemd", "false",
+		"--restart", "no",
+		"--stop-timeout", "10",
+		"--log-driver", "k8s-file",
+		"--log-opt", "path="+s.LogPath,
+		"--log-opt", "max-size="+strconv.FormatInt(l.LogBytes, 10),
+		"--env-file", s.EnvFile,
+		// The full ID, never a name: nothing is looked up or fetched.
+		strings.TrimPrefix(s.Image, "sha256:"),
+	)
+	return args
+}
+
+// specHash is what makes a container the one the service wants: the image,
+// the ports, the id range, the limits and the variables (secrets included,
+// as a hash only). Health checks and name servers are not part of it: they
+// change without a new container.
+func specHash(spec apps.Spec, hostPort int, idBase int64) string {
+	norm := func(m map[string]string) map[string]string {
+		if len(m) == 0 {
+			return nil
+		}
+		return m
+	}
+	data, _ := json.Marshal(struct {
+		Image    string
+		Port     int
+		HostPort int
+		IDBase   int64
+		Limits   apps.Limits
+		Env      map[string]string
+		Secrets  map[string]string
+	}{spec.Image, spec.Port, hostPort, idBase, spec.Limits, norm(spec.Env), norm(spec.Secrets)})
+	sum := sha256.Sum256(append([]byte("ownpanel app spec 1\n"), data...))
+	return hex.EncodeToString(sum[:])
+}
