@@ -107,6 +107,9 @@ func TestValidate(t *testing.T) {
 		{"no type", Config{}, "type is missing"},
 		{"bad type", Config{Kind: secret}, "unknown type"},
 		{"s3 no region", with(s3, func(c *Config) { c.Region = "" }), "region"},
+		{"s3 region upper case", with(s3, func(c *Config) { c.Region = "EU" }), "region"},
+		{"s3 region slash", with(s3, func(c *Config) { c.Region = "eu/../x" }), "region"},
+		{"s3 region space", with(s3, func(c *Config) { c.Region = "eu central" }), "region"},
 		{"s3 no bucket", with(s3, func(c *Config) { c.Bucket = "" }), "bucket"},
 		{"s3 no secret", with(s3, func(c *Config) { c.SecretAccessKey = "" }), "secret_access_key"},
 		{"s3 http", with(s3, func(c *Config) { c.Endpoint = "http://s3.example.com" }), "https"},
@@ -134,6 +137,7 @@ func TestValidate(t *testing.T) {
 		s3,
 		with(s3, func(c *Config) { c.Endpoint = "http://127.0.0.1:9000" }),
 		with(s3, func(c *Config) { c.Endpoint = "http://localhost:9000/" }),
+		with(s3, func(c *Config) { c.Region = "eu-central-1" }),
 		sftp,
 		with(sftp, func(c *Config) { c.Addr = "host" }),
 		with(sftp, func(c *Config) { c.Root = "/srv/backups" }),
@@ -183,6 +187,16 @@ func TestApplyEnv(t *testing.T) {
 	}
 	if c.SecretAccessKey != secret || c.AccessKeyID != "from-env" || !c.PathStyle || c.Region != "r" {
 		t.Fatalf("got %+v", c)
+	}
+	// Secrets are taken as they are; a password may start or end with a space.
+	env["OWNPANEL_BACKUP_SECRET_ACCESS_KEY"] = " " + secret + " "
+	env["OWNPANEL_BACKUP_PASSWORD"] = "pass "
+	env["OWNPANEL_BACKUP_PRIVATE_KEY_PASSPHRASE"] = "\tphrase"
+	if err := c.ApplyEnv(func(k string) string { return env[k] }); err != nil {
+		t.Fatal(err)
+	}
+	if c.SecretAccessKey != " "+secret+" " || c.Password != "pass " || c.PrivateKeyPassphrase != "\tphrase" {
+		t.Fatalf("secrets were changed: %q %q %q", c.SecretAccessKey, c.Password, c.PrivateKeyPassphrase)
 	}
 	env["OWNPANEL_BACKUP_PATH_STYLE"] = "nope"
 	if err := c.ApplyEnv(func(k string) string { return env[k] }); err == nil {

@@ -95,7 +95,7 @@ It is one JSON object; unknown fields are refused, so a typo does not go unnotic
 |---|---|---|
 | `type` | all | `s3`, `sftp` or `local` |
 | `endpoint` | s3 | base address of the service, see below; empty for Amazon S3. Must be `https://` (`http://` only on 127.0.0.1/localhost, for testing) |
-| `region` | s3 | required, e.g. `eu-central-1`, `fsn1` |
+| `region` | s3 | required: lower-case letters, digits and `-`, e.g. `eu-central-1`, `fsn1` |
 | `bucket` | s3 | required; create it first |
 | `prefix` | s3 | optional folder in the bucket, e.g. `server1`, so several servers can share one bucket |
 | `path_style` | s3 | `true` puts the bucket into the path; needed for MinIO and bucket names with dots |
@@ -109,7 +109,7 @@ It is one JSON object; unknown fields are refused, so a typo does not go unnotic
 | `root` | sftp | optional directory on the server (must exist), relative to the login directory |
 | `dir` | local | absolute path of an existing directory, writable by the user `ownpanel-backup` |
 
-Every field except `host_keys` and `private_key_file` can also come from the environment as `OWNPANEL_BACKUP_` plus the field name in capitals (for example `OWNPANEL_BACKUP_SECRET_ACCESS_KEY`), which wins over the file. Use `-target <file>` for another settings file. Credentials never appear in the output, in logs or in error messages, and never on the command line (where other users could see them in `ps`).
+The settings file is always needed, but every field in it except `host_keys` and `private_key_file` can be overridden from the environment as `OWNPANEL_BACKUP_` plus the field name in capitals (for example `OWNPANEL_BACKUP_SECRET_ACCESS_KEY`). Values from the environment are taken without surrounding spaces, except the secrets (`secret_access_key`, `password`, `private_key_passphrase`), which are taken exactly as given. Use `-target <file>` for another settings file. Credentials never appear in the output, in logs or in error messages, and never on the command line (where other users could see them in `ps`).
 
 #### Hetzner Storage Box (SFTP)
 

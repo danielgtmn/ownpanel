@@ -109,6 +109,22 @@ var envKeys = []string{
 	"secret_access_key", "addr", "user", "password", "private_key_passphrase", "root", "dir",
 }
 
+// secretKeys are the envKeys that hold secrets.
+var secretKeys = map[string]bool{"secret_access_key": true, "password": true, "private_key_passphrase": true}
+
+// validRegion reports whether s looks like a region name ([a-z0-9-]+).
+func validRegion(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for _, r := range s {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
 // Parse reads a settings file. private_key_file is read with readFile
 // (nil: not allowed); a key inline in the file is refused. The result is
 // not validated yet. Errors never quote the file.
@@ -210,10 +226,17 @@ func (c *Config) set(k, v string) error {
 // EnvPrefix plus the key in upper case (OWNPANEL_BACKUP_SECRET_ACCESS_KEY,
 // OWNPANEL_BACKUP_PASSWORD, …), over what the file said. Host keys and the
 // private key come only from the file.
+//
+// Values are trimmed of surrounding spaces, except secrets: a password may
+// start or end with one.
 func (c *Config) ApplyEnv(getenv func(string) string) error {
 	for _, k := range envKeys {
 		name := EnvPrefix + strings.ToUpper(k)
-		if v := strings.TrimSpace(getenv(name)); v != "" {
+		v := getenv(name)
+		if !secretKeys[k] {
+			v = strings.TrimSpace(v)
+		}
+		if v != "" {
 			if err := c.set(k, v); err != nil {
 				return fmt.Errorf("backup target: %s: %w", name, err)
 			}
@@ -297,6 +320,8 @@ func (c Config) validateS3() error {
 	switch {
 	case c.Region == "":
 		return errors.New("region is missing")
+	case !validRegion(c.Region):
+		return errors.New("region may only hold lower-case letters, digits and '-' (such as fsn1 or eu-central-1)")
 	case c.Bucket == "":
 		return errors.New("bucket is missing")
 	case c.AccessKeyID == "" || c.SecretAccessKey == "":
