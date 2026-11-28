@@ -66,6 +66,9 @@ TABLE=ownpanel_apps
 # Root's own runtime directory (the unit's RuntimeDirectory).
 RUN=${OWNPANEL_APPS_SETUP_RUN:-/run/ownpanel-apps-setup}
 MAX_RESOLVERS=3
+# The control groups the packet filter names (systemd's, as level 2).
+CGROUPS=/sys/fs/cgroup
+SERVICE_CGROUP=system.slice/ownpanel-apps.service
 # When the server names no resolver apps may reach; the same as the app
 # service's (internal/apps/worker).
 FALLBACK_RESOLVERS=(9.9.9.9 1.1.1.1)
@@ -327,9 +330,22 @@ delete table inet $TABLE
 table inet $TABLE {
 	chain output {
 		type filter hook output priority filter; policy accept;
-		ip daddr 127.0.0.0/8 tcp dport $first_port-$last_port meta skuid != $web_uid goto refuse
-		ip6 daddr ::1 tcp dport $first_port-$last_port meta skuid != $web_uid goto refuse
+		ip daddr 127.0.0.0/8 tcp dport $first_port-$last_port jump inbound
+		ip6 daddr ::1 tcp dport $first_port-$last_port jump inbound
 		meta skuid { $ids } jump apps
+	}
+	chain inbound {
+		meta skuid $web_uid return
+EOF
+    if [ -d "$CGROUPS/$SERVICE_CGROUP" ]; then
+      # The app service's health checks: its own user (never an id of a
+      # container, which are subordinate ids) AND its own control group
+      # (not the runtime's, where the user-space networks of the apps run
+      # as the same user), to 127.0.0.1 only.
+      printf '\t\tmeta skuid %s socket cgroupv2 level 2 "%s" ip daddr 127.0.0.1 accept\n' "$uid" "$SERVICE_CGROUP"
+    fi
+    cat <<EOF
+		goto refuse
 	}
 	chain apps {
 		ct direction reply accept

@@ -232,6 +232,90 @@ type Spec struct {
 	Secrets map[string]string `json:"secrets,omitempty"`
 	// Limits lowers (or, up to the service's maxima, raises) the limits.
 	Limits Limits `json:"limits"`
+	// Health is how the service checks that the app answers; nil for no
+	// check. Changing only the check changes no container.
+	Health *HealthCheck `json:"health,omitempty"`
+}
+
+// HealthCheck is an HTTP check of a running version: the service asks
+// GET Path on the app's port every Interval seconds and calls it healthy
+// when it answers with a status of Statuses within Timeout seconds. Until
+// it answered once, failures in the first Start seconds after it started
+// do not count; after that, HealthFailures failures in a row make it
+// unhealthy, one good answer healthy again. A failed check never restarts
+// the app (see wiki/Security.md#apps): it is reported, and the panel
+// decides (#143 switches to a new version only once it is healthy).
+type HealthCheck struct {
+	// Path is the path (and query) asked for, e.g. "/health".
+	Path string `json:"path"`
+	// Statuses is "2xx" or "2xx-3xx" (the default): which answers count.
+	Statuses string `json:"statuses,omitempty"`
+	// IntervalSeconds (default 10, 1 to 300), TimeoutSeconds (default 3, 1
+	// to 60, at most the interval) and StartSeconds (default 30, 0 to 600).
+	IntervalSeconds int `json:"interval_seconds,omitempty"`
+	TimeoutSeconds  int `json:"timeout_seconds,omitempty"`
+	StartSeconds    int `json:"start_seconds,omitempty"`
+}
+
+// Health states (Instance.Health); empty when no check is set or the
+// version does not run.
+const (
+	HealthStarting  = "starting"
+	HealthHealthy   = "healthy"
+	HealthUnhealthy = "unhealthy"
+)
+
+// HealthFailures failed checks in a row make a version unhealthy;
+// UnhealthyLong is how long it may stay so before Instance.LongUnhealthy
+// reports it.
+const (
+	HealthFailures = 3
+	UnhealthyLong  = 5 * time.Minute
+)
+
+// Resolved returns the check with its defaults filled in.
+func (h HealthCheck) Resolved() HealthCheck {
+	if h.Statuses == "" {
+		h.Statuses = "2xx-3xx"
+	}
+	if h.IntervalSeconds == 0 {
+		h.IntervalSeconds = 10
+	}
+	if h.TimeoutSeconds == 0 {
+		h.TimeoutSeconds = min(3, h.IntervalSeconds)
+	}
+	if h.StartSeconds == 0 {
+		h.StartSeconds = 30
+	}
+	return h
+}
+
+// Accepts tells whether an answer's status counts as healthy.
+func (h HealthCheck) Accepts(status int) bool {
+	if h.Resolved().Statuses == "2xx" {
+		return status >= 200 && status < 300
+	}
+	return status >= 200 && status < 400
+}
+
+var healthPathRe = regexp.MustCompile(`^/[A-Za-z0-9\-._~!$&'()*+,;=:@/%?]*$`)
+
+// Validate checks a health check; the messages repeat no value.
+func (h HealthCheck) Validate() error {
+	r := h.Resolved()
+	switch {
+	case len(h.Path) > 512 || !healthPathRe.MatchString(h.Path) || strings.HasPrefix(h.Path, "//"):
+		return errors.New("the path of the health check must start with / and hold only the characters of a URL path")
+	case r.Statuses != "2xx" && r.Statuses != "2xx-3xx":
+		return errors.New(`the statuses of the health check must be "2xx" or "2xx-3xx"`)
+	case h.IntervalSeconds < 0 || r.IntervalSeconds < 1 || r.IntervalSeconds > 300:
+		return errors.New("the interval of the health check must be between 1 and 300 seconds")
+	case h.TimeoutSeconds < 0 || r.TimeoutSeconds < 1 || r.TimeoutSeconds > 60 || r.TimeoutSeconds > r.IntervalSeconds:
+		return errors.New("the timeout of the health check must be between 1 and 60 seconds and at most its interval")
+	case h.StartSeconds < 0 || r.StartSeconds > 600:
+		return errors.New("the start period of the health check must be between 0 and 600 seconds")
+	}
+	return nil
 }
 
 // String and GoString keep the variables out of logs and error messages
@@ -297,6 +381,11 @@ func (s Spec) Validate() error {
 	if total > MaxEnvBytes {
 		return fmt.Errorf("the environment variables are larger than %d KB together", MaxEnvBytes>>10)
 	}
+	if s.Health != nil {
+		if err := s.Health.Validate(); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -323,6 +412,16 @@ type Instance struct {
 	OutOfMemory bool `json:"out_of_memory,omitempty"`
 	// Message says for people what went wrong last.
 	Message string `json:"message,omitempty"`
+	// Health is the result of its health check (Health* constants; empty
+	// without a check or while it does not run), since HealthSince;
+	// HealthFailures counts the failed checks in a row and HealthMessage
+	// says why the last one failed. LongUnhealthy: unhealthy for
+	// UnhealthyLong or more.
+	Health         string `json:"health,omitempty"`
+	HealthSince    string `json:"health_since,omitempty"`
+	HealthFailures int    `json:"health_failures,omitempty"`
+	HealthMessage  string `json:"health_message,omitempty"`
+	LongUnhealthy  bool   `json:"long_unhealthy,omitempty"`
 	// Limits are the limits in force.
 	Limits Limits `json:"limits"`
 }
@@ -351,6 +450,8 @@ type Status struct {
 	MaxApps int `json:"max_apps"`
 	Running int `json:"running"`
 	Failing int `json:"failing"`
+	// Unhealthy is how many running versions fail their health check.
+	Unhealthy int `json:"unhealthy"`
 	// DefaultLimits and MaxLimits as lowered to this machine.
 	DefaultLimits Limits `json:"default_limits"`
 	MaxLimits     Limits `json:"max_limits"`

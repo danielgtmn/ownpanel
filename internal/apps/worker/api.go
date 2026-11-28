@@ -58,6 +58,9 @@ func (w *Worker) Status() apps.Status {
 		case apps.StateCrashLoop, apps.StateFailed:
 			st.Failing++
 		}
+		if v.health.state == apps.HealthUnhealthy {
+			st.Unhealthy++
+		}
 	}
 	if w.down != nil {
 		st.Reason, st.Detail = w.down.Reason, w.down.Detail
@@ -77,6 +80,8 @@ func (w *Worker) view(v *version) apps.Instance {
 		Since: stamp(v.since), StartedAt: stamp(v.started), RetryAt: stamp(v.retryAt),
 		Restarts: v.restarts, ExitCode: v.exitCode, OutOfMemory: v.oom, Message: v.message,
 		Limits: v.spec.Limits,
+		Health: v.health.state, HealthSince: stamp(v.health.since), HealthFailures: v.health.failures, HealthMessage: v.health.message,
+		LongUnhealthy: v.health.state == apps.HealthUnhealthy && w.cfg.Now().Sub(v.health.since) >= apps.UnhealthyLong,
 	}
 }
 
@@ -172,6 +177,20 @@ func (w *Worker) RunVersion(ctx context.Context, app, ver string, spec apps.Spec
 		out := w.view(v)
 		w.mu.Unlock()
 		return out, nil
+	case v != nil && v.desired == apps.DesiredRunning && sameContainer(v.spec, spec):
+		// Only the health check changed: no new container.
+		v.spec.Health = spec.Health
+		w.resetHealthLocked(v, v.started)
+		if v.state != apps.StateRunning {
+			clearHealthLocked(v)
+		}
+		err := w.saveLocked()
+		out := w.view(v)
+		w.mu.Unlock()
+		if err != nil {
+			return apps.Instance{}, fmt.Errorf("saving what should run: %w", err)
+		}
+		return out, nil
 	case v != nil:
 		v.replace = v.state != apps.StateStopped
 		v.spec, v.desired = spec, apps.DesiredRunning
@@ -227,6 +246,13 @@ func sameSpec(a, b apps.Spec) bool {
 	a.Env, a.Secrets = norm(a.Env), norm(a.Secrets)
 	b.Env, b.Secrets = norm(b.Env), norm(b.Secrets)
 	return reflect.DeepEqual(a, b)
+}
+
+// sameContainer: the two specs make the same container (they may differ
+// in their health check).
+func sameContainer(a, b apps.Spec) bool {
+	a.Health, b.Health = nil, nil
+	return sameSpec(a, b)
 }
 
 func (w *Worker) countVersionsLocked(app string) int {

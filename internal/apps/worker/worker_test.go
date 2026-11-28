@@ -198,6 +198,12 @@ func (d *fakeDisk) Usage(dir string) (sandbox.Usage, error) {
 	return sandbox.Usage{TotalBytes: 8 << 30, FreeBytes: 7 << 30}, nil
 }
 
+// healthAddrs points the health checks of a host port at a test server.
+var (
+	healthMu    sync.Mutex
+	healthAddrs = map[int]string{}
+)
+
 var (
 	disksMu sync.Mutex
 	disks   = map[string]*fakeDisk{}
@@ -258,6 +264,14 @@ func testConfig(t *testing.T, work string) Config {
 		Work: work, Resolvers: resolv, MaxApps: 3, AppBytes: 64 << 20, ImagesBytes: 1 << 30,
 		FirstPort: 20000, LastPort: 20004,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Every: 5 * time.Millisecond, StartWait: 5 * time.Second,
+		HealthAddr: func(port int) string {
+			healthMu.Lock()
+			defer healthMu.Unlock()
+			if a, ok := healthAddrs[port]; ok {
+				return a
+			}
+			return "127.0.0.1:1" // nothing listens there
+		},
 	}
 }
 

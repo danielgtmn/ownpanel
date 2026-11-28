@@ -145,6 +145,29 @@ func runMode(mode string) {
 			})
 		}
 		fmt.Println("done")
+	case "hammer":
+		// Host side, as the web server's user: GET the target every 50 ms
+		// for OWNPANEL_APPTEST_SECONDS and count what failed.
+		secs, _ := strconv.Atoi(os.Getenv("OWNPANEL_APPTEST_SECONDS"))
+		hc := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+		ok, failed, first := 0, 0, ""
+		for end := time.Now().Add(time.Duration(secs) * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			resp, err := hc.Get(os.Getenv("OWNPANEL_APPTEST_TARGET"))
+			if err == nil {
+				io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+				if resp.StatusCode == 200 {
+					ok++
+					continue
+				}
+				err = fmt.Errorf("status %d", resp.StatusCode)
+			}
+			failed++
+			if first == "" {
+				first = time.Now().Format("15:04:05.000") + " " + err.Error()
+			}
+		}
+		fmt.Printf("HAMMER ok=%d failed=%d first=%q\n", ok, failed, first)
 	case "dialunix":
 		c, err := net.DialTimeout("unix", os.Getenv("OWNPANEL_APPTEST_TARGET"), 3*time.Second)
 		if err != nil {
@@ -170,6 +193,18 @@ func serve() {
 	})
 	mux.HandleFunc("/env", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, os.Getenv(r.URL.Query().Get("name")))
+	})
+	// /health: 200 unless the app is told it is never healthy or was
+	// made sick (/sick).
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := os.Stat("/tmp/sick"); err == nil || os.Getenv("HEALTH") == "never" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		fmt.Fprint(w, "ok")
+	})
+	mux.HandleFunc("/sick", func(w http.ResponseWriter, r *http.Request) {
+		os.WriteFile("/tmp/sick", nil, 0o644)
 	})
 	if err := http.ListenAndServe(fmt.Sprintf(":%d", appPort), mux); err != nil {
 		fmt.Println("serve:", err)
@@ -1181,27 +1216,167 @@ func TestSecretsStayPrivate(t *testing.T) {
 	}
 }
 
-// Restarting or killing the service stops the apps and brings them back.
-func TestServiceRestart(t *testing.T) {
+// hammer GETs url as the web server's user for the given time, in the
+// background; the result arrives on the channel.
+func hammer(t *testing.T, url string, d time.Duration) <-chan string {
+	t.Helper()
+	uid, gid, _ := lookupUID(t, "caddy")
+	image(t)
+	out := make(chan string, 1)
+	cmd := exec.Command(probeBin)
+	cmd.Env = []string{modeEnv + "=hammer", "OWNPANEL_APPTEST_TARGET=" + url, fmt.Sprintf("OWNPANEL_APPTEST_SECONDS=%d", int(d/time.Second))}
+	cmd.Dir = "/"
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+	go func() {
+		b, err := cmd.CombinedOutput()
+		if err != nil {
+			out <- fmt.Sprintf("hammer failed: %v %s", err, b)
+			return
+		}
+		out <- strings.TrimSpace(string(b))
+	}()
+	return out
+}
+
+// Restarting, killing or replacing the app service, and starting the
+// setup again (all of which an update does), never stops an app: it keeps
+// answering the web server without a single failed request, and it is the
+// same process afterwards.
+func TestAppsSurviveServiceRestarts(t *testing.T) {
 	c := client(t)
-	v := start(t, c, "iso-restart", "serve", nil, apps.Limits{})
-	for _, how := range []string{"restart", "kill"} {
-		before := appProcesses(v.id)
-		if how == "restart" {
-			run(t, "systemctl", "restart", "ownpanel-apps")
-		} else {
-			run(t, "systemctl", "kill", "--signal", "KILL", "ownpanel-apps")
-			time.Sleep(7 * time.Second) // RestartSec=5
+	v := start(t, c, "iso-survive", "serve", nil, apps.Limits{})
+	before := appProcesses(v.id)
+	if len(before) == 0 {
+		t.Fatal("no process of the app")
+	}
+	result := hammer(t, "http://"+v.in.Upstream+"/", 45*time.Second)
+	time.Sleep(2 * time.Second)
+	run(t, "systemctl", "restart", "ownpanel-apps")
+	time.Sleep(3 * time.Second)
+	run(t, "systemctl", "kill", "--signal", "KILL", "ownpanel-apps")
+	time.Sleep(5 * time.Second)
+	run(t, "systemctl", "restart", "ownpanel-apps-setup")
+	time.Sleep(3 * time.Second)
+	run(t, "systemctl", "reload", "ownpanel-apps-setup")
+	time.Sleep(2 * time.Second)
+	run(t, "systemctl", "restart", "ownpanel-apps")
+	got := <-result
+	t.Log(got)
+	if !strings.Contains(got, "failed=0 ") || strings.Contains(got, "ok=0 ") {
+		t.Errorf("the app did not keep answering: %s", got)
+	}
+	c = client(t)
+	in := v.get(t)
+	if in.State != apps.StateRunning || in.Restarts != 0 || in.StartedAt != v.in.StartedAt {
+		t.Errorf("after the restarts: %+v (started %s before)", in, v.in.StartedAt)
+	}
+	if after := appProcesses(v.id); !slices.Equal(after, before) {
+		t.Errorf("the app's processes changed: %v → %v", before, after)
+	}
+}
+
+// Stopping the runtime unit (what uninstall and a deliberate stop of
+// every app do) is final: no process of any app, of the app user or of
+// its subordinate ids is left. Started again, the app service makes the
+// apps again.
+func TestStoppingRuntimeStopsEverything(t *testing.T) {
+	c := client(t)
+	v := start(t, c, "iso-stopall", "hostile", nil, apps.Limits{})
+	waitFor(t, "the hostile app's child", 2*time.Minute, func() bool { return len(appProcesses(v.id)) >= 2 })
+	run(t, "systemctl", "stop", "ownpanel-apps-runtime")
+	appsUID, _, _ := lookupUID(t, appsUser)
+	first, count := subIDs(t, appsUser)
+	var left []string
+	entries, _ := os.ReadDir("/proc")
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
 		}
-		c = client(t)
-		waitFor(t, "the app after "+how, time.Minute, func() bool {
-			body, err := httpGetAsCaddy(t, v.in.Upstream, "/")
-			return err == nil && strings.Contains(body, "hello from "+v.id)
-		})
-		after := appProcesses(v.id)
-		if len(after) == 0 || len(before) > 0 && after[0] == before[0] {
-			t.Errorf("%s: the app was not started again (%v → %v)", how, before, after)
+		if u := hostUID(pid); u == appsUID || u >= first && u < first+count {
+			cmdline, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+			left = append(left, fmt.Sprintf("%d uid %d %q", pid, u, cmdline))
 		}
+	}
+	if len(left) > 0 {
+		t.Errorf("processes left after stopping the runtime:\n%s", strings.Join(left, "\n"))
+	}
+	run(t, "systemctl", "start", "ownpanel-apps-runtime", "ownpanel-apps")
+	c = client(t)
+	waitFor(t, "the app to run again", time.Minute, func() bool { return len(appProcesses(v.id)) > 0 })
+}
+
+// The app service checks the health of a version: healthy, never healthy,
+// turning unhealthy; reported, never acted on.
+func TestHealthChecks(t *testing.T) {
+	c := client(t)
+	img := image(t)
+	check := &apps.HealthCheck{Path: "/health", IntervalSeconds: 1, TimeoutSeconds: 1, StartSeconds: 3}
+	run1 := func(app string, env map[string]string) apps.Instance {
+		e := map[string]string{modeEnv: "serve", idEnv: app}
+		for k, val := range env {
+			e[k] = val
+		}
+		in, err := c.Run(context.Background(), app, "1", apps.Spec{Image: img, Port: appPort, Env: e, Health: check})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Remove(context.Background(), app, "1") })
+		return in
+	}
+	get := func(app string) apps.Instance {
+		in, err := c.Get(context.Background(), app, "1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return in
+	}
+	good := run1("iso-healthy", nil)
+	run1("iso-neverhealthy", map[string]string{"HEALTH": "never"})
+	waitFor(t, "healthy", 30*time.Second, func() bool { return get("iso-healthy").Health == apps.HealthHealthy })
+	waitFor(t, "never healthy", 30*time.Second, func() bool { return get("iso-neverhealthy").Health == apps.HealthUnhealthy })
+	if in := get("iso-neverhealthy"); in.State != apps.StateRunning || in.Restarts != 0 || !strings.Contains(in.HealthMessage, "500") {
+		t.Errorf("never healthy: %+v", in)
+	}
+	httpGetAsCaddy(t, good.Upstream, "/sick")
+	waitFor(t, "turned unhealthy", 30*time.Second, func() bool { return get("iso-healthy").Health == apps.HealthUnhealthy })
+	if st, _ := c.Status(context.Background()); st.Unhealthy < 2 {
+		t.Errorf("status: %+v", st)
+	}
+}
+
+// No process of a container runs as the app user itself (the user whose
+// connections may reach the apps for health checks): container processes
+// are subordinate ids, and every process of the app user is Podman's or
+// the service's, outside every container's control group.
+func TestNoContainerRunsAsServiceUser(t *testing.T) {
+	c := client(t)
+	a := start(t, c, "iso-uid-a", "hostile", nil, apps.Limits{})
+	start(t, c, "iso-uid-b", "serve", nil, apps.Limits{})
+	waitFor(t, "the probes", 2*time.Minute, func() bool { return strings.Contains(a.log(t), "PROBES DONE") })
+	appsUID, _, _ := lookupUID(t, appsUser)
+	entries, _ := os.ReadDir("/proc")
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || hostUID(pid) != appsUID {
+			continue
+		}
+		cg, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
+		cmd, _ := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
+		if strings.Contains(string(cg), "libpod-") && !strings.Contains(string(cg), "libpod-conmon") {
+			t.Errorf("process %d (%s) runs as the app user inside a container's control group: %s", pid, strings.TrimSpace(string(cmd)), cg)
+		}
+	}
+	for _, id := range []string{a.id} {
+		for _, pid := range appProcesses(id) {
+			if hostUID(pid) == appsUID {
+				t.Errorf("a process of an app runs as the app user")
+			}
+		}
+	}
+	// Even root in the app cannot become the app user: it is not mapped.
+	if m := probeLine(a.log(t), "uid_map"); strings.HasPrefix(m, "0 0 ") {
+		t.Errorf("the app user is mapped into the app: %s", m)
 	}
 }
 

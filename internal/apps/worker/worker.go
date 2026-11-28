@@ -99,6 +99,9 @@ type Config struct {
 	// StartWait is how long a request waits for its version to start or
 	// stop (default 90 s).
 	StartWait time.Duration
+	// HealthAddr is where the health check of a version on host port
+	// reaches it (default 127.0.0.1:port; tests change it).
+	HealthAddr func(port int) string
 }
 
 // Validate checks the configuration.
@@ -140,6 +143,7 @@ type version struct {
 	oom      bool
 	message  string
 	replace  bool // the container runs with an older spec
+	health   health
 }
 
 // Worker keeps the apps.
@@ -182,6 +186,9 @@ func New(cfg Config) (*Worker, error) {
 	}
 	if cfg.StartWait == 0 {
 		cfg.StartWait = 90 * time.Second
+	}
+	if cfg.HealthAddr == nil {
+		cfg.HealthAddr = defaultHealthAddr
 	}
 	return &Worker{
 		cfg:      cfg,
@@ -354,6 +361,7 @@ func (w *Worker) adopt(c Container) bool {
 		v.started = w.cfg.Now()
 	}
 	w.setState(v, apps.StateRunning, "")
+	w.resetHealthLocked(v, v.started)
 	return true
 }
 
@@ -616,6 +624,7 @@ func (w *Worker) Reconcile(ctx context.Context) {
 		}
 		w.reconcileOne(ctx, v, have)
 	}
+	w.healthChecks()
 }
 
 func (w *Worker) reconcileOne(ctx context.Context, v *version, have map[string]Container) {
@@ -718,6 +727,9 @@ func (w *Worker) setState(v *version, state, msg string) {
 	if v.state != state {
 		v.since = w.cfg.Now()
 	}
+	if state != apps.StateRunning {
+		clearHealthLocked(v)
+	}
 	v.state = state
 	if msg != "" || state == apps.StateStopped {
 		v.message = msg
@@ -771,6 +783,7 @@ func (w *Worker) start(ctx context.Context, v *version) {
 	}
 	v.started = now
 	w.setState(v, apps.StateRunning, "")
+	w.resetHealthLocked(v, now)
 	w.log.Info("app started", "app", v.app, "version", v.version, "port", v.hostPort)
 }
 

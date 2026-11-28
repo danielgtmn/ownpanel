@@ -19,6 +19,10 @@ func TestSpecHash(t *testing.T) {
 	if h != specHash(b, 20000, 1) || len(h) != 64 || strings.Contains(h, "secret") {
 		t.Fatalf("hash: %s", h)
 	}
+	b.Health = &apps.HealthCheck{Path: "/health"}
+	if specHash(b, 20000, 1) != h {
+		t.Error("a health check changes the container")
+	}
 	for _, c := range []struct {
 		s    apps.Spec
 		port int

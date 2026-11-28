@@ -193,7 +193,7 @@ func runArgs(s Start, cgroupParent string) []string {
 
 // specHash is what makes a container the one the service wants: the image,
 // the ports, the id range, the limits and the variables (secrets included,
-// as a hash only). Name servers are not part of it: they
+// as a hash only). Health checks and name servers are not part of it: they
 // change without a new container.
 func specHash(spec apps.Spec, hostPort int, idBase int64) string {
 	norm := func(m map[string]string) map[string]string {
