@@ -93,18 +93,22 @@ type partSpec struct {
 }
 
 type targetResponse struct {
-	Error     string                     `json:"error,omitempty"`
-	Code      string                     `json:"code,omitempty"` // worker.Code*
-	Test      *testResult                `json:"test,omitempty"`
-	TargetID  string                     `json:"target_id,omitempty"`
-	Backup    *backuprepo.BackupSummary  `json:"backup,omitempty"`
-	Snapshots []snapshotRow              `json:"snapshots,omitempty"`
-	Prune     *backuprepo.PruneSummary   `json:"prune,omitempty"`
-	DryRun    bool                       `json:"dry_run,omitempty"`
-	Check     *backuprepo.CheckResult    `json:"check,omitempty"`
-	Restore   *backuprepo.RestoreSummary `json:"restore,omitempty"`
-	Forgot    string                     `json:"forgot,omitempty"`
-	Mailbox   *mailboxArchive            `json:"mailbox,omitempty"`
+	Error string `json:"error,omitempty"`
+	Code  string `json:"code,omitempty"` // worker.Code*
+	// NothingWritten: the request failed before anything could have been
+	// written to the target (reading the request, connecting, a target
+	// that is set up already). Only then may init forget its key.
+	NothingWritten bool                       `json:"nothing_written,omitempty"`
+	Test           *testResult                `json:"test,omitempty"`
+	TargetID       string                     `json:"target_id,omitempty"`
+	Backup         *backuprepo.BackupSummary  `json:"backup,omitempty"`
+	Snapshots      []snapshotRow              `json:"snapshots,omitempty"`
+	Prune          *backuprepo.PruneSummary   `json:"prune,omitempty"`
+	DryRun         bool                       `json:"dry_run,omitempty"`
+	Check          *backuprepo.CheckResult    `json:"check,omitempty"`
+	Restore        *backuprepo.RestoreSummary `json:"restore,omitempty"`
+	Forgot         string                     `json:"forgot,omitempty"`
+	Mailbox        *mailboxArchive            `json:"mailbox,omitempty"`
 	// SiteVersions: what "site-versions" found, one row per version and
 	// backup that holds it.
 	SiteVersions []siteVersionRow `json:"site_versions,omitempty"`
@@ -497,6 +501,7 @@ func readRequest(r io.Reader) (targetRequest, error) {
 func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writer) (resp targetResponse, err error) {
 	req, err := readRequest(in)
 	if err != nil {
+		resp.NothingWritten = true
 		return resp, err
 	}
 	if req.Op == "test" {
@@ -516,10 +521,12 @@ func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writ
 	key, err := backuprepo.ParseRecoveryKey(req.Key)
 	req.Key = ""
 	if err != nil {
+		resp.NothingWritten = true
 		return resp, err
 	}
 	store, err := req.Target.Open(ctx)
 	if err != nil {
+		resp.NothingWritten = true
 		return resp, err
 	}
 	defer store.Close()
@@ -536,6 +543,9 @@ func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writ
 	var r *backuprepo.Repo
 	if req.Op == "init" {
 		r, err = backuprepo.Init(ctx, store, key, opts)
+		// Any other error of Init may come after the config was stored
+		// (an answer lost on the way back).
+		resp.NothingWritten = errors.Is(err, backuprepo.ErrExists)
 	} else {
 		r, err = backuprepo.Open(ctx, store, key, opts)
 	}

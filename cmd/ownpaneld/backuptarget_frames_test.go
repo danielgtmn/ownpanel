@@ -92,7 +92,7 @@ func testBox(t *testing.T) *panzerschrank.Box {
 }
 
 // init stores the sealed key before the target is set up and removes it
-// only when the child says the setup failed.
+// only when the child says nothing was written, or never ran.
 func TestRunInitKeepsKeyUnlessSetupFailed(t *testing.T) {
 	ctx := context.Background()
 	box := testBox(t)
@@ -105,7 +105,9 @@ func TestRunInitKeepsKeyUnlessSetupFailed(t *testing.T) {
 	}{
 		{"set up", targetResponse{TargetID: "abc"}, nil, false, true},
 		{"set up, child ended badly", targetResponse{TargetID: "abc"}, errors.New("exit status 1"), false, true},
-		{"failed", targetResponse{Error: "the target is not empty"}, errors.New("the target is not empty"), true, false},
+		{"set up already", targetResponse{Error: "the target is already set up", NothingWritten: true}, errors.New("the target is already set up"), true, false},
+		{"cannot connect", targetResponse{Error: "connection refused", NothingWritten: true}, errors.New("connection refused"), true, false},
+		{"writing failed", targetResponse{Error: "write config: connection reset"}, errors.New("write config: connection reset"), true, true},
 		{"answer lost", targetResponse{}, errors.New("the backup process gave no valid result"), true, true},
 		{"not started", targetResponse{}, notStartedError{errors.New("the user ownpanel-backup is missing")}, true, false},
 	} {

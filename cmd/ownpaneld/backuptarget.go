@@ -189,8 +189,11 @@ func loadTarget(file string) (target.Config, error) {
 
 // runInit sets up the target. The sealed recovery key is stored first
 // (never over an existing file), so the key is not lost when the child sets
-// the target up but its answer does not arrive; the file is removed again
-// only when the child did not start or answered that the setup failed.
+// the target up but its answer does not arrive. The file is removed again
+// only when the target cannot have been set up: the child did not start,
+// or it failed before anything was written (connecting, a target that is
+// set up already). After any other error the config may be stored on the
+// target, so the file stays and the key is shown.
 func runInit(ctx context.Context, req targetRequest, key backuprepo.RecoveryKey, keyFile string, box *panzerschrank.Box,
 	runChild func(context.Context, targetRequest, []sourcePart) (targetResponse, error)) error {
 	if err := writeRecoveryKey(key, keyFile, box); err != nil {
@@ -202,14 +205,17 @@ func runInit(ctx context.Context, req targetRequest, key backuprepo.RecoveryKey,
 	case resp.TargetID != "":
 		// Set up, even if the child did not end cleanly.
 		fmt.Printf("The target is set up (id %s).\n", clean(resp.TargetID))
-	case resp.Error != "" || errors.As(err, &notStarted):
-		// The child answered that the target was not set up, or never ran.
+	case resp.NothingWritten || errors.As(err, &notStarted):
+		// The target was not set up, or the child never ran.
+		if err == nil {
+			err = errors.New("the backup process gave no result")
+		}
 		if rerr := os.Remove(keyFile); rerr != nil {
 			return fmt.Errorf("%w (and %s could not be removed: %v)", err, keyFile, rerr)
 		}
 		return err
 	default:
-		// No answer: the target may or may not be set up.
+		// A failure while writing, or no answer: the target may be set up.
 		fmt.Printf("It is not known whether the target was set up (%v).\nIf it was, this is its recovery key.\n", err)
 	}
 	fmt.Printf(`
