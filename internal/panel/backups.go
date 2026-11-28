@@ -197,6 +197,17 @@ type BackupRun struct {
 	Uploaded   int64     `json:"uploaded"`
 	Pruned     int       `json:"pruned"`
 	Error      string    `json:"error"`
+	// Skipped is how many files the backup left out (they could not be
+	// read, or are special files such as sockets); the rest is saved.
+	// SkippedFirst names the first few.
+	Skipped      int64           `json:"skipped"`
+	SkippedFirst []BackupSkipped `json:"skipped_first"`
+}
+
+// BackupSkipped is a file a backup left out, and why.
+type BackupSkipped struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
 }
 
 // BackupRunning is a run under way.
@@ -274,6 +285,9 @@ type BackupSnapshot struct {
 	Bytes int64     `json:"bytes"`
 	// Error: the backup's list of files could not be read.
 	Error string `json:"error,omitempty"`
+	// Code is the worker.Code* of Error, from BackupTargets; the panel
+	// replaces Error with words for people.
+	Code string `json:"-"`
 }
 
 // ---- permissions and plumbing ----
@@ -477,20 +491,38 @@ func scrubBackupError(text string, c target.Config, key string) string {
 	return strings.TrimSpace(text)
 }
 
-// backupFailure turns an error of BackupTargets into one for people.
+// backupFailure turns an error of BackupTargets into one for people: a
+// plain description of the problem (targetProblem). The error text itself
+// is technical (addresses, library messages) and only goes to the server
+// log, without the target's secrets.
 func backupFailure(err error, c target.Config, key string) *Error {
-	switch worker.CodeOf(err) {
-	case worker.CodeWrongKey:
-		return errorf(Conflict, "the backups there were made with another recovery key")
-	case worker.CodeNoRepository:
-		return errorf(Conflict, "there are no backups there: the target is not set up (or the settings point at another place)")
-	case worker.CodeLocked:
-		return errorf(Conflict, "a backup or clean-up is using the target right now; try again later")
+	code := worker.CodeOf(err)
+	if code == "" && errors.Is(err, context.DeadlineExceeded) {
+		code = worker.CodeTimeout
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return errorf(Unavailable, "the backup target did not answer in time")
+	logTargetError("could not use a backup target", code, err.Error(), c, key)
+	kind, msg := targetProblem(code)
+	return &Error{Kind: kind, Msg: msg, Code: "backup_target"}
+}
+
+// logTargetError writes the technical text of a problem with a target to
+// the server log, without the target's secrets.
+func logTargetError(what, code, text string, c target.Config, key string, args ...any) {
+	slog.Warn(what, append([]any{"target", c.String(), "code", code, "err", scrubBackupError(text, c, key)}, args...)...)
+}
+
+// backupRunMessage is what people are told about a run: nothing for a run
+// without problems, else targetProblem of its code.
+func backupRunMessage(code, cause string) string {
+	switch code {
+	case "":
+		return ""
+	case worker.CodePruneFailed:
+		_, msg := targetProblem(cause)
+		return "the backup worked, but old backups could not be removed: " + msg
 	}
-	return &Error{Kind: Unavailable, Msg: "could not use the backup target: " + scrubBackupError(err.Error(), c, key), Code: "backup_target"}
+	_, msg := targetProblem(code)
+	return msg
 }
 
 // ---- views ----
@@ -501,7 +533,19 @@ func backupRunView(r *store.BackupRun) *BackupRun {
 	}
 	return &BackupRun{ID: r.ID, Trigger: r.Trigger, Status: r.Status, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
 		SnapshotID: r.SnapshotID, Files: r.Files, Bytes: r.Bytes, NewBytes: r.NewBytes, Uploaded: r.Uploaded,
-		Pruned: r.Pruned, Error: r.Error}
+		Pruned: r.Pruned, Error: r.Error, Skipped: r.Skipped, SkippedFirst: skippedView(r)}
+}
+
+func skippedView(r *store.BackupRun) []BackupSkipped {
+	out := []BackupSkipped{}
+	for i, p := range r.SkippedPaths {
+		e := BackupSkipped{Path: p}
+		if i < len(r.SkippedReasons) {
+			e.Reason = r.SkippedReasons[i]
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 // backupWorkerState is what the worker's files say right now.
@@ -1050,7 +1094,14 @@ func (s *Service) BackupSnapshots(ctx context.Context, a Actor, id string) ([]Ba
 		return nil, backupFailure(err, c, k.Reveal())
 	}
 	for i := range list {
-		list[i].Error = scrubBackupError(list[i].Error, c, k.Reveal())
+		if list[i].Error != "" {
+			logTargetError("a backup on a target cannot be read", list[i].Code, list[i].Error, c, k.Reveal(), "backup", list[i].ID)
+			_, msg := targetProblem(list[i].Code)
+			if list[i].Code == "" {
+				msg = "this backup cannot be read; the server log has the details"
+			}
+			list[i].Error = msg
+		}
 		if list[i].Parts == nil {
 			list[i].Parts = []string{}
 		}
@@ -1213,9 +1264,21 @@ func (s *Service) RecordBackupResults(ctx context.Context) {
 			continue
 		}
 		c, _ := s.backupConfig(t)
+		code := r.Code
+		if code == "" && r.Error != "" {
+			code = "unknown"
+		}
 		run := store.BackupRun{ID: r.ID, TargetID: r.Target, Trigger: r.Trigger, Status: r.Status, StartedAt: r.StartedAt,
 			FinishedAt: r.FinishedAt, SnapshotID: scrubBackupError(r.SnapshotID, c, key), Files: r.Files, Bytes: r.Bytes,
-			NewBytes: r.NewBytes, Uploaded: r.Uploaded, Pruned: r.Pruned, Error: scrubBackupError(r.Error, c, key)}
+			NewBytes: r.NewBytes, Uploaded: r.Uploaded, Pruned: r.Pruned, Error: backupRunMessage(code, r.Cause),
+			Skipped: max(r.Skipped, 0)}
+		for i, f := range r.SkippedFirst {
+			if i == worker.MaxSkippedReported {
+				break
+			}
+			run.SkippedPaths = append(run.SkippedPaths, scrubBackupError(f.Path, c, key))
+			run.SkippedReasons = append(run.SkippedReasons, scrubBackupError(f.Reason, c, key))
+		}
 		added, err := s.store.AddBackupRun(ctx, run, backupKeepRuns)
 		if err != nil {
 			slog.Warn("could not record a backup run", "err", err)
@@ -1223,6 +1286,9 @@ func (s *Service) RecordBackupResults(ctx context.Context) {
 		}
 		if !added {
 			continue
+		}
+		if r.Error != "" {
+			logTargetError("backup run with a problem", r.Code, r.Error, c, key, "run", r.ID, "cause", r.Cause)
 		}
 		s.record(ctx, System, "backup.run", t.Name, backupRunDetail(run))
 		if run.Status == store.BackupFailed {
@@ -1243,6 +1309,9 @@ func backupRunDetail(r store.BackupRun) string {
 		byteSize(r.Bytes), byteSize(r.NewBytes), byteSize(r.Uploaded))
 	if r.Pruned > 0 {
 		d += fmt.Sprintf("; %d old backups removed", r.Pruned)
+	}
+	if r.Skipped > 0 {
+		d += fmt.Sprintf("; %d files left out (they could not be read)", r.Skipped)
 	}
 	if r.Error != "" {
 		d += "; " + r.Error

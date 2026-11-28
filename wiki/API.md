@@ -232,7 +232,7 @@ Scheduled backups to S3 or SFTP ([[Backup and Restore|Backup-and-Restore#schedul
 | Method | Path | Request | Response |
 |---|---|---|---|
 | `GET` | `/api/backups` | | `{"scheduled", "can_connect", "recovery_key_set", "targets": [Backup target, …]}`. `scheduled` is false when the server was not installed with `install.sh`: then nothing runs on a schedule and "back up now" answers `409` |
-| `POST` | `/api/backups/test` | Target settings | `{"ok", "state", "error"}`: writes, reads and deletes a small object. `state` is `empty` (nothing set up there), `ours` (backups this server's recovery key opens) or `other` (backups made with another key). A failed connection is `200` with `ok: false` and `error` |
+| `POST` | `/api/backups/test` | Target settings | `{"ok", "state", "error"}`: writes, reads and deletes a small object. `state` is `empty` (nothing set up there), `ours` (backups this server's recovery key opens) or `other` (backups made with another key). A failed connection is `200` with `ok: false` and `error`, in plain words (details in the server log) |
 | `POST` | `/api/backups/targets` | `{"name", "settings": Target settings, "schedule": Schedule (optional), "retention": Retention (optional)}` | `201` `{"target": Backup target, "recovery_key"}`. Sets the target up. `recovery_key` is only there for the first target, **once**; it is never shown again. `409` for a name in use or a place with backups made with another key, `503` when the target cannot be reached |
 | `GET` | `/api/backups/targets/{id}` | | Backup target |
 | `PATCH` | `/api/backups/targets/{id}` | `{"name"}` and/or `{"settings": Target settings}` | Backup target. Secret settings left empty keep the stored ones (as long as the type stays). New settings are tested and must lead to the same backups (`409` otherwise) |
@@ -252,7 +252,7 @@ Scheduled backups to S3 or SFTP ([[Backup and Restore|Backup-and-Restore#schedul
 
 **Backup target:** `{"id", "name", "type", "description", "settings", "credentials_set", "repository_id", "schedule", "retention", "next_run", "last_run", "last_success", "overdue", "running", "requested", "checked_at", "check_error", "created_by", "created_at", "updated_at"}`. `settings` has no secrets; `credentials_set` names the stored ones (`["secret_access_key"]`). `running` is `{"trigger", "started_at"}` or `null`; `requested` means "back up now" waits for the worker.
 
-**Backup run:** `{"id", "trigger", "status", "started_at", "finished_at", "snapshot_id", "files", "bytes", "new_bytes", "uploaded", "pruned", "error"}`. `trigger` is `schedule` or `manual`, `status` `succeeded` or `failed`; `error` on a run that succeeded says what went wrong after the backup (removing old ones).
+**Backup run:** `{"id", "trigger", "status", "started_at", "finished_at", "snapshot_id", "files", "bytes", "new_bytes", "uploaded", "pruned", "error", "skipped", "skipped_first": [{"path", "reason"}, …]}`. `trigger` is `schedule` or `manual`, `status` `succeeded` or `failed`; `error` on a run that succeeded says what went wrong after the backup (removing old ones). `error` describes the problem in plain words (the address cannot be reached, the sign-in was refused, the host key does not match, the bucket does not exist, …); the technical details are in the server log. `skipped` counts the files the backup left out because they could not be read (or are special files such as sockets), `skipped_first` names the first five; the rest of the backup is complete.
 
 ### GitHub
 

@@ -59,6 +59,10 @@ const (
 	KeepResults = 50
 	// MaxErrorLen bounds the error text of a result.
 	MaxErrorLen = 1000
+	// MaxSkippedReported is how many left-out files a result names, and
+	// MaxSkippedPath how long each name may be.
+	MaxSkippedReported = 5
+	MaxSkippedPath     = 300
 )
 
 // Triggers of a run.
@@ -279,7 +283,44 @@ type Result struct {
 	NewBytes   int64     `json:"new_bytes"`
 	Uploaded   int64     `json:"uploaded"`
 	Pruned     int       `json:"pruned"`
-	Error      string    `json:"error,omitempty"`
+	// Error is the error text, for the server log only; Code (Code*) is
+	// what people are told. With CodePruneFailed, Cause is the code of
+	// why removing old backups failed.
+	Error string `json:"error,omitempty"`
+	Code  string `json:"code,omitempty"`
+	Cause string `json:"cause,omitempty"`
+	// Skipped is how many files the backup left out (they could not be
+	// read, or are special files); SkippedFirst names the first of them.
+	Skipped      int64         `json:"skipped,omitempty"`
+	SkippedFirst []SkippedFile `json:"skipped_first,omitempty"`
+}
+
+// SkippedFile is a file a backup left out. Path is cut to MaxSkippedPath
+// bytes and made valid UTF-8.
+type SkippedFile struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+// SkippedOf converts the skipped entries of a backup summary for a result:
+// at most MaxSkippedReported, with paths cut and valid UTF-8.
+func SkippedOf(first []backuprepo.SkippedEntry) []SkippedFile {
+	var out []SkippedFile
+	for _, e := range first {
+		if len(out) == MaxSkippedReported {
+			break
+		}
+		p := e.Path
+		if len(p) > MaxSkippedPath {
+			p = p[:MaxSkippedPath] + "…"
+		}
+		r := e.Reason
+		if len(r) > MaxSkippedPath {
+			r = r[:MaxSkippedPath]
+		}
+		out = append(out, SkippedFile{Path: strings.ToValidUTF8(p, "\ufffd"), Reason: strings.ToValidUTF8(r, "")})
+	}
+	return out
 }
 
 // Valid tells whether a result is well-formed.
@@ -366,45 +407,4 @@ func NextSlot(times []string, now time.Time) time.Time {
 		}
 	}
 	return time.Time{}
-}
-
-// Codes of errors from the process that talks to a target.
-const (
-	CodeExists       = "exists"        // set up already
-	CodeNoRepository = "no_repository" // not set up
-	CodeWrongKey     = "wrong_key"     // the recovery key does not fit
-	CodeLocked       = "locked"        // another backup or clean-up runs
-)
-
-// TargetError is an error of the process that talks to a target, with a
-// Code when it is one of the known cases.
-type TargetError struct {
-	Code string
-	Msg  string
-}
-
-func (e *TargetError) Error() string { return e.Msg }
-
-// CodeOf returns the code of a target error ("" if it has none).
-func CodeOf(err error) string {
-	var te *TargetError
-	if errors.As(err, &te) {
-		return te.Code
-	}
-	return ""
-}
-
-// CodeFor maps the repository's errors to codes.
-func CodeFor(err error) string {
-	switch {
-	case errors.Is(err, backuprepo.ErrExists):
-		return CodeExists
-	case errors.Is(err, backuprepo.ErrNoRepository):
-		return CodeNoRepository
-	case errors.Is(err, backuprepo.ErrWrongKey):
-		return CodeWrongKey
-	case errors.Is(err, backuprepo.ErrLocked):
-		return CodeLocked
-	}
-	return ""
 }

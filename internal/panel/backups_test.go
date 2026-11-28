@@ -314,10 +314,29 @@ func TestBackupAddExistingPlace(t *testing.T) {
 	if res.State != "empty" {
 		t.Fatalf("%+v", res)
 	}
-	w.targets.fail = &worker.TargetError{Msg: "no such host; password hunter2-pass"}
-	res, err = w.svc.TestBackupSettings(ctx, admin, sftpSettings())
-	if err != nil || res.OK || strings.Contains(res.Error, "hunter2") || !strings.Contains(res.Error, "no such host") {
-		t.Fatalf("%+v %v", res, err)
+	// People are told what is wrong in plain words; the technical text
+	// (and never a secret) only goes to the log.
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{&worker.TargetError{Code: worker.CodeUnreachable, Msg: "sftp: connect: dial tcp 10.0.0.1:23: connect: connection refused; password hunter2-pass"}, "cannot be reached"},
+		{&worker.TargetError{Msg: "sftp: connect: dial tcp: lookup nowhere.invalid: no such host"}, "cannot be reached"},
+		{&worker.TargetError{Code: worker.CodeSignIn, Msg: "ssh: handshake failed: ssh: unable to authenticate"}, "refused the sign-in"},
+		{&worker.TargetError{Code: worker.CodeHostKey, Msg: "ssh: handshake failed: sftp: host key ssh-ed25519 SHA256:x is not one of the configured HostKeys"}, "host key does not match"},
+		{&worker.TargetError{Code: worker.CodeBucket, Msg: "404 Not Found: NoSuchBucket"}, "bucket does not exist"},
+		{&worker.TargetError{Msg: "something odd: 0xdeadbeef"}, "server log has the details"},
+	} {
+		w.targets.fail = tc.err
+		res, err = w.svc.TestBackupSettings(ctx, admin, sftpSettings())
+		if err != nil || res.OK || !strings.Contains(res.Error, tc.want) {
+			t.Fatalf("%v: %+v %v", tc.err, res, err)
+		}
+		for _, raw := range []string{"hunter2", "sftp:", "dial", "ssh:", "NoSuchBucket", "0xdeadbeef"} {
+			if strings.Contains(res.Error, raw) {
+				t.Fatalf("%v: technical text shown: %q", tc.err, res.Error)
+			}
+		}
 	}
 }
 
@@ -454,10 +473,11 @@ func TestBackupRunNowAndResults(t *testing.T) {
 
 	ok := worker.Result{ID: rid, Target: id, Trigger: worker.TriggerManual, Status: worker.Succeeded, StartedAt: start,
 		FinishedAt: start.Add(time.Minute), SnapshotID: "20261125T110000Z-0123456789abcdef", Files: 10, Bytes: 4096,
-		NewBytes: 2048, Uploaded: 1500, Pruned: 1}
+		NewBytes: 2048, Uploaded: 1500, Pruned: 1, Skipped: 7,
+		SkippedFirst: []worker.SkippedFile{{Path: "sites/a/releases/1/sock", Reason: "special file"}, {Path: "mail/x\x1b[31m", Reason: "disappeared"}}}
 	failed := worker.Result{ID: worker.NewRunID(), Target: id, Trigger: worker.TriggerSchedule, Status: worker.Failed,
 		StartedAt: start.Add(2 * time.Minute), FinishedAt: start.Add(3 * time.Minute),
-		Error: "upload: 403 Forbidden for key very-secret-key\x1b[31m"}
+		Error: "upload: 403 Forbidden for key very-secret-key\x1b[31m", Code: worker.CodeDenied}
 	unknown := failed
 	unknown.ID, unknown.Target = worker.NewRunID(), "gone"
 	w.writeStatus(t, worker.Status{Runs: []worker.Result{ok, failed, unknown}})
@@ -469,8 +489,12 @@ func TestBackupRunNowAndResults(t *testing.T) {
 	if tg.Running != nil || tg.LastRun == nil || tg.LastRun.Status != "failed" || tg.LastSuccess == nil || tg.LastSuccess.Files != 10 {
 		t.Fatalf("%+v", tg)
 	}
-	if strings.Contains(tg.LastRun.Error, "very-secret-key") || strings.ContainsRune(tg.LastRun.Error, 0x1b) {
-		t.Fatalf("error not scrubbed: %q", tg.LastRun.Error)
+	if tg.LastRun.Error != "the target does not allow this; check the permissions of the account or key" {
+		t.Fatalf("error not in plain words: %q", tg.LastRun.Error)
+	}
+	if ls := tg.LastSuccess; ls.Skipped != 7 || len(ls.SkippedFirst) != 2 || ls.SkippedFirst[0].Path != "sites/a/releases/1/sock" ||
+		ls.SkippedFirst[0].Reason != "special file" || strings.ContainsRune(ls.SkippedFirst[1].Path, 0x1b) {
+		t.Fatalf("skipped files %+v", ls)
 	}
 	runs := w.activity(t, "backup.run")
 	if len(runs) != 2 || !strings.Contains(runs[0].Detail+runs[1].Detail, "backup failed (scheduled)") ||
@@ -483,7 +507,7 @@ func TestBackupRunNowAndResults(t *testing.T) {
 	for _, m := range w.mail.sent {
 		if strings.Contains(m.Subject, "Backup of") {
 			to = append(to, m.To)
-			if !strings.Contains(m.Text, "403 Forbidden") || strings.Contains(m.Text, "very-secret-key") {
+			if !strings.Contains(m.Text, "does not allow this") || strings.Contains(m.Text, "403") || strings.Contains(m.Text, "very-secret-key") {
 				t.Fatalf("mail %q", m.Text)
 			}
 		}

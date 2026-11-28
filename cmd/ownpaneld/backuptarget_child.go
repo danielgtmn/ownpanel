@@ -83,6 +83,7 @@ type snapshotRow struct {
 	Files int64     `json:"files"`
 	Bytes int64     `json:"bytes"`
 	Error string    `json:"error,omitempty"`
+	Code  string    `json:"code,omitempty"`
 }
 
 // notStartedError is returned by runTargetChild when the child did not
@@ -405,7 +406,7 @@ func serveTargetRequest(ctx context.Context, in io.Reader, progress io.Writer) (
 				if ctx.Err() != nil {
 					return resp, ctx.Err()
 				}
-				row.Error = err.Error()
+				row.Error, row.Code = err.Error(), worker.CodeFor(err)
 			} else {
 				row.Host, row.Parts, row.Files, row.Bytes = s.Host, s.Parts, s.Files, s.Bytes
 			}

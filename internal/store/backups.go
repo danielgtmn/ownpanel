@@ -57,6 +57,11 @@ type BackupRun struct {
 	Uploaded   int64
 	Pruned     int
 	Error      string
+	// Skipped files were left out of the backup; SkippedPaths and
+	// SkippedReasons name the first few.
+	Skipped        int64
+	SkippedPaths   []string
+	SkippedReasons []string
 }
 
 var (
@@ -75,7 +80,8 @@ func backupTargetOf(r backupTargetRow, names map[string]string) BackupTarget {
 func backupRunOf(r backupRunRow) BackupRun {
 	return BackupRun{ID: r.ID, TargetID: r.TargetID, Trigger: r.Trigger, Status: r.Status, StartedAt: r.StartedAt,
 		FinishedAt: r.FinishedAt, SnapshotID: r.SnapshotID, Files: r.Files, Bytes: r.Bytes, NewBytes: r.NewBytes,
-		Uploaded: r.Uploaded, Pruned: r.Pruned, Error: r.Error}
+		Uploaded: r.Uploaded, Pruned: r.Pruned, Error: r.Error, Skipped: r.Skipped, SkippedPaths: r.SkippedPaths,
+		SkippedReasons: r.SkippedReasons}
 }
 
 // BackupTargets returns every backup target, sorted by name.
@@ -171,7 +177,8 @@ func (s *Store) AddBackupRun(ctx context.Context, run BackupRun, keep int) (adde
 	keep = max(keep, 1)
 	row := backupRunRow{ID: run.ID, TargetID: run.TargetID, Trigger: run.Trigger, Status: run.Status,
 		StartedAt: seconds(run.StartedAt), FinishedAt: seconds(run.FinishedAt), SnapshotID: run.SnapshotID,
-		Files: run.Files, Bytes: run.Bytes, NewBytes: run.NewBytes, Uploaded: run.Uploaded, Pruned: run.Pruned, Error: run.Error}
+		Files: run.Files, Bytes: run.Bytes, NewBytes: run.NewBytes, Uploaded: run.Uploaded, Pruned: run.Pruned, Error: run.Error,
+		Skipped: run.Skipped, SkippedPaths: run.SkippedPaths, SkippedReasons: run.SkippedReasons}
 	err = s.tx(ctx, func(r repos) error {
 		if ok, err := r.backupRuns.Exists(ctx, run.ID); err != nil || ok {
 			return err

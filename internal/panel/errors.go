@@ -126,3 +126,44 @@ func storeError(err error) error {
 	}
 	return newError(Internal, err)
 }
+
+// Problems with a backup target, in words for people. The codes come from
+// internal/backup/worker (worker.Code*), which sorts the errors of the
+// connection where they happen; the error text itself is technical and
+// goes only to the server log (see logTargetError).
+var targetProblems = map[string]struct {
+	kind Kind
+	msg  string
+}{
+	"exists":          {Conflict, "the place already holds backups"},
+	"no_repository":   {Conflict, "there are no backups there: the target is not set up (or the settings point at another place)"},
+	"wrong_key":       {Conflict, "the backups there were made with another recovery key"},
+	"locked":          {Conflict, "a backup or clean-up is using the target right now; try again later"},
+	"damaged":         {Unavailable, "data on the target is damaged or was not written by ownpanel"},
+	"objects_removed": {Conflict, "a clean-up removed data while the backup ran; nothing was saved, the next backup tries again"},
+	"unreachable":     {Unavailable, "the address of the target cannot be reached; check the host name or address and the port"},
+	"timeout":         {Unavailable, "the target did not answer in time"},
+	"connection_lost": {Unavailable, "the connection to the target broke off; try again later"},
+	"sign_in":         {Unavailable, "the target refused the sign-in; check the user name, password or key"},
+	"host_key":        {Unavailable, "the server's host key does not match the one given; check the host key"},
+	"tls":             {Unavailable, "the target's certificate is not valid for its address"},
+	"bucket":          {Unavailable, "the bucket does not exist; check its name and the region"},
+	"folder":          {Unavailable, "the folder on the server does not exist; create it first or check the path"},
+	"denied":          {Unavailable, "the target does not allow this; check the permissions of the account or key"},
+	"full":            {Unavailable, "there is no space left on the target"},
+	"refused":         {Unavailable, "the target refused the request; check its settings"},
+	"stopped":         {Unavailable, "the backup was stopped before it was done (the service stopped or it ran out of time)"},
+	"target_removed":  {NotFound, "the target was removed before the backup started"},
+	"job_unreadable":  {Internal, "the backup settings could not be read on the server"},
+	"other_backups":   {Conflict, "the target holds other backups than when it was set up; were its settings changed?"},
+	"read_data":       {Internal, "the server's data could not be read for the backup"},
+}
+
+// targetProblem returns what to tell people about a problem with code (a
+// worker.Code*). An unknown code gets a general message.
+func targetProblem(code string) (Kind, string) {
+	if p, ok := targetProblems[code]; ok {
+		return p.kind, p.msg
+	}
+	return Unavailable, "the backup target could not be used; the server log has the details"
+}

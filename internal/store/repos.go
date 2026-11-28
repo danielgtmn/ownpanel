@@ -460,23 +460,28 @@ type backupTargetRow struct {
 // backupRunRow is one backup run to a target as the root-side worker
 // reported it. The id is the worker's id of the run (32 hex digits).
 // Trigger is schedule or manual, Status succeeded or failed (checked by the
-// panel). Error is the worker's message, with control characters and the
-// target's secrets taken out by the panel. Removed with its target; the
-// panel keeps the newest runs of each target.
+// panel). Error is what people are told about a problem of the run, in
+// plain words (the panel makes it from the worker's code; the technical
+// text only goes to the server log). Skipped counts the files the backup
+// left out, SkippedPaths and SkippedReasons name the first few. Removed
+// with its target; the panel keeps the newest runs of each target.
 type backupRunRow struct {
-	ID         string
-	TargetID   string `db:",ref=backup_targets,cascade"`
-	Trigger    string
-	Status     string
-	StartedAt  time.Time
-	FinishedAt time.Time
-	SnapshotID string
-	Files      int64
-	Bytes      int64
-	NewBytes   int64
-	Uploaded   int64
-	Pruned     int
-	Error      string
+	ID             string
+	TargetID       string `db:",ref=backup_targets,cascade"`
+	Trigger        string
+	Status         string
+	StartedAt      time.Time
+	FinishedAt     time.Time
+	SnapshotID     string
+	Files          int64
+	Bytes          int64
+	NewBytes       int64
+	Uploaded       int64
+	Pruned         int
+	Error          string
+	Skipped        int64
+	SkippedPaths   []string
+	SkippedReasons []string
 }
 
 // backupKeyRow is the recovery key of this server's backup targets (one

@@ -28,6 +28,9 @@ type backupRunInfo struct {
 	Uploaded   int64  `json:"uploaded" jsonschema:"bytes sent to the target (compressed, encrypted)"`
 	Pruned     int    `json:"pruned" jsonschema:"old backups removed by the retention rule afterwards"`
 	Error      string `json:"error,omitempty" jsonschema:"why it failed, or a problem after a backup that worked"`
+	Skipped    int64  `json:"skipped,omitempty" jsonschema:"files left out because they could not be read (the rest is saved)"`
+	// SkippedFirst names the first few left-out files, with the reason.
+	SkippedFirst []string `json:"skipped_first,omitempty" jsonschema:"the first few left-out files: path (reason)"`
 }
 
 func backupRunInfoOf(r *panel.BackupRun) *backupRunInfo {
@@ -36,7 +39,16 @@ func backupRunInfoOf(r *panel.BackupRun) *backupRunInfo {
 	}
 	return &backupRunInfo{ID: r.ID, Trigger: r.Trigger, Status: r.Status, StartedAt: backupTime(r.StartedAt),
 		FinishedAt: backupTime(r.FinishedAt), SnapshotID: r.SnapshotID, Files: r.Files, Bytes: r.Bytes,
-		NewBytes: r.NewBytes, Uploaded: r.Uploaded, Pruned: r.Pruned, Error: r.Error}
+		NewBytes: r.NewBytes, Uploaded: r.Uploaded, Pruned: r.Pruned, Error: r.Error, Skipped: r.Skipped,
+		SkippedFirst: skippedInfo(r.SkippedFirst)}
+}
+
+func skippedInfo(list []panel.BackupSkipped) []string {
+	var out []string
+	for _, f := range list {
+		out = append(out, f.Path+" ("+f.Reason+")")
+	}
+	return out
 }
 
 func backupTime(t time.Time) string {

@@ -58,7 +58,7 @@ func (childTargets) Snapshots(ctx context.Context, c target.Config, key string) 
 			parts = append(parts, clean(p))
 		}
 		out = append(out, panel.BackupSnapshot{ID: clean(s.ID), Time: s.Time, Host: clean(s.Host), Parts: parts,
-			Files: s.Files, Bytes: s.Bytes, Error: clean(s.Error)})
+			Files: s.Files, Bytes: s.Bytes, Error: clean(s.Error), Code: s.Code})
 	}
 	return out, nil
 }

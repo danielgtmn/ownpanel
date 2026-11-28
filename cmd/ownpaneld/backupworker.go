@@ -174,7 +174,8 @@ func (w *backupWorker) run(ctx context.Context) error {
 		slog.Error("could not read the backup job", "err", jobErr)
 		if asked {
 			w.addResult(&st, worker.Result{ID: reqID, Target: reqTarget, Trigger: worker.TriggerManual, Status: worker.Failed,
-				StartedAt: now, FinishedAt: now, Error: "the backup settings could not be read: " + clean(jobErr.Error())})
+				StartedAt: now, FinishedAt: now, Code: worker.CodeJobUnreadable,
+				Error: truncate("the backup settings could not be read: "+clean(jobErr.Error()), worker.MaxErrorLen)})
 		}
 		w.saveState(st)
 		w.writeStatus(st, nil)
@@ -185,7 +186,7 @@ func (w *backupWorker) run(ctx context.Context) error {
 			todo = append(todo, workItem{t: t, id: reqID, trigger: worker.TriggerManual})
 		} else {
 			w.addResult(&st, worker.Result{ID: reqID, Target: reqTarget, Trigger: worker.TriggerManual, Status: worker.Failed,
-				StartedAt: now, FinishedAt: now, Error: "the target was removed before the backup started"})
+				StartedAt: now, FinishedAt: now, Code: worker.CodeTargetRemoved, Error: "the target was removed before the backup started"})
 		}
 	}
 	seen := map[string]time.Time{}
@@ -218,7 +219,7 @@ func (w *backupWorker) run(ctx context.Context) error {
 		w.addResult(&st, res)
 		w.saveState(st)
 		w.writeStatus(st, nil)
-		slog.Info("backup finished", "target", it.t.ID, "trigger", it.trigger, "status", res.Status)
+		slog.Info("backup finished", "target", it.t.ID, "trigger", it.trigger, "status", res.Status, "code", res.Code, "err", res.Error, "skipped", res.Skipped)
 	}
 	return nil
 }
@@ -229,15 +230,19 @@ func (w *backupWorker) backUp(ctx context.Context, key string, it workItem, st *
 	w.writeStatus(*st, &worker.Running{ID: it.id, Target: it.t.ID, Trigger: it.trigger, StartedAt: res.StartedAt})
 	fail := func(err error) worker.Result {
 		res.Status, res.FinishedAt = worker.Failed, w.now().UTC()
-		res.Error = truncate(clean(err.Error()), worker.MaxErrorLen)
+		res.Error, res.Code = truncate(clean(err.Error()), worker.MaxErrorLen), worker.CodeOf(err)
 		if ctx.Err() != nil {
-			res.Error = "stopped before it was done (the service was stopped or ran out of time)"
+			res.Error, res.Code = "stopped before it was done (the service was stopped or ran out of time)", worker.CodeStopped
 		}
 		return res
 	}
 	parts, err := w.parts(ctx)
 	if err != nil {
-		return fail(err)
+		res := fail(err)
+		if res.Code == "" {
+			res.Code = worker.CodeReadData
+		}
+		return res
 	}
 	req := targetRequest{Op: "run", Target: it.t.Target, Key: key, CacheDir: w.cacheDir}
 	for _, p := range parts {
@@ -254,14 +259,17 @@ func (w *backupWorker) backUp(ctx context.Context, key string, it workItem, st *
 	res.Status = worker.Succeeded
 	res.SnapshotID = truncate(clean(s.SnapshotID), 200)
 	res.Files, res.Bytes, res.NewBytes, res.Uploaded = s.Files, s.Bytes, s.NewBytes, s.Uploaded
+	res.Skipped, res.SkippedFirst = s.Skipped, worker.SkippedOf(s.SkippedFirst)
 	if resp.TargetID != it.t.RepositoryID {
 		res.Error = "the target holds other backups than when it was set up (were its settings changed?)"
+		res.Code = worker.CodeOtherBackups
 	}
 
 	presp, err := w.runChild(ctx, targetRequest{Op: "prune", Target: it.t.Target, Key: key, Policy: it.t.Retention.Policy()}, nil)
 	switch {
 	case err != nil:
 		res.Error = truncate("the backup worked, but removing old backups failed: "+clean(err.Error()), worker.MaxErrorLen)
+		res.Code, res.Cause = worker.CodePruneFailed, worker.CodeOf(err)
 	case presp.Prune != nil:
 		res.Pruned = len(presp.Prune.Removed)
 	}
