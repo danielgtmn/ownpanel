@@ -12,6 +12,7 @@ import {
   checkVariables,
   confidenceLabel,
   environmentLabel,
+  proposalUsable,
   proposeBuildSettings,
   saveBuildSettings,
   variableRows,
@@ -69,7 +70,7 @@ function ProposalNote({ proposal, onUse }: { proposal: Proposal; onUse: (p: Buil
         </ul>
       ) : null}
       {p.also?.length ? <p className="muted">Also found: {p.also.join(', ')}.</p> : null}
-      {p.preset ? (
+      {proposalUsable(p) ? (
         <Button onClick={() => onUse(p)}>
           Use the suggestion<span className="visually-hidden"> for the commands and the folder</span>
         </Button>
@@ -100,7 +101,7 @@ function SettingsForm({ site, settings, onSaved }: Omit<Props, 'open' | 'onOpenC
     try {
       const data = await proposeBuildSettings(site)
       setProposal({ status: 'ready', data })
-      if (fill && data.preset) applyProposal(data)
+      if (fill && proposalUsable(data)) applyProposal(data)
     } catch (e) {
       setProposal({ status: 'error', message: errorMessage(e) })
     }

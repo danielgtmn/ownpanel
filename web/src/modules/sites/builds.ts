@@ -110,6 +110,15 @@ export function confidenceLabel(confidence: Confidence): string {
   }
 }
 
+/**
+ * A suggestion can be used when it recognised the site, or proposes a
+ * command anyway (the site's own build script, as for a package of a
+ * workspace).
+ */
+export function proposalUsable(p: BuildProposal): boolean {
+  return p.preset !== '' || p.settings.command.trim() !== ''
+}
+
 /** One line about the saved settings, for the Builds section. */
 export function settingsSummary(settings: BuildSettings): string {
   if (!settings.configured) return 'Not set up yet: choose how the site is built before the first build.'

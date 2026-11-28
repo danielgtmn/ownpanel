@@ -5,6 +5,7 @@ import {
   confidenceLabel,
   environmentLabel,
   runFromQuery,
+  proposalUsable,
   settingsSummary,
   validVariableName,
   variableRows,
@@ -78,6 +79,23 @@ describe('build settings', () => {
       { name: 'API_KEY', secret: true },
     ])
     expect(variablesInput([{ ...rows[1], value: 'new-secret' }])).toEqual([{ name: 'API_KEY', value: 'new-secret', secret: true }])
+  })
+
+  it('uses a suggestion that recognised the site or proposes a command', () => {
+    const p = {
+      site: 'blog',
+      branch: 'main',
+      commit: 'a'.repeat(40),
+      preset: '',
+      name: '',
+      confidence: 'none' as const,
+      buildable: false,
+      settings: { command: '', output: '' },
+    }
+    expect(proposalUsable(p)).toBe(false)
+    const workspace = { ...p, confidence: 'low' as const, settings: { command: 'corepack pnpm exec turbo run build --filter=web', output: 'dist' } }
+    expect(proposalUsable({ ...workspace, folder: 'apps/web' })).toBe(true)
+    expect(proposalUsable({ ...p, preset: 'html', settings: { command: '', output: '.' } })).toBe(true)
   })
 
   it('opens only plain run ids from the address', () => {
