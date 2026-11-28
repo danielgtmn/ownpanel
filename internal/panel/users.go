@@ -34,8 +34,9 @@ func (s *Service) Users(ctx context.Context, a Actor) ([]User, error) {
 	out := make([]User, 0, len(list))
 	for _, u := range list {
 		v := userView(u, auth[u.AuthUserID])
-		// One query per user: the plugin has no list of who has it on,
-		// and a panel has few users.
+		// One query per user: sesam's twofactor plugin has no way to ask
+		// for many users at once (its tables are its own), and a panel has
+		// few users.
 		if v.TwoFactor, err = s.twoFactorOn(ctx, u.AuthUserID); err != nil {
 			return nil, err
 		}

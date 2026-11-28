@@ -127,7 +127,7 @@ Domains whose DNS is managed elsewhere: kept in your panel as domains of their o
 | `GET` | `/api/session` | open | | `{"setup_required": bool, "setup_complete": bool, "user": User or null, "via": "session" or "token" or null, "password_reset": bool}`; `password_reset` tells whether a forgotten password can be reset by e-mail |
 | `POST` | `/api/setup` | open, needs setup code | `{"setup_code", "name", "password"}` | `201` User; sets the session cookie. `409` once set up |
 | `POST` | `/api/login` | open | `{"name", "password"}`; `name` may be the e-mail address | User; sets the cookie. With two-factor sign-in on: `202 {"code": "two_factor_required", "error"}` and a cookie `__Host-ownpanel_pending` (over plain HTTP: `ownpanel_pending`) that lasts 5 minutes, no session yet; continue with `POST /api/login/two-factor`. `401` wrong credentials, `429` throttled |
-| `POST` | `/api/login/two-factor` | open, needs the cookie from `202` | `{"code"}`: a code from the authenticator app or a backup code (dashes, spaces and case do not matter) | User; sets the session cookie and clears the waiting one. `401` with `"code": "invalid_code"` (wrong or used code) or `"sign_in_expired"` (no or expired waiting sign-in: sign in again), `429` too many wrong codes, `502` the codes cannot be checked (see [[Users and Access\|Users-and-Access#two-factor-sign-in]]) |
+| `POST` | `/api/login/two-factor` | open, needs the cookie from `202` | `{"code"}`: a code from the authenticator app or a backup code (dashes, spaces and case do not matter) | User; sets the session cookie and clears the waiting one. `400` no code, `401` with `"code": "invalid_code"` (wrong or used code) or `"sign_in_expired"` (no or expired waiting sign-in: sign in again), `429` too many wrong codes, `502` the codes cannot be checked (see [[Users and Access\|Users-and-Access#two-factor-sign-in]]) |
 | `POST` | `/api/password-reset` | open | `{"email"}` | `204` whether or not the address belongs to someone; `400` not an address, `404` the panel cannot send e-mail, `429` too many requests |
 | `POST` | `/api/password-reset/confirm` | open | `{"token", "password"}` | `204`; ends all sessions of that person. `400` link invalid, used or expired, or password not allowed |
 | `POST` | `/api/logout` | open | | `204`; clears the cookie |
@@ -136,9 +136,9 @@ Domains whose DNS is managed elsewhere: kept in your panel as domains of their o
 | `POST` | `/api/account/logout-everywhere` | password sign-in | | `204`; ends all your sessions, this one included, and clears the cookie. Tokens keep working |
 | `GET` | `/api/account/two-factor` | password sign-in | | `{"enabled": bool, "backup_codes_left": n}` |
 | `POST` | `/api/account/two-factor/setup` | password sign-in | | `{"secret", "uri", "qr"}`: the key for the app, the `otpauth://` link and that link as a QR code (one string per row, `1` for a dark square). Replaces a key that was not confirmed yet. `409` when it is on already |
-| `POST` | `/api/account/two-factor/enable` | password sign-in | `{"code"}` from the app | `{"backup_codes": [10 codes]}`, shown only here. `401` `invalid_code`, `409` not set up or on already, `429` |
-| `POST` | `/api/account/two-factor/backup-codes` | password sign-in | `{"code"}` from the app or a backup code | `{"backup_codes": [10 codes]}`; the old ones stop working. `401` `invalid_code`, `409` it is off, `429` |
-| `POST` | `/api/account/two-factor/disable` | password sign-in | `{"code"}` from the app or a backup code | `204`. `401` `invalid_code`, `409` it is off, `429` |
+| `POST` | `/api/account/two-factor/enable` | password sign-in | `{"code"}` from the app | `{"backup_codes": [10 codes]}`, shown only here. `401` `invalid_code`, `400` no code, `409` not set up or on already, `429` |
+| `POST` | `/api/account/two-factor/backup-codes` | password sign-in | `{"code"}` from the app or a backup code | `{"backup_codes": [10 codes]}`; the old ones stop working. `400` no code, `401` `invalid_code`, `409` it is off, `429` |
+| `POST` | `/api/account/two-factor/disable` | password sign-in | `{"code"}` from the app or a backup code | `204`. `400` no code, `401` `invalid_code`, `409` it is off, `429` |
 
 ### Access tokens
 
@@ -192,7 +192,7 @@ Domains whose DNS is managed elsewhere: kept in your panel as domains of their o
 | `POST` | `/api/users` | admin | `{"name", "email", "password", "role"}`; `email` optional | `201` User. `409` name or address taken |
 | `PUT` | `/api/users/{id}` | admin | any of `{"role", "email", "password"}`; `""` removes the address | User; a new password ends all of that person's sessions |
 | `DELETE` | `/api/users/{id}` | admin | | `204`; `409` for the last admin or a user who owns sites, domain redirects or mail domains |
-| `DELETE` | `/api/users/{id}/two-factor` | admin | | User; turns two-factor sign-in off for someone who lost their app and backup codes. Check who asks first |
+| `DELETE` | `/api/users/{id}/two-factor` | admin | | User; turns two-factor sign-in off for someone who lost their app and backup codes. Check who asks first. `403` for your own account (use `/api/account/two-factor/disable`) |
 | `GET` | `/api/activity?limit=50` | admin | `limit` 1 to 200 (default 50) | list of Activity, newest first |
 
 ### Server and DNS

@@ -245,10 +245,15 @@ func (s *Service) NewBackupCodes(ctx context.Context, a Actor, code string) (Bac
 }
 
 // ResetTwoFactor turns two-factor sign-in off for a user who lost both the
-// app and the backup codes (admins only). The admin checks who asks.
+// app and the backup codes (admins only). The admin checks who asks. Not
+// for the admin's own account: turning it off there needs a code
+// (DisableTwoFactor), so a session or token left somewhere is not enough.
 func (s *Service) ResetTwoFactor(ctx context.Context, a Actor, userID string) (User, error) {
 	if err := needAdmin(a); err != nil {
 		return User{}, err
+	}
+	if userID == a.UserID {
+		return User{}, errorf(Forbidden, "turn off your own two-factor sign-in in the account menu, with a code; another admin can do it for you")
 	}
 	tf, err := s.twoFactor()
 	if err != nil {

@@ -201,3 +201,44 @@ func TestTwoFactorResetOverHTTP(t *testing.T) {
 		t.Fatalf("login after reset: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// Over HTTPS the waiting sign-in uses the __Host- cookie, and wrong codes
+// are limited.
+func TestTwoFactorPendingCookieOverHTTPSAndLimit(t *testing.T) {
+	e := newTwoFactorEnv(t)
+	rec := e.as("POST", "/api/account/two-factor/setup", "")
+	secret := decode[struct {
+		Secret string `json:"secret"`
+	}](t, rec).Secret
+	if rec := e.as("POST", "/api/account/two-factor/enable", `{"code":"`+totpNow(t, secret)+`"}`); rec.Code != 200 {
+		t.Fatalf("enable: %d %s", rec.Code, rec.Body)
+	}
+	rec = e.do(req{method: "POST", path: "/api/login", body: `{"name":"root","password":"root-password-1"}`, tls: true})
+	if rec.Code != 202 {
+		t.Fatalf("login: %d %s", rec.Code, rec.Body)
+	}
+	pending := cookieOf(rec, SecurePendingCookie)
+	if pending == nil || !pending.Secure || pending.Path != "/" || pending.Domain != "" || !pending.HttpOnly {
+		t.Fatalf("pending cookie over HTTPS: %+v", pending)
+	}
+	if cookieOf(rec, PendingCookie) != nil {
+		t.Fatal("plain pending cookie set over HTTPS")
+	}
+	withPending := map[string]string{"Cookie": SecurePendingCookie + "=" + pending.Value}
+	// The cookie of plain HTTP does not count over HTTPS.
+	rec = e.do(req{method: "POST", path: "/api/login/two-factor", body: `{"code":"000000"}`, tls: true,
+		headers: map[string]string{"Cookie": PendingCookie + "=" + pending.Value}})
+	if !strings.Contains(rec.Body.String(), `"code":"sign_in_expired"`) {
+		t.Fatalf("plain cookie over HTTPS: %d %s", rec.Code, rec.Body)
+	}
+	for i := range 5 {
+		rec = e.do(req{method: "POST", path: "/api/login/two-factor", body: `{"code":"000000"}`, tls: true, headers: withPending})
+		if rec.Code != 401 {
+			t.Fatalf("wrong code %d: %d %s", i, rec.Code, rec.Body)
+		}
+	}
+	rec = e.do(req{method: "POST", path: "/api/login/two-factor", body: `{"code":"000000"}`, tls: true, headers: withPending})
+	if rec.Code != 429 {
+		t.Fatalf("after 5 wrong codes: %d %s", rec.Code, rec.Body)
+	}
+}

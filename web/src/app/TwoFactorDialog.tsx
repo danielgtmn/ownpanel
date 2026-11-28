@@ -3,7 +3,7 @@ import { DialogClose } from '@ui-sdk/react/dialog'
 import { Field, FieldDescription, FieldError, FieldLabel } from '@ui-sdk/react/field'
 import { Input } from '@ui-sdk/react/input'
 import { toast } from '@ui-sdk/react/toast'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { errorMessage, holdReload } from '../shared/api/index.ts'
 import {
   codeErrorMessage,
@@ -60,6 +60,8 @@ export function TwoFactorDialog({ open, onOpenChange }: TwoFactorDialogProps) {
 
 function TwoFactorSteps({ onShowingCodes, onDone }: { onShowingCodes: (showing: boolean) => void; onDone: () => void }) {
   const [step, setStep] = useState<Step>({ kind: 'loading' })
+  // Ends the hold on reloading for a newer panel version that keeps backup codes on screen.
+  const releaseReload = useRef<(() => void) | null>(null)
 
   useEffect(() => {
     let current = true
@@ -75,10 +77,35 @@ function TwoFactorSteps({ onShowingCodes, onDone }: { onShowingCodes: (showing: 
   const showCodes = step.kind === 'codes'
   useEffect(() => {
     onShowingCodes(showCodes)
-    if (!showCodes) return
-    // A newer panel version must not reload the page while the codes are on screen.
-    return holdReload()
   }, [showCodes, onShowingCodes])
+  useEffect(
+    () => () => {
+      releaseReload.current?.()
+      releaseReload.current = null
+    },
+    [],
+  )
+
+  // Fetches new backup codes and shows them. A newer panel version must not reload the page before they were
+  // seen: the hold starts before the request, as the reload is planned as soon as its answer arrives.
+  async function showNewCodes(fetchCodes: () => Promise<string[]>, first: boolean) {
+    const release = holdReload()
+    try {
+      const codes = await fetchCodes()
+      releaseReload.current?.()
+      releaseReload.current = release
+      setStep({ kind: 'codes', codes, first })
+    } catch (error) {
+      release()
+      throw error
+    }
+  }
+
+  function finish() {
+    releaseReload.current?.()
+    releaseReload.current = null
+    onDone()
+  }
 
   switch (step.kind) {
     case 'loading':
@@ -91,14 +118,14 @@ function TwoFactorSteps({ onShowingCodes, onDone }: { onShowingCodes: (showing: 
       )
     case 'status':
       return step.status.enabled ? (
-        <EnabledForm status={step.status} onCodes={(codes) => setStep({ kind: 'codes', codes, first: false })} onOff={onDone} />
+        <EnabledForm status={step.status} onNewCodes={(code) => showNewCodes(() => newBackupCodes(code), false)} onOff={onDone} />
       ) : (
         <StartForm onStarted={(setup) => setStep({ kind: 'setup', setup })} />
       )
     case 'setup':
-      return <ConfirmForm setup={step.setup} onEnabled={(codes) => setStep({ kind: 'codes', codes, first: true })} />
+      return <ConfirmForm onEnable={(code) => showNewCodes(() => enableTwoFactor(code), true)} setup={step.setup} />
     case 'codes':
-      return <BackupCodes codes={step.codes} first={step.first} onDone={onDone} />
+      return <BackupCodes codes={step.codes} first={step.first} onDone={finish} />
   }
 }
 
@@ -138,7 +165,7 @@ function StartForm({ onStarted }: { onStarted: (setup: TwoFactorSetup) => void }
   )
 }
 
-function ConfirmForm({ setup, onEnabled }: { setup: TwoFactorSetup; onEnabled: (codes: string[]) => void }) {
+function ConfirmForm({ setup, onEnable }: { setup: TwoFactorSetup; onEnable: (code: string) => Promise<void> }) {
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -152,7 +179,7 @@ function ConfirmForm({ setup, onEnabled }: { setup: TwoFactorSetup; onEnabled: (
     setBusy(true)
     setError(null)
     try {
-      onEnabled(await enableTwoFactor(code.trim()))
+      await onEnable(code.trim())
       toast.success('Two-factor sign-in is on.')
     } catch (caught) {
       setError(codeErrorMessage(caught))
@@ -220,11 +247,11 @@ function QrCode({ rows }: { rows: string[] }) {
 
 type EnabledFormProps = {
   status: TwoFactorStatus
-  onCodes: (codes: string[]) => void
+  onNewCodes: (code: string) => Promise<void>
   onOff: () => void
 }
 
-function EnabledForm({ status, onCodes, onOff }: EnabledFormProps) {
+function EnabledForm({ status, onNewCodes, onOff }: EnabledFormProps) {
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<'codes' | 'off' | null>(null)
@@ -239,7 +266,7 @@ function EnabledForm({ status, onCodes, onOff }: EnabledFormProps) {
     setError(null)
     try {
       if (action === 'codes') {
-        onCodes(await newBackupCodes(code.trim()))
+        await onNewCodes(code.trim())
       } else {
         await disableTwoFactor(code.trim())
         toast.success('Two-factor sign-in is off. You sign in with your password alone.')
@@ -252,14 +279,8 @@ function EnabledForm({ status, onCodes, onOff }: EnabledFormProps) {
   }
 
   return (
-    <form
-      className="form"
-      noValidate
-      onSubmit={(event) => {
-        event.preventDefault()
-        void run('codes')
-      }}
-    >
+    // Enter picks neither action: the two do very different things with the same code.
+    <form className="form" noValidate onSubmit={(event) => event.preventDefault()}>
       <p>
         Two-factor sign-in is on.{' '}
         {left === 0
@@ -288,7 +309,7 @@ function EnabledForm({ status, onCodes, onOff }: EnabledFormProps) {
           {busy === 'off' ? 'Turning off…' : 'Turn off'}
         </Button>
         <DialogClose disabled={busy !== null}>Close</DialogClose>
-        <Button type="submit" data-variant="solid" disabled={busy !== null}>
+        <Button data-variant="solid" disabled={busy !== null} onClick={() => void run('codes')}>
           {busy === 'codes' ? 'Making codes…' : 'New backup codes'}
         </Button>
       </div>

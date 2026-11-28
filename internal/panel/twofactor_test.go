@@ -239,6 +239,9 @@ func TestTwoFactorResetByAdmin(t *testing.T) {
 	wantKind(t, err, Forbidden)
 	_, err = svc.ResetTwoFactor(ctx, admin, "nobody")
 	wantKind(t, err, NotFound)
+	// Not for the own account: that needs a code.
+	_, err = svc.ResetTwoFactor(ctx, admin, admin.UserID)
+	wantKind(t, err, Forbidden)
 	u, err := svc.ResetTwoFactor(ctx, admin, created.ID)
 	if err != nil || u.TwoFactor {
 		t.Fatalf("reset: %+v %v", u, err)
