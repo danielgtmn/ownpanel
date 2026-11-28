@@ -85,7 +85,7 @@ func (childTargets) RestoreMailbox(ctx context.Context, c target.Config, key str
 		return panel.BackupMailboxArchive{}, errors.New("no result from the restore")
 	}
 	return panel.BackupMailboxArchive{Zip: m.Zip, Size: m.Size, Messages: m.Messages, Bytes: m.Bytes, Folders: m.Folders,
-		Deleted: m.Deleted, TooLarge: m.TooLarge, Unindexed: m.Unindexed, NoIndex: m.NoIndex}, nil
+		Deleted: m.Deleted, TooLarge: m.TooLarge, Unindexed: m.Unindexed, Renamed: m.Renamed, NoIndex: m.NoIndex}, nil
 }
 
 // testResult is what the "test" operation found.

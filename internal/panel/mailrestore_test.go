@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ const restoreZip = "PK pretend this is the zip of a mailbox"
 func (f *fakeTargets) RestoreMailbox(ctx context.Context, c target.Config, key string, req BackupMailboxRequest, progress func(BackupMailboxProgress)) (BackupMailboxArchive, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, "mailbox "+req.Snapshot+" "+req.StorageID+" "+req.Folder)
-	gate, fail := f.mailboxGate, f.mailboxFail
+	gate, fail, leave := f.mailboxGate, f.mailboxFail, f.mailboxLeave
 	f.mu.Unlock()
 	if gate != nil {
 		select {
@@ -33,6 +34,9 @@ func (f *fakeTargets) RestoreMailbox(ctx context.Context, c target.Config, key s
 		}
 	}
 	if fail != nil {
+		if leave {
+			os.MkdirTemp(req.WorkDir, "mailbox-") // a child that stopped halfway
+		}
 		return BackupMailboxArchive{}, fail
 	}
 	progress(BackupMailboxProgress{Messages: 3, Bytes: 300})
@@ -44,12 +48,16 @@ func (f *fakeTargets) RestoreMailbox(ctx context.Context, c target.Config, key s
 	if err := os.WriteFile(zip, []byte(restoreZip), 0o600); err != nil {
 		return BackupMailboxArchive{}, err
 	}
-	return BackupMailboxArchive{Zip: zip, Size: int64(len(restoreZip)), Messages: 3, Bytes: 300, Folders: 1, Deleted: 1}, nil
+	return BackupMailboxArchive{Zip: zip, Size: int64(len(restoreZip)), Messages: 3, Bytes: 300, Folders: 1, Deleted: 1, Renamed: 2}, nil
 }
 
 // restoreMail is the mail service whose import of an upload gets checked
-// and then done when it is looked at.
-type restoreMail struct{ *transferMail }
+// and then done when it is looked at. The zip holds INBOX below the new
+// folder, a folder too deep, and names that would lead elsewhere.
+type restoreMail struct {
+	*transferMail
+	targets *fakeTargets
+}
 
 func (r restoreMail) ImportJob(ctx context.Context, sid, id string) (config.ImportJob, error) {
 	j, err := r.transferMail.ImportJob(ctx, sid, id)
@@ -60,10 +68,16 @@ func (r restoreMail) ImportJob(ctx context.Context, sid, id string) (config.Impo
 	defer r.mu.Unlock()
 	switch j.State {
 	case config.ImportUploading:
+		r.targets.mu.Lock()
+		last := r.targets.calls[len(r.targets.calls)-1]
+		r.targets.mu.Unlock()
+		top := strings.SplitN(last, " ", 4)[3]
 		j.State = config.ImportReady
 		j.Check = &config.ImportCheck{Messages: 3, Folders: []config.ImportFolder{
-			{Remote: "Restored/INBOX", Local: "Restored/INBOX", Messages: 3, Selected: true},
-			{Remote: "Restored/Deep", Local: "", Note: config.ImportNoteTooMany},
+			{Remote: top + "/INBOX", Local: top + "/INBOX", Messages: 3, Selected: true},
+			{Remote: top + "/Deep", Local: "", Note: config.ImportNoteTooMany},
+			{Remote: "[Gmail]/Sent", Local: "Sent", Messages: 1, Selected: true},
+			{Remote: top + "x/INBOX", Local: top + "x/INBOX", Messages: 1, Selected: true},
 		}}
 	case config.ImportWaiting:
 		j.State, j.Messages, j.Copied, j.Skipped = config.ImportDone, 3, 2, 1
@@ -83,8 +97,8 @@ type restoreWorld struct {
 func newRestoreWorld(t *testing.T) *restoreWorld {
 	t.Helper()
 	w, tm := newTransferWorld(t)
-	w.svc.mail = restoreMail{tm}
 	ft := &fakeTargets{places: map[string]fakePlace{}}
+	w.svc.mail = restoreMail{tm, ft}
 	w.svc.backups = newBackups(BackupConfig{Dir: t.TempDir(), Targets: ft})
 	work := t.TempDir()
 	w.svc.gitTempDir = work
@@ -158,6 +172,7 @@ func TestMailRestore(t *testing.T) {
 		{Target: w.target, Snapshot: snapID(after), Folder: "inbox"},
 		{Target: w.target, Snapshot: snapID(after), Folder: "x\x01y"},
 		{Target: w.target, Snapshot: snapID(after), Folder: strings.Repeat("x", 101)},
+		{Target: w.target, Snapshot: snapID(after), Folder: strings.Repeat("€", 70)}, // 70 characters, 210 bytes
 		{Target: w.target, Snapshot: snapID(before)},
 		{Target: w.target, Snapshot: "not-a-snapshot"},
 		{Target: "nope", Snapshot: snapID(after)},
@@ -176,7 +191,7 @@ func TestMailRestore(t *testing.T) {
 		t.Fatalf("restore %+v", r)
 	}
 	done := w.wait(t, bob, w.bobBox)
-	if done.State != RestoreDone || done.Copied != 2 || done.Skipped != 1 || done.Messages != 3 || done.LeftOut != 1 ||
+	if done.State != RestoreDone || done.Copied != 2 || done.Skipped != 1 || done.Messages != 3 || done.LeftOut != 1 || done.Renamed != 2 ||
 		done.Sent != int64(len(restoreZip)) || done.Import == nil || done.Error != "" {
 		t.Fatalf("restore %+v", done)
 	}
@@ -186,7 +201,7 @@ func TestMailRestore(t *testing.T) {
 	if parts != restoreZip {
 		t.Errorf("handed over %q", parts)
 	}
-	if len(resumes) != 1 || !slices.Equal(resumes[0].Choices.Folders, []string{"Restored/INBOX"}) {
+	if len(resumes) != 1 || !slices.Equal(resumes[0].Choices.Folders, []string{"Restored 2026-11-25/INBOX"}) {
 		t.Errorf("import started with %+v", resumes)
 	}
 	if !slices.Contains(w.targets.calls, "mailbox "+snapID(after)+" "+m.StorageID+" Restored 2026-11-25") {
@@ -203,12 +218,92 @@ func TestMailRestore(t *testing.T) {
 		t.Errorf("activity %v", got)
 	}
 
+	// Cancelling a finished restore does not change it.
+	wantKind(t, w.svc.CancelMailRestore(ctx, bob, w.bobBox), NotFound)
+	if r, _ := w.svc.MailRestoreOf(ctx, bob, w.bobBox); r.State != RestoreDone || r.Error != "" {
+		t.Fatalf("restore after cancel %+v", r)
+	}
+
 	// A chosen folder name is kept.
 	r, err = w.svc.RestoreMailbox(ctx, bob, w.bobBox, MailRestoreInput{Target: w.target, Snapshot: snapID(after), Folder: "  From the backup  "})
 	if err != nil || r.Folder != "From the backup" {
 		t.Fatalf("%+v %v", r, err)
 	}
 	w.wait(t, bob, w.bobBox)
+}
+
+// The list of backups is made once for a while per mailbox.
+func TestMailboxBackupListIsKept(t *testing.T) {
+	ctx := context.Background()
+	w := newRestoreWorld(t)
+	m, _ := w.svc.store.Mailbox(ctx, w.bobBox)
+	after := m.CreatedAt.Add(time.Hour)
+	w.targets.snaps = []BackupSnapshot{{ID: snapID(after), Time: after, Parts: []string{"mail"}}}
+	lists := func() int {
+		w.targets.mu.Lock()
+		defer w.targets.mu.Unlock()
+		n := 0
+		for _, c := range w.targets.calls {
+			if strings.HasPrefix(c, "list ") {
+				n++
+			}
+		}
+		return n
+	}
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Go(func() {
+			if l, err := w.svc.MailboxBackupList(ctx, bob, w.bobBox); err != nil || len(l.Backups) != 1 {
+				t.Errorf("%+v %v", l, err)
+			}
+		})
+	}
+	wg.Wait()
+	if n := lists(); n != 1 {
+		t.Errorf("targets listed %d times", n)
+	}
+	// An admin has a list of their own; a while later it is made again.
+	if _, err := w.svc.MailboxBackupList(ctx, admin, w.bobBox); err != nil || lists() != 2 {
+		t.Fatalf("admin: %v, %d lists", err, lists())
+	}
+	w.now = w.now.Add(mailboxBackupListFresh)
+	if _, err := w.svc.MailboxBackupList(ctx, bob, w.bobBox); err != nil || lists() != 3 {
+		t.Fatalf("later: %v, %d lists", err, lists())
+	}
+}
+
+// The work folder goes, whatever happens: a child that stopped halfway, or
+// a mail server that does not take the mail.
+func TestMailRestoreCleansUp(t *testing.T) {
+	ctx := context.Background()
+	w := newRestoreWorld(t)
+	m, _ := w.svc.store.Mailbox(ctx, w.bobBox)
+	snap := snapID(m.CreatedAt.Add(time.Hour))
+	w.targets.mailboxFail, w.targets.mailboxLeave = errors.New("killed"), true
+	if _, err := w.svc.RestoreMailbox(ctx, bob, w.bobBox, MailRestoreInput{Target: w.target, Snapshot: snap}); err != nil {
+		t.Fatal(err)
+	}
+	if r := w.wait(t, bob, w.bobBox); r.State != RestoreFailed {
+		t.Fatalf("restore %+v", r)
+	}
+	if entries, _ := os.ReadDir(w.work); len(entries) != 0 {
+		t.Errorf("after a failed child: %v", entries)
+	}
+	w.targets.mu.Lock()
+	w.targets.mailboxFail, w.targets.mailboxLeave = nil, false
+	w.targets.mu.Unlock()
+	w.tm.mu.Lock()
+	w.tm.err = errors.New("mail server down")
+	w.tm.mu.Unlock()
+	if _, err := w.svc.RestoreMailbox(ctx, bob, w.bobBox, MailRestoreInput{Target: w.target, Snapshot: snap}); err != nil {
+		t.Fatal(err)
+	}
+	if r := w.wait(t, bob, w.bobBox); r.State != RestoreFailed {
+		t.Fatalf("restore %+v", r)
+	}
+	if entries, _ := os.ReadDir(w.work); len(entries) != 0 {
+		t.Errorf("after the mail server failed: %v", entries)
+	}
 }
 
 func TestMailRestoreFailsAndCancels(t *testing.T) {

@@ -73,6 +73,7 @@ type BackupMailboxArchive struct {
 	Deleted   int
 	TooLarge  int
 	Unindexed int
+	Renamed   int
 	NoIndex   bool
 }
 
@@ -82,8 +83,13 @@ const (
 	maxMailRestores = 2
 	// mailRestoreTimeout bounds one restore up to the start of the import.
 	mailRestoreTimeout = 24 * time.Hour
-	// maxRestoreFolderName bounds the name of the new folder.
-	maxRestoreFolderName = 100
+	// maxRestoreFolderName bounds the name of the new folder (characters
+	// and bytes: folders below it need room in the 255 bytes of a name).
+	maxRestoreFolderName      = 100
+	maxRestoreFolderNameBytes = 200
+	// mailboxBackupListFresh is how long a mailbox's list of backups is
+	// kept: listing reads every target.
+	mailboxBackupListFresh = 30 * time.Second
 )
 
 // mailRestorePoll is how often the import is looked at (a variable for
@@ -159,6 +165,9 @@ type MailRestore struct {
 	// LeftOut: messages of the backup that were left out (flagged as
 	// deleted, or too large).
 	LeftOut int `json:"left_out"`
+	// Renamed: folders that got another name than in the backup, as theirs
+	// was taken or too long below the new folder.
+	Renamed int `json:"renamed"`
 	// NoIndex: the backup's mail index could not be read; the messages
 	// went into INBOX without their flags.
 	NoIndex    bool       `json:"no_index"`
@@ -178,6 +187,8 @@ type mailRestoreJob struct {
 	mu     sync.Mutex
 	view   MailRestore
 	cancel context.CancelFunc
+	// cancelledBy is who cancelled the restore (set before cancel).
+	cancelledBy string
 	// sid is the mailbox's storage id, importID the mail server's job.
 	sid, importID string
 }
@@ -232,6 +243,28 @@ func (s *Service) MailboxBackupList(ctx context.Context, a Actor, id string) (Ma
 	if _, err := s.backupMailboxes(); err != nil {
 		return out, err
 	}
+	// One listing per mailbox at a time, kept for a moment: listing reads
+	// every target. Admins see more in errors, so they have their own.
+	e := s.mailboxBackupLists.entry(fmt.Sprintf("%s|%t", m.ID, a.Admin), s.now())
+	select {
+	case e.busy <- struct{}{}:
+	case <-ctx.Done():
+		return out, ctx.Err()
+	}
+	defer func() { <-e.busy }()
+	if !e.at.IsZero() && s.now().Sub(e.at) < mailboxBackupListFresh {
+		return e.list.clone(), nil
+	}
+	out, err = s.listMailboxBackups(ctx, a, m)
+	if err == nil {
+		e.list, e.at = out.clone(), s.now()
+	}
+	return out, err
+}
+
+// listMailboxBackups reads the targets for MailboxBackupList.
+func (s *Service) listMailboxBackups(ctx context.Context, a Actor, m store.Mailbox) (MailboxBackups, error) {
+	out := MailboxBackups{Backups: []MailboxBackup{}, Unavailable: []MailboxBackupTarget{}}
 	targets, err := s.store.BackupTargets(ctx)
 	if err != nil {
 		return out, storeError(err)
@@ -272,6 +305,43 @@ func (s *Service) MailboxBackupList(ctx context.Context, a Actor, id string) (Ma
 	return out, nil
 }
 
+// mailboxBackupLists are the recent lists of backups, by mailbox (and
+// whether an admin asked).
+type mailboxBackupLists struct {
+	mu      sync.Mutex
+	entries map[string]*mailboxBackupList
+}
+
+type mailboxBackupList struct {
+	busy chan struct{} // holds one token while the list is made
+	at   time.Time     // when list was made (zero: never)
+	list MailboxBackups
+}
+
+// entry returns the entry of key, dropping entries that are old and idle.
+func (l *mailboxBackupLists) entry(key string, now time.Time) *mailboxBackupList {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.entries == nil {
+		l.entries = map[string]*mailboxBackupList{}
+	}
+	for k, e := range l.entries {
+		if k != key && len(e.busy) == 0 && now.Sub(e.at) >= mailboxBackupListFresh {
+			delete(l.entries, k)
+		}
+	}
+	e := l.entries[key]
+	if e == nil {
+		e = &mailboxBackupList{busy: make(chan struct{}, 1)}
+		l.entries[key] = e
+	}
+	return e
+}
+
+func (b MailboxBackups) clone() MailboxBackups {
+	return MailboxBackups{Backups: slices.Clone(b.Backups), Unavailable: slices.Clone(b.Unavailable)}
+}
+
 // restoreFolderName checks the name of the new folder; empty means
 // "Restored <date>" with today's date.
 func (s *Service) restoreFolderName(name string) (string, error) {
@@ -287,7 +357,7 @@ func (s *Service) restoreFolderName(name string) (string, error) {
 		return "", errorf(Invalid, "the folder name must not contain %q", storage.Separator)
 	case strings.EqualFold(name, storage.Inbox):
 		return "", errorf(Invalid, "choose another name than INBOX for the new folder")
-	case len([]rune(name)) > maxRestoreFolderName:
+	case len([]rune(name)) > maxRestoreFolderName || len(name) > maxRestoreFolderNameBytes:
 		return "", errorf(Invalid, "the folder name is too long (at most %d characters)", maxRestoreFolderName)
 	}
 	return name, nil
@@ -413,14 +483,20 @@ func (s *Service) CancelMailRestore(ctx context.Context, a Actor, id string) err
 	r.mu.Lock()
 	job := r.jobs[m.ID]
 	r.mu.Unlock()
-	if job == nil || job.finished() {
+	if job == nil {
 		return errorf(NotFound, "no restore of this mailbox is under way")
 	}
-	job.update(func(v *MailRestore) {
-		if v.Error == "" {
-			v.Error = "cancelled by " + a.Name
-		}
-	})
+	// Checked and marked at once, so a restore that just finished is not
+	// marked as cancelled.
+	job.mu.Lock()
+	running := job.view.FinishedAt == nil
+	if running && job.cancelledBy == "" {
+		job.cancelledBy = a.Name
+	}
+	job.mu.Unlock()
+	if !running {
+		return errorf(NotFound, "no restore of this mailbox is under way")
+	}
 	job.cancel()
 	return nil
 }
@@ -438,15 +514,20 @@ func (s *Service) runMailRestore(ctx context.Context, a Actor, m store.Mailbox, 
 			state = RestoreCancelled
 		}
 	}
-	job.update(func(v *MailRestore) {
-		v.State, v.FinishedAt = state, &now
-		if err != nil && state == RestoreFailed {
-			v.Error = restoreErrorText(err, c, key)
+	errText := ""
+	if state == RestoreFailed {
+		errText = restoreErrorText(err, c, key)
+	}
+	job.mu.Lock()
+	jv := &job.view
+	jv.State, jv.FinishedAt, jv.Error = state, &now, errText
+	if state == RestoreCancelled {
+		jv.Error = "cancelled"
+		if job.cancelledBy != "" {
+			jv.Error = "cancelled by " + job.cancelledBy
 		}
-		if state == RestoreCancelled && v.Error == "" {
-			v.Error = "cancelled"
-		}
-	})
+	}
+	job.mu.Unlock()
 	v := job.snapshot()
 	detail := fmt.Sprintf("from the backup of %s on %s into the folder %q: %d copied, %d already there, %d failed",
 		v.SnapshotTime.UTC().Format(time.RFC3339), v.TargetName, v.Folder, v.Copied, v.Skipped, v.Failed)
@@ -482,25 +563,33 @@ func restoreErrorText(err error, c target.Config, key string) string {
 func (s *Service) mailRestoreSteps(ctx context.Context, m store.Mailbox, t MailTransfer, bm BackupMailboxes,
 	c target.Config, key string, job *mailRestoreJob) error {
 	v := job.snapshot()
-	work := s.gitTempDir
-	if work == "" {
-		work = os.TempDir()
+	base := s.gitTempDir
+	if base == "" {
+		base = os.TempDir()
 	}
+	base, err := filepath.Abs(base)
+	if err != nil {
+		return err
+	}
+	// The restore's own work folder, removed however the restore ends,
+	// with whatever the child left in it.
+	work, err := os.MkdirTemp(base, "mailrestore-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(work)
 	fctx, cancel := context.WithTimeout(ctx, mailRestoreTimeout)
 	defer cancel()
 	arch, err := bm.RestoreMailbox(fctx, c, key, BackupMailboxRequest{Snapshot: v.Snapshot, StorageID: m.StorageID, Folder: v.Folder, WorkDir: work},
 		func(p BackupMailboxProgress) {
 			job.update(func(v *MailRestore) { v.Fetched, v.FetchedBytes = p.Messages, p.Bytes })
 		})
-	if arch.Zip != "" {
-		defer removeRestoreWork(work, arch.Zip)
-	}
 	if err != nil {
 		return err
 	}
 	job.update(func(v *MailRestore) {
 		v.Fetched, v.FetchedBytes, v.Size = arch.Messages, arch.Bytes, arch.Size
-		v.LeftOut, v.NoIndex = arch.Deleted+arch.TooLarge, arch.NoIndex
+		v.LeftOut, v.NoIndex, v.Renamed = arch.Deleted+arch.TooLarge, arch.NoIndex, arch.Renamed
 		v.State = RestoreHandover
 	})
 	if arch.Messages == 0 {
@@ -546,7 +635,7 @@ func (s *Service) mailRestoreSteps(ctx context.Context, m store.Mailbox, t MailT
 		job.update(func(v *MailRestore) { v.Sent = got })
 	}
 	f.Close()
-	removeRestoreWork(work, arch.Zip)
+	os.RemoveAll(work) // the mail server has it now
 	job.update(func(v *MailRestore) { v.State = RestoreImporting })
 
 	// The mail server reads the zip once, then the import starts with every
@@ -561,9 +650,11 @@ func (s *Service) mailRestoreSteps(ctx context.Context, m store.Mailbox, t MailT
 	if ij.State != config.ImportReady || ij.Check == nil {
 		return importEnd(ij)
 	}
+	// Only what goes below the new folder: no name in the zip may lead
+	// anywhere else (a special folder, for one).
 	var folders []string
 	for _, f := range ij.Check.Folders {
-		if f.Local != "" {
+		if f.Local == v.Folder || strings.HasPrefix(f.Local, v.Folder+storage.Separator) {
 			folders = append(folders, f.Remote)
 		}
 	}
@@ -683,10 +774,4 @@ func restoreWorkFolder(work, zip string) (string, bool) {
 		return "", false
 	}
 	return dir, true
-}
-
-func removeRestoreWork(work, zip string) {
-	if dir, ok := restoreWorkFolder(work, zip); ok {
-		os.RemoveAll(dir)
-	}
 }

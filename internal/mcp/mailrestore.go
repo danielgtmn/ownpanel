@@ -49,6 +49,7 @@ type mailRestoreInfo struct {
 	Skipped      int    `json:"skipped" jsonschema:"messages already in the folder from an earlier restore"`
 	Failed       int    `json:"failed" jsonschema:"messages that could not be restored"`
 	LeftOut      int    `json:"left_out" jsonschema:"messages of the backup left out (marked as deleted, or too large)"`
+	Renamed      int    `json:"renamed,omitempty" jsonschema:"folders that got another name below the new folder, as theirs was taken or too long"`
 	Error        string `json:"error,omitempty" jsonschema:"why it failed"`
 	StartedAt    string `json:"started_at" jsonschema:"RFC 3339 (UTC)"`
 	FinishedAt   string `json:"finished_at,omitempty" jsonschema:"RFC 3339 (UTC)"`
@@ -57,7 +58,7 @@ type mailRestoreInfo struct {
 func mailRestoreInfoOf(r panel.MailRestore) mailRestoreInfo {
 	v := mailRestoreInfo{Address: r.Address, State: r.State, TargetName: r.TargetName, Snapshot: r.Snapshot,
 		SnapshotTime: backupTime(r.SnapshotTime), Folder: r.Folder, Fetched: r.Fetched, Messages: r.Messages,
-		Copied: r.Copied, Skipped: r.Skipped, Failed: r.Failed, LeftOut: r.LeftOut, Error: r.Error, StartedAt: backupTime(r.StartedAt)}
+		Copied: r.Copied, Skipped: r.Skipped, Failed: r.Failed, LeftOut: r.LeftOut, Renamed: r.Renamed, Error: r.Error, StartedAt: backupTime(r.StartedAt)}
 	if r.FinishedAt != nil {
 		v.FinishedAt = backupTime(*r.FinishedAt)
 	}

@@ -193,6 +193,8 @@ type Service struct {
 	// mailRestores are the restores of mailboxes from backups
 	// (mailrestore.go).
 	mailRestores mailRestores
+	// mailboxBackupLists keep each mailbox's list of backups for a moment
+	mailboxBackupLists mailboxBackupLists
 	// previewSecret derives the addresses and keys of previews
 	// (previews.go). Set once in New.
 	previewSecret []byte

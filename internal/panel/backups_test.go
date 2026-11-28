@@ -31,6 +31,8 @@ type fakeTargets struct {
 	// For RestoreMailbox (mailrestore_test.go).
 	mailboxFail error
 	mailboxGate chan struct{}
+	// mailboxLeave: a failing RestoreMailbox leaves a work folder behind.
+	mailboxLeave bool
 }
 
 type fakePlace struct{ id, key string }
