@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"regexp"
 	"strings"
 )
 
@@ -22,7 +23,6 @@ import (
 func Uncompress(dst io.Writer, src io.ReaderAt, size int64, lim Limits) (Info, error) {
 	type entry struct{ off, size int64 }
 	entries := map[string]entry{}
-	small := map[string][]byte{}
 	cr := &offsetReader{r: io.NewSectionReader(src, 0, size)}
 	tr := tar.NewReader(cr)
 	for {
@@ -36,25 +36,34 @@ func Uncompress(dst io.Writer, src io.ReaderAt, size int64, lim Limits) (Info, e
 		if h.Typeflag != tar.TypeReg {
 			continue
 		}
-		entries[h.Name] = entry{cr.n, h.Size}
-		if h.Size <= maxSmallBlob && len(small) < 64 {
-			data, err := io.ReadAll(tr)
-			if err != nil {
-				return Info{}, err
-			}
-			small[h.Name] = data
+		if len(entries) >= lim.MaxLayers+8 {
+			return Info{}, refuse("it holds more files than an image with %d layers", lim.MaxLayers)
 		}
+		entries[h.Name] = entry{cr.n, h.Size}
+	}
+	// The index, the manifest and the configuration are read where they
+	// are, each at most 1 MB.
+	read := func(name string) ([]byte, bool) {
+		e, ok := entries[name]
+		if !ok || e.size > maxSmallBlob {
+			return nil, false
+		}
+		data, err := io.ReadAll(io.NewSectionReader(src, e.off, e.size))
+		return data, err == nil && int64(len(data)) == e.size
 	}
 	blob := func(d string) ([]byte, bool) {
-		data, ok := small["blobs/sha256/"+strings.TrimPrefix(d, "sha256:")]
-		return data, ok
+		if !digestRe.MatchString(d) {
+			return nil, false
+		}
+		return read("blobs/sha256/" + strings.TrimPrefix(d, "sha256:"))
 	}
+	indexRaw, _ := read("index.json")
 	var idx struct {
 		Manifests []struct {
 			Digest string `json:"digest"`
 		} `json:"manifests"`
 	}
-	if json.Unmarshal(small["index.json"], &idx) != nil || len(idx.Manifests) != 1 {
+	if json.Unmarshal(indexRaw, &idx) != nil || len(idx.Manifests) != 1 {
 		return Info{}, refuse("it must hold exactly one image")
 	}
 	manRaw, ok := blob(idx.Manifests[0].Digest)
@@ -88,7 +97,15 @@ func Uncompress(dst io.Writer, src io.ReaderAt, size int64, lim Limits) (Info, e
 	}
 
 	// Each layer as a plain stream: its size, checked against its diff ID.
+	for _, d := range cfg.RootFS.DiffIDs {
+		if !digestRe.MatchString(d) {
+			return Info{}, refuse("the layers of the image do not match its configuration")
+		}
+	}
 	open := func(i int) (io.Reader, error) {
+		if !digestRe.MatchString(man.Layers[i].Digest) {
+			return nil, refuse("a layer of the image is missing")
+		}
 		e, ok := entries["blobs/sha256/"+strings.TrimPrefix(man.Layers[i].Digest, "sha256:")]
 		if !ok {
 			return nil, refuse("a layer of the image is missing")
@@ -218,3 +235,5 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	c.n += int64(n)
 	return n, err
 }
+
+var digestRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)

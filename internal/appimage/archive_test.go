@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"runtime"
 	"strings"
@@ -181,5 +182,34 @@ func TestCopyChecksDiffIDs(t *testing.T) {
 	archive, _ := appimagetest.Archive(appimagetest.Image{DiffIDs: []string{"sha256:" + strings.Repeat("1", 64)}})
 	if _, err := appimage.Copy(io.Discard, bytes.NewReader(archive), lim); !appimage.IsInvalid(err) || !strings.Contains(err.Error(), "configuration") {
 		t.Errorf("%v", err)
+	}
+}
+
+// TestUncompressManyLayers: an image of 100 small layers keeps its index
+// (only the first 64 small files were read before; review 2, M-b).
+func TestUncompressManyLayers(t *testing.T) {
+	var layers [][]byte
+	for i := range 100 {
+		layers = append(layers, []byte(fmt.Sprintf("acme layer %d", i)))
+	}
+	podman, id := appimagetest.Archive(appimagetest.Image{Layers: layers, Gzip: true})
+	var out bytes.Buffer
+	info, err := appimage.Uncompress(&out, bytes.NewReader(podman), int64(len(podman)), appimage.Limits{MaxBytes: 1 << 20, MaxLayers: 127})
+	if err != nil || info.ID != id || info.Layers != 100 {
+		t.Fatalf("%+v %v", info, err)
+	}
+	if got, err := appimage.Copy(io.Discard, bytes.NewReader(out.Bytes()), appimage.Limits{MaxBytes: 1 << 20, MaxLayers: 127}); err != nil || got.ID != id {
+		t.Errorf("%+v %v", got, err)
+	}
+	// A configuration digest that is not one.
+	bad, _ := appimagetest.Archive(appimagetest.Image{Gzip: true, Mutate: func(f map[string][]byte, _ *[]string) {
+		for n, d := range f {
+			if bytes.Contains(d, []byte(`"config":{"digest"`)) || bytes.Contains(d, []byte(`config.v1+json","digest"`)) {
+				f[n] = bytes.Replace(d, []byte(`"digest":"sha256:`), []byte(`"digest":"sha256:../`), 1)
+			}
+		}
+	}})
+	if _, err := appimage.Uncompress(io.Discard, bytes.NewReader(bad), int64(len(bad)), lim); err == nil {
+		t.Error("a bad configuration digest passed")
 	}
 }
