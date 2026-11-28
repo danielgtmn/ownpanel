@@ -249,6 +249,53 @@ func TestBackupTargetCommandLine(t *testing.T) {
 		t.Errorf("parts with -no-mail: %v", snap.Parts)
 	}
 
+	// Only some parts, one site and one mailbox left out: neither is in
+	// the backup, nor reported as left out.
+	os.Remove(filepath.Join(release, "pipe"))
+	writeFile(t, filepath.Join(data, "sites", "shop", "releases", "1", "index.html"), "<h1>shop</h1>")
+	out4, err4 := c.must(cmd("run", append(runFlags, "-parts", "mail", "-exclude-site", "blog", "-exclude-mailbox", "0123456789abcdef0123456789abcdef")...)...)
+	if strings.Contains(err4, "Left out") {
+		t.Errorf("left-out site or mailbox reported:\n%s", err4)
+	}
+	snap, err = r.Snapshot(ctx, strings.TrimSpace(out4))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(snap.Parts, " "); got != "ownpanel.db secret.key mail" {
+		t.Errorf("parts with -parts mail: %s", got)
+	}
+	tarOut.Reset()
+	if _, err := r.RestoreTar(ctx, snap.ID, &tarOut, backuprepo.RestoreOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for name := range readTar(t, &tarOut) {
+		if strings.Contains(name, "0123456789abcdef0123456789abcdef") {
+			t.Errorf("left-out mailbox in the backup: %s", name)
+		}
+	}
+	out5, _ := c.must(cmd("run", append(runFlags, "-exclude-site", "blog,nope")...)...)
+	tarOut.Reset()
+	if _, err := r.RestoreTar(ctx, strings.TrimSpace(out5), &tarOut, backuprepo.RestoreOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	got = readTar(t, &tarOut)
+	if got["sites/shop/releases/1/index.html"] != "<h1>shop</h1>" || got["caddy/certificates/a.crt"] != "CADDY CERT" {
+		t.Errorf("site or certificates missing: %v", keys(got))
+	}
+	for name := range got {
+		if strings.HasPrefix(name, "sites/blog") {
+			t.Errorf("left-out site in the backup: %s", name)
+		}
+	}
+	for _, bad := range [][]string{{"-parts", "photos"}, {"-exclude-site", "../etc"}, {"-exclude-mailbox", "nope"}} {
+		if _, errOut, err := c.run(cmd("run", append(runFlags, bad...)...)...); err == nil {
+			t.Errorf("%v accepted:\n%s", bad, errOut)
+		}
+	}
+	for _, id := range []string{strings.TrimSpace(out4), strings.TrimSpace(out5)} {
+		c.must(cmd("forget", id)...)
+	}
+
 	pruneOut, _ := c.must(cmd("prune", "-keep-last", "1", "-keep-daily", "0", "-keep-weekly", "0", "-keep-monthly", "0", "-dry-run")...)
 	if strings.Count(pruneOut, "would remove") != 2 {
 		t.Errorf("prune -dry-run:\n%s", pruneOut)

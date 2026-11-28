@@ -229,7 +229,7 @@ func TestSiteBackupVersionEndpoints(t *testing.T) {
 	}
 	// Without targets: nothing to offer.
 	rec := e.as("GET", "/api/sites/blog/backup-versions", "")
-	if rec.Code != 200 || rec.Body.String() != `{"versions":[],"problems":[]}`+"\n" {
+	if rec.Code != 200 || rec.Body.String() != `{"versions":[],"problems":[],"excluded":false}`+"\n" {
 		t.Fatalf("%d %q", rec.Code, rec.Body)
 	}
 	rec = e.as("POST", "/api/backups/targets", s3Target)
@@ -272,5 +272,41 @@ func TestSiteBackupVersionEndpoints(t *testing.T) {
 	_, ro := e.createToken("read", "null")
 	if rec := e.do(req{method: "POST", path: "/api/sites/blog/backup-versions/restore", token: ro, body: body}); rec.Code != 403 {
 		t.Fatalf("read token: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestBackupPartsAndSiteExclusionEndpoints(t *testing.T) {
+	e, _ := newBackupEnv(t)
+	rec := e.as("POST", "/api/backups/targets", strings.TrimSuffix(s3Target, "}")+`,"parts":["mail"]}`)
+	if rec.Code != 201 || !strings.Contains(rec.Body.String(), `"parts":["panel","mail"]`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	id := decode[panel.BackupTargetAdded](t, rec).Target.ID
+	wantStatus(t, e.as("POST", "/api/backups/targets", strings.ReplaceAll(strings.TrimSuffix(s3Target, "}")+`,"parts":["photos"]}`, `"b"`, `"b2"`)), 400, "photos")
+	rec = e.as("PATCH", "/api/backups/targets/"+id, `{"parts":["sites","certificates"]}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"parts":["panel","sites","certificates"]`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	wantStatus(t, e.as("PATCH", "/api/backups/targets/"+id, `{"parts":["x"]}`), 400, "not a part")
+	if rec := e.as("GET", "/api/backups", ""); !strings.Contains(rec.Body.String(), `"parts":["panel","sites","certificates"]`) {
+		t.Fatalf("%s", rec.Body)
+	}
+
+	if rec := e.as("PUT", "/api/sites/blog", `{"domains":["blog.example.com"]}`); rec.Code != 200 && rec.Code != 201 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	rec = e.as("PUT", "/api/sites/blog/backup", `{"excluded":true}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"backup_excluded":true`) || !strings.Contains(rec.Body.String(), `"name":"blog"`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if rec := e.as("GET", "/api/sites/blog", ""); !strings.Contains(rec.Body.String(), `"backup_excluded":true`) {
+		t.Fatalf("%s", rec.Body)
+	}
+	wantStatus(t, e.as("PUT", "/api/sites/blog/backup", `{"excluded":"yes"}`), 400, "")
+	wantStatus(t, e.as("PUT", "/api/sites/blog/backup", `{}`), 400, "excluded")
+	wantStatus(t, e.as("PUT", "/api/sites/nope/backup", `{"excluded":true}`), 404, "")
+	rec = e.as("PUT", "/api/sites/blog/backup", `{"excluded":false}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"backup_excluded":false`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 }

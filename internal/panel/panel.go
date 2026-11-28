@@ -367,6 +367,8 @@ type Site struct {
 	// Backups: older versions can be looked for in backups (backup targets
 	// are set up). Only set when a single site is read (Site).
 	Backups bool `json:"backups,omitempty"`
+	// BackupExcluded: the site's files are left out of every backup.
+	BackupExcluded bool `json:"backup_excluded"`
 }
 
 // Version is one kept release of a site.
@@ -397,6 +399,7 @@ func (s *Service) view(site store.Site) Site {
 		Releases:         s.deploys.Releases(site.Name),
 		Versions:         s.versionsView(site.Name),
 		PreviewAddresses: s.previewsServed(),
+		BackupExcluded:   site.BackupExcluded,
 	}
 }
 
@@ -549,7 +552,8 @@ func (s *Service) domainError(ctx context.Context, a Actor, err error) error {
 // half-removed directory; the next successful sync removes them
 // (removeOrphanSites).
 func (s *Service) DeleteSite(ctx context.Context, a Actor, name string) error {
-	if _, err := s.visibleSite(ctx, a, name); err != nil {
+	site, err := s.visibleSite(ctx, a, name)
+	if err != nil {
 		return err
 	}
 	if err := needWrite(a); err != nil {
@@ -569,6 +573,9 @@ func (s *Service) DeleteSite(ctx context.Context, a Actor, name string) error {
 		return storeError(err)
 	}
 	s.record(ctx, a, "site.delete", name, "")
+	if site.BackupExcluded {
+		s.backupExclusionGone(ctx)
+	}
 	if err := s.syncSaved(ctx); err != nil {
 		return err
 	}

@@ -413,6 +413,8 @@ func (s *Service) DeleteMailDomain(ctx context.Context, a Actor, domain, confirm
 	if _, err := s.store.DeleteMailDomain(ctx, md.Domain); err != nil {
 		return storeError(err)
 	}
+	// Its mailboxes may have been left out of backups.
+	s.backupExclusionGone(ctx)
 	s.record(ctx, a, "mail.domain.delete", md.Domain, fmt.Sprintf("%d mailboxes, %d aliases", md.Mailboxes, md.Aliases))
 	return s.mailSaved(ctx)
 }

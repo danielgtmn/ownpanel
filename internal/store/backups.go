@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/danielgtmn/ablage"
@@ -40,6 +41,8 @@ type BackupTarget struct {
 	CreatedBy    string // user name, "" if the user was removed
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+	// Parts are what is backed up (worker.Part*); nil is everything.
+	Parts []string
 }
 
 // BackupRun is one run of the worker for a target; see backupRunRow.
@@ -64,6 +67,19 @@ type BackupRun struct {
 	SkippedReasons []string
 	// MailPending: the admins are still to be told about the run by mail.
 	MailPending bool
+	// Parts are the sizes of the parts backed up; ExcludedSites and
+	// ExcludedMailboxes how many sites and mailboxes were left out.
+	Parts             []BackupRunPart
+	ExcludedSites     int
+	ExcludedMailboxes int
+}
+
+// BackupRunPart is the size of one part of a backup run.
+type BackupRunPart struct {
+	Name     string `json:"name"`
+	Files    int64  `json:"files"`
+	Bytes    int64  `json:"bytes"`
+	NewBytes int64  `json:"new_bytes"`
 }
 
 var (
@@ -76,14 +92,30 @@ func backupTargetOf(r backupTargetRow, names map[string]string) BackupTarget {
 		RepositoryID: r.RepositoryID, Schedule: r.Schedule, KeepLast: r.KeepLast, KeepDaily: r.KeepDaily,
 		KeepWeekly: r.KeepWeekly, KeepMonthly: r.KeepMonthly, AlertDays: r.AlertDays, AlertedAt: r.AlertedAt,
 		CheckedAt: r.CheckedAt, CheckError: r.CheckError, CreatedBy: names[deref(r.CreatedBy)],
-		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Parts: derefParts(r.Parts)}
+}
+
+func derefParts(p *[]string) []string {
+	if p == nil {
+		return nil
+	}
+	return slices.Clone(*p)
+}
+
+func partsPtr(p []string) *[]string {
+	if p == nil {
+		return nil
+	}
+	c := slices.Clone(p)
+	return &c
 }
 
 func backupRunOf(r backupRunRow) BackupRun {
 	return BackupRun{ID: r.ID, TargetID: r.TargetID, Trigger: r.Trigger, Status: r.Status, StartedAt: r.StartedAt,
 		FinishedAt: r.FinishedAt, SnapshotID: r.SnapshotID, Files: r.Files, Bytes: r.Bytes, NewBytes: r.NewBytes,
 		Uploaded: r.Uploaded, Pruned: r.Pruned, Error: r.Error, Skipped: r.Skipped, SkippedPaths: r.SkippedPaths,
-		SkippedReasons: r.SkippedReasons, MailPending: r.MailPending}
+		SkippedReasons: r.SkippedReasons, MailPending: r.MailPending, Parts: r.Parts,
+		ExcludedSites: r.ExcludedSites, ExcludedMailboxes: r.ExcludedMailboxes}
 }
 
 // BackupTargets returns every backup target, sorted by name.
@@ -130,7 +162,8 @@ func (s *Store) AddBackupTarget(ctx context.Context, t BackupTarget, by string) 
 	row := backupTargetRow{Name: t.Name, Kind: t.Kind, Settings: t.Settings, Credentials: t.Credentials,
 		RepositoryID: t.RepositoryID, Schedule: t.Schedule, KeepLast: t.KeepLast, KeepDaily: t.KeepDaily,
 		KeepWeekly: t.KeepWeekly, KeepMonthly: t.KeepMonthly, AlertDays: t.AlertDays,
-		CheckedAt: secondsPtr(t.CheckedAt), CheckError: t.CheckError, CreatedBy: optional(by), CreatedAt: now, UpdatedAt: now}
+		CheckedAt: secondsPtr(t.CheckedAt), CheckError: t.CheckError, CreatedBy: optional(by), CreatedAt: now, UpdatedAt: now,
+		Parts: partsPtr(t.Parts)}
 	if err := s.r.backupTgts.Create(ctx, &row); err != nil {
 		if errors.Is(err, ablage.ErrReference) {
 			return BackupTarget{}, notFoundf("the user is gone")
@@ -155,6 +188,7 @@ func (s *Store) UpdateBackupTarget(ctx context.Context, id string, fn func(*Back
 		row.Schedule, row.KeepLast, row.KeepDaily, row.KeepWeekly, row.KeepMonthly = t.Schedule, t.KeepLast, t.KeepDaily, t.KeepWeekly, t.KeepMonthly
 		row.AlertDays, row.AlertedAt = t.AlertDays, secondsPtr(t.AlertedAt)
 		row.CheckedAt, row.CheckError = secondsPtr(t.CheckedAt), t.CheckError
+		row.Parts = partsPtr(t.Parts)
 		row.UpdatedAt = s.now()
 		return nil
 	})
@@ -180,7 +214,8 @@ func (s *Store) AddBackupRun(ctx context.Context, run BackupRun, keep int) (adde
 	row := backupRunRow{ID: run.ID, TargetID: run.TargetID, Trigger: run.Trigger, Status: run.Status,
 		StartedAt: seconds(run.StartedAt), FinishedAt: seconds(run.FinishedAt), SnapshotID: run.SnapshotID,
 		Files: run.Files, Bytes: run.Bytes, NewBytes: run.NewBytes, Uploaded: run.Uploaded, Pruned: run.Pruned, Error: run.Error,
-		Skipped: run.Skipped, SkippedPaths: run.SkippedPaths, SkippedReasons: run.SkippedReasons, MailPending: run.MailPending}
+		Skipped: run.Skipped, SkippedPaths: run.SkippedPaths, SkippedReasons: run.SkippedReasons, MailPending: run.MailPending,
+		Parts: run.Parts, ExcludedSites: run.ExcludedSites, ExcludedMailboxes: run.ExcludedMailboxes}
 	err = s.tx(ctx, func(r repos) error {
 		if ok, err := r.backupRuns.Exists(ctx, run.ID); err != nil || ok {
 			return err

@@ -21,7 +21,25 @@ func (s *Server) siteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/sites/{name}/rollback", s.rollback)
 	mux.HandleFunc("GET /api/sites/{name}/backup-versions", s.siteBackupVersions)
 	mux.HandleFunc("POST /api/sites/{name}/backup-versions/restore", s.restoreSiteVersion)
+	mux.HandleFunc("PUT /api/sites/{name}/backup", s.setSiteBackup)
 	mux.HandleFunc("GET "+panel.PreviewPermissionPath, s.previewCertificateAllowed)
+}
+
+// setSiteBackup leaves a site's files out of backups, or takes them in
+// again.
+func (s *Server) setSiteBackup(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Excluded *bool `json:"excluded"`
+	}
+	if !decodeJSON(w, r, &body, `{"excluded": true}`) {
+		return
+	}
+	if body.Excluded == nil {
+		writeError(w, http.StatusBadRequest, `say whether the site is left out of backups: {"excluded": true}`)
+		return
+	}
+	v, err := s.Panel.SetSiteBackupExcluded(r.Context(), actorOf(r), r.PathValue("name"), *body.Excluded)
+	answer(w, http.StatusOK, v, err)
 }
 
 // previewCertificateAllowed is asked by the web server before it obtains a

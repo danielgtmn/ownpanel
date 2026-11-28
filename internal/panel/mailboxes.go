@@ -40,6 +40,9 @@ type Mailbox struct {
 	// those this one has access to.
 	SharedWith []MailboxGrant  `json:"shared_with"`
 	AccessTo   []MailboxAccess `json:"access_to"`
+	// BackupExcluded: its mail, calendars and contacts are left out of
+	// every backup.
+	BackupExcluded bool `json:"backup_excluded"`
 }
 
 // MailboxUsage is the stored mail and the sending block of a mailbox, as
@@ -97,6 +100,7 @@ func mailboxView(m store.Mailbox, usage map[string]config.MailboxStatus) Mailbox
 		QuotaBytes: m.QuotaBytes, SendPerHour: m.SendPerHour, SendPerDay: m.SendPerDay, CreatedAt: m.CreatedAt,
 		DisplayName: m.DisplayName, AppPasswordsOnly: m.AppPasswordsOnly,
 		Kind: m.Kind, KeepSentCopy: m.KeepSentCopy, SharedWith: []MailboxGrant{}, AccessTo: []MailboxAccess{},
+		BackupExcluded: m.BackupExcluded,
 	}
 	if v.Kind == "" {
 		v.Kind = config.KindPersonal
@@ -412,6 +416,9 @@ func (s *Service) DeleteMailbox(ctx context.Context, a Actor, id string) error {
 		return storeError(err)
 	}
 	s.record(ctx, a, "mail.mailbox.delete", m.LocalPart+"@"+m.Domain, "")
+	if m.BackupExcluded {
+		s.backupExclusionGone(ctx)
+	}
 	return s.mailSaved(ctx)
 }
 

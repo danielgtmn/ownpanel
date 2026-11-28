@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -913,5 +914,34 @@ func TestBackupAddWithTokenKeepsKey(t *testing.T) {
 	}
 	if _, err := backuprepo.ParseRecoveryKey(key); err != nil {
 		t.Fatalf("recovery key %q: %v", key, err)
+	}
+}
+
+// An empty choice of parts backs up the panel only; no choice backs up
+// everything. Unticking every optional part must never send them.
+func TestBackupEmptyPartsMeansPanelOnly(t *testing.T) {
+	w := newBackupWorld(t)
+	ctx := context.Background()
+	added, err := w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "S3", Settings: s3Settings("b1"), Parts: []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(added.Target.Parts, []string{"panel"}) {
+		t.Fatalf("parts = %v", added.Target.Parts)
+	}
+	all, err := w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "S3 b", Settings: s3Settings("b2")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all.Target.Parts) != 4 {
+		t.Fatalf("no choice: parts = %v", all.Target.Parts)
+	}
+	empty := []string{}
+	got, err := w.svc.UpdateBackupTarget(ctx, admin, all.Target.ID, BackupTargetChange{Parts: &empty})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Parts, []string{"panel"}) {
+		t.Fatalf("after an empty change: parts = %v", got.Parts)
 	}
 }

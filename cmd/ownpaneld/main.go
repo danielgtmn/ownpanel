@@ -128,7 +128,7 @@ func runBackup(args []string) error {
 		return err
 	}
 	if !*noMail {
-		if src.Mail, err = mailSource(ctx, *mailData); err != nil {
+		if src.Mail, err = mailSource(ctx, *mailData, nil); err != nil {
 			return err
 		}
 	}

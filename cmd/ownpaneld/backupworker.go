@@ -12,9 +12,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"sync"
 	"syscall"
 	"time"
 
+	backuprepo "github.com/danielgtmn/ownpanel/internal/backup/repo"
 	"github.com/danielgtmn/ownpanel/internal/backup/worker"
 )
 
@@ -69,9 +72,9 @@ func runBackupWorker(args []string) error {
 	defer stop()
 	w := &backupWorker{
 		dataDir: *dataDir, requests: filepath.Join(*dir, "requests"), state: filepath.Join(*dir, "state"),
-		cacheDir: *cacheDir, now: time.Now, runChild: runTargetChild,
-		parts: func(ctx context.Context) ([]sourcePart, error) {
-			return backupParts(ctx, *dataDir, *mailData, *caddyStorage, false)
+		cacheDir: *cacheDir, now: time.Now, runChild: runTargetChildProgress,
+		parts: func(ctx context.Context, sel partSelection) ([]sourcePart, error) {
+			return backupParts(ctx, *dataDir, *mailData, *caddyStorage, sel)
 		},
 	}
 	if err := w.check(*dir); err != nil {
@@ -86,9 +89,18 @@ type backupWorker struct {
 	// panel's user, the only one whose files in requests count.
 	panelUID, panelGID uint32
 	now                func() time.Time
-	runChild           func(context.Context, targetRequest, []sourcePart) (targetResponse, error)
-	parts              func(context.Context) ([]sourcePart, error)
+	// runChild runs the child that talks to the target; its progress
+	// lines go to the function given (which may be nil).
+	runChild func(context.Context, targetRequest, []sourcePart, func([]byte)) (targetResponse, error)
+	parts    func(context.Context, partSelection) ([]sourcePart, error)
+	// progressEvery is how often at most a progress goes into
+	// status.json (statusProgressEvery; shorter in tests).
+	progressEvery time.Duration
 }
+
+// statusProgressEvery is how often at most the worker writes the progress
+// of a run into status.json.
+const statusProgressEvery = 2 * time.Second
 
 // workerState is the worker's own record (state/state.json, root only).
 type workerState struct {
@@ -215,7 +227,7 @@ func (w *backupWorker) run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			break
 		}
-		res := w.backUp(ctx, job.Key, it, &st)
+		res := w.backUp(ctx, job, it, &st)
 		w.addResult(&st, res)
 		w.saveState(st)
 		w.writeStatus(st, nil)
@@ -225,9 +237,11 @@ func (w *backupWorker) run(ctx context.Context) error {
 }
 
 // backUp runs one backup and the clean-up after it.
-func (w *backupWorker) backUp(ctx context.Context, key string, it workItem, st *workerState) worker.Result {
+func (w *backupWorker) backUp(ctx context.Context, job worker.Job, it workItem, st *workerState) worker.Result {
+	key := job.Key
 	res := worker.Result{ID: it.id, Target: it.t.ID, Trigger: it.trigger, StartedAt: w.now().UTC()}
-	w.writeStatus(*st, &worker.Running{ID: it.id, Target: it.t.ID, Trigger: it.trigger, StartedAt: res.StartedAt})
+	running := &worker.Running{ID: it.id, Target: it.t.ID, Trigger: it.trigger, StartedAt: res.StartedAt}
+	w.writeStatus(*st, running)
 	// Errors are scrubbed of the target's secrets and the recovery key
 	// before they are logged or reported: a library may quote them.
 	scrub := func(text string) string { return worker.Scrub(text, it.t.Target, key) }
@@ -239,7 +253,8 @@ func (w *backupWorker) backUp(ctx context.Context, key string, it workItem, st *
 		}
 		return res
 	}
-	parts, err := w.parts(ctx)
+	sel := partSelection{parts: it.t.Parts, excludeSites: job.ExcludeSites, excludeMailboxes: job.ExcludeMailboxes}
+	parts, err := w.parts(ctx, sel)
 	if err != nil {
 		// Reading this server's data is never the target's fault, even
 		// when the error looks like one (a permission denied, a full disk).
@@ -249,11 +264,21 @@ func (w *backupWorker) backUp(ctx context.Context, key string, it workItem, st *
 		}
 		return res
 	}
-	req := targetRequest{Op: "run", Target: it.t.Target, Key: key, CacheDir: w.cacheDir}
+	req := targetRequest{Op: "run", Target: it.t.Target, Key: key, CacheDir: w.cacheDir, Progress: true}
+	names := make([]string, 0, len(parts))
 	for _, p := range parts {
 		req.Parts = append(req.Parts, partSpec{Name: p.name, File: p.file})
+		names = append(names, p.name)
 	}
-	resp, err := w.runChild(ctx, req, parts)
+	pt := &progressTracker{names: names, now: w.now, every: w.progressEvery, write: func(p worker.Progress) {
+		r := *running
+		r.Progress = &p
+		w.writeStatus(*st, &r)
+	}}
+	if pt.every == 0 {
+		pt.every = statusProgressEvery
+	}
+	resp, err := w.runChild(ctx, req, parts, pt.line)
 	if err != nil {
 		return fail(err)
 	}
@@ -265,6 +290,8 @@ func (w *backupWorker) backUp(ctx context.Context, key string, it workItem, st *
 	res.SnapshotID = truncate(clean(s.SnapshotID), 200)
 	res.Files, res.Bytes, res.NewBytes, res.Uploaded = s.Files, s.Bytes, s.NewBytes, s.Uploaded
 	res.Skipped, res.SkippedFirst = s.Skipped, worker.SkippedOf(s.SkippedFirst)
+	res.Parts = partResults(s.Parts, names)
+	res.ExcludedSites, res.ExcludedMailboxes = sel.excludedSites(), sel.excludedMailboxes()
 	if resp.TargetID != it.t.RepositoryID {
 		// Not this target's backups: its retention rule is not applied
 		// to them, and the run counts as failed, so the admins hear of it.
@@ -275,7 +302,7 @@ func (w *backupWorker) backUp(ctx context.Context, key string, it workItem, st *
 		return res
 	}
 
-	presp, err := w.runChild(ctx, targetRequest{Op: "prune", Target: it.t.Target, Key: key, Policy: it.t.Retention.Policy()}, nil)
+	presp, err := w.runChild(ctx, targetRequest{Op: "prune", Target: it.t.Target, Key: key, Policy: it.t.Retention.Policy()}, nil, nil)
 	switch {
 	case err != nil:
 		res.Error = scrub("the backup worked, but removing old backups failed: " + err.Error())
@@ -391,7 +418,7 @@ func (w *backupWorker) readJob(ctx context.Context) (worker.Job, error) {
 		if err != nil {
 			return worker.Job{}, fmt.Errorf("read the backup job: %w", err)
 		}
-	} else if err := readPath(out, path, ""); err != nil {
+	} else if err := readPath(out, path, "", nil); err != nil {
 		return worker.Job{}, fmt.Errorf("read the backup job: %w", err)
 	}
 	box, err := panelBox(ctx, w.dataDir)
@@ -494,4 +521,85 @@ func writeReplace(dir, name string, data []byte, mode os.FileMode, gid int) erro
 		return err
 	}
 	return os.Rename(tmp, filepath.Join(dir, name))
+}
+
+// progressTracker turns the progress lines of the child into the progress
+// in status.json. The lines come from the child that talks to the network,
+// so each is decoded strictly and checked: the part must be one that was
+// sent, the counts may not be negative. Lines that are not are ignored.
+type progressTracker struct {
+	names []string // the parts sent to the child, in order
+	now   func() time.Time
+	every time.Duration
+	write func(worker.Progress)
+
+	mu   sync.Mutex
+	last time.Time
+}
+
+// maxProgressCount bounds the counts of a progress line (8 EiB would do,
+// but nothing real comes near this).
+const maxProgressCount = 1 << 60
+
+func (t *progressTracker) line(b []byte) {
+	var p runProgress
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&p) != nil || dec.More() {
+		return
+	}
+	i := slices.Index(t.names, p.Part)
+	if i < 0 {
+		return
+	}
+	for _, n := range []int64{p.Files, p.Bytes, p.NewBytes, p.Uploaded} {
+		if n < 0 || n > maxProgressCount {
+			return
+		}
+	}
+	part := worker.PartOf(p.Part)
+	done := []string{}
+	for _, n := range t.names[:i] {
+		if d := worker.PartOf(n); d != part && !slices.Contains(done, d) {
+			done = append(done, d)
+		}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	if !t.last.IsZero() && now.Sub(t.last) < t.every {
+		return
+	}
+	t.last = now
+	t.write(worker.Progress{Part: part, Done: done, Files: p.Files, Bytes: p.Bytes, NewBytes: p.NewBytes,
+		Uploaded: p.Uploaded, UpdatedAt: now.UTC()})
+}
+
+// partResults sums the sizes of the parts of a snapshot by the parts
+// people choose, in their order. The sizes come from the child: if any
+// names a part that was not sent or has a negative size, none are kept.
+func partResults(list []backuprepo.PartSummary, sent []string) []worker.PartResult {
+	sums := map[string]*worker.PartResult{}
+	for i, p := range list {
+		if !slices.Contains(sent, p.Name) || slices.ContainsFunc(list[:i], func(q backuprepo.PartSummary) bool { return q.Name == p.Name }) ||
+			p.Files < 0 || p.Bytes < 0 || p.NewBytes < 0 || p.Files > maxProgressCount || p.Bytes > maxProgressCount || p.NewBytes > maxProgressCount {
+			return nil
+		}
+		name := worker.PartOf(p.Name)
+		r := sums[name]
+		if r == nil {
+			r = &worker.PartResult{Name: name}
+			sums[name] = r
+		}
+		r.Files += p.Files
+		r.Bytes += p.Bytes
+		r.NewBytes += p.NewBytes
+	}
+	var out []worker.PartResult
+	for _, name := range worker.AllParts {
+		if r := sums[name]; r != nil {
+			out = append(out, *r)
+		}
+	}
+	return out
 }

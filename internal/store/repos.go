@@ -55,6 +55,9 @@ type siteRow struct {
 	ID        string
 	OwnerID   *string `db:",ref=users,index"`
 	CreatedAt time.Time
+	// BackupExcluded: the site's files are left out of every backup
+	// (#179).
+	BackupExcluded bool
 }
 
 // siteDomainRow: the id is the domain.
@@ -176,6 +179,9 @@ type mailboxRow struct {
 	Kind                    string
 	KeepSentCopy            bool
 	AdminGrantsAt           time.Time
+	// BackupExcluded: the mailbox's mail, calendars and contacts are left
+	// out of every backup (#179).
+	BackupExcluded bool
 }
 
 type mailAliasRow struct {
@@ -437,6 +443,8 @@ type gitDeliveryRow struct {
 // each backup; AlertDays sends a mail to the admins when no backup worked
 // for that many days (0: never), AlertedAt is when that mail last went out.
 // CheckedAt and CheckError are the result of the last connection test.
+// Parts are what is backed up (worker.Part*, in their order, always with
+// "panel"); nil, as for targets from before #179, is everything.
 type backupTargetRow struct {
 	ID           string
 	Name         string `db:",unique"`
@@ -456,6 +464,7 @@ type backupTargetRow struct {
 	CreatedBy    *string `db:",ref=users,setnull,index"`
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+	Parts        *[]string
 }
 
 // backupRunRow is one backup run to a target as the root-side worker
@@ -464,28 +473,34 @@ type backupTargetRow struct {
 // panel). Error is what people are told about a problem of the run, in
 // plain words (the panel makes it from the worker's code; the technical
 // text only goes to the server log). Skipped counts the files the backup
-// left out, SkippedPaths and SkippedReasons name the first few.
+// left out, SkippedPaths and SkippedReasons name the first few. Parts are
+// the sizes of the parts backed up (nil for runs from before #179 and
+// failed runs); ExcludedSites and ExcludedMailboxes how many sites and
+// mailboxes were left out.
 // MailPending: the run failed and the admins' mail about it was not sent
 // yet (it survives a restart of the panel). Removed with its target; the
 // panel keeps the newest runs of each target.
 type backupRunRow struct {
-	ID             string
-	TargetID       string `db:",ref=backup_targets,cascade"`
-	Trigger        string
-	Status         string
-	StartedAt      time.Time
-	FinishedAt     time.Time
-	SnapshotID     string
-	Files          int64
-	Bytes          int64
-	NewBytes       int64
-	Uploaded       int64
-	Pruned         int
-	Error          string
-	Skipped        int64
-	SkippedPaths   []string
-	SkippedReasons []string
-	MailPending    bool
+	ID                string
+	TargetID          string `db:",ref=backup_targets,cascade"`
+	Trigger           string
+	Status            string
+	StartedAt         time.Time
+	FinishedAt        time.Time
+	SnapshotID        string
+	Files             int64
+	Bytes             int64
+	NewBytes          int64
+	Uploaded          int64
+	Pruned            int
+	Error             string
+	Skipped           int64
+	SkippedPaths      []string
+	SkippedReasons    []string
+	MailPending       bool
+	Parts             []BackupRunPart
+	ExcludedSites     int
+	ExcludedMailboxes int
 }
 
 // backupKeyRow is the recovery key of this server's backup targets (one

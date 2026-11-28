@@ -184,20 +184,33 @@ type BackupSchedule struct {
 // Monthly months.
 type BackupRetention = worker.Retention
 
-// BackupTargetInput adds a target. Schedule and Retention are optional
-// (daily at 03:00, mail after 3 days; 7 daily, 4 weekly, 6 monthly).
+// BackupTargetInput adds a target. Schedule, Retention and Parts are
+// optional (daily at 03:00, mail after 3 days; 7 daily, 4 weekly, 6
+// monthly; every part).
 type BackupTargetInput struct {
 	Name      string
 	Settings  BackupTargetSettings
 	Schedule  *BackupSchedule
 	Retention *BackupRetention
+	// Parts are what is backed up (worker.Part*); "panel" is always
+	// added.
+	Parts []string
 }
 
-// BackupTargetChange changes a target's name or settings; nil fields stay.
+// BackupTargetChange changes a target's name, settings or parts; nil
+// fields stay.
 type BackupTargetChange struct {
 	Name     *string
 	Settings *BackupTargetSettings
+	Parts    *[]string
 }
+
+// BackupProgress is how far a backup under way is: the part being backed
+// up, the parts done before it, and the counts so far over all parts.
+type BackupProgress = worker.Progress
+
+// BackupRunPart is the size of one part of a backup run.
+type BackupRunPart = store.BackupRunPart
 
 // BackupRun is one backup run to a target.
 type BackupRun struct {
@@ -218,6 +231,12 @@ type BackupRun struct {
 	// SkippedFirst names the first few.
 	Skipped      int64           `json:"skipped"`
 	SkippedFirst []BackupSkipped `json:"skipped_first"`
+	// Parts are the sizes of the parts it backed up (empty for a run that
+	// failed or is older than this record); ExcludedSites and
+	// ExcludedMailboxes how many sites and mailboxes were left out.
+	Parts             []BackupRunPart `json:"parts"`
+	ExcludedSites     int             `json:"excluded_sites"`
+	ExcludedMailboxes int             `json:"excluded_mailboxes"`
 }
 
 // BackupSkipped is a file a backup left out, and why.
@@ -226,10 +245,14 @@ type BackupSkipped struct {
 	Reason string `json:"reason"`
 }
 
-// BackupRunning is a run under way.
+// BackupRunning is a run under way. Progress is nil until the backup
+// service first reports it; ExpectedFiles is how many files the last
+// backup that worked held (nil if none did), to show how far it is.
 type BackupRunning struct {
-	Trigger   string    `json:"trigger"`
-	StartedAt time.Time `json:"started_at"`
+	Trigger       string          `json:"trigger"`
+	StartedAt     time.Time       `json:"started_at"`
+	Progress      *BackupProgress `json:"progress"`
+	ExpectedFiles *int64          `json:"expected_files"`
 }
 
 // BackupTarget is what callers see of a target. Credentials never leave
@@ -244,6 +267,9 @@ type BackupTarget struct {
 	RepositoryID   string               `json:"repository_id"`
 	Schedule       BackupSchedule       `json:"schedule"`
 	Retention      BackupRetention      `json:"retention"`
+	// Parts are what is backed up, in the order of worker.AllParts;
+	// always with "panel".
+	Parts []string `json:"parts"`
 	// NextRun is the next scheduled backup (nil without times or when
 	// scheduled backups are not set up).
 	NextRun     *time.Time `json:"next_run"`
@@ -581,9 +607,34 @@ func backupRunView(r *store.BackupRun) *BackupRun {
 	if r == nil {
 		return nil
 	}
+	parts := slices.Clone(r.Parts)
+	if parts == nil {
+		parts = []BackupRunPart{}
+	}
 	return &BackupRun{ID: r.ID, Trigger: r.Trigger, Status: r.Status, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
 		SnapshotID: r.SnapshotID, Files: r.Files, Bytes: r.Bytes, NewBytes: r.NewBytes, Uploaded: r.Uploaded,
-		Pruned: r.Pruned, Error: r.Error, Skipped: r.Skipped, SkippedFirst: skippedView(r)}
+		Pruned: r.Pruned, Error: r.Error, Skipped: r.Skipped, SkippedFirst: skippedView(r),
+		Parts: parts, ExcludedSites: r.ExcludedSites, ExcludedMailboxes: r.ExcludedMailboxes}
+}
+
+// targetParts are the parts of a stored target: every part for one from
+// before parts could be chosen.
+func targetParts(t store.BackupTarget) []string {
+	p, err := worker.NormalizeParts(t.Parts)
+	if err != nil {
+		// Not written by the panel; back up everything rather than less.
+		return slices.Clone(worker.AllParts)
+	}
+	return p
+}
+
+// backupParts checks a choice of parts.
+func backupParts(in []string) ([]string, error) {
+	p, err := worker.NormalizeParts(in)
+	if err != nil {
+		return nil, errorf(Invalid, "%s", err)
+	}
+	return p, nil
 }
 
 func skippedView(r *store.BackupRun) []BackupSkipped {
@@ -660,6 +711,7 @@ func (s *Service) backupTargetView(t store.BackupTarget, last, lastOK *store.Bac
 	v := BackupTarget{ID: t.ID, Name: t.Name, Type: t.Kind, RepositoryID: t.RepositoryID,
 		Schedule:  BackupSchedule{Times: strings.Fields(t.Schedule), AlertAfterDays: t.AlertDays},
 		Retention: BackupRetention{Last: t.KeepLast, Daily: t.KeepDaily, Weekly: t.KeepWeekly, Monthly: t.KeepMonthly},
+		Parts:     targetParts(t),
 		LastRun:   backupRunView(last), LastSuccess: backupRunView(lastOK), CheckedAt: t.CheckedAt, CheckError: t.CheckError,
 		CreatedBy: t.CreatedBy, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, CredentialsSet: []string{}}
 	if v.Schedule.Times == nil {
@@ -690,6 +742,15 @@ func (s *Service) backupTargetView(t store.BackupTarget, last, lastOK *store.Bac
 	}
 	if r := ws.status.Running; r != nil && r.Target == t.ID {
 		v.Running = &BackupRunning{Trigger: r.Trigger, StartedAt: r.StartedAt}
+		if r.Progress != nil {
+			p := *r.Progress
+			p.Done = slices.Clone(p.Done)
+			v.Running.Progress = &p
+		}
+		if lastOK != nil {
+			n := lastOK.Files
+			v.Running.ExpectedFiles = &n
+		}
 	}
 	v.Requested = ws.requested == t.ID
 	v.RequestStuck = v.Requested && ws.stuck
@@ -886,6 +947,10 @@ func (s *Service) AddBackupTarget(ctx context.Context, a Actor, in BackupTargetI
 		}
 		ret = *in.Retention
 	}
+	parts, err := backupParts(in.Parts)
+	if err != nil {
+		return BackupTargetAdded{}, err
+	}
 
 	b := s.backups
 	b.mu.Lock()
@@ -924,7 +989,7 @@ func (s *Service) AddBackupTarget(ctx context.Context, a Actor, in BackupTargetI
 	now := s.now()
 	t, err := s.store.AddBackupTarget(ctx, store.BackupTarget{Name: name, Kind: string(c.Kind), Settings: pub, Credentials: sealed,
 		RepositoryID: repoID, Schedule: strings.Join(sched.Times, " "), KeepLast: ret.Last, KeepDaily: ret.Daily,
-		KeepWeekly: ret.Weekly, KeepMonthly: ret.Monthly, AlertDays: sched.AlertAfterDays, CheckedAt: &now}, a.UserID)
+		KeepWeekly: ret.Weekly, KeepMonthly: ret.Monthly, AlertDays: sched.AlertAfterDays, CheckedAt: &now, Parts: parts}, a.UserID)
 	if err != nil {
 		return BackupTargetAdded{}, storeError(err)
 	}
@@ -935,7 +1000,7 @@ func (s *Service) AddBackupTarget(ctx context.Context, a Actor, in BackupTargetI
 	if !shown && a.Via == ViaSession {
 		out.RecoveryKey = key
 	}
-	detail := c.String()
+	detail := c.String() + "; backs up " + strings.Join(parts, ", ")
 	if adopted {
 		detail += ", with the backups already there"
 	}
@@ -1041,6 +1106,12 @@ func (s *Service) UpdateBackupTarget(ctx context.Context, a Actor, id string, ch
 			return BackupTarget{}, err
 		}
 	}
+	oldParts, parts := targetParts(t), targetParts(t)
+	if ch.Parts != nil {
+		if parts, err = backupParts(*ch.Parts); err != nil {
+			return BackupTarget{}, err
+		}
+	}
 	var newCfg *target.Config
 	if ch.Settings != nil {
 		targets, err := s.needBackupTargets()
@@ -1079,7 +1150,7 @@ func (s *Service) UpdateBackupTarget(ctx context.Context, a Actor, id string, ch
 	}
 	now := s.now()
 	t, err = s.store.UpdateBackupTarget(ctx, id, func(row *store.BackupTarget) error {
-		row.Name = name
+		row.Name, row.Parts = name, parts
 		if newCfg != nil {
 			row.Kind, row.Settings, row.Credentials = string(newCfg.Kind), pub, sealed
 			row.CheckedAt, row.CheckError = &now, ""
@@ -1095,6 +1166,9 @@ func (s *Service) UpdateBackupTarget(ctx context.Context, a Actor, id string, ch
 	}
 	if newCfg != nil {
 		changes = append(changes, "settings: "+newCfg.String())
+	}
+	if !slices.Equal(oldParts, parts) {
+		changes = append(changes, "backs up "+strings.Join(parts, ", "))
 	}
 	if len(changes) > 0 {
 		s.record(ctx, a, "backup.target_update", name, strings.Join(changes, "; "))
@@ -1345,6 +1419,9 @@ func (s *Service) writeBackupJob(ctx context.Context) error {
 		return err
 	}
 	job := worker.Job{Version: worker.JobVersion, Targets: []worker.JobTarget{}}
+	if job.ExcludeSites, job.ExcludeMailboxes, err = s.store.BackupExclusions(ctx); err != nil {
+		return err
+	}
 	if len(list) > 0 {
 		k, _, err := s.backupRecoveryKey(ctx, false)
 		if err != nil {
@@ -1359,7 +1436,8 @@ func (s *Service) writeBackupJob(ctx context.Context) error {
 		}
 		job.Targets = append(job.Targets, worker.JobTarget{ID: t.ID, Name: t.Name, Target: c, RepositoryID: t.RepositoryID,
 			Times:     strings.Fields(t.Schedule),
-			Retention: worker.Retention{Last: t.KeepLast, Daily: t.KeepDaily, Weekly: t.KeepWeekly, Monthly: t.KeepMonthly}})
+			Retention: worker.Retention{Last: t.KeepLast, Daily: t.KeepDaily, Weekly: t.KeepWeekly, Monthly: t.KeepMonthly},
+			Parts:     targetParts(t)})
 	}
 	sealed, err := worker.SealJob(s.secrets, job)
 	if err != nil {
@@ -1448,7 +1526,11 @@ func (s *Service) takeBackupResultsLocked(ctx context.Context) {
 		run := store.BackupRun{ID: r.ID, TargetID: r.Target, Trigger: r.Trigger, Status: r.Status, StartedAt: r.StartedAt,
 			FinishedAt: r.FinishedAt, SnapshotID: scrubBackupError(r.SnapshotID, c, key), Files: r.Files, Bytes: r.Bytes,
 			NewBytes: r.NewBytes, Uploaded: r.Uploaded, Pruned: r.Pruned, Error: backupRunMessage(code, r.Cause),
-			Skipped: max(r.Skipped, 0), MailPending: r.Status == worker.Failed}
+			Skipped: max(r.Skipped, 0), MailPending: r.Status == worker.Failed,
+			ExcludedSites: r.ExcludedSites, ExcludedMailboxes: r.ExcludedMailboxes}
+		for _, p := range r.Parts {
+			run.Parts = append(run.Parts, BackupRunPart{Name: p.Name, Files: p.Files, Bytes: p.Bytes, NewBytes: p.NewBytes})
+		}
 		for i, f := range r.SkippedFirst {
 			if i == worker.MaxSkippedReported {
 				break
@@ -1486,6 +1568,19 @@ func backupRunDetail(r store.BackupRun) string {
 	}
 	if r.Skipped > 0 {
 		d += fmt.Sprintf("; %d files left out (they could not be read)", r.Skipped)
+	}
+	if len(r.Parts) > 0 {
+		names := make([]string, len(r.Parts))
+		for i, p := range r.Parts {
+			names[i] = p.Name
+		}
+		d += "; parts " + strings.Join(names, ", ")
+	}
+	if r.ExcludedSites > 0 {
+		d += fmt.Sprintf("; %d sites left out by choice", r.ExcludedSites)
+	}
+	if r.ExcludedMailboxes > 0 {
+		d += fmt.Sprintf("; %d mailboxes left out by choice", r.ExcludedMailboxes)
 	}
 	if r.Error != "" {
 		d += "; " + r.Error
