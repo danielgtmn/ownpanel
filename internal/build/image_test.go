@@ -59,6 +59,15 @@ func TestCheckDockerfile(t *testing.T) {
 		"FROM node\nONBUILD RUN <<EOF\nhi\nEOF\n":                              "heredoc",
 		// A terminator ending in a backslash hid the next line (review 2).
 		"FROM node\nRUN <<EOF\\\nx\nEOF\\\nCOPY --from=oci-archive:x / /\n": "heredoc",
+		// Words anywhere (review 2): quotes inside a flag, transports and
+		// --from on lines that begin no instruction here.
+		"FROM node\nRUN --\"net\"work=host true\n":         "--network",
+		"FROM node\nRUN echo \\\n  oci-archive:/x\n":       "oci-archive",
+		"FROM node\nLABEL a=\"containers-storage:[x]y\"\n": "containers-storage",
+		"FROM node\nRUN true \\\nFROM dir:/x\n":            "registry", //            "dir",
+		"FROM node\nRUN echo \\\n--from=oci-archive:x\n":   "file or store",
+		"FROM node\nRUN echo --from=$X\n":                  "variable",
+		"FROM node\nRUN echo \\\nCOPY --from=9 / /\n":      "--from=9",
 		// The second review: line ends that hide the next line.
 		"FROM node\r\r\nCOPY --from=oci-archive:x / /\r\n":                "carriage return",
 		"FROM oci-archive:x\r\r\n":                                        "carriage return",

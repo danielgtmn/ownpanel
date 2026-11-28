@@ -104,14 +104,21 @@ func ParseDockerfile(data []byte) (Dockerfile, error) {
 			return Dockerfile{}, err
 		}
 	}
-	// The backstop.
+	// The backstop: every physical line is also checked as if it began an
+	// instruction, and every word of every physical and joined line.
 	for i, raw := range lines {
-		if err := checkWords(raw, i+1); err != nil {
+		if err := checkInstruction(raw, i+1); err != nil {
+			return Dockerfile{}, err
+		}
+		if err := st.checkRefs(raw, i+1); err != nil {
+			return Dockerfile{}, err
+		}
+		if err := st.checkWords(raw, i+1); err != nil {
 			return Dockerfile{}, err
 		}
 	}
 	for _, l := range logical {
-		if err := checkWords(l.text, l.line); err != nil {
+		if err := st.checkWords(l.text, l.line); err != nil {
 			return Dockerfile{}, err
 		}
 	}
@@ -309,10 +316,22 @@ func checkInstruction(text string, line int) error {
 
 // checkWords is the backstop: every word of a line, with quotes and
 // backslashes removed.
-func checkWords(text string, line int) error {
-	clean := strings.NewReplacer(`"`, " ", `'`, " ", `\`, "", "`", "").Replace(text)
+func (s *stages) checkWords(text string, line int) error {
+	// Quotes and escapes are removed, not split on: --"net"work=host is
+	// --network=host to the runtime's parser.
+	clean := strings.NewReplacer(`"`, "", `'`, "", `\`, "", "`", "").Replace(text)
 	for _, w := range strings.Fields(clean) {
 		low := strings.ToLower(w)
+		for _, part := range strings.Split(low, "=") {
+			if before, _, ok := strings.Cut(part, ":"); ok && transports[before] && before != "docker" {
+				return dockerfileErrorf(line, "%s: names a file or store on the server, which builds may not use", before)
+			}
+		}
+		if _, ok := strings.CutPrefix(low, "--from="); ok {
+			if err := s.fromValue(w[len("--from="):], line); err != nil {
+				return err
+			}
+		}
 		for _, opt := range []string{"--network", "--security", "--device"} {
 			if strings.HasPrefix(low, opt) {
 				return dockerfileErrorf(line, "%s is not allowed in builds on this server", opt)
@@ -467,6 +486,49 @@ func (s *stages) add(text string, line int) error {
 			}
 			if err := s.base(value); err != nil {
 				return err
+			}
+		}
+	}
+	return nil
+}
+
+// fromValue checks the value of a --from word wherever it is: an earlier
+// stage (by name or number) or an image in a registry.
+func (s *stages) fromValue(value string, line int) error {
+	if n, err := strconv.Atoi(value); err == nil {
+		if n >= 0 && n < s.count {
+			return nil
+		}
+		return dockerfileErrorf(line, "--from=%d names no stage", n)
+	}
+	if s.names[strings.ToLower(value)] {
+		return nil
+	}
+	return checkImageRef(value, line, "--from")
+}
+
+// checkRefs checks a physical line as if it began FROM, COPY or ADD,
+// against the stages of the whole file.
+func (s *stages) checkRefs(text string, line int) error {
+	cmd, flags, rest := splitInstruction(text)
+	if cmd == "onbuild" {
+		cmd, flags, rest = splitInstruction(rest)
+	}
+	switch cmd {
+	case "from":
+		words := strings.Fields(rest)
+		if len(words) == 0 {
+			return nil
+		}
+		if ref := words[0]; ref != "scratch" && !s.names[strings.ToLower(ref)] {
+			return checkImageRef(ref, line, "FROM")
+		}
+	case "copy", "add":
+		for _, f := range flags {
+			if name, value, _ := strings.Cut(strings.TrimPrefix(f, "--"), "="); strings.EqualFold(name, "from") {
+				if err := s.fromValue(value, line); err != nil {
+					return err
+				}
 			}
 		}
 	}
