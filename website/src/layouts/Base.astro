@@ -7,7 +7,7 @@ import { links } from '../site';
 interface Props {
   title: string;
   description: string;
-  current?: 'home' | 'install';
+  current?: 'home' | 'install' | 'imprint' | 'privacy';
 }
 
 const { title, description, current } = Astro.props;
@@ -69,6 +69,10 @@ const ogImage = new URL('/og.png', Astro.site);
             Open source under the <a href={links.license}>GNU Affero General Public License v3.0</a>.
             This site sets no cookies and loads nothing from other servers.
           </p>
+          <ul class="legal" lang="de">
+            <li><a href="/imprint/" aria-current={current === 'imprint' ? 'page' : undefined}>Impressum</a></li>
+            <li><a href="/privacy/" aria-current={current === 'privacy' ? 'page' : undefined}>Datenschutz</a></li>
+          </ul>
         </div>
         <nav aria-label="Project">
           <ul>
@@ -149,6 +153,17 @@ const ogImage = new URL('/og.png', Astro.site);
   .footer-grid p {
     margin-top: 12px;
     max-width: 520px;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+  }
+
+  .legal {
+    list-style: none;
+    margin: 12px 0 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
     font-size: 0.875rem;
     line-height: 1.25rem;
   }

@@ -1,0 +1,109 @@
+---
+import LegalPage from '../../components/LegalPage.astro';
+
+/*
+ * Short because the site does little. What is true today, and must stay true
+ * or this page changes with it:
+ * - No cookies, no localStorage, no analytics, nothing loaded from other
+ *   servers (Geist is bundled; the two scripts, copy button and reveal
+ *   animation, are inline and talk to no server).
+ * - The site is served by ownpanel, i.e. Caddy. internal/caddy/config.go sets
+ *   no "logs" on the HTTP server, so Caddy writes no access log. Caddy 2.11
+ *   logs a request only when a handler fails with a 5xx (level ERROR; 4xx are
+ *   DEBUG and not written); that entry holds the request (client IP, method,
+ *   host, URI, headers with Cookie and Authorization redacted) and goes to the
+ *   systemd journal of ownpanel-caddy.service. ownpanel sets no retention for
+ *   the journal; journald drops the oldest entries at its size limit.
+ * - Server rented from Contabo. Imprint and identity details as in
+ *   ../imprint/index.astro (shared with gietmanic.com and danielgtmn.com).
+ */
+---
+
+<LegalPage
+  title="Datenschutzerklärung"
+  description="Datenschutzerklärung von ownpanel.dev: keine Cookies, kein Tracking, nichts von anderen Servern. Was beim Aufruf verarbeitet wird und welche Rechte du hast."
+  current="privacy"
+>
+  <h2>Kurz gesagt</h2>
+  <p>
+    Diese Website setzt keine Cookies, speichert nichts in deinem Browser, verwendet keine Analyse- oder Werbedienste
+    und lädt nichts von anderen Servern nach. Schrift und Bilder liegen auf demselben Server wie die Seiten. Es gibt
+    keine Formulare und keine Konten. Personenbezogen ist beim Aufruf nur deine IP-Adresse, die jeder Webserver
+    braucht, um dir die Seite zu schicken.
+  </p>
+
+  <h2>Verantwortlicher</h2>
+  <p>
+    Daniel Gietmann, Buttermarkt 18, 47906 Kempen (siehe <a href="/imprint/">Impressum</a>)<br />
+    Telefon: <a href="tel:+4921529947310">02152 9947310</a><br />
+    E-Mail: <a href="mailto:hello@gietmanic.com">hello@gietmanic.com</a>
+  </p>
+
+  <h2>Hosting</h2>
+  <p>
+    Die Website läuft auf einem eigenen Server, den wir bei der Contabo GmbH, Welfenstraße 22, 81541 München,
+    Deutschland, gemietet haben. Contabo stellt Server und Netzanbindung bereit; über diese Technik laufen die
+    Verbindungsdaten deiner Aufrufe, insbesondere deine IP-Adresse. Contabo ist dabei Auftragsverarbeiter
+    (Art. 28 DSGVO); mit Contabo besteht ein Vertrag zur Auftragsverarbeitung. Der Server steht in einem
+    Rechenzentrum in Deutschland.
+  </p>
+
+  <h2>Aufruf der Website und Server-Protokolle</h2>
+  <p>
+    Wenn du eine Seite aufrufst, schickt dein Browser unter anderem deine IP-Adresse, die gewünschte Adresse und die
+    Kennung deines Browsers an den Server. Das ist nötig, um dir die Seite auszuliefern (Art. 6 Abs. 1 lit. f DSGVO;
+    unser berechtigtes Interesse ist, die Website bereitzustellen).
+  </p>
+  <p>
+    Der Webserver führt kein Zugriffsprotokoll: Normale Aufrufe werden nicht gespeichert. Nur wenn beim Ausliefern ein
+    Fehler auf dem Server auftritt, schreibt er einen Fehlereintrag in das Systemprotokoll des Servers. Dieser Eintrag
+    enthält die betroffene Anfrage mit IP-Adresse, Zeitpunkt, aufgerufener Adresse und den Angaben deines Browsers. Er
+    dient allein der Fehlersuche (Art. 6 Abs. 1 lit. f DSGVO), wird nicht ausgewertet oder weitergegeben und
+    automatisch überschrieben, sobald das Protokoll seine Größengrenze erreicht.
+  </p>
+
+  <h2>Installationsskript</h2>
+  <p>
+    Unter <code>/install.sh</code> bietet die Website das Installationsprogramm von ownpanel zum Herunterladen an. Es
+    wird wie jede andere Datei der Website ausgeliefert; dabei gilt dasselbe wie beim Aufruf einer Seite. Was das
+    Programm auf deinem Server tut, beschreibt die <a href="/install/">Installationsseite</a> (englisch).
+  </p>
+
+  <h2>Links zu GitHub</h2>
+  <p>
+    Quellcode, Dokumentation, Releases und Issues von ownpanel liegen bei GitHub (GitHub, Inc., USA). Die Links dorthin
+    sind einfache Links: Diese Website lädt nichts von GitHub. Erst wenn du einem Link folgst, verlässt du diese
+    Website, und es gelten die <a href="https://docs.github.com/de/site-policy/privacy-policies/github-general-privacy-statement">Datenschutzbestimmungen von GitHub</a>.
+    Dasselbe gilt für den Installationsbefehl auf der Website: Er lädt das Installationsprogramm von GitHub, sobald du
+    ihn auf deinem Server ausführst.
+  </p>
+
+  <h2>Deine Rechte</h2>
+  <p>Du hast das Recht auf</p>
+  <ul>
+    <li>Auskunft über deine bei uns gespeicherten Daten (Art. 15 DSGVO),</li>
+    <li>Berichtigung unrichtiger Daten (Art. 16 DSGVO),</li>
+    <li>Löschung (Art. 17 DSGVO) und Einschränkung der Verarbeitung (Art. 18 DSGVO),</li>
+    <li>Datenübertragbarkeit (Art. 20 DSGVO),</li>
+    <li>Widerspruch gegen eine Verarbeitung auf Grundlage berechtigter Interessen (Art. 21 DSGVO).</li>
+  </ul>
+  <p>
+    Schreib dafür an <a href="mailto:hello@gietmanic.com">hello@gietmanic.com</a>. Wenn wir Daten berichtigen,
+    löschen oder ihre Verarbeitung einschränken, teilen wir das auch denen mit, denen wir sie gegeben haben
+    (Art. 19 DSGVO); bei dieser Website ist das niemand.
+  </p>
+  <p>
+    Du kannst dich außerdem bei einer Datenschutzaufsichtsbehörde beschweren. Für uns zuständig ist die{' '}
+    <a href="https://www.ldi.nrw.de/">Landesbeauftragte für Datenschutz und Informationsfreiheit Nordrhein-Westfalen</a>{' '}
+    (LDI NRW).
+  </p>
+
+  <h2>Keine automatisierten Entscheidungen</h2>
+  <p>
+    Wir treffen keine automatisierten Entscheidungen und erstellen keine Profile (Art. 22 DSGVO). Du musst uns keine
+    Daten geben, um die Website zu lesen.
+  </p>
+
+  <h2>Stand</h2>
+  <p>November 2026</p>
+</LegalPage>
