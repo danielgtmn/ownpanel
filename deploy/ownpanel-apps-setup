@@ -359,6 +359,10 @@ EOF
 		socket mark != 0 counter drop
 	}
 	chain inbound {
+		# Answers on a connection someone opened from a port of the range
+		# (the kernel may pick one for an outgoing connection) are not a
+		# connection to an app. An untracked packet is judged.
+		ct direction reply return
 		meta skuid $web_uid return
 EOF
     if [ -d "$CGROUPS/$SERVICE_CGROUP" ]; then

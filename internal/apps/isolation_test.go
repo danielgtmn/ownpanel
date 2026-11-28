@@ -1675,6 +1675,49 @@ func TestNftablesReload(t *testing.T) {
 	})
 }
 
+// A connection between two other programs on this server whose client
+// side got a port of the apps' range (the kernel picks such ports for
+// outgoing connections too) works: only connections to an app are judged,
+// not the answers on someone else's.
+func TestClientPortInRange(t *testing.T) {
+	last := 20999
+	if data, err := os.ReadFile("/etc/ownpanel/apps.env"); err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			if v, ok := strings.CutPrefix(line, "OWNPANEL_APPS_PORTS="); ok {
+				if _, b, ok := strings.Cut(v, "-"); ok {
+					if n, err := strconv.Atoi(strings.TrimSpace(b)); err == nil {
+						last = n
+					}
+				}
+			}
+		}
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		c.Write([]byte("ok"))
+	}()
+	d := net.Dialer{Timeout: 5 * time.Second, LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: last}}
+	c, err := d.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("connecting from port %d: %v", last, err)
+	}
+	defer c.Close()
+	c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	buf := make([]byte, 2)
+	if _, err := io.ReadFull(c, buf); err != nil || string(buf) != "ok" {
+		t.Errorf("the answer to port %d: %q %v", last, buf, err)
+	}
+}
+
 // Another user who listens on an app's port before the app gets it
 // receives nothing: only the runtime's sockets may answer there. The app
 // cannot start on that port and has no address while it does not run
