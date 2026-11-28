@@ -82,35 +82,44 @@ type snapshotRow struct {
 	Error string    `json:"error,omitempty"`
 }
 
+// notStartedError is returned by runTargetChild when the child did not
+// start, so nothing reached the target.
+type notStartedError struct{ err error }
+
+func (e notStartedError) Error() string { return e.err.Error() }
+func (e notStartedError) Unwrap() error { return e.err }
+
 // runTargetChild starts the child (as backupUser when we are root), sends
 // it req and the parts, and returns its response.
 func runTargetChild(ctx context.Context, req targetRequest, parts []sourcePart) (targetResponse, error) {
 	self, err := os.Executable()
 	if err != nil {
-		return targetResponse{}, err
+		return targetResponse{}, notStartedError{err}
 	}
 	cmd := exec.CommandContext(ctx, self, backupTargetChildCommand)
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 30 * time.Second
 	cmd.Dir = "/"
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "TMPDIR=/tmp"}
+	var cred *syscall.Credential
 	if os.Geteuid() == 0 {
-		cred, home, err := backupUserCredential()
-		if err != nil {
-			return targetResponse{}, err
+		var home string
+		if cred, home, err = backupUserCredential(); err != nil {
+			return targetResponse{}, notStartedError{err}
 		}
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: cred}
 		cmd.Env = append(cmd.Env, "HOME="+home)
 	}
+	// A session of its own: no terminal to write to past cleanWriter.
+	cmd.SysProcAttr = childAttr(cred)
 	var out bytes.Buffer
 	cmd.Stdout = &limitWriter{w: &out, n: maxResponse}
 	cmd.Stderr = &cleanWriter{w: os.Stderr}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return targetResponse{}, err
+		return targetResponse{}, notStartedError{err}
 	}
 	if err := cmd.Start(); err != nil {
-		return targetResponse{}, fmt.Errorf("start the backup process: %w", err)
+		return targetResponse{}, notStartedError{fmt.Errorf("start the backup process: %w", err)}
 	}
 	sendErr := sendRequest(stdin, req, parts)
 	stdin.Close()

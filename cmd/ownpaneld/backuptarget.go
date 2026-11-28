@@ -24,7 +24,7 @@ import (
 
 // Backups to a target (S3, SFTP, a local directory) from the command line:
 //
-//	ownpaneld backup-target init|run|list|prune|check [flags]
+//	ownpaneld backup-target init|run|list|prune|check|forget [flags]
 //
 // Run as root, the work is split like `ownpaneld backup`: the parts are
 // read by children running as the owners of the data and only passed on as
@@ -123,6 +123,8 @@ func runBackupTarget(args []string) error {
 	if err != nil {
 		return err
 	}
+	// The children run in sessions of their own, so Ctrl-C reaches only us;
+	// ending ctx stops them.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -133,11 +135,11 @@ func runBackupTarget(args []string) error {
 		if _, err := os.Lstat(*keyFile); err == nil {
 			return fmt.Errorf("%s exists: a target was set up already (move it away to set up a new one)", *keyFile)
 		}
-		if box, err = panelBox(*dataDir); err != nil {
+		if box, err = panelBox(ctx, *dataDir); err != nil {
 			return err
 		}
 		key = backuprepo.NewRecoveryKey()
-	} else if key, err = recoveryKey(*keyFile, *dataDir); err != nil {
+	} else if key, err = recoveryKey(ctx, *keyFile, *dataDir); err != nil {
 		return err
 	}
 	req.Key = key.Reveal()
@@ -145,7 +147,7 @@ func runBackupTarget(args []string) error {
 	var parts []sourcePart
 	switch op {
 	case "run":
-		if parts, err = backupParts(*dataDir, *mailData, *caddyStorage, *noMail); err != nil {
+		if parts, err = backupParts(ctx, *dataDir, *mailData, *caddyStorage, *noMail); err != nil {
 			return err
 		}
 		for _, p := range parts {
@@ -160,12 +162,12 @@ func runBackupTarget(args []string) error {
 	}
 
 	fmt.Fprintf(os.Stderr, "Target: %s\n", cfg)
+	if op == "init" {
+		return runInit(ctx, req, key, *keyFile, box, runTargetChild)
+	}
 	resp, err := runTargetChild(ctx, req, parts)
 	if err != nil {
 		return err
-	}
-	if op == "init" {
-		return finishInit(key, *keyFile, box, resp)
 	}
 	return printResponse(os.Stdout, op, resp)
 }
@@ -185,34 +187,56 @@ func loadTarget(file string) (target.Config, error) {
 	return cfg, nil
 }
 
-// finishInit stores the new recovery key sealed and shows it once.
-func finishInit(key backuprepo.RecoveryKey, keyFile string, box *panzerschrank.Box, resp targetResponse) error {
-	werr := writeRecoveryKey(key, keyFile, box)
-	fmt.Printf(`The target is set up (id %s).
-
+// runInit sets up the target. The sealed recovery key is stored first
+// (never over an existing file), so the key is not lost when the child sets
+// the target up but its answer does not arrive; the file is removed again
+// only when the child did not start or answered that the setup failed.
+func runInit(ctx context.Context, req targetRequest, key backuprepo.RecoveryKey, keyFile string, box *panzerschrank.Box,
+	runChild func(context.Context, targetRequest, []sourcePart) (targetResponse, error)) error {
+	if err := writeRecoveryKey(key, keyFile, box); err != nil {
+		return fmt.Errorf("store the recovery key in %s: %w", keyFile, err)
+	}
+	resp, err := runChild(ctx, req, nil)
+	var notStarted notStartedError
+	switch {
+	case resp.TargetID != "":
+		// Set up, even if the child did not end cleanly.
+		fmt.Printf("The target is set up (id %s).\n", clean(resp.TargetID))
+	case resp.Error != "" || errors.As(err, &notStarted):
+		// The child answered that the target was not set up, or never ran.
+		if rerr := os.Remove(keyFile); rerr != nil {
+			return fmt.Errorf("%w (and %s could not be removed: %v)", err, keyFile, rerr)
+		}
+		return err
+	default:
+		// No answer: the target may or may not be set up.
+		fmt.Printf("It is not known whether the target was set up (%v).\nIf it was, this is its recovery key.\n", err)
+	}
+	fmt.Printf(`
 Recovery key:
 
     %s
 
 Write it down and keep it somewhere other than this server: without it,
 nobody can read the backups, also not you. It is not shown again.
-`, clean(resp.TargetID), key.Reveal())
-	if werr != nil {
-		return fmt.Errorf("the target is set up, but the recovery key could not be stored for later runs: %w (store it with %s=… for each run)", werr, recoveryKeyEnv)
+
+This server keeps it sealed with its secret key in %s for later runs.
+`, key.Reveal(), keyFile)
+	if resp.TargetID == "" {
+		return fmt.Errorf("setting up the target: %w (to try again, move %s away first)", err, keyFile)
 	}
-	fmt.Printf("\nThis server keeps it sealed with its secret key in %s for later runs.\n", keyFile)
 	return nil
 }
 
 // panelBox opens the panel's secret.key without creating it. Run as root,
 // the key is read by a child running as the owner of the data directory.
-func panelBox(dataDir string) (*panzerschrank.Box, error) {
+func panelBox(ctx context.Context, dataDir string) (*panzerschrank.Box, error) {
 	file := filepath.Join(dataDir, panzerschrank.KeyFile)
 	if _, err := os.Lstat(file); errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%s does not exist: start the panel once first (or check -data)", file)
 	}
 	var buf bytes.Buffer
-	if err := readAsOwner(&limitWriter{w: &buf, n: 64}, dataDir, file, ""); err != nil {
+	if err := readAsOwner(ctx, &limitWriter{w: &buf, n: 64}, dataDir, file, ""); err != nil {
 		return nil, fmt.Errorf("read %s: %w", file, err)
 	}
 	if buf.Len() != panzerschrank.KeySize {
@@ -240,7 +264,7 @@ func writeRecoveryKey(key backuprepo.RecoveryKey, keyFile string, box *panzersch
 }
 
 // recoveryKey returns the key from the environment, or from the sealed file.
-func recoveryKey(keyFile, dataDir string) (backuprepo.RecoveryKey, error) {
+func recoveryKey(ctx context.Context, keyFile, dataDir string) (backuprepo.RecoveryKey, error) {
 	if s := os.Getenv(recoveryKeyEnv); s != "" {
 		k, err := backuprepo.ParseRecoveryKey(s)
 		if err != nil {
@@ -264,7 +288,7 @@ func recoveryKey(keyFile, dataDir string) (backuprepo.RecoveryKey, error) {
 	if err != nil {
 		return backuprepo.RecoveryKey{}, fmt.Errorf("%s is damaged", keyFile)
 	}
-	box, err := panelBox(dataDir)
+	box, err := panelBox(ctx, dataDir)
 	if err != nil {
 		return backuprepo.RecoveryKey{}, err
 	}
@@ -289,9 +313,9 @@ type sourcePart struct {
 
 // backupParts returns the parts `ownpaneld backup` would archive, each read
 // as the owner of its data when we run as root.
-func backupParts(dataDir, mailData, caddyStorage string, noMail bool) ([]sourcePart, error) {
+func backupParts(ctx context.Context, dataDir, mailData, caddyStorage string, noMail bool) ([]sourcePart, error) {
 	var parts []sourcePart
-	db, err := dbSource(dataDir)
+	db, err := dbSource(ctx, dataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -303,7 +327,7 @@ func backupParts(dataDir, mailData, caddyStorage string, noMail bool) ([]sourceP
 	keyFile := filepath.Join(dataDir, panzerschrank.KeyFile)
 	if fi, err := os.Lstat(keyFile); err == nil && fi.Mode().IsRegular() {
 		parts = append(parts, sourcePart{name: panzerschrank.KeyFile, file: true, write: func(w io.Writer) error {
-			return readAsOwner(w, dataDir, keyFile, "")
+			return readAsOwner(ctx, w, dataDir, keyFile, "")
 		}})
 	}
 	trees := []struct{ name, dir string }{
@@ -319,11 +343,11 @@ func backupParts(dataDir, mailData, caddyStorage string, noMail bool) ([]sourceP
 			continue
 		}
 		parts = append(parts, sourcePart{name: t.name, write: func(w io.Writer) error {
-			return readAsOwner(w, t.dir, t.dir, t.name)
+			return readAsOwner(ctx, w, t.dir, t.dir, t.name)
 		}})
 	}
 	if !noMail {
-		mail, err := mailSource(mailData)
+		mail, err := mailSource(ctx, mailData)
 		if err != nil {
 			return nil, err
 		}
@@ -338,7 +362,7 @@ func backupParts(dataDir, mailData, caddyStorage string, noMail bool) ([]sourceP
 // tar stream under that name, to w; as a child running as the owner of
 // owner when we are root, so root never opens files in a directory someone
 // else controls.
-func readAsOwner(w io.Writer, owner, path, tree string) error {
+func readAsOwner(ctx context.Context, w io.Writer, owner, path, tree string) error {
 	fi, err := os.Lstat(owner)
 	if err != nil {
 		return err
@@ -347,7 +371,7 @@ func readAsOwner(w io.Writer, owner, path, tree string) error {
 	if tree != "" {
 		args = append(args, "-tree", tree)
 	}
-	run, err := asOwner(fi, "reading "+path+" as its owner", args...)
+	run, err := asOwner(ctx, fi, "reading "+path+" as its owner", args...)
 	if err != nil {
 		return err
 	}

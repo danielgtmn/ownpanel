@@ -167,7 +167,7 @@ Give the key only what it needs: reading, writing, listing and deleting in that 
 
 `init` sets up the empty target and shows a **recovery key** once. Write it down and keep it somewhere other than this server (a password manager): together with the target settings it is all that is needed to restore on a new server, and without it nobody can read the backups, also not you. `init` refuses a target that is already set up.
 
-So that later runs can open the target without asking, the server keeps the key in `/etc/ownpanel/backup-target.key` (root, 0600), sealed with the panel's `secret.key`; it is never stored readable. For a target set up elsewhere, give the key for one run in `OWNPANEL_BACKUP_RECOVERY_KEY`. To set up a new target, move the old key file away first.
+So that later runs can open the target without asking, the server keeps the key in `/etc/ownpanel/backup-target.key` (root, 0600), sealed with the panel's `secret.key`; it is never stored readable. `init` writes that file before it sets up the target and removes it again only when the setup failed; if the answer from the target is lost, it keeps the file and shows the key anyway. For a target set up elsewhere, give the key for one run in `OWNPANEL_BACKUP_RECOVERY_KEY`. To set up a new target, move the old key file away first.
 
 ### Clean-up and checks
 

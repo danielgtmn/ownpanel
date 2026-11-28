@@ -3,7 +3,7 @@
 //
 //	ownpaneld [serve] [flags]                    run the daemon
 //	ownpaneld backup -data <dir> -out <file>     write a backup archive (with -mail-data, -no-mail)
-//	ownpaneld backup-target init|run|list|prune|check [flags]
+//	ownpaneld backup-target init|run|list|prune|check|forget [flags]
 //	                                             back up to S3, SFTP or a directory
 //	ownpaneld mail [flags]                       run the mail service
 //	ownpaneld build-worker [flags]               run the build service
@@ -108,12 +108,14 @@ func runBackup(args []string) error {
 	if fi, err := os.Lstat(*caddyStorage); err == nil && fi.IsDir() {
 		src.CaddyStorage = *caddyStorage
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	var err error
-	if src.DB, err = dbSource(*dataDir); err != nil {
+	if src.DB, err = dbSource(ctx, *dataDir); err != nil {
 		return err
 	}
 	if !*noMail {
-		if src.Mail, err = mailSource(*mailData); err != nil {
+		if src.Mail, err = mailSource(ctx, *mailData); err != nil {
 			return err
 		}
 	}
