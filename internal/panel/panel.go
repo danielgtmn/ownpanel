@@ -76,6 +76,9 @@ type Config struct {
 	// Updates says where new releases come from and where the root-side
 	// updater picks up requests. Without Dir, updates are not offered.
 	Updates UpdatesConfig
+	// Backups says where the root-side backup worker picks up its job and
+	// requests, and how the panel connects to backup targets (backups.go).
+	Backups BackupConfig
 
 	// Mail is the mail service's admin socket (-mail-admin); nil means no
 	// mail service is set up: mail domains, mailboxes and aliases are still
@@ -162,6 +165,7 @@ type Service struct {
 	certAddr      string
 
 	updates *updater
+	backups *backups
 
 	mail         MailService
 	mailHostFlag string
@@ -249,6 +253,7 @@ func New(cfg Config) (*Service, error) {
 		certRoots:       cfg.CertRoots,
 		certAddr:        cfg.CertCheckAddr,
 		updates:         newUpdater(cfg.Updates),
+		backups:         newBackups(cfg.Backups),
 		mail:            cfg.Mail,
 		builds:          cfg.Builds,
 		buildsStateFile: cfg.BuildsStateFile,

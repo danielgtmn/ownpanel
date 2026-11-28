@@ -1,0 +1,443 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/danielgtmn/ownpanel/internal/backup/worker"
+)
+
+// The root side of scheduled backups (#162), run by ownpanel-backup.service:
+// by its timer every few minutes, and by its path unit when the panel asks
+// for a backup now.
+//
+//	ownpaneld backup-worker -data /var/lib/ownpanel -dir /var/lib/ownpanel-backup-worker
+//
+// The panel (user ownpanel) only leaves files in <dir>/requests
+// (root:ownpanel 1770, see internal/backup/worker): the sealed job and
+// request.json. The worker
+//
+//  1. takes request.json away from the panel (renames it into its own
+//     state directory, then checks it: a small regular file of the panel's
+//     user, exactly {"id","target"}; anything else is refused);
+//  2. reads the job as the panel's user (a child, like the parts of a
+//     backup) and opens it with secret.key, read the same way; the job is
+//     decoded into fixed structures and every value checked before use;
+//  3. backs up each target that was asked for or whose scheduled time has
+//     come, then removes old backups by its retention rule, exactly like
+//     backup-target run and prune: the parts are read by children running
+//     as their owners, and only a child running as ownpanel-backup talks to
+//     the target;
+//  4. reports the run under way and the last results in status.json, which
+//     the panel reads.
+//
+// Its own state (when each target was last due, the last results) is in
+// <dir>/state, root only.
+
+const (
+	backupWorkerCommand    = "backup-worker"
+	defaultBackupWorkerDir = "/var/lib/ownpanel-backup-worker"
+)
+
+func runBackupWorker(args []string) error {
+	fl := flag.NewFlagSet(backupWorkerCommand, flag.ExitOnError)
+	dataDir := fl.String("data", "/var/lib/ownpanel", "data directory of the daemon")
+	dir := fl.String("dir", defaultBackupWorkerDir, "the worker's directory: requests (shared with the panel) and state (its own)")
+	mailData := fl.String("mail-data", "/var/lib/ownpanel-mail", "data directory of the mail service (skipped if it does not exist)")
+	caddyStorage := fl.String("caddy-storage", defaultCaddyStorage, "Caddy's certificate storage; if it does not exist, caddy in the data directory")
+	defCache := ""
+	if os.Geteuid() == 0 {
+		defCache = defaultBackupCache
+	}
+	cacheDir := fl.String("cache", defCache, "local cache that saves reading unchanged files again (\"\": none)")
+	fl.Parse(args)
+	if fl.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", fl.Arg(0))
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	w := &backupWorker{
+		dataDir: *dataDir, requests: filepath.Join(*dir, "requests"), state: filepath.Join(*dir, "state"),
+		cacheDir: *cacheDir, now: time.Now, runChild: runTargetChild,
+		parts: func(ctx context.Context) ([]sourcePart, error) {
+			return backupParts(ctx, *dataDir, *mailData, *caddyStorage, false)
+		},
+	}
+	if err := w.check(*dir); err != nil {
+		return err
+	}
+	return w.run(ctx)
+}
+
+type backupWorker struct {
+	dataDir, requests, state, cacheDir string
+	// panelUID and panelGID are the owner of the data directory: the
+	// panel's user, the only one whose files in requests count.
+	panelUID, panelGID uint32
+	now                func() time.Time
+	runChild           func(context.Context, targetRequest, []sourcePart) (targetResponse, error)
+	parts              func(context.Context) ([]sourcePart, error)
+}
+
+// workerState is the worker's own record (state/state.json, root only).
+type workerState struct {
+	// Seen is when each target was last looked at for its schedule: a
+	// scheduled time after it is due.
+	Seen map[string]time.Time `json:"seen"`
+	Runs []worker.Result      `json:"runs"`
+}
+
+func ownerOf(fi fs.FileInfo) (uid, gid uint32, ok bool) {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, 0, false
+	}
+	return st.Uid, st.Gid, true
+}
+
+// check makes sure the directories are what install.sh made: as root, dir
+// and requests belong to root and are no links (so nothing the panel does
+// can redirect what root writes), and finds the panel's user.
+func (w *backupWorker) check(dir string) error {
+	fi, err := os.Lstat(w.dataDir)
+	if err != nil {
+		return fmt.Errorf("data directory: %w", err)
+	}
+	uid, gid, ok := ownerOf(fi)
+	if !ok || !fi.IsDir() {
+		return fmt.Errorf("%s is not a directory", w.dataDir)
+	}
+	w.panelUID, w.panelGID = uid, gid
+	root := os.Geteuid() == 0
+	if root && uid == 0 {
+		return fmt.Errorf("%s belongs to root; the panel runs as its own user", w.dataDir)
+	}
+	for _, d := range []string{dir, w.requests} {
+		fi, err := os.Lstat(d)
+		if err != nil {
+			return fmt.Errorf("%s is missing; run update.sh (or install.sh) to set up scheduled backups: %w", d, err)
+		}
+		if !fi.IsDir() {
+			return fmt.Errorf("%s is not a directory", d)
+		}
+		if u, _, _ := ownerOf(fi); root && u != 0 {
+			return fmt.Errorf("%s must belong to root", d)
+		}
+	}
+	if err := os.Mkdir(w.state, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	fi, err = os.Lstat(w.state)
+	if err != nil || !fi.IsDir() {
+		return fmt.Errorf("%s is not a directory", w.state)
+	}
+	if u, _, _ := ownerOf(fi); u != uint32(os.Geteuid()) {
+		return fmt.Errorf("%s must belong to the user running the worker", w.state)
+	}
+	return nil
+}
+
+type workItem struct {
+	t       worker.JobTarget
+	id      string
+	trigger string
+}
+
+func (w *backupWorker) run(ctx context.Context) error {
+	lock, err := os.OpenFile(filepath.Join(w.state, "lock"), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		slog.Info("another backup worker runs; nothing to do")
+		return nil
+	}
+	st := w.loadState()
+
+	reqID, reqTarget, asked := w.takeRequest()
+	job, jobErr := w.readJob(ctx)
+	now := w.now()
+	var todo []workItem
+	if jobErr != nil {
+		slog.Error("could not read the backup job", "err", jobErr)
+		if asked {
+			w.addResult(&st, worker.Result{ID: reqID, Target: reqTarget, Trigger: worker.TriggerManual, Status: worker.Failed,
+				StartedAt: now, FinishedAt: now, Error: "the backup settings could not be read: " + clean(jobErr.Error())})
+		}
+		w.saveState(st)
+		w.writeStatus(st, nil)
+		return jobErr
+	}
+	if asked {
+		if t, ok := job.Find(reqTarget); ok {
+			todo = append(todo, workItem{t: t, id: reqID, trigger: worker.TriggerManual})
+		} else {
+			w.addResult(&st, worker.Result{ID: reqID, Target: reqTarget, Trigger: worker.TriggerManual, Status: worker.Failed,
+				StartedAt: now, FinishedAt: now, Error: "the target was removed before the backup started"})
+		}
+	}
+	seen := map[string]time.Time{}
+	for _, t := range job.Targets {
+		last, known := st.Seen[t.ID]
+		seen[t.ID] = now
+		if !known {
+			// A new target waits for its first scheduled time.
+			continue
+		}
+		slot := worker.LastSlot(t.Times, now)
+		if slot.IsZero() || !slot.After(last) {
+			continue
+		}
+		if asked && t.ID == reqTarget {
+			continue
+		}
+		todo = append(todo, workItem{t: t, id: worker.NewRunID(), trigger: worker.TriggerSchedule})
+	}
+	st.Seen = seen
+	// Saved before the work, so a crash does not run the same slot again.
+	w.saveState(st)
+	w.writeStatus(st, nil)
+
+	for _, it := range todo {
+		if ctx.Err() != nil {
+			break
+		}
+		res := w.backUp(ctx, job.Key, it, &st)
+		w.addResult(&st, res)
+		w.saveState(st)
+		w.writeStatus(st, nil)
+		slog.Info("backup finished", "target", it.t.ID, "trigger", it.trigger, "status", res.Status)
+	}
+	return nil
+}
+
+// backUp runs one backup and the clean-up after it.
+func (w *backupWorker) backUp(ctx context.Context, key string, it workItem, st *workerState) worker.Result {
+	res := worker.Result{ID: it.id, Target: it.t.ID, Trigger: it.trigger, StartedAt: w.now().UTC()}
+	w.writeStatus(*st, &worker.Running{ID: it.id, Target: it.t.ID, Trigger: it.trigger, StartedAt: res.StartedAt})
+	fail := func(err error) worker.Result {
+		res.Status, res.FinishedAt = worker.Failed, w.now().UTC()
+		res.Error = truncate(clean(err.Error()), worker.MaxErrorLen)
+		if ctx.Err() != nil {
+			res.Error = "stopped before it was done (the service was stopped or ran out of time)"
+		}
+		return res
+	}
+	parts, err := w.parts(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	req := targetRequest{Op: "run", Target: it.t.Target, Key: key, CacheDir: w.cacheDir}
+	for _, p := range parts {
+		req.Parts = append(req.Parts, partSpec{Name: p.name, File: p.file})
+	}
+	resp, err := w.runChild(ctx, req, parts)
+	if err != nil {
+		return fail(err)
+	}
+	if resp.Backup == nil {
+		return fail(errors.New("no result from the backup"))
+	}
+	s := resp.Backup
+	res.Status = worker.Succeeded
+	res.SnapshotID = truncate(clean(s.SnapshotID), 200)
+	res.Files, res.Bytes, res.NewBytes, res.Uploaded = s.Files, s.Bytes, s.NewBytes, s.Uploaded
+	if resp.TargetID != it.t.RepositoryID {
+		res.Error = "the target holds other backups than when it was set up (were its settings changed?)"
+	}
+
+	presp, err := w.runChild(ctx, targetRequest{Op: "prune", Target: it.t.Target, Key: key, Policy: it.t.Retention.Policy()}, nil)
+	switch {
+	case err != nil:
+		res.Error = truncate("the backup worked, but removing old backups failed: "+clean(err.Error()), worker.MaxErrorLen)
+	case presp.Prune != nil:
+		res.Pruned = len(presp.Prune.Removed)
+	}
+	res.FinishedAt = w.now().UTC()
+	return res
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}
+
+func (w *backupWorker) addResult(st *workerState, r worker.Result) {
+	st.Runs = append(st.Runs, r)
+	if len(st.Runs) > worker.KeepResults {
+		st.Runs = st.Runs[len(st.Runs)-worker.KeepResults:]
+	}
+}
+
+// takeRequest moves request.json out of the panel's reach and checks it.
+// The move comes first, so the panel cannot swap the file after the check.
+func (w *backupWorker) takeRequest() (id, target string, ok bool) {
+	src := filepath.Join(w.requests, worker.RequestFile)
+	if _, err := os.Lstat(src); err != nil {
+		return "", "", false
+	}
+	dst := filepath.Join(w.state, "request."+worker.NewRunID())
+	if err := os.Rename(src, dst); err != nil {
+		slog.Error("could not take the backup request", "err", err)
+		return "", "", false
+	}
+	defer os.Remove(dst)
+	fi, err := os.Lstat(dst)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > worker.MaxRequestSize {
+		slog.Warn("refused a backup request that is not valid")
+		return "", "", false
+	}
+	if uid, _, _ := ownerOf(fi); os.Geteuid() == 0 && uid != w.panelUID {
+		slog.Warn("refused a backup request that the panel did not write")
+		return "", "", false
+	}
+	f, err := os.OpenFile(dst, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return "", "", false
+	}
+	defer f.Close()
+	var buf bytes.Buffer
+	if _, err := buf.ReadFrom(&limitReader{f: f, n: worker.MaxRequestSize + 1}); err != nil {
+		return "", "", false
+	}
+	id, target, err = worker.ParseRequest(buf.Bytes())
+	if err != nil {
+		// The content is never logged: it may be anything.
+		slog.Warn("refused a backup request that is not valid")
+		return "", "", false
+	}
+	return id, target, true
+}
+
+type limitReader struct {
+	f interface{ Read([]byte) (int, error) }
+	n int64
+}
+
+func (l *limitReader) Read(p []byte) (int, error) {
+	if l.n <= 0 {
+		return 0, errors.New("too large")
+	}
+	if int64(len(p)) > l.n {
+		p = p[:l.n]
+	}
+	n, err := l.f.Read(p)
+	l.n -= int64(n)
+	return n, err
+}
+
+// readJob reads the sealed job as the panel's user and opens it with the
+// panel's secret.key. No job means nothing is set up.
+func (w *backupWorker) readJob(ctx context.Context) (worker.Job, error) {
+	path := filepath.Join(w.requests, worker.JobFile)
+	fi, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return worker.Job{Version: worker.JobVersion}, nil
+	}
+	if err != nil {
+		return worker.Job{}, err
+	}
+	if !fi.Mode().IsRegular() || fi.Size() > worker.MaxJobSize {
+		return worker.Job{}, errors.New("the backup job is not a regular file of a sane size")
+	}
+	if uid, _, _ := ownerOf(fi); os.Geteuid() == 0 && uid != w.panelUID {
+		return worker.Job{}, errors.New("the backup job does not belong to the panel's user")
+	}
+	var buf bytes.Buffer
+	if err := readAsOwner(ctx, &limitWriter{w: &buf, n: worker.MaxJobSize}, path, path, ""); err != nil {
+		return worker.Job{}, fmt.Errorf("read the backup job: %w", err)
+	}
+	box, err := panelBox(ctx, w.dataDir)
+	if err != nil {
+		return worker.Job{}, err
+	}
+	return worker.OpenJob(box, buf.Bytes())
+}
+
+func (w *backupWorker) statePath() string { return filepath.Join(w.state, "state.json") }
+
+func (w *backupWorker) loadState() workerState {
+	st := workerState{Seen: map[string]time.Time{}}
+	data, err := os.ReadFile(w.statePath())
+	if err != nil {
+		return st
+	}
+	if json.Unmarshal(data, &st) != nil {
+		slog.Warn("the backup worker's state is damaged; starting afresh")
+		return workerState{Seen: map[string]time.Time{}}
+	}
+	if st.Seen == nil {
+		st.Seen = map[string]time.Time{}
+	}
+	return st
+}
+
+func (w *backupWorker) saveState(st workerState) {
+	data, err := json.Marshal(st)
+	if err == nil {
+		err = writeReplace(w.state, "state.json", data, 0o600, -1)
+	}
+	if err != nil {
+		slog.Error("could not save the backup worker's state", "err", err)
+	}
+}
+
+// writeStatus reports to the panel: status.json, readable by its group.
+func (w *backupWorker) writeStatus(st workerState, running *worker.Running) {
+	data, err := json.Marshal(worker.Status{Running: running, Runs: st.Runs})
+	if err == nil {
+		gid := -1
+		if os.Geteuid() == 0 {
+			gid = int(w.panelGID)
+		}
+		err = writeReplace(w.requests, worker.StatusFile, data, 0o640, gid)
+	}
+	if err != nil {
+		slog.Error("could not write the backup status", "err", err)
+	}
+}
+
+// writeReplace writes dir/name through a new temporary file (created
+// exclusively under a random name) and a rename, which replaces whatever
+// is at name without following it. In the panel's directory the sticky bit
+// keeps the panel from touching root's temporary file.
+func writeReplace(dir, name string, data []byte, mode os.FileMode, gid int) error {
+	f, err := os.CreateTemp(dir, "."+name+"-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if err := f.Chmod(mode); err != nil {
+		f.Close()
+		return err
+	}
+	if gid >= 0 {
+		if err := f.Chown(0, gid); err != nil {
+			f.Close()
+			return err
+		}
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(dir, name))
+}

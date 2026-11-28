@@ -1,0 +1,49 @@
+[Unit]
+Description=Back up ownpanel to the targets set in the panel
+Documentation=https://github.com/danielgtmn/ownpanel/wiki/Backup-and-Restore
+After=network-online.target
+Wants=network-online.target
+ConditionPathIsDirectory=/var/lib/ownpanel-backup-worker/requests
+
+# Started by ownpanel-backup.timer (scheduled backups) and by
+# ownpanel-backup.path ("back up now" in the panel). It runs as root because
+# a backup reads the data of every service, but root reads none of it
+# itself: the parts are read by children running as their owners, and only
+# a child running as ownpanel-backup talks to the target. The panel hands
+# over its settings sealed with its secret key and a request that the
+# worker checks strictly (see ownpaneld backup-worker).
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/ownpaneld backup-worker -data /var/lib/ownpanel -dir /var/lib/ownpanel-backup-worker
+# A first backup of a lot of mail can take hours; the panel counts a run
+# that reports nothing for 25 hours as dead.
+TimeoutStartSec=23h
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+# Its directory /var/lib/ownpanel-backup-worker (root, 0755) is created by
+# install.sh, not with StateDirectory=: the panel needs to reach requests in
+# it, so it must not become 0700.
+
+# Hardening. Root starts children as other users (CAP_SETUID, CAP_SETGID),
+# stops them (CAP_KILL), looks into their 0700 directories to find what to
+# back up (CAP_DAC_READ_SEARCH, CAP_DAC_OVERRIDE) and hands the status file
+# to the panel's group (CAP_CHOWN, CAP_FOWNER); nothing else.
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_KILL CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=full
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

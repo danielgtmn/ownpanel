@@ -1,0 +1,14 @@
+[Unit]
+Description=Watch for "back up now" from the ownpanel web interface
+
+[Path]
+# ownpaneld (user ownpanel) writes the request; ownpanel-backup.service
+# (root) checks it, removes it and runs the backup. PathExists also picks up
+# a request that arrived while a backup was running or the machine was
+# shutting down.
+PathChanged=/var/lib/ownpanel-backup-worker/requests/request.json
+PathExists=/var/lib/ownpanel-backup-worker/requests/request.json
+Unit=ownpanel-backup.service
+
+[Install]
+WantedBy=paths.target

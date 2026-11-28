@@ -1,0 +1,13 @@
+[Unit]
+Description=Run the scheduled ownpanel backups
+
+[Timer]
+# The times of backups are set in the panel per target; the worker does
+# nothing until one has come, so a five-minute tick is cheap and a backup
+# starts at most about five minutes after its time.
+OnCalendar=*:0/5
+RandomizedDelaySec=30
+Unit=ownpanel-backup.service
+
+[Install]
+WantedBy=timers.target

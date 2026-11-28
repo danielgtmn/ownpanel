@@ -1,0 +1,597 @@
+package panel
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	backuprepo "github.com/danielgtmn/ownpanel/internal/backup/repo"
+	"github.com/danielgtmn/ownpanel/internal/backup/target"
+	"github.com/danielgtmn/ownpanel/internal/backup/worker"
+	"github.com/danielgtmn/ownpanel/internal/store"
+	"github.com/danielgtmn/panzerschrank"
+)
+
+// fakeTargets stands for the child process: places (by bucket or address)
+// hold a repository id and the key it was set up with.
+type fakeTargets struct {
+	mu     sync.Mutex
+	places map[string]fakePlace
+	fail   error
+	calls  []string
+	keys   []string
+	snaps  []BackupSnapshot
+}
+
+type fakePlace struct{ id, key string }
+
+func place(c target.Config) string {
+	return string(c.Kind) + ":" + c.Bucket + c.Prefix + c.Addr + c.Root
+}
+
+func (f *fakeTargets) Init(_ context.Context, c target.Config, key string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls, f.keys = append(f.calls, "init "+place(c)), append(f.keys, key)
+	if f.fail != nil {
+		return "", f.fail
+	}
+	if _, ok := f.places[place(c)]; ok {
+		return "", &worker.TargetError{Code: worker.CodeExists, Msg: "backup: the target is already set up"}
+	}
+	id := worker.NewRunID()
+	f.places[place(c)] = fakePlace{id: id, key: key}
+	return id, nil
+}
+
+func (f *fakeTargets) Test(_ context.Context, c target.Config, key string) (BackupTest, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "test "+place(c))
+	if f.fail != nil {
+		return BackupTest{}, f.fail
+	}
+	p, ok := f.places[place(c)]
+	if !ok {
+		return BackupTest{}, nil
+	}
+	if key != p.key {
+		return BackupTest{SetUp: true}, nil
+	}
+	return BackupTest{SetUp: true, Opens: true, RepositoryID: p.id}, nil
+}
+
+func (f *fakeTargets) Snapshots(_ context.Context, c target.Config, key string) ([]BackupSnapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "list "+place(c))
+	if f.fail != nil {
+		return nil, f.fail
+	}
+	return f.snaps, nil
+}
+
+type backupWorld struct {
+	*mailWorld
+	targets *fakeTargets
+	dir     string
+}
+
+// newBackupWorld: the reset world (root has an e-mail address through a
+// second admin, mails go out from no-reply@rootsite.example.com) with a
+// worker directory and fake targets.
+func newBackupWorld(t *testing.T) *backupWorld {
+	t.Helper()
+	w, _ := resetWorld(t)
+	ctx := context.Background()
+	if _, err := w.svc.CreateUser(ctx, admin, NewUser{Name: "carol", Email: "carol@example.net", Password: "carol-password-1", Role: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	ft := &fakeTargets{places: map[string]fakePlace{}}
+	w.svc.backups = newBackups(BackupConfig{Dir: dir, Targets: ft})
+	return &backupWorld{mailWorld: w, targets: ft, dir: dir}
+}
+
+func s3Settings(bucket string) BackupTargetSettings {
+	return BackupTargetSettings{Type: "s3", Endpoint: "https://s3.example.net", Region: "eu", Bucket: bucket,
+		AccessKeyID: "AKID", SecretAccessKey: "very-secret-key"}
+}
+
+func sftpSettings() BackupTargetSettings {
+	return BackupTargetSettings{Type: "sftp", Addr: "box.example.net:23", User: "u1", Password: "hunter2-pass",
+		HostKeys: []string{"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"}, Root: "ownpanel"}
+}
+
+func (w *backupWorld) job(t *testing.T) worker.Job {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(w.dir, worker.JobFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, _ := os.Stat(filepath.Join(w.dir, worker.JobFile))
+	if fi.Mode().Perm() != 0o600 {
+		t.Fatalf("job mode %v", fi.Mode())
+	}
+	job, err := worker.OpenJob(w.svc.secrets, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return job
+}
+
+func (w *backupWorld) activity(t *testing.T, action string) []store.Activity {
+	t.Helper()
+	list, err := w.svc.store.Activities(context.Background(), 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []store.Activity
+	for _, a := range list {
+		if a.Action == action {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func TestBackupPermissions(t *testing.T) {
+	w := newBackupWorld(t)
+	ctx := context.Background()
+	added, err := w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "S3", Settings: s3Settings("b1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := added.Target.ID
+	ops := map[string]func(a Actor) error{
+		"status": func(a Actor) error { _, err := w.svc.BackupStatus(ctx, a); return err },
+		"get":    func(a Actor) error { _, err := w.svc.BackupTarget(ctx, a, id); return err },
+		"add": func(a Actor) error {
+			_, err := w.svc.AddBackupTarget(ctx, a, BackupTargetInput{Name: "x", Settings: s3Settings("b9")})
+			return err
+		},
+		"test":     func(a Actor) error { _, err := w.svc.TestBackupSettings(ctx, a, s3Settings("b9")); return err },
+		"schedule": func(a Actor) error { _, err := w.svc.SetBackupSchedule(ctx, a, id, BackupSchedule{}); return err },
+		"retention": func(a Actor) error {
+			_, err := w.svc.SetBackupRetention(ctx, a, id, worker.DefaultRetention)
+			return err
+		},
+		"run":       func(a Actor) error { _, err := w.svc.RunBackupNow(ctx, a, id); return err },
+		"snapshots": func(a Actor) error { _, err := w.svc.BackupSnapshots(ctx, a, id); return err },
+		"runs":      func(a Actor) error { _, err := w.svc.BackupRuns(ctx, a, id, 0); return err },
+		"remove":    func(a Actor) error { return w.svc.RemoveBackupTarget(ctx, a, id) },
+	}
+	for name, op := range ops {
+		t.Run(name, func(t *testing.T) {
+			for _, c := range []struct {
+				a    Actor
+				want Kind
+			}{{bob, Forbidden}, {bobRead, Forbidden}, {rootRead, Forbidden}, {rootLimited, Forbidden}, {nobody, Unauthenticated}} {
+				wantKind(t, op(c.a), c.want)
+			}
+		})
+	}
+}
+
+func TestBackupAddRecoveryKeyOnce(t *testing.T) {
+	w := newBackupWorld(t)
+	ctx := context.Background()
+	st, err := w.svc.BackupStatus(ctx, admin)
+	if err != nil || st.RecoveryKeySet || !st.Scheduled || !st.CanConnect || len(st.Targets) != 0 {
+		t.Fatalf("%+v %v", st, err)
+	}
+
+	// A failed set-up keeps the key it made, unshown, for the next try.
+	w.targets.fail = errors.New("dial tcp: connection refused, key very-secret-key")
+	_, err = w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "S3", Settings: s3Settings("b1")})
+	wantKind(t, err, Unavailable)
+	if strings.Contains(err.Error(), "very-secret-key") {
+		t.Fatalf("secret in error: %v", err)
+	}
+	w.targets.fail = nil
+
+	first, err := w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: " S3 ", Settings: s3Settings("b1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backuprepo.ParseRecoveryKey(first.RecoveryKey); err != nil {
+		t.Fatalf("recovery key %q: %v", first.RecoveryKey, err)
+	}
+	if w.targets.keys[0] != first.RecoveryKey || w.targets.keys[1] != first.RecoveryKey {
+		t.Fatal("the retry must use the key made the first time")
+	}
+	tg := first.Target
+	if tg.Name != "S3" || tg.Type != "s3" || tg.RepositoryID == "" || tg.Settings.SecretAccessKey != "" ||
+		strings.Join(tg.CredentialsSet, ",") != "secret_access_key" || strings.Join(tg.Schedule.Times, ",") != "03:00" ||
+		tg.Schedule.AlertAfterDays != 3 || tg.Retention != worker.DefaultRetention || tg.NextRun == nil {
+		t.Fatalf("%+v", tg)
+	}
+	view, _ := json.Marshal(first.Target)
+	if strings.Contains(string(view), "very-secret-key") {
+		t.Fatalf("secret in view: %s", view)
+	}
+
+	second, err := w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "Box", Settings: sftpSettings(),
+		Schedule: &BackupSchedule{Times: []string{"4:30", "16:00", "04:30"}, AlertAfterDays: 0}, Retention: &BackupRetention{Last: 3}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.RecoveryKey != "" {
+		t.Fatal("the recovery key must be shown only once")
+	}
+	if strings.Join(second.Target.Schedule.Times, ",") != "04:30,16:00" || second.Target.Retention.Last != 3 {
+		t.Fatalf("%+v", second.Target)
+	}
+	if w.targets.keys[2] != first.RecoveryKey {
+		t.Fatal("every target uses the same recovery key")
+	}
+
+	// Stored only sealed.
+	sealed, shown, err := w.svc.store.BackupKey(ctx)
+	if err != nil || !shown || strings.Contains(string(sealed), first.RecoveryKey) {
+		t.Fatalf("stored key: shown %v err %v", shown, err)
+	}
+	targets, _ := w.svc.store.BackupTargets(ctx)
+	for _, tg := range targets {
+		if strings.Contains(string(tg.Credentials), "very-secret-key") || strings.Contains(tg.Settings, "very-secret-key") ||
+			strings.Contains(tg.Settings, "hunter2") {
+			t.Fatal("credentials stored in the clear")
+		}
+	}
+
+	// The job for the worker has everything, sealed.
+	job := w.job(t)
+	if job.Key != first.RecoveryKey || len(job.Targets) != 2 {
+		t.Fatalf("%+v", job)
+	}
+	j, _ := job.Find(tg.ID)
+	if j.Target.SecretAccessKey != "very-secret-key" || j.RepositoryID != tg.RepositoryID || j.Retention != worker.DefaultRetention {
+		t.Fatalf("%#v", j)
+	}
+	raw, _ := os.ReadFile(filepath.Join(w.dir, worker.JobFile))
+	if strings.Contains(string(raw), "very-secret-key") || strings.Contains(string(raw), first.RecoveryKey) {
+		t.Fatal("job not sealed")
+	}
+
+	st, _ = w.svc.BackupStatus(ctx, admin)
+	if !st.RecoveryKeySet || len(st.Targets) != 2 || st.Targets[0].Name != "Box" {
+		t.Fatalf("%+v", st)
+	}
+	if len(w.activity(t, "backup.target_add")) != 2 {
+		t.Fatal("activity")
+	}
+
+	// Names are unique; local directories only from the command line.
+	_, err = w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "S3", Settings: s3Settings("b5")})
+	wantKind(t, err, Conflict)
+	_, err = w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "L", Settings: BackupTargetSettings{Type: "local"}})
+	wantKind(t, err, Invalid)
+	bad := s3Settings("b6")
+	bad.Endpoint = "http://s3.example.net"
+	_, err = w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "http", Settings: bad})
+	wantKind(t, err, Invalid)
+}
+
+func TestBackupAddExistingPlace(t *testing.T) {
+	w := newBackupWorld(t)
+	ctx := context.Background()
+	first, err := w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "S3", Settings: s3Settings("b1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Removed and added again: the backups there are taken over.
+	if err := w.svc.RemoveBackupTarget(ctx, admin, first.Target.ID); err != nil {
+		t.Fatal(err)
+	}
+	again, err := w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "S3 again", Settings: s3Settings("b1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Target.RepositoryID != first.Target.RepositoryID || again.RecoveryKey != "" {
+		t.Fatalf("%+v", again)
+	}
+	// A place set up with another key is refused.
+	w.targets.places[place(target.Config{Kind: "s3", Bucket: "other"})] = fakePlace{id: worker.NewRunID(), key: "x"}
+	_, err = w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "other", Settings: s3Settings("other")})
+	wantKind(t, err, Conflict)
+
+	res, err := w.svc.TestBackupSettings(ctx, admin, s3Settings("other"))
+	if err != nil || !res.OK || res.State != "other" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	res, _ = w.svc.TestBackupSettings(ctx, admin, s3Settings("b1"))
+	if res.State != "ours" {
+		t.Fatalf("%+v", res)
+	}
+	res, _ = w.svc.TestBackupSettings(ctx, admin, s3Settings("new"))
+	if res.State != "empty" {
+		t.Fatalf("%+v", res)
+	}
+	w.targets.fail = &worker.TargetError{Msg: "no such host; password hunter2-pass"}
+	res, err = w.svc.TestBackupSettings(ctx, admin, sftpSettings())
+	if err != nil || res.OK || strings.Contains(res.Error, "hunter2") || !strings.Contains(res.Error, "no such host") {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+func TestBackupUpdateAndSchedule(t *testing.T) {
+	w := newBackupWorld(t)
+	ctx := context.Background()
+	added, err := w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "Box", Settings: sftpSettings()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := added.Target.ID
+
+	// New user and no password given: the stored one stays.
+	s := sftpSettings()
+	s.Password = ""
+	tg, err := w.svc.UpdateBackupTarget(ctx, admin, id, BackupTargetChange{Name: strp("Storage Box"), Settings: &s})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tg.Name != "Storage Box" || strings.Join(tg.CredentialsSet, ",") != "password" {
+		t.Fatalf("%+v", tg)
+	}
+	j, _ := w.job(t).Find(id)
+	if j.Target.Password != "hunter2-pass" || j.Name != "Storage Box" {
+		t.Fatalf("%#v", j)
+	}
+	// Settings that lead elsewhere are refused.
+	s.Root = "elsewhere"
+	_, err = w.svc.UpdateBackupTarget(ctx, admin, id, BackupTargetChange{Settings: &s})
+	wantKind(t, err, Conflict)
+
+	tg, err = w.svc.SetBackupSchedule(ctx, admin, id, BackupSchedule{Times: []string{"23:15", "01:00"}, AlertAfterDays: 7})
+	if err != nil || strings.Join(tg.Schedule.Times, " ") != "01:00 23:15" || tg.Schedule.AlertAfterDays != 7 {
+		t.Fatalf("%+v %v", tg, err)
+	}
+	j, _ = w.job(t).Find(id)
+	if strings.Join(j.Times, " ") != "01:00 23:15" {
+		t.Fatalf("%v", j.Times)
+	}
+	_, err = w.svc.SetBackupSchedule(ctx, admin, id, BackupSchedule{Times: []string{"25:00"}})
+	wantKind(t, err, Invalid)
+	_, err = w.svc.SetBackupSchedule(ctx, admin, id, BackupSchedule{AlertAfterDays: -1})
+	wantKind(t, err, Invalid)
+	tg, err = w.svc.SetBackupSchedule(ctx, admin, id, BackupSchedule{})
+	if err != nil || len(tg.Schedule.Times) != 0 || tg.NextRun != nil {
+		t.Fatalf("%+v %v", tg, err)
+	}
+
+	_, err = w.svc.SetBackupRetention(ctx, admin, id, BackupRetention{})
+	wantKind(t, err, Invalid)
+	_, err = w.svc.SetBackupRetention(ctx, admin, id, BackupRetention{Daily: -1, Weekly: 2})
+	wantKind(t, err, Invalid)
+	tg, err = w.svc.SetBackupRetention(ctx, admin, id, BackupRetention{Last: 2, Monthly: 12})
+	if err != nil || tg.Retention != (BackupRetention{Last: 2, Monthly: 12}) {
+		t.Fatalf("%+v %v", tg, err)
+	}
+	if j, _ := w.job(t).Find(id); j.Retention != (worker.Retention{Last: 2, Monthly: 12}) {
+		t.Fatalf("%+v", j.Retention)
+	}
+
+	res, err := w.svc.TestBackupTarget(ctx, admin, id)
+	if err != nil || !res.OK || res.State != "ours" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	w.targets.fail = errors.New("connection refused")
+	res, _ = w.svc.TestBackupTarget(ctx, admin, id)
+	tg, _ = w.svc.BackupTarget(ctx, admin, id)
+	if res.OK || tg.CheckError == "" || tg.CheckedAt == nil {
+		t.Fatalf("%+v %+v", res, tg)
+	}
+	w.targets.fail = nil
+	w.targets.snaps = []BackupSnapshot{{ID: "a", Time: time.Unix(100, 0)}, {ID: "b", Time: time.Unix(200, 0), Parts: []string{"sites"}}}
+	snaps, err := w.svc.BackupSnapshots(ctx, admin, id)
+	if err != nil || len(snaps) != 2 || snaps[0].ID != "b" || snaps[1].Parts == nil {
+		t.Fatalf("%+v %v", snaps, err)
+	}
+	w.targets.fail = &worker.TargetError{Code: worker.CodeLocked, Msg: "locked"}
+	_, err = w.svc.BackupSnapshots(ctx, admin, id)
+	wantKind(t, err, Conflict)
+	w.targets.fail = nil
+
+	if err := w.svc.RemoveBackupTarget(ctx, admin, id); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.job(t).Targets) != 0 {
+		t.Fatal("removed target still in the job")
+	}
+	_, err = w.svc.BackupTarget(ctx, admin, id)
+	wantKind(t, err, NotFound)
+}
+
+// writeStatus writes status.json as the worker would.
+func (w *backupWorld) writeStatus(t *testing.T, st worker.Status) {
+	t.Helper()
+	data, _ := json.Marshal(st)
+	if err := os.WriteFile(filepath.Join(w.dir, worker.StatusFile), data, 0o640); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBackupRunNowAndResults(t *testing.T) {
+	w := newBackupWorld(t)
+	ctx := context.Background()
+	added, err := w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "S3", Settings: s3Settings("b1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := added.Target.ID
+
+	tg, err := w.svc.RunBackupNow(ctx, rootWriteTok, id)
+	if err != nil || !tg.Requested {
+		t.Fatalf("%+v %v", tg, err)
+	}
+	data, _ := os.ReadFile(filepath.Join(w.dir, worker.RequestFile))
+	rid, rt, err := worker.ParseRequest(data)
+	if err != nil || rt != id {
+		t.Fatalf("%q %v", data, err)
+	}
+	_, err = w.svc.RunBackupNow(ctx, admin, id)
+	wantKind(t, err, Conflict)
+	os.Remove(filepath.Join(w.dir, worker.RequestFile))
+	_, err = w.svc.RunBackupNow(ctx, admin, "nope")
+	wantKind(t, err, NotFound)
+
+	// The worker runs it.
+	start := w.now.Add(-time.Hour)
+	w.writeStatus(t, worker.Status{Running: &worker.Running{ID: rid, Target: id, Trigger: worker.TriggerManual, StartedAt: start}})
+	tg, _ = w.svc.BackupTarget(ctx, admin, id)
+	if tg.Running == nil || tg.Requested {
+		t.Fatalf("%+v", tg)
+	}
+	_, err = w.svc.RunBackupNow(ctx, admin, id)
+	wantKind(t, err, Conflict)
+
+	ok := worker.Result{ID: rid, Target: id, Trigger: worker.TriggerManual, Status: worker.Succeeded, StartedAt: start,
+		FinishedAt: start.Add(time.Minute), SnapshotID: "20261125T110000Z-0123456789abcdef", Files: 10, Bytes: 4096,
+		NewBytes: 2048, Uploaded: 1500, Pruned: 1}
+	failed := worker.Result{ID: worker.NewRunID(), Target: id, Trigger: worker.TriggerSchedule, Status: worker.Failed,
+		StartedAt: start.Add(2 * time.Minute), FinishedAt: start.Add(3 * time.Minute),
+		Error: "upload: 403 Forbidden for key very-secret-key\x1b[31m"}
+	unknown := failed
+	unknown.ID, unknown.Target = worker.NewRunID(), "gone"
+	w.writeStatus(t, worker.Status{Runs: []worker.Result{ok, failed, unknown}})
+	st, err := w.svc.BackupStatus(ctx, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tg = st.Targets[0]
+	if tg.Running != nil || tg.LastRun == nil || tg.LastRun.Status != "failed" || tg.LastSuccess == nil || tg.LastSuccess.Files != 10 {
+		t.Fatalf("%+v", tg)
+	}
+	if strings.Contains(tg.LastRun.Error, "very-secret-key") || strings.ContainsRune(tg.LastRun.Error, 0x1b) {
+		t.Fatalf("error not scrubbed: %q", tg.LastRun.Error)
+	}
+	runs := w.activity(t, "backup.run")
+	if len(runs) != 2 || !strings.Contains(runs[0].Detail+runs[1].Detail, "backup failed (scheduled)") ||
+		!strings.Contains(runs[0].Detail+runs[1].Detail, "1 old backups removed") {
+		t.Fatalf("%+v", runs)
+	}
+	// The failure went to both admins with an address; once.
+	w.mail.mu.Lock()
+	var to []string
+	for _, m := range w.mail.sent {
+		if strings.Contains(m.Subject, "Backup of") {
+			to = append(to, m.To)
+			if !strings.Contains(m.Text, "403 Forbidden") || strings.Contains(m.Text, "very-secret-key") {
+				t.Fatalf("mail %q", m.Text)
+			}
+		}
+	}
+	w.mail.mu.Unlock()
+	if strings.Join(to, ",") != "carol@example.net" {
+		t.Fatalf("mail to %v", to)
+	}
+
+	// Taken in once only.
+	w.svc.RecordBackupResults(ctx)
+	if len(w.activity(t, "backup.run")) != 2 {
+		t.Fatal("results recorded twice")
+	}
+	list, err := w.svc.BackupRuns(ctx, admin, id, 0)
+	if err != nil || len(list) != 2 || list[0].Status != "failed" {
+		t.Fatalf("%+v %v", list, err)
+	}
+	_, err = w.svc.BackupRuns(ctx, admin, id, 1000)
+	wantKind(t, err, Invalid)
+}
+
+func TestBackupOverdueMail(t *testing.T) {
+	w := newBackupWorld(t)
+	ctx := context.Background()
+	added, err := w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "S3", Settings: s3Settings("b1"),
+		Schedule: &BackupSchedule{Times: []string{"03:00"}, AlertAfterDays: 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mails := func() int {
+		w.mail.mu.Lock()
+		defer w.mail.mu.Unlock()
+		n := 0
+		for _, m := range w.mail.sent {
+			if strings.Contains(m.Subject, "No recent backup") {
+				n++
+			}
+		}
+		return n
+	}
+	w.svc.CheckBackupsOverdue(ctx)
+	if mails() != 0 {
+		t.Fatal("not overdue yet")
+	}
+	w.now = w.now.Add(49 * time.Hour)
+	w.svc.CheckBackupsOverdue(ctx)
+	w.svc.CheckBackupsOverdue(ctx)
+	if mails() != 1 || len(w.activity(t, "backup.overdue")) != 1 {
+		t.Fatalf("mails %d", mails())
+	}
+	tg, _ := w.svc.BackupTarget(ctx, admin, added.Target.ID)
+	if !tg.Overdue {
+		t.Fatal("overdue")
+	}
+	// Again after as many days.
+	w.now = w.now.Add(49 * time.Hour)
+	w.svc.CheckBackupsOverdue(ctx)
+	if mails() != 2 {
+		t.Fatalf("mails %d", mails())
+	}
+	// A backup that worked ends it.
+	w.writeStatus(t, worker.Status{Runs: []worker.Result{{ID: worker.NewRunID(), Target: added.Target.ID,
+		Trigger: worker.TriggerSchedule, Status: worker.Succeeded, StartedAt: w.now, FinishedAt: w.now}}})
+	w.svc.RecordBackupResults(ctx)
+	w.now = w.now.Add(time.Hour)
+	w.svc.CheckBackupsOverdue(ctx)
+	if mails() != 2 {
+		t.Fatalf("mails %d", mails())
+	}
+	tg, _ = w.svc.BackupTarget(ctx, admin, added.Target.ID)
+	if tg.Overdue {
+		t.Fatal("not overdue any more")
+	}
+
+	// Without a mail domain, the activity log says so.
+	w.mail.sendErr = errors.New("queue full")
+	w.now = w.now.Add(72 * time.Hour)
+	w.svc.CheckBackupsOverdue(ctx)
+	got := w.activity(t, "backup.overdue")
+	if len(got) != 3 || !strings.Contains(got[0].Detail, "could not be told") {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestBackupWithoutWorker(t *testing.T) {
+	svc, _, _ := newService(t)
+	ctx := context.Background()
+	key := make([]byte, panzerschrank.KeySize)
+	rand.Read(key)
+	svc.secrets, _ = panzerschrank.New(key)
+	ft := &fakeTargets{places: map[string]fakePlace{}}
+	svc.backups = newBackups(BackupConfig{Targets: ft})
+	added, err := svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "S3", Settings: s3Settings("b1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if added.Target.NextRun != nil {
+		t.Fatal("no schedule without the worker")
+	}
+	st, _ := svc.BackupStatus(ctx, admin)
+	if st.Scheduled {
+		t.Fatal("scheduled")
+	}
+	_, err = svc.RunBackupNow(ctx, admin, added.Target.ID)
+	wantKind(t, err, Conflict)
+
+	svc.backups = newBackups(BackupConfig{})
+	_, err = svc.TestBackupSettings(ctx, admin, s3Settings("b1"))
+	wantKind(t, err, Conflict)
+}
