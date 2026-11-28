@@ -1,0 +1,11 @@
+# Decisions
+
+* [Typed ablage repositories instead of hand-written SQL](ablage-store.md) - internal/store moved from SQL migrations and joins to typed ablage repositories with string ids, converted once at startup.
+* [Backups in two layers](backup-two-layers.md) - Blob transport (depot) is a separate module from the backup format (internal/backup/repo), so the transport can be reused beyond backups.
+* [The panel manages only chosen DNS zones](chosen-dns-zones.md) - Connecting a DNS account only grants access; zones appear in the panel when a person chooses them or their own sites use them.
+* [DNS templates are all or nothing](dns-templates-all-or-nothing.md) - A DNS record template is applied completely or not at all, after a preview, because a half-applied mail setup is worse than none.
+* [Git fetch inside the panel process](git-fetch-in-process.md) - Deploy-key sites are fetched by ownpanel's own Git protocol code in internal/gitsource instead of the git binary or ssh.
+* [ownpanel.dev serves the stable installer](install-script-from-stable.md) - The website's /install.sh is taken from the latest stable release tag at build time, not from main.
+* [Own Sieve interpreter for mail filters](own-sieve-interpreter.md) - Mail filters and out-of-office use a Sieve interpreter written for ownpanel, because the available Go library lacked needed extensions and limits.
+* [Preview links carry a key](preview-link-secrecy.md) - A preview address alone is not secret because certificate transparency publishes host names, so every preview link also carries a 160-bit key.
+* [Rootless Podman for builds and apps](rootless-podman-builds.md) - Untrusted build and app code runs in rootless Podman under dedicated users, controlled through narrow sockets the panel cannot use to pass paths, mounts or options.
