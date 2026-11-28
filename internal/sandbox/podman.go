@@ -34,6 +34,11 @@ type Podman struct {
 	// DockerHub lets short image names ("node:24") mean Docker Hub's, as
 	// Dockerfiles expect; otherwise images are always named in full.
 	DockerHub bool
+	// Slirp pins the user-space network of containers that get no
+	// --network of their own (the steps of an image build) to slirp4netns
+	// without the server's loopback: Podman 5 would otherwise use pasta,
+	// which maps an address of its own to the server.
+	Slirp bool
 }
 
 func (p *Podman) bin() string {
@@ -149,6 +154,13 @@ func (p *Podman) WriteConfig() error {
 	if p.DockerHub {
 		search = `["docker.io"]`
 	}
+	network := ""
+	if p.Slirp {
+		network = `network_cmd_options = ["allow_host_loopback=false"]
+[network]
+default_rootless_network_cmd = "slirp4netns"
+`
+	}
 	files := map[string]string{
 		"containers.conf": `# Written by the ownpanel ` + p.Service + `; it replaces every other containers.conf.
 [containers]
@@ -161,7 +173,7 @@ events_logger = "none"
 image_copy_tmp_dir = "` + p.TmpDir + `"
 # A VOLUME of an image is memory in the container, never a volume on disk.
 image_volume_mode = "tmpfs"
-`,
+` + network,
 		"storage.conf": `# Written by the ownpanel ` + p.Service + `.
 [storage]
 driver = "overlay"

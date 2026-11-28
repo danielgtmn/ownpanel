@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 )
@@ -63,5 +64,32 @@ func TestWriteConfig(t *testing.T) {
 	}
 	if g := strings.Join(p.Global(), " "); !strings.Contains(g, "--root "+dir+"/storage") || !strings.Contains(g, "--events-backend none") {
 		t.Errorf("global options: %s", g)
+	}
+}
+
+func TestWriteConfigForImageBuilds(t *testing.T) {
+	dir := t.TempDir()
+	p := &Podman{Home: dir, RunDir: dir, Storage: dir + "/s", TmpDir: dir + "/t", Conf: dir + "/c", RunRootDir: dir + "/r", DockerHub: true, Slirp: true}
+	if err := p.WriteConfig(); err != nil {
+		t.Fatal(err)
+	}
+	conf, _ := os.ReadFile(dir + "/c/containers.conf")
+	reg, _ := os.ReadFile(dir + "/c/registries.conf")
+	for _, want := range []string{`default_rootless_network_cmd = "slirp4netns"`, `network_cmd_options = ["allow_host_loopback=false"]`} {
+		if !strings.Contains(string(conf), want) {
+			t.Errorf("containers.conf lacks %s:\n%s", want, conf)
+		}
+	}
+	if !strings.Contains(string(reg), `["docker.io"]`) {
+		t.Errorf("registries.conf: %s", reg)
+	}
+	if !strings.Contains(strings.Join(p.Global(), " "), "--runroot "+dir+"/r") {
+		t.Errorf("global options: %v", p.Global())
+	}
+	// Builds and apps: the network is their own option, nothing pinned.
+	q := &Podman{Home: dir, RunDir: dir + "/x", Storage: dir + "/s", TmpDir: dir + "/t"}
+	q.WriteConfig()
+	if conf, _ := os.ReadFile(dir + "/x/conf/containers.conf"); strings.Contains(string(conf), "[network]") {
+		t.Errorf("a network section for others:\n%s", conf)
 	}
 }

@@ -51,7 +51,7 @@ func (p *Podman) imageStore(r ImageRun) *sandbox.Podman {
 		Bin: p.Bin, Home: p.Home, RunDir: p.RunDir,
 		Storage: filepath.Join(r.Store, "storage"), TmpDir: filepath.Join(r.Store, "tmp"),
 		Conf: filepath.Join(r.Store, "conf"), RunRootDir: filepath.Join(r.Store, "run"),
-		Service: "build service (image build)", LogDriver: "none", DockerHub: true,
+		Service: "build service (image build)", LogDriver: "none", DockerHub: true, Slirp: true,
 	}
 }
 
