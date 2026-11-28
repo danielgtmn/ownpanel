@@ -276,3 +276,61 @@ func TestSiteAppLiveLog(t *testing.T) {
 		t.Errorf("end: %q", ev)
 	}
 }
+
+// A live log whose reader went away frees its place (review nit): after
+// more readers than one person may have at once came and went, a new one
+// still gets in.
+func TestSiteAppLiveLogFreesItsPlace(t *testing.T) {
+	e, _, bob := newAppEnv(t)
+	srv := httptest.NewServer(e.h)
+	defer srv.Close()
+	open := func() (int, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(context.Background())
+		r, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/api/sites/shop/app/log/live", nil)
+		r.AddCookie(&http.Cookie{Name: SessionCookie, Value: bob})
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		if resp.StatusCode == 200 {
+			// Wait for the first event: the place is taken.
+			bufio.NewReader(resp.Body).ReadString('\n')
+		}
+		return resp.StatusCode, func() { cancel(); resp.Body.Close() }
+	}
+	for i := range panel.MaxAppLogStreamsPerUser + 4 {
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			code, closeIt := open()
+			closeIt()
+			if code == 200 {
+				break
+			}
+			if code != 429 || time.Now().After(deadline) {
+				t.Fatalf("reader %d: %d", i, code)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	// And all places are free again: as many as allowed at once.
+	var closers []context.CancelFunc
+	defer func() {
+		for _, c := range closers {
+			c()
+		}
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(closers) < panel.MaxAppLogStreamsPerUser {
+		code, c := open()
+		if code == 200 {
+			closers = append(closers, c)
+			continue
+		}
+		c()
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d live logs at once after the others closed (%d)", len(closers), code)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
