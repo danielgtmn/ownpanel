@@ -225,6 +225,37 @@ Domains whose DNS is managed elsewhere: kept in your panel as domains of their o
 | `PUT` | `/api/redirects/{id}` | write; owner, admin, or (path redirects) whoever may change the site | same as `POST` | Redirect |
 | `DELETE` | `/api/redirects/{id}` | same | | `204` |
 
+### Backups
+
+Scheduled backups to S3 or SFTP ([[Backup and Restore|Backup-and-Restore#scheduled-backups-in-the-panel]]). Admins only (a password sign-in or an unrestricted `write` token); members and other tokens get `403` (`404` for the recovery key).
+
+| Method | Path | Request | Response |
+|---|---|---|---|
+| `GET` | `/api/backups` | | `{"scheduled", "can_connect", "recovery_key_set", "recovery_key_unconfirmed", "targets": [Backup target, …]}`. `recovery_key_set`: targets use a recovery key (a failed first try does not count); `recovery_key_unconfirmed`: nobody confirmed yet that it is kept safe, so the page can fetch it again. `scheduled` is false when the server was not installed with `install.sh`: then nothing runs on a schedule and "back up now" answers `409` |
+| `POST` | `/api/backups/test` | Target settings | `{"ok", "state", "error"}`: writes, reads and deletes a small object. `state` is `empty` (nothing set up there), `ours` (backups this server's recovery key opens) or `other` (backups made with another key). A failed connection is `200` with `ok: false` and `error`, in plain words (details in the server log) |
+| `POST` | `/api/backups/targets` | `{"name", "settings": Target settings, "schedule": Schedule (optional), "retention": Retention (optional)}` | `201` `{"target": Backup target, "recovery_key"}`. Sets the target up. `recovery_key` is there until an admin confirms it is kept safe (below); after that it is never shown again. `409` for a name in use or a place with backups made with another key, `503` when the target cannot be reached |
+| `GET` | `/api/backups/targets/{id}` | | Backup target |
+| `PATCH` | `/api/backups/targets/{id}` | `{"name"}` and/or `{"settings": Target settings}` | Backup target. Secret settings left empty keep the stored ones (as long as the type stays). New settings are tested and must lead to the same backups (`409` otherwise) |
+| `DELETE` | `/api/backups/targets/{id}` | | `204`. The backups on the target stay |
+| `POST` | `/api/backups/targets/{id}/test` | | `{"ok", "state", "error"}` as above; `ok` only when the target's own backups are there. The result is kept in `checked_at`, `check_error` |
+| `PUT` | `/api/backups/targets/{id}/schedule` | Schedule | Backup target |
+| `PUT` | `/api/backups/targets/{id}/retention` | Retention | Backup target |
+| `POST` | `/api/backups/targets/{id}/run` | | `202` Backup target with `requested: true`. `409` while another "back up now" waits or a backup to this target runs. A request that waited more than 15 minutes while no backup ran (`request_stuck`) is replaced |
+| `GET` | `/api/backups/targets/{id}/runs?limit=20` | `limit` 1 to 100 | `{"runs": [Backup run, …]}`, newest first |
+| `GET` | `/api/backups/recovery-key` | | `{"recovery_key"}` while nobody confirmed it is kept safe; `404` before the first target and after it was confirmed (and for anyone but an admin) |
+| `POST` | `/api/backups/recovery-key/confirm` | | `204`. An admin keeps the key safe: it is not handed out again. Confirming again changes nothing; `404` before there is a key |
+| `GET` | `/api/backups/targets/{id}/snapshots` | | `{"snapshots": [{"id", "time", "host", "parts", "files", "bytes", "error"}, …]}`, newest first; connects to the target. `409` while a clean-up holds it |
+
+**Target settings:** `{"type": "s3" or "sftp", …}` with the fields of the settings file ([[Backup and Restore|Backup-and-Restore#settings]]), except that an SFTP key is given as `private_key` (its text) instead of `private_key_file`. `secret_access_key`, `password`, `private_key` and `private_key_passphrase` are only ever written, never returned.
+
+**Schedule:** `{"times": ["03:00", "15:30"], "alert_after_days": 3}`: daily times in the server's time zone (empty: only when asked); mail the admins when no backup worked for that many days (0: never). Default for a new target: `03:00`, 3 days.
+
+**Retention:** `{"last": 0, "daily": 7, "weekly": 4, "monthly": 6}` (the default): keep the newest `last`, and the newest of each of the last `daily` days, `weekly` weeks and `monthly` months. At least one must be above 0.
+
+**Backup target:** `{"id", "name", "type", "description", "settings", "credentials_set", "repository_id", "schedule", "retention", "next_run", "last_run", "last_success", "overdue", "running", "requested", "request_stuck", "checked_at", "check_error", "created_by", "created_at", "updated_at"}`. `settings` has no secrets; `credentials_set` names the stored ones (`["secret_access_key"]`). `running` is `{"trigger", "started_at"}` or `null`; `requested` means "back up now" waits for the worker; `request_stuck` means it waited more than 15 minutes while no backup ran (the server's backup service does not take it up), and asking again replaces it.
+
+**Backup run:** `{"id", "trigger", "status", "started_at", "finished_at", "snapshot_id", "files", "bytes", "new_bytes", "uploaded", "pruned", "error", "skipped", "skipped_first": [{"path", "reason"}, …]}`. `trigger` is `schedule` or `manual`, `status` `succeeded` or `failed`; `error` on a run that succeeded says what went wrong after the backup (removing old ones). `error` describes the problem in plain words (the address cannot be reached, the sign-in was refused, the host key does not match, the bucket does not exist, …); the technical details are in the server log. `skipped` counts the files the backup left out because they could not be read (or are special files such as sockets), `skipped_first` names the first five; the rest of the backup is complete.
+
 ### GitHub
 
 Connecting an account is a browser flow with a stop at GitHub ([[GitHub|GitHub]]). "Admin, signed in" means an administrator with a password sign-in; those steps are bound to that very sign-in. "Admin" also allows an unrestricted `write` token; "admin read" also a read-only token. Members get `403`.

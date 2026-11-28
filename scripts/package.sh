@@ -101,6 +101,7 @@ for arch in "${arches[@]}"; do
     deploy/ownpanel-apps-setup deploy/ownpanel-apps-setup.service deploy/ownpanel-apps-runtime.service deploy/ownpanel-apps.service \
     deploy/ownpanel-apps-resolvers.service deploy/ownpanel-apps-resolvers.path \
     deploy/nftables-ownpanel-apps.conf \
+    deploy/ownpanel-backup.service deploy/ownpanel-backup.path deploy/ownpanel-backup.timer \
     "$stage/deploy/"
   cp install.sh update.sh LICENSE README.md "$stage/"
   echo "$version" > "$stage/VERSION"

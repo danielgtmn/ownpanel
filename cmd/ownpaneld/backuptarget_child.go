@@ -22,6 +22,7 @@ import (
 	"github.com/danielgtmn/ownpanel/internal/backup"
 	backuprepo "github.com/danielgtmn/ownpanel/internal/backup/repo"
 	"github.com/danielgtmn/ownpanel/internal/backup/target"
+	"github.com/danielgtmn/ownpanel/internal/backup/worker"
 )
 
 // backupTargetChildCommand is the internal command that talks to the target.
@@ -85,6 +86,8 @@ type partSpec struct {
 
 type targetResponse struct {
 	Error     string                     `json:"error,omitempty"`
+	Code      string                     `json:"code,omitempty"` // worker.Code*
+	Test      *testResult                `json:"test,omitempty"`
 	TargetID  string                     `json:"target_id,omitempty"`
 	Backup    *backuprepo.BackupSummary  `json:"backup,omitempty"`
 	Snapshots []snapshotRow              `json:"snapshots,omitempty"`
@@ -103,6 +106,7 @@ type snapshotRow struct {
 	Files int64     `json:"files"`
 	Bytes int64     `json:"bytes"`
 	Error string    `json:"error,omitempty"`
+	Code  string    `json:"code,omitempty"`
 }
 
 // notStartedError is returned by runTargetChild when the child did not
@@ -211,7 +215,7 @@ func runTargetChildStream(ctx context.Context, req targetRequest, parts []source
 		return targetResponse{}, errors.New("the backup process gave no valid result")
 	}
 	if resp.Error != "" {
-		return resp, errors.New(clean(resp.Error))
+		return resp, &worker.TargetError{Code: resp.Code, Msg: clean(resp.Error)}
 	}
 	if waitErr != nil {
 		return resp, fmt.Errorf("the backup process failed: %w", waitErr)
@@ -366,7 +370,7 @@ func runBackupTargetChild(args []string) error {
 	in := bufio.NewReaderSize(os.Stdin, 64<<10)
 	resp, err := serveTargetRequest(ctx, in, os.Stdout, os.Stderr)
 	if err != nil {
-		resp.Error = err.Error()
+		resp.Error, resp.Code = err.Error(), worker.CodeFor(err)
 	}
 	if jerr := json.NewEncoder(os.Stdout).Encode(resp); jerr != nil && err == nil {
 		err = jerr
@@ -406,6 +410,9 @@ func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writ
 	req, err := readRequest(in)
 	if err != nil {
 		return resp, err
+	}
+	if req.Op == "test" {
+		return serveTest(ctx, req)
 	}
 	if req.Op == "restore" {
 		// The parent reads the sections first: an error before them (a
@@ -493,7 +500,7 @@ func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writ
 				if ctx.Err() != nil {
 					return resp, ctx.Err()
 				}
-				row.Error = err.Error()
+				row.Error, row.Code = err.Error(), worker.CodeFor(err)
 			} else {
 				row.Host, row.Parts, row.Files, row.Bytes = s.Host, s.Parts, s.Files, s.Bytes
 			}

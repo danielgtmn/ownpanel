@@ -98,10 +98,17 @@ NFT_APPS_DROPIN=$NFT_DROPIN_DIR/ownpanel-apps.conf
 APPS_MAX_LIMIT=200
 SERVICES=(ownpanel-caddy ownpanel-mail ownpaneld)
 UPDATE_UNITS=(ownpanel-update.service ownpanel-update.path ownpanel-update.timer)
+# Scheduled backups set in the panel (see ownpaneld backup-worker): like
+# updates, the panel leaves its settings and "back up now" in requests
+# (root:ownpanel 1770); the root worker keeps its own state next to it.
+BACKUP_WORKER=/var/lib/ownpanel-backup-worker
+BACKUP_REQUESTS=$BACKUP_WORKER/requests
+BACKUP_UNITS=(ownpanel-backup.service ownpanel-backup.path ownpanel-backup.timer)
 # Files of a release, relative to its directory.
 RELEASE_FILES=(ownpaneld caddy VERSION install.sh update.sh
   deploy/ownpaneld.service deploy/ownpanel-caddy.service deploy/ownpanel-mail.service deploy/caddy-bootstrap.json
   deploy/ownpanel-update deploy/ownpanel-update.service deploy/ownpanel-update.path deploy/ownpanel-update.timer
+  deploy/ownpanel-backup.service deploy/ownpanel-backup.path deploy/ownpanel-backup.timer
   deploy/ownpanel-build-setup deploy/ownpanel-build-setup.service deploy/ownpanel-build.service
   deploy/ownpanel-build-resolvers.service deploy/ownpanel-build-resolvers.path deploy/nftables-ownpanel-build.conf
   deploy/ownpanel-apps-setup deploy/ownpanel-apps-setup.service deploy/ownpanel-apps-runtime.service deploy/ownpanel-apps.service
@@ -703,7 +710,7 @@ plan_changes() {
     [ -n "$old_channel" ] && [ "$old_channel" != "$channel" ] && changes+=("channel $old_channel -> $channel")
     cmp -s "$src/ownpaneld" "$BIN/ownpaneld" || [ "$old_version" != "$new_version" ] || changes+=("ownpaneld binary replaced")
     cmp -s "$src/caddy" "$BIN/caddy" || changes+=("Caddy $(caddy_version "$BIN/caddy") -> $(caddy_version "$src/caddy")")
-    for f in ownpaneld.service ownpanel-caddy.service ownpanel-mail.service "${UPDATE_UNITS[@]}"; do
+    for f in ownpaneld.service ownpanel-caddy.service ownpanel-mail.service "${UPDATE_UNITS[@]}" "${BACKUP_UNITS[@]}"; do
       if [ ! -f "$UNITS/$f" ]; then
         changes+=("unit file $f added")
       else
@@ -811,7 +818,7 @@ install_files() {
   install -d -m 0755 "$LIB"
   install -m 0755 "$src/install.sh" "$src/update.sh" "$src/deploy/ownpanel-update" "$LIB/"
   local u
-  for u in "${UPDATE_UNITS[@]}"; do
+  for u in "${UPDATE_UNITS[@]}" "${BACKUP_UNITS[@]}"; do
     install -m 0644 "$src/deploy/$u" "$UNITS/"
   done
 
@@ -825,6 +832,10 @@ install_files() {
   install -d -m 1770 -o root -g ownpanel "$UPDATE_DIR"
   install -d -m 0700 -o root -g root "$BACKUP_DIR"
   backup_home
+  # The panel leaves the settings of scheduled backups and "back up now" in
+  # requests; the sticky bit keeps it from touching the status root writes.
+  install -d -m 0755 -o root -g root "$BACKUP_WORKER"
+  install -d -m 1770 -o root -g ownpanel "$BACKUP_REQUESTS"
   migrate_layout
   install -d -m 0755 "$ETC"
   install -m 0644 "$src/deploy/caddy-bootstrap.json" "$ETC/caddy-bootstrap.json"
@@ -842,6 +853,7 @@ install_files() {
   systemctl daemon-reload
   systemctl enable --now "${SERVICES[@]}" 2>&1 | grep -v '^Created symlink' || true
   systemctl enable --now ownpanel-update.path ownpanel-update.timer 2>&1 | grep -v '^Created symlink' || true
+  systemctl enable --now ownpanel-backup.path ownpanel-backup.timer 2>&1 | grep -v '^Created symlink' || true
 }
 
 # migrate_layout moves what older versions kept inside $DATA (Caddy's
@@ -1680,7 +1692,8 @@ do_uninstall() {
 
   step "Removing ownpanel"
   local s
-  for s in ownpanel-update.path ownpanel-update.timer ownpanel-update.service; do
+  for s in ownpanel-update.path ownpanel-update.timer ownpanel-update.service \
+    ownpanel-backup.path ownpanel-backup.timer ownpanel-backup.service; do
     if [ -f "$UNITS/$s" ]; then
       systemctl disable --now "$s" 2>&1 | grep -v '^Removed' || true
       rm -f "$UNITS/$s"
@@ -1706,6 +1719,12 @@ do_uninstall() {
   if [ -d "$LIB" ]; then
     rm -rf "$LIB"
     say "Removed $LIB"
+  fi
+  # The scheduled backups' settings there are a sealed copy of what the
+  # database holds; the panel writes them again when it starts.
+  if [ -d "$BACKUP_WORKER" ]; then
+    rm -rf -- "${BACKUP_WORKER:?}"
+    say "Removed $BACKUP_WORKER"
   fi
 
   if [ "$opt_purge" = 1 ]; then

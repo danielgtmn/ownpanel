@@ -5,6 +5,7 @@
 //	ownpaneld backup -data <dir> -out <file>     write a backup archive (with -mail-data, -no-mail)
 //	ownpaneld backup-target init|run|list|prune|check|forget [flags]
 //	                                             back up to S3, SFTP or a directory
+//	ownpaneld backup-worker [flags]              scheduled backups set in the panel (root, run by systemd)
 //	ownpaneld restore -target <t> -snapshot <id> restore a server from a backup target (or -list)
 //	ownpaneld mail [flags]                       run the mail service
 //	ownpaneld build-worker [flags]               run the build service
@@ -74,6 +75,8 @@ func main() {
 		err = runBackup(args)
 	case "backup-target":
 		err = runBackupTarget(args)
+	case backupWorkerCommand:
+		err = runBackupWorker(args)
 	case backupTargetChildCommand:
 		err = runBackupTargetChild(args)
 	case backupReadCommand:
@@ -95,7 +98,7 @@ func main() {
 	case "version":
 		fmt.Println(version)
 	default:
-		err = fmt.Errorf("unknown command %q (use serve, backup, backup-target, restore, mail, build-worker, app-service or version)", cmd)
+		err = fmt.Errorf("unknown command %q (use serve, backup, backup-target, backup-worker, restore, mail, build-worker, app-service or version)", cmd)
 	}
 	if err != nil {
 		slog.Error("fatal", "err", err)
@@ -143,6 +146,7 @@ func serve(args []string) error {
 		dataDir     = fs.String("data", "./data", "directory for the database, site files and certificates")
 		storage     = fs.String("caddy-storage", "", "where Caddy keeps certificates (default: caddy in the data directory)")
 		updateDir   = fs.String("update-dir", "", "where update requests go to the root-side updater and its status comes back (default: update in the data directory)")
+		backupDir   = fs.String("backup-dir", "", "where the settings of scheduled backups go to the root-side backup worker and its results come back (default: none, no scheduled backups)")
 		caddyAdmin  = fs.String("caddy-admin", "http://127.0.0.1:2019", "Caddy's admin API: http://host:port or unix:///path/to.sock")
 		tlsMode     = fs.String("tls", caddy.TLSACME, "certificates: acme (public), internal (self-signed, for testing) or off")
 		httpPort    = fs.Int("http-port", 80, "port for HTTP")
@@ -291,6 +295,7 @@ func serve(args []string) error {
 			ReleaseFile: releaseFile,
 			Dir:         orDefault(*updateDir, filepath.Join(data, "update")),
 		},
+		Backups:         panel.BackupConfig{Dir: *backupDir, Targets: childTargets{}},
 		Mail:            mailService,
 		Builds:          buildService,
 		BuildsStateFile: build.StateFile,
@@ -312,6 +317,8 @@ func serve(args []string) error {
 
 	// An update restarts the daemon: put its result in the activity log.
 	go svc.WatchUpdateResult(ctx, 3*time.Second, 10*time.Minute)
+	// Hand the backup settings to the backup worker and take in its results.
+	go svc.WatchBackups(ctx, 30*time.Second)
 
 	// Builds the build service knows from before this start have lost
 	// their caller: stop and remove them.

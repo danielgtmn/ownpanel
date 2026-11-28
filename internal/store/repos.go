@@ -423,6 +423,78 @@ type gitDeliveryRow struct {
 	ReceivedAt time.Time `db:",index"`
 }
 
+// backupTargetRow is a place backups go to (#162): S3 or S3-compatible
+// storage or an SFTP server (a local directory is only for the command
+// line, never stored here). Kind and Settings (JSON of
+// the settings that are not secret, in the form of internal/backup/target)
+// are checked by the panel; Credentials is the JSON of the secret settings
+// (keys, passwords), sealed by the panel (internal/panel/backups.go names
+// the purpose), never stored in the clear. RepositoryID is the id the
+// target got when the panel set it up.
+//
+// Schedule holds the daily times of backups ("03:00 15:30", "" for none),
+// in the server's time zone; Keep* is the retention rule applied after
+// each backup; AlertDays sends a mail to the admins when no backup worked
+// for that many days (0: never), AlertedAt is when that mail last went out.
+// CheckedAt and CheckError are the result of the last connection test.
+type backupTargetRow struct {
+	ID           string
+	Name         string `db:",unique"`
+	Kind         string
+	Settings     string
+	Credentials  []byte
+	RepositoryID string
+	Schedule     string
+	KeepLast     int
+	KeepDaily    int
+	KeepWeekly   int
+	KeepMonthly  int
+	AlertDays    int
+	AlertedAt    *time.Time
+	CheckedAt    *time.Time
+	CheckError   string
+	CreatedBy    *string `db:",ref=users,setnull,index"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+// backupRunRow is one backup run to a target as the root-side worker
+// reported it. The id is the worker's id of the run (32 hex digits).
+// Trigger is schedule or manual, Status succeeded or failed (checked by the
+// panel). Error is what people are told about a problem of the run, in
+// plain words (the panel makes it from the worker's code; the technical
+// text only goes to the server log). Skipped counts the files the backup
+// left out, SkippedPaths and SkippedReasons name the first few. Removed
+// with its target; the panel keeps the newest runs of each target.
+type backupRunRow struct {
+	ID             string
+	TargetID       string `db:",ref=backup_targets,cascade"`
+	Trigger        string
+	Status         string
+	StartedAt      time.Time
+	FinishedAt     time.Time
+	SnapshotID     string
+	Files          int64
+	Bytes          int64
+	NewBytes       int64
+	Uploaded       int64
+	Pruned         int
+	Error          string
+	Skipped        int64
+	SkippedPaths   []string
+	SkippedReasons []string
+}
+
+// backupKeyRow is the recovery key of this server's backup targets (one
+// row, id backupKeyID), sealed by the panel. Shown is set once an admin
+// confirmed that the key is kept safe; until then the panel hands it out.
+type backupKeyRow struct {
+	ID        string
+	Sealed    []byte
+	Shown     bool
+	CreatedAt time.Time
+}
+
 // formatRow marks the storage format: a row with id formatAblage means the
 // database is kept by ablage (legacy.go).
 type formatRow struct {
@@ -461,6 +533,9 @@ type repos struct {
 	deliveries   *ablage.Repository[githubDeliveryRow]
 	reposGone    *ablage.Repository[githubRepositoryGoneRow]
 	gitDelivs    *ablage.Repository[gitDeliveryRow]
+	backupTgts   *ablage.Repository[backupTargetRow]
+	backupRuns   *ablage.Repository[backupRunRow]
+	backupKeys   *ablage.Repository[backupKeyRow]
 	format       *ablage.Repository[formatRow]
 }
 
@@ -531,6 +606,12 @@ func newRepos(st ablage.Store) (repos, error) {
 	add(err)
 	r.gitDelivs, err = ablage.NewRepository[gitDeliveryRow](st, "git_deliveries")
 	add(err)
+	r.backupTgts, err = ablage.NewRepository[backupTargetRow](st, "backup_targets")
+	add(err)
+	r.backupRuns, err = ablage.NewRepository[backupRunRow](st, "backup_runs", ablage.WithIndex("target_id", "finished_at"))
+	add(err)
+	r.backupKeys, err = ablage.NewRepository[backupKeyRow](st, "backup_keys")
+	add(err)
 	r.format, err = ablage.NewRepository[formatRow](st, "store_format")
 	add(err)
 	return r, errors.Join(errs...)
@@ -568,6 +649,9 @@ func (r repos) with(tx ablage.Store) repos {
 		deliveries:   r.deliveries.With(tx),
 		reposGone:    r.reposGone.With(tx),
 		gitDelivs:    r.gitDelivs.With(tx),
+		backupTgts:   r.backupTgts.With(tx),
+		backupRuns:   r.backupRuns.With(tx),
+		backupKeys:   r.backupKeys.With(tx),
 		format:       r.format.With(tx),
 	}
 }
