@@ -18,6 +18,8 @@ export type BuildSettings = {
   images: string[]
   /** False when this server does not build sites. */
   builds_available: boolean
+  /** The site's folder in its repository; output is inside it. Empty for the whole repository. */
+  folder?: string
 }
 
 /** A variable to save. Leaving out the value keeps the one stored for that name. */
@@ -45,6 +47,12 @@ export type BuildProposal = {
   package_manager?: string
   also?: string[]
   notes?: string[]
+  /** The site's folder in the repository the suggestion is for. */
+  folder?: string
+  /** The folder is a package of a workspace at the root: its kind and package name. */
+  workspace?: string
+  package?: string
+  turbo?: boolean
 }
 
 /** A part of a run's log. text is what the build printed: show it as text only. */
@@ -107,7 +115,9 @@ export function settingsSummary(settings: BuildSettings): string {
   if (!settings.configured) return 'Not set up yet: choose how the site is built before the first build.'
   const steps = settings.command.split('\n').filter((line) => line.trim() !== '').length
   const what = steps === 0 ? 'Publishes the folder as it is' : `Runs ${steps === 1 ? '1 command' : `${steps} commands`}`
-  const folder = settings.output === '.' ? 'the whole repository' : `the folder ${settings.output}`
+  const base = settings.folder || ''
+  const shown = base ? (settings.output === '.' ? base : `${base}/${settings.output}`) : settings.output
+  const folder = shown === '.' ? 'the whole repository' : `the folder ${shown}`
   const vars = settings.variables.length
   const env = settings.image ? ` with ${environmentLabel(settings.image)}` : ''
   return `${what}${steps === 0 ? '' : env}, publishes ${folder}${vars ? `, ${vars === 1 ? '1 variable' : `${vars} variables`}` : ''}.`

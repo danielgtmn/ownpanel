@@ -46,6 +46,13 @@ describe('build settings', () => {
       'Publishes the folder as it is, publishes the whole repository.',
     )
     expect(settingsSummary({ ...settings, configured: false })).toMatch(/^Not set up yet/)
+    // A site in a folder of its repository publishes a folder inside it.
+    expect(settingsSummary({ ...settings, folder: 'apps/web', variables: [] })).toBe(
+      'Runs 2 commands with Node 24, publishes the folder apps/web/dist.',
+    )
+    expect(settingsSummary({ ...settings, folder: 'apps/web', output: '.', variables: [] })).toBe(
+      'Runs 2 commands with Node 24, publishes the folder apps/web.',
+    )
   })
 
   it('checks variables before saving', () => {

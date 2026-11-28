@@ -50,6 +50,11 @@ function SourceRow({ site, source, publishingAvailable, onChange, onSecret }: Ro
             <li>
               Branch <span className="source-branch">{source.branch}</span>
             </li>
+            {source.folder ? (
+              <li>
+                Folder <span className="source-branch">{source.folder}</span>
+              </li>
+            ) : null}
             <li>{source.publish_on_push ? 'Publish on push: on' : 'Publish on push: off'}</li>
             {source.kind === 'github' ? <li>{previewsSummary(source)}</li> : null}
             <li>

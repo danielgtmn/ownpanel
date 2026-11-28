@@ -126,6 +126,9 @@ func TestFolderProposalAndBuild(t *testing.T) {
 		t.Fatalf("missing folder: %v", err)
 	}
 
+	if bs, err := b.svc.GetSiteBuildSettings(ctx, bobSess, "bobsite"); err != nil || bs.Folder != "apps/web" {
+		t.Fatalf("settings show the folder: %+v %v", bs, err)
+	}
 	// The stored folder is checked again when it is used.
 	if out, err := b.svc.outputInFolder(ctx, "bobsite", "dist"); err != nil || out != "apps/web/dist" {
 		t.Fatalf("outputInFolder: %q %v", out, err)

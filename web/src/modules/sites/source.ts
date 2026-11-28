@@ -19,6 +19,8 @@ export type SiteSource = {
   url?: string
   branch: string
   publish_on_push: boolean
+  /** Where the site is in the repository, like apps/web; empty for the whole repository. */
+  folder: string
   status: SourceStatus
   problem?: string
   linked_by: string
@@ -114,6 +116,7 @@ export type GitSourceInput = {
   repository: string
   branch: string
   publish_on_push: boolean
+  folder?: string
   host_key?: string
 }
 
@@ -152,6 +155,34 @@ export type SourceInput = {
   repository_id: number
   branch: string
   publish_on_push: boolean
+  folder?: string
+}
+
+/**
+ * Checks the folder of a site in its repository as the panel will (the
+ * panel checks it again): its plain form, or a message for the person.
+ * Empty and "." are the whole repository.
+ */
+export function cleanFolder(value: string): { folder: string } | { error: string } {
+  let f = value.trim()
+  if (f === '' || f === '.' || f === './') return { folder: '' }
+  if (f.length > 200) return { error: 'The folder is too long.' }
+  if (f.startsWith('/')) return { error: 'Enter a folder inside the repository, like apps/web, without a leading /.' }
+  if (f.startsWith('./')) f = f.slice(2)
+  if (f.endsWith('/')) f = f.slice(0, -1)
+  const names = f.split('/')
+  if (names.length > 8) return { error: 'The folder is too deep.' }
+  for (const name of names) {
+    if (name === '') return { error: 'The folder has two slashes in a row.' }
+    if (name === '.' || name === '..') return { error: 'The folder must stay inside the repository.' }
+    if (name.startsWith('-')) return { error: 'No part of the folder may start with -.' }
+    if (name.toLowerCase() === '.git') return { error: 'Enter a folder of the site’s files.' }
+    if (name.length > 100) return { error: 'A part of the folder is too long.' }
+    if (!/^[A-Za-z0-9._-]+$/.test(name)) {
+      return { error: 'Use only letters, digits, dots, dashes and underscores, with / between folders.' }
+    }
+  }
+  return { folder: names.join('/') }
 }
 
 export type PreviewsInput = { pull_requests: boolean; forks: boolean }

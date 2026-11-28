@@ -77,6 +77,10 @@ type SiteBuildSettings struct {
 	// BuildsAvailable: this server builds sites (the build service is set
 	// up).
 	BuildsAvailable bool `json:"builds_available"`
+	// Folder is the folder of the site's source in its repository ("" for
+	// the root or without a source): the command runs at the root of the
+	// repository, Output is relative to Folder.
+	Folder string `json:"folder"`
 }
 
 // BuildVariableInput is a variable to save. Value nil keeps the value the
@@ -127,6 +131,11 @@ func (s *Service) GetSiteBuildSettings(ctx context.Context, a Actor, site string
 		return SiteBuildSettings{}, err
 	}
 	out := SiteBuildSettings{Site: st.Name, Variables: []BuildVariable{}, Images: imageList(), BuildsAvailable: s.PublishingAvailable()}
+	if src, err := s.store.SiteSource(ctx, st.Name); err == nil {
+		out.Folder = src.Folder
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return SiteBuildSettings{}, storeError(err)
+	}
 	b, ok, err := s.siteBuildSettings(ctx, st.Name)
 	if err != nil || !ok {
 		return out, err
