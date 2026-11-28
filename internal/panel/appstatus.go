@@ -276,6 +276,7 @@ func (s *Service) SiteApp(ctx context.Context, a Actor, name string) (SiteApp, e
 
 // RestartApp starts a version of a site's app again ("" for the live
 // one): it is stopped (if it runs) and started. A stopped version starts.
+// The activity log records the stop and the start apart.
 func (s *Service) RestartApp(ctx context.Context, a Actor, name, version string) (AppVersion, error) {
 	app, v, err := s.appVersion(ctx, a, name, version)
 	if err != nil {
@@ -288,16 +289,25 @@ func (s *Service) RestartApp(ctx context.Context, a Actor, name, version string)
 	// Not left half done when the caller goes away.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 	defer cancel()
+	// Stopping is always possible, starting only while apps are available:
+	// a restart that could not start again must not stop the app.
+	if st, err := s.apps.Status(ctx); err != nil || !st.Available {
+		return AppVersion{}, errorf(Unavailable, "apps cannot be started on this server right now; the app was left as it is")
+	}
 	if !v.Stopped {
 		if _, err := c.Stop(ctx, app.Site, v.Version); err != nil {
 			return AppVersion{}, appError(err)
 		}
+		s.record(ctx, a, "app.stop", app.Site, v.Version)
 	}
 	in, err := c.Start(ctx, app.Site, v.Version)
 	if err != nil {
-		return AppVersion{}, appError(err)
+		if v.Stopped {
+			return AppVersion{}, appError(err)
+		}
+		return AppVersion{}, errorf(KindOf(appError(err)), "the app was stopped but could not be started again: %v", appError(err))
 	}
-	s.record(ctx, a, "app.restart", app.Site, v.Version)
+	s.record(ctx, a, "app.start", app.Site, v.Version)
 	return s.appView(in), nil
 }
 

@@ -19,6 +19,7 @@ type fakeAppControl struct {
 	listErr   error
 	calls     []string
 	follow    func(line func(at, text string) error) error
+	startErr  error
 }
 
 func (f *fakeAppControl) call(c string) {
@@ -52,6 +53,9 @@ func (f *fakeAppControl) Stop(_ context.Context, app, version string) (apps.Inst
 
 func (f *fakeAppControl) Start(_ context.Context, app, version string) (apps.Instance, error) {
 	f.call("start " + app + "/" + version)
+	if f.startErr != nil {
+		return apps.Instance{}, f.startErr
+	}
 	return f.set(app, version, func(in *apps.Instance) { in.State, in.Desired = apps.StateRunning, apps.DesiredRunning })
 }
 
@@ -83,6 +87,7 @@ func appWorld(t *testing.T) (world, *fakeAppControl) {
 		{App: "orphan", Version: "v1", State: "<script>", Desired: apps.DesiredRunning},
 		{App: "Bad Name", Version: "v1", State: apps.StateRunning},
 	}}
+	fa.st.Available = true
 	w.svc.apps = fa
 	return w, fa
 }
@@ -185,12 +190,12 @@ func TestRestartAndStopApp(t *testing.T) {
 	acts, _ := w.svc.store.Activities(ctx, 10)
 	n := 0
 	for _, a := range acts {
-		if a.Action == "app.restart" || a.Action == "app.stop" {
+		if a.Action == "app.start" || a.Action == "app.stop" {
 			n++
 		}
 	}
-	if n != 3 {
-		t.Errorf("%d activity entries, want 3", n)
+	if n != 4 {
+		t.Errorf("%d activity entries, want 4 (stop; start; stop and start)", n)
 	}
 }
 
@@ -298,3 +303,29 @@ func TestAppsOverview(t *testing.T) {
 		t.Errorf("no app service: %v %v", list, err)
 	}
 }
+
+// A restart never leaves an app stopped without saying so (review M2):
+// while apps cannot start, nothing is stopped; when the start fails after
+// the stop, the stop is in the activity log and the error says so.
+func TestRestartAppThatCannotStart(t *testing.T) {
+	w, fa := appWorld(t)
+	ctx := context.Background()
+	fa.st.Available = false
+	if _, err := w.svc.RestartApp(ctx, bob, "bobsite", ""); KindOf(err) != Unavailable {
+		t.Fatalf("unavailable: %v", err)
+	}
+	if len(fa.calls) != 0 {
+		t.Fatalf("the app was touched while apps are unavailable: %v", fa.calls)
+	}
+	fa.st.Available = true
+	fa.startErr = &apps.Error{Status: 503, Message: "apps are unavailable on this server"}
+	_, err := w.svc.RestartApp(ctx, bob, "bobsite", "")
+	if KindOf(err) != Unavailable || !strings.Contains(err.Error(), "stopped but could not be started again") {
+		t.Fatalf("start failed: %v", err)
+	}
+	acts, _ := w.svc.store.Activities(ctx, 10)
+	if len(acts) == 0 || acts[0].Action != "app.stop" || acts[0].Target != "bobsite" {
+		t.Errorf("the stop is not in the activity log: %+v", acts)
+	}
+}
+
