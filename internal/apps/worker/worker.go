@@ -771,8 +771,17 @@ func (w *Worker) stop(ctx context.Context, name string) {
 	}
 }
 
-// pauseAll stops every app because the limits are gone.
+// pauseAll stops every app because the limits are gone. The versions are
+// marked paused first, so nobody sees one as running while it is stopped.
 func (w *Worker) pauseAll(ctx context.Context, why *Unavailable) {
+	w.mu.Lock()
+	for _, v := range w.versions {
+		if v.desired == apps.DesiredRunning {
+			v.retryAt = time.Time{}
+			w.setState(v, apps.StatePaused, "stopped: "+why.Detail)
+		}
+	}
+	w.mu.Unlock()
 	cs, err := w.cfg.Runtime.Containers(ctx)
 	if err != nil {
 		w.log.Error("listing the apps' containers to stop them", "err", err)
@@ -786,14 +795,6 @@ func (w *Worker) pauseAll(ctx context.Context, why *Unavailable) {
 		}()
 	}
 	wg.Wait()
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	for _, v := range w.versions {
-		if v.desired == apps.DesiredRunning {
-			v.retryAt = time.Time{}
-			w.setState(v, apps.StatePaused, "stopped: "+why.Detail)
-		}
-	}
 }
 
 // shutdown stops every app (each gets a moment to finish).

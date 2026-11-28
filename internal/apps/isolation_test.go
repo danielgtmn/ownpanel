@@ -1005,6 +1005,22 @@ func grepProbes(log string) string {
 	return b.String()
 }
 
+// meantForApps: files of Podman's state of a running container that its
+// own ids must reach (they are bound into it) or that hold nothing of the
+// app: its resolv.conf and hostname, Podman's description of the container,
+// conmon's pid and log path, the empty out-of-memory marker and the handle
+// of its network namespace (which only its own namespace's root could
+// enter).
+func meantForApps(p string) bool {
+	if !strings.HasPrefix(p, "/run/ownpanel-apps/podman/") {
+		return false
+	}
+	if strings.Contains(p, "/netns/") {
+		return true
+	}
+	return slices.Contains([]string{"resolv.conf", "hostname", "hosts", ".containerenv", "conmon.pid", "oci-log", "oom"}, filepath.Base(p))
+}
+
 func freeBytes(t *testing.T, path string) int64 {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(path, &st); err != nil {
@@ -1152,8 +1168,13 @@ func TestSecretsStayPrivate(t *testing.T) {
 			continue
 		}
 		out := as(t, uid, gid, "read", strings.Join(known, ","))
-		if strings.Contains(out, "READABLE") || !strings.Contains(out, "done") {
-			t.Errorf("%s can read files of the app service:\n%s", name, out)
+		if !strings.Contains(out, "done") {
+			t.Errorf("reading as %s: %s", name, out)
+		}
+		for _, line := range strings.Split(out, "\n") {
+			if p, ok := strings.CutPrefix(line, "READABLE "); ok && !meantForApps(p) {
+				t.Errorf("%s can read %s", name, p)
+			}
 		}
 	}
 }
@@ -1188,7 +1209,9 @@ func TestWithoutFilter(t *testing.T) {
 	v := start(t, c, "iso-nofilter", "serve", nil, apps.Limits{})
 	run(t, "nft", "delete", "table", "inet", "ownpanel_apps")
 	defer exec.Command("systemctl", "reload", "ownpanel-apps-setup").Run()
-	waitFor(t, "the apps to be stopped", 30*time.Second, func() bool { return len(appProcesses(v.id)) == 0 })
+	waitFor(t, "the apps to be stopped", 30*time.Second, func() bool {
+		return len(appProcesses(v.id)) == 0 && v.get(t).State == apps.StatePaused
+	})
 	st, err := c.Status(context.Background())
 	if err != nil || st.Available || st.Reason != apps.UnavailableNetwork {
 		t.Errorf("status without the filter: %+v %v", st, err)
