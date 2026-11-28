@@ -1,0 +1,781 @@
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/danielgtmn/ownpanel/internal/apps"
+	"github.com/danielgtmn/ownpanel/internal/sandbox"
+)
+
+const testImage = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+
+// fakeRuntime keeps containers in memory.
+type fakeRuntime struct {
+	mu         sync.Mutex
+	containers map[string]*fakeContainer
+	images     map[string]bool
+	starts     []Start
+	envSeen    map[string]string // env file content at start, by container
+	failStart  error
+	stops      []string
+	resolvers  map[string][]netip.Addr
+	removed    []string
+}
+
+type fakeContainer struct {
+	start   Start
+	running bool
+	ended   Ended
+}
+
+func newFakeRuntime() *fakeRuntime {
+	return &fakeRuntime{containers: map[string]*fakeContainer{}, images: map[string]bool{testImage: true}, envSeen: map[string]string{}, resolvers: map[string][]netip.Addr{}}
+}
+
+func (f *fakeRuntime) Check(context.Context, int) (RuntimeInfo, error) {
+	return RuntimeInfo{Name: "fake 1.0", CPUs: 2, MemoryBytes: 4 << 30}, nil
+}
+
+func (f *fakeRuntime) Containers(context.Context) ([]Container, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []Container
+	for name, c := range f.containers {
+		out = append(out, Container{Name: name, ID: "id-" + name, App: c.start.App, Version: c.start.Version, Running: c.running})
+	}
+	return out, nil
+}
+
+func (f *fakeRuntime) Start(_ context.Context, s Start) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failStart != nil {
+		return f.failStart
+	}
+	if _, ok := f.containers[s.Name]; ok {
+		return errors.New("the container exists already")
+	}
+	data, err := os.ReadFile(s.EnvFile)
+	if err != nil {
+		return err
+	}
+	if st, _ := os.Stat(s.EnvFile); st.Mode().Perm() != 0o600 {
+		return errors.New("the variables are readable by others")
+	}
+	f.envSeen[s.Name] = string(data)
+	f.containers[s.Name] = &fakeContainer{start: s, running: true}
+	f.starts = append(f.starts, s)
+	return nil
+}
+
+func (f *fakeRuntime) Ended(_ context.Context, name string) (Ended, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.containers[name]
+	if !ok {
+		return Ended{}, errors.New("no such container")
+	}
+	return c.ended, nil
+}
+
+func (f *fakeRuntime) Stop(_ context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stops = append(f.stops, name)
+	delete(f.containers, name)
+	return nil
+}
+
+func (f *fakeRuntime) Images(context.Context) ([]apps.Image, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []apps.Image
+	for id := range f.images {
+		out = append(out, apps.Image{ID: id, Bytes: 1})
+	}
+	return out, nil
+}
+
+func (f *fakeRuntime) HasImage(_ context.Context, id string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.images[id], nil
+}
+
+func (f *fakeRuntime) SetResolvers(_ context.Context, name string, addrs []netip.Addr) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.resolvers[name] = addrs
+	return nil
+}
+
+func (f *fakeRuntime) RemoveTree(_ context.Context, dir string) error {
+	f.mu.Lock()
+	f.removed = append(f.removed, dir)
+	f.mu.Unlock()
+	return os.RemoveAll(dir)
+}
+
+// crash ends a running container by itself.
+func (f *fakeRuntime) crash(name string, e Ended) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if c, ok := f.containers[name]; ok {
+		c.running, c.ended = false, e
+	}
+}
+
+func (f *fakeRuntime) running(name string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.containers[name]
+	return ok && c.running
+}
+
+func (f *fakeRuntime) startCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.starts)
+}
+
+// fakeDisk: every folder has the quota the configuration names.
+type fakeDisk struct {
+	mu       sync.Mutex
+	projects map[string]uint32
+	cfg      *Config
+}
+
+func (d *fakeDisk) Check(string) error { return nil }
+func (d *fakeDisk) SetProject(dir string, id uint32) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.projects[dir] = id
+	return nil
+}
+func (d *fakeDisk) Project(dir string) (uint32, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.projects[dir], nil
+}
+func (d *fakeDisk) Usage(dir string) (sandbox.Usage, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	switch {
+	case strings.HasSuffix(dir, "/"+dirImages):
+		return sandbox.Usage{TotalBytes: d.cfg.ImagesBytes, FreeBytes: d.cfg.ImagesBytes}, nil
+	case strings.Contains(dir, "/"+dirApps+"/"):
+		return sandbox.Usage{TotalBytes: d.cfg.AppBytes, FreeBytes: d.cfg.AppBytes}, nil
+	}
+	return sandbox.Usage{TotalBytes: 8 << 30, FreeBytes: 7 << 30}, nil
+}
+
+var (
+	disksMu sync.Mutex
+	disks   = map[string]*fakeDisk{}
+)
+
+type fakeGuard struct {
+	mu  sync.Mutex
+	err error
+}
+
+func (g *fakeGuard) Protected() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.err
+}
+
+func (g *fakeGuard) set(err error) {
+	g.mu.Lock()
+	g.err = err
+	g.mu.Unlock()
+}
+
+type clock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *clock) add(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+}
+
+type env struct {
+	w     *Worker
+	rt    *fakeRuntime
+	guard *fakeGuard
+	clock *clock
+	work  string
+	cfg   Config
+	stop  context.CancelFunc
+	done  chan struct{}
+}
+
+func testConfig(t *testing.T, work string) Config {
+	t.Helper()
+	resolv := filepath.Join(t.TempDir(), "resolvers")
+	if err := os.WriteFile(resolv, []byte("192.0.2.53\n127.0.0.53\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return Config{
+		Work: work, Resolvers: resolv, MaxApps: 3, AppBytes: 64 << 20, ImagesBytes: 1 << 30,
+		FirstPort: 20000, LastPort: 20004,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Every: 5 * time.Millisecond, StartWait: 5 * time.Second,
+	}
+}
+
+// start runs a service on work with rt (new ones when nil).
+func start(t *testing.T, work string, rt *fakeRuntime) *env {
+	t.Helper()
+	if rt == nil {
+		rt = newFakeRuntime()
+	}
+	cfg := testConfig(t, work)
+	cl := &clock{now: time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)}
+	g := &fakeGuard{}
+	cfg.Runtime, cfg.Guard, cfg.Now = rt, g, cl.Now
+	// The projects of a disk stay with it, as on a real one.
+	disksMu.Lock()
+	d := disks[work]
+	if d == nil {
+		d = &fakeDisk{projects: map[string]uint32{}}
+		disks[work] = d
+	}
+	disksMu.Unlock()
+	cfg.Disk = d
+	w, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.mu.Lock()
+	d.cfg = &w.cfg
+	d.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	e := &env{w: w, rt: rt, guard: g, clock: cl, work: work, cfg: cfg, stop: cancel, done: make(chan struct{})}
+	go func() {
+		w.Run(ctx)
+		close(e.done)
+	}()
+	t.Cleanup(e.close)
+	waitFor(t, "the service to be ready", func() bool { return w.Status().Available })
+	return e
+}
+
+func (e *env) close() {
+	e.stop()
+	<-e.done
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func spec() apps.Spec {
+	return apps.Spec{Image: testImage, Port: 3000, Env: map[string]string{"MODE": "production"}, Secrets: map[string]string{"API_KEY": "s3cr3t-value"}}
+}
+
+func TestRunStopStartRemove(t *testing.T) {
+	e := start(t, t.TempDir(), nil)
+	ctx := context.Background()
+	in, err := e.w.RunVersion(ctx, "shop", "v1", spec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in.State != apps.StateRunning || in.Upstream != "127.0.0.1:20000" || in.Desired != apps.DesiredRunning {
+		t.Fatalf("instance: %+v", in)
+	}
+	name := containerName("shop", "v1")
+	if !e.rt.running(name) {
+		t.Fatal("no container runs")
+	}
+	s := e.rt.starts[0]
+	if s.IDBase != 1 || s.HostPort != 20000 || s.Port != 3000 || s.Limits != apps.DefaultLimits || !slices.Equal(s.Resolvers, []netip.Addr{netip.MustParseAddr("192.0.2.53")}) {
+		t.Errorf("start: %+v", s)
+	}
+	if got := e.rt.envSeen[name]; !strings.Contains(got, "\nMODE=production\n") || !strings.Contains(got, "\nAPI_KEY=s3cr3t-value\n") {
+		t.Errorf("env file: %q", got)
+	}
+	if _, err := os.Stat(s.EnvFile); !os.IsNotExist(err) {
+		t.Error("the variables are left on disk after the start")
+	}
+	// The same again changes nothing.
+	if _, err := e.w.RunVersion(ctx, "shop", "v1", spec()); err != nil || e.rt.startCount() != 1 {
+		t.Fatalf("a second run of the same spec started again (%d starts, %v)", e.rt.startCount(), err)
+	}
+	// Another version of the same app shares its slot, not its port.
+	in2, err := e.w.RunVersion(ctx, "shop", "v2", spec())
+	if err != nil || in2.Upstream != "127.0.0.1:20001" || e.rt.starts[1].IDBase != 1 {
+		t.Fatalf("second version: %+v %v", in2, err)
+	}
+	// Another app gets the next id range.
+	if _, err := e.w.RunVersion(ctx, "blog", "1", spec()); err != nil || e.rt.starts[2].IDBase != 1+IDsPerApp {
+		t.Fatalf("second app: %v, %+v", err, e.rt.starts[2])
+	}
+
+	in, err = e.w.StopVersion(ctx, "shop", "v1")
+	if err != nil || in.State != apps.StateStopped || e.rt.running(name) {
+		t.Fatalf("stop: %+v %v", in, err)
+	}
+	in, err = e.w.StartVersion(ctx, "shop", "v1")
+	if err != nil || in.State != apps.StateRunning || !e.rt.running(name) {
+		t.Fatalf("start: %+v %v", in, err)
+	}
+
+	logs := e.w.logPath("shop", "v1")
+	os.WriteFile(logs, []byte("x\n"), 0o600)
+	if err := e.w.RemoveVersion(ctx, "shop", "v1"); err != nil {
+		t.Fatal(err)
+	}
+	if e.rt.running(name) {
+		t.Error("the removed version still runs")
+	}
+	if _, err := os.Stat(logs); !os.IsNotExist(err) {
+		t.Error("the log of a removed version is kept")
+	}
+	if _, err := e.w.Get("shop", "v1"); !isStatus(err, statusNotFound) {
+		t.Errorf("get after remove: %v", err)
+	}
+	// The last version takes the app's folder and slot with it.
+	if err := e.w.RemoveVersion(ctx, "shop", "v2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(e.w.appDir("shop")); !os.IsNotExist(err) {
+		t.Error("the folder of a removed app is kept")
+	}
+	e.w.mu.Lock()
+	_, hasSlot := e.w.slots["shop"]
+	e.w.mu.Unlock()
+	if hasSlot {
+		t.Error("the slot of a removed app is kept")
+	}
+}
+
+func isStatus(err error, status int) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && ae.status == status
+}
+
+func TestReplaceWithNewSpec(t *testing.T) {
+	e := start(t, t.TempDir(), nil)
+	ctx := context.Background()
+	if _, err := e.w.RunVersion(ctx, "shop", "v1", spec()); err != nil {
+		t.Fatal(err)
+	}
+	s := spec()
+	s.Env["MODE"] = "staging"
+	in, err := e.w.RunVersion(ctx, "shop", "v1", s)
+	if err != nil || in.State != apps.StateRunning {
+		t.Fatalf("replace: %+v %v", in, err)
+	}
+	if e.rt.startCount() != 2 || !strings.Contains(e.rt.envSeen[containerName("shop", "v1")], "MODE=staging") {
+		t.Fatalf("the container was not made again with the new spec (%d starts)", e.rt.startCount())
+	}
+}
+
+func TestCrashRestartAndCrashLoop(t *testing.T) {
+	e := start(t, t.TempDir(), nil)
+	ctx := context.Background()
+	if _, err := e.w.RunVersion(ctx, "shop", "v1", spec()); err != nil {
+		t.Fatal(err)
+	}
+	name := containerName("shop", "v1")
+	var waits []time.Duration
+	for i := 1; i <= apps.CrashLoopCount; i++ {
+		e.rt.crash(name, Ended{ExitCode: 3})
+		waitFor(t, "the crash to be noticed", func() bool {
+			in, _ := e.w.Get("shop", "v1")
+			return in.State == apps.StateRestarting || in.State == apps.StateCrashLoop
+		})
+		in, _ := e.w.Get("shop", "v1")
+		retry, _ := time.Parse(time.RFC3339, in.RetryAt)
+		waits = append(waits, retry.Sub(e.clock.Now()))
+		if in.ExitCode != 3 || !strings.Contains(in.Message, "exit code 3") {
+			t.Errorf("crash %d: %+v", i, in)
+		}
+		if i < apps.CrashLoopCount && in.State != apps.StateRestarting {
+			t.Errorf("crash %d: state %s", i, in.State)
+		}
+		if i == apps.CrashLoopCount && (in.State != apps.StateCrashLoop || !strings.Contains(in.Message, "5 times")) {
+			t.Errorf("not reported as a crash loop: %+v", in)
+		}
+		// Not before its pause is over.
+		time.Sleep(30 * time.Millisecond)
+		if e.rt.running(name) {
+			t.Fatalf("crash %d: started again at once", i)
+		}
+		e.clock.add(waits[len(waits)-1])
+		waitFor(t, "the restart", func() bool {
+			in, _ := e.w.Get("shop", "v1")
+			return e.rt.running(name) && in.State == apps.StateRunning
+		})
+	}
+	if !slices.Equal(waits, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, time.Minute}) {
+		t.Errorf("pauses: %v", waits)
+	}
+	in, _ := e.w.Get("shop", "v1")
+	if in.Restarts != apps.CrashLoopCount || in.State != apps.StateRunning {
+		t.Errorf("after the restarts: %+v", in)
+	}
+	if st := e.w.Status(); st.Running != 1 {
+		t.Errorf("status: %+v", st)
+	}
+
+	// Running long enough without a crash starts the pauses over.
+	e.clock.add(apps.RestartReset)
+	time.Sleep(30 * time.Millisecond)
+	e.rt.crash(name, Ended{ExitCode: 137, OutOfMemory: true})
+	waitFor(t, "the crash", func() bool { in, _ := e.w.Get("shop", "v1"); return in.State == apps.StateRestarting })
+	in, _ = e.w.Get("shop", "v1")
+	retry, _ := time.Parse(time.RFC3339, in.RetryAt)
+	if retry.Sub(e.clock.Now()) != time.Second || !in.OutOfMemory || !strings.Contains(in.Message, "512 MB of memory") {
+		t.Errorf("after a long run: %+v", in)
+	}
+}
+
+func TestStartFailureIsReported(t *testing.T) {
+	e := start(t, t.TempDir(), nil)
+	e.rt.failStart = errors.New("port is already allocated")
+	in, err := e.w.RunVersion(context.Background(), "shop", "v1", spec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in.State != apps.StateFailed || !strings.Contains(in.Message, "port is already allocated") || in.RetryAt == "" {
+		t.Fatalf("instance: %+v", in)
+	}
+	if st := e.w.Status(); st.Failing != 1 {
+		t.Errorf("status: %+v", st)
+	}
+	e.rt.mu.Lock()
+	e.rt.failStart = nil
+	e.rt.mu.Unlock()
+	e.clock.add(time.Second)
+	waitFor(t, "the retry", func() bool { return e.rt.running(containerName("shop", "v1")) })
+}
+
+func TestStateSurvivesRestart(t *testing.T) {
+	work := t.TempDir()
+	e := start(t, work, nil)
+	ctx := context.Background()
+	if _, err := e.w.RunVersion(ctx, "shop", "v1", spec()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.w.RunVersion(ctx, "shop", "v2", spec()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.w.StopVersion(ctx, "shop", "v2"); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(filepath.Join(work, dirState, stateFile))
+	if err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("state file: %v %v", st, err)
+	}
+	e.close()
+
+	// A new run of the service (the containers survived, as after a crash
+	// of the service): it removes them and makes again what should run.
+	rt := e.rt
+	e2 := start(t, work, rt)
+	waitFor(t, "v1 to run again", func() bool { in, _ := e2.w.Get("shop", "v1"); return in.State == apps.StateRunning })
+	in, err := e2.w.Get("shop", "v2")
+	if err != nil || in.State != apps.StateStopped || rt.running(containerName("shop", "v2")) {
+		t.Fatalf("v2 after the restart: %+v %v", in, err)
+	}
+	in, _ = e2.w.Get("shop", "v1")
+	if in.Upstream != "127.0.0.1:20000" {
+		t.Errorf("the port changed: %s", in.Upstream)
+	}
+	if !slices.Contains(rt.stops, containerName("shop", "v1")) {
+		t.Error("the container of the earlier run was not removed first")
+	}
+	if got := rt.envSeen[containerName("shop", "v1")]; !strings.Contains(got, "API_KEY=s3cr3t-value") {
+		t.Error("the variables did not survive the restart")
+	}
+}
+
+func TestBadStateIsNotRun(t *testing.T) {
+	work := t.TempDir()
+	start(t, work, nil).close() // makes the areas with their projects
+	bad := `{"slots":{"shop":0,"../x":1},"versions":[
+	 {"app":"shop","version":"v1","spec":{"image":"sha256:` + strings.Repeat("1", 64) + `","port":3000,"limits":{}},"desired":"running","host_port":20000},
+	 {"app":"shop","version":"v2","spec":{"image":"docker.io/evil","port":3000,"limits":{}},"desired":"running","host_port":20001},
+	 {"app":"shop","version":"v3","spec":{"image":"sha256:` + strings.Repeat("1", 64) + `","port":3000,"limits":{}},"desired":"running","host_port":80},
+	 {"app":"other","version":"v1","spec":{"image":"sha256:` + strings.Repeat("1", 64) + `","port":3000,"limits":{}},"desired":"running","host_port":20002}]}`
+	os.WriteFile(filepath.Join(work, dirState, stateFile), []byte(bad), 0o600)
+	e := start(t, work, nil)
+	waitFor(t, "v1", func() bool { return e.rt.running(containerName("shop", "v1")) })
+	if list := e.w.List(); len(list) != 1 {
+		t.Fatalf("versions: %+v", list)
+	}
+}
+
+func TestFilterLostStopsEverything(t *testing.T) {
+	e := start(t, t.TempDir(), nil)
+	ctx := context.Background()
+	if _, err := e.w.RunVersion(ctx, "shop", "v1", spec()); err != nil {
+		t.Fatal(err)
+	}
+	e.guard.set(errors.New("the packet filter for apps is not active"))
+	waitFor(t, "the app to be stopped", func() bool { return !e.rt.running(containerName("shop", "v1")) })
+	st := e.w.Status()
+	if st.Available || st.Reason != apps.UnavailableNetwork {
+		t.Fatalf("status: %+v", st)
+	}
+	in, _ := e.w.Get("shop", "v1")
+	if in.State != apps.StatePaused || in.Desired != apps.DesiredRunning {
+		t.Errorf("instance: %+v", in)
+	}
+	if _, err := e.w.RunVersion(ctx, "shop", "v2", spec()); !isStatus(err, statusUnavailable) {
+		t.Errorf("run without the filter: %v", err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	if e.rt.running(containerName("shop", "v1")) {
+		t.Fatal("an app runs without the filter")
+	}
+	// Back: the service recovers (the test does what the 15 s retry does).
+	e.guard.set(nil)
+	if err := e.w.recover(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the app to run again", func() bool { return e.rt.running(containerName("shop", "v1")) })
+}
+
+func TestRefusals(t *testing.T) {
+	e := start(t, t.TempDir(), nil)
+	ctx := context.Background()
+	for _, tt := range []struct {
+		app, version string
+		spec         apps.Spec
+		status       int
+	}{
+		{"Shop", "v1", spec(), statusBadRequest},
+		{"shop", "v1/../x", spec(), statusBadRequest},
+		{"shop", "v1", apps.Spec{Image: "docker.io/library/node:22", Port: 3000}, statusBadRequest},
+		{"shop", "v1", apps.Spec{Image: testImage, Port: 0}, statusBadRequest},
+		{"shop", "v1", apps.Spec{Image: testImage, Port: 3000, Env: map[string]string{"A": "line\nbreak"}}, statusBadRequest},
+		{"shop", "v1", apps.Spec{Image: testImage, Port: 3000, Env: map[string]string{"1A": "x"}}, statusBadRequest},
+		{"shop", "v1", apps.Spec{Image: testImage, Port: 3000, Limits: apps.Limits{MemoryBytes: 1 << 20}}, statusBadRequest},
+		{"shop", "v1", apps.Spec{Image: "sha256:" + strings.Repeat("2", 64), Port: 3000}, statusNotFound},
+	} {
+		if _, err := e.w.RunVersion(ctx, tt.app, tt.version, tt.spec); !isStatus(err, tt.status) {
+			t.Errorf("%s/%s %v: %v, want %d", tt.app, tt.version, tt.spec, err, tt.status)
+		} else if strings.Contains(err.Error(), "line\nbreak") {
+			t.Errorf("the error repeats a value: %v", err)
+		}
+	}
+	// Limits above the maxima are lowered to them (half the memory).
+	s := spec()
+	s.Limits = apps.Limits{MemoryBytes: 64 << 30, CPUMillis: 64000}
+	in, err := e.w.RunVersion(ctx, "big", "1", s)
+	if err != nil || in.Limits.MemoryBytes != 2<<30 || in.Limits.CPUMillis != 2000 {
+		t.Fatalf("limits: %+v %v", in.Limits, err)
+	}
+	// Versions per app, apps, ports.
+	for i := 2; i <= apps.MaxVersionsPerApp; i++ {
+		if _, err := e.w.RunVersion(ctx, "big", strings.Repeat("v", i), spec()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.w.RunVersion(ctx, "big", "one-more", spec()); !isStatus(err, statusTooMany) {
+		t.Errorf("versions per app: %v", err)
+	}
+	// 5 ports: 4 taken by big, 1 left.
+	if _, err := e.w.RunVersion(ctx, "a2", "1", spec()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.w.RunVersion(ctx, "a3", "1", spec()); !isStatus(err, statusTooMany) || !strings.Contains(err.Error(), "ports") {
+		t.Errorf("ports: %v", err)
+	}
+	e2 := start(t, t.TempDir(), nil)
+	for _, app := range []string{"a1", "a2", "a3"} {
+		if _, err := e2.w.RunVersion(ctx, app, "1", spec()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e2.w.RunVersion(ctx, "a4", "1", spec()); !isStatus(err, statusTooMany) {
+		t.Errorf("apps: %v", err)
+	}
+}
+
+func TestOrphanContainersAreRemoved(t *testing.T) {
+	e := start(t, t.TempDir(), nil)
+	e.rt.mu.Lock()
+	e.rt.containers["ownpanel-app-ghost_1"] = &fakeContainer{running: true}
+	e.rt.mu.Unlock()
+	waitFor(t, "the orphan to go", func() bool { return !e.rt.running("ownpanel-app-ghost_1") })
+}
+
+func TestResolversReachRunningApps(t *testing.T) {
+	e := start(t, t.TempDir(), nil)
+	if _, err := e.w.RunVersion(context.Background(), "shop", "v1", spec()); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(e.cfg.Resolvers, []byte("198.51.100.7\n"), 0o644)
+	e.w.updateResolvers(context.Background())
+	e.rt.mu.Lock()
+	got := e.rt.resolvers[containerName("shop", "v1")]
+	e.rt.mu.Unlock()
+	if !slices.Equal(got, []netip.Addr{netip.MustParseAddr("198.51.100.7")}) {
+		t.Errorf("resolvers: %v", got)
+	}
+}
+
+func TestLog(t *testing.T) {
+	e := start(t, t.TempDir(), nil)
+	if _, err := e.w.RunVersion(context.Background(), "shop", "v1", spec()); err != nil {
+		t.Fatal(err)
+	}
+	raw := "2026-11-28T12:00:00.1+00:00 stdout F listening on 3000\n" +
+		"2026-11-28T12:00:01.1+00:00 stderr P key is s3cr3t-\n" +
+		"2026-11-28T12:00:01.2+00:00 stderr F value\n" +
+		"garbage\n"
+	os.WriteFile(e.w.logPath("shop", "v1"), []byte(raw), 0o600)
+	var b strings.Builder
+	if err := e.w.Log("shop", "v1", 0, &b); err != nil {
+		t.Fatal(err)
+	}
+	want := "2026-11-28T12:00:00.1+00:00 listening on 3000\n2026-11-28T12:00:01.1+00:00 key is ***\n"
+	if b.String() != want {
+		t.Errorf("log:\n%q\nwant\n%q", b.String(), want)
+	}
+	// Only the end, from a whole line on.
+	var long strings.Builder
+	for i := range 1000 {
+		long.WriteString("2026-11-28T12:00:00.1+00:00 stdout F line " + strings.Repeat("x", i%7) + "\n")
+	}
+	os.WriteFile(e.w.logPath("shop", "v1"), []byte(long.String()), 0o600)
+	b.Reset()
+	e.w.Log("shop", "v1", 200, &b)
+	if b.Len() > 200 || !strings.HasPrefix(b.String(), "2026-") || !strings.HasSuffix(b.String(), "\n") {
+		t.Errorf("tail: %q", b.String())
+	}
+}
+
+func TestMaskSecrets(t *testing.T) {
+	got := maskSecrets("abc abcdef xyz", []string{"abc", "abcd", "abcdef"})
+	if got != "abc *** xyz" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestHandler(t *testing.T) {
+	e := start(t, t.TempDir(), nil)
+	srv := httptest.NewServer(e.w.Handler())
+	defer srv.Close()
+	do := func(method, path, body string) (*http.Response, string) {
+		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, _ := io.ReadAll(resp.Body)
+		return resp, string(data)
+	}
+	body, _ := json.Marshal(spec())
+	resp, text := do("PUT", "/apps/shop/v1", string(body))
+	if resp.StatusCode != 200 || !strings.Contains(text, `"state":"running"`) || strings.Contains(text, "s3cr3t") {
+		t.Fatalf("put: %d %s", resp.StatusCode, text)
+	}
+	// Unknown fields (a mount, an option of the runtime) are refused, and
+	// the answer does not quote the request.
+	resp, text = do("PUT", "/apps/shop/v2", `{"image":"`+testImage+`","port":1,"volumes":["/:/host"],"secrets":{"K":"s3cr3t-value"}}`)
+	if resp.StatusCode != 400 || strings.Contains(text, "host") || strings.Contains(text, "s3cr3t") {
+		t.Errorf("unknown field: %d %s", resp.StatusCode, text)
+	}
+	resp, text = do("GET", "/apps", "")
+	if resp.StatusCode != 200 || !strings.Contains(text, `"upstream":"127.0.0.1:20000"`) || strings.Contains(text, "s3cr3t") || strings.Contains(text, "production") {
+		t.Errorf("list: %d %s", resp.StatusCode, text)
+	}
+	if resp, _ = do("GET", "/apps/shop/v1/log?bytes=x", ""); resp.StatusCode != 400 {
+		t.Errorf("log with a bad size: %d", resp.StatusCode)
+	}
+	if resp, _ = do("GET", "/apps/shop/nope/log", ""); resp.StatusCode != 404 {
+		t.Errorf("log of an unknown version: %d", resp.StatusCode)
+	}
+	if resp, _ = do("POST", "/apps/shop/v1/stop", ""); resp.StatusCode != 200 {
+		t.Errorf("stop: %d", resp.StatusCode)
+	}
+	if resp, _ = do("DELETE", "/apps/shop/v1", ""); resp.StatusCode != 204 {
+		t.Errorf("delete: %d", resp.StatusCode)
+	}
+	resp, text = do("GET", "/status", "")
+	if resp.StatusCode != 200 || !strings.Contains(text, `"available":true`) || !strings.Contains(text, `"max_apps":3`) {
+		t.Errorf("status: %d %s", resp.StatusCode, text)
+	}
+	resp, text = do("GET", "/images", "")
+	if resp.StatusCode != 200 || !strings.Contains(text, testImage) {
+		t.Errorf("images: %d %s", resp.StatusCode, text)
+	}
+}
+
+func TestClientAgainstHandler(t *testing.T) {
+	e := start(t, t.TempDir(), nil)
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	if len(sock) > 100 {
+		t.Skip("temporary path too long for a socket")
+	}
+	ln, err := Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: e.w.Handler()}
+	go srv.Serve(ln)
+	defer srv.Close()
+	c := apps.NewClient(sock)
+	ctx := context.Background()
+	in, err := c.Run(ctx, "shop", "v1", spec())
+	if err != nil || in.State != apps.StateRunning {
+		t.Fatalf("run: %+v %v", in, err)
+	}
+	if _, err := c.Get(ctx, "shop", "nope"); !apps.IsNotFound(err) {
+		t.Errorf("get unknown: %v", err)
+	}
+	if _, err := c.Run(ctx, "../etc", "v1", spec()); err == nil {
+		t.Error("the client sent an invalid name")
+	}
+	if list, err := c.List(ctx); err != nil || len(list) != 1 {
+		t.Errorf("list: %v %v", list, err)
+	}
+	if _, err := c.Stop(ctx, "shop", "v1"); err != nil {
+		t.Error(err)
+	}
+	if err := c.Remove(ctx, "shop", "v1"); err != nil {
+		t.Error(err)
+	}
+	if err := c.Remove(ctx, "shop", "v1"); err != nil {
+		t.Errorf("removing twice: %v", err)
+	}
+	st, err := c.Status(ctx)
+	if err != nil || !st.Available {
+		t.Errorf("status: %+v %v", st, err)
+	}
+}

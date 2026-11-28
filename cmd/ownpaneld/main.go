@@ -5,6 +5,7 @@
 //	ownpaneld backup -data <dir> -out <file>     write a backup archive (with -mail-data, -no-mail)
 //	ownpaneld mail [flags]                       run the mail service
 //	ownpaneld build-worker [flags]               run the build service
+//	ownpaneld app-service [flags]                run the app service
 //	ownpaneld version                            print the version
 package main
 
@@ -74,10 +75,12 @@ func main() {
 		err = runMail(args)
 	case "build-worker":
 		err = runBuildWorker(args)
+	case "app-service":
+		err = runAppService(args)
 	case "version":
 		fmt.Println(version)
 	default:
-		err = fmt.Errorf("unknown command %q (use serve, backup, mail, build-worker or version)", cmd)
+		err = fmt.Errorf("unknown command %q (use serve, backup, mail, build-worker, app-service or version)", cmd)
 	}
 	if err != nil {
 		slog.Error("fatal", "err", err)

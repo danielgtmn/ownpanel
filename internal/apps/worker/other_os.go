@@ -1,0 +1,64 @@
+//go:build !linux
+
+package worker
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/netip"
+	"os"
+
+	"github.com/danielgtmn/ownpanel/internal/apps"
+	"github.com/danielgtmn/ownpanel/internal/sandbox"
+)
+
+// On other systems apps are unavailable; the types exist so the daemon
+// builds everywhere.
+
+// Podman is only implemented on Linux.
+type Podman struct {
+	Bin, Home, RunDir, Work string
+	Log                     *slog.Logger
+}
+
+var errNotLinux = unavailable(apps.UnavailableSystem, "apps only run on Linux")
+
+// Check implements Runtime.
+func (p *Podman) Check(context.Context, int) (RuntimeInfo, error) { return RuntimeInfo{}, errNotLinux }
+
+// Containers implements Runtime.
+func (p *Podman) Containers(context.Context) ([]Container, error) { return nil, errNotLinux }
+
+// Start implements Runtime.
+func (p *Podman) Start(context.Context, Start) error { return errNotLinux }
+
+// Ended implements Runtime.
+func (p *Podman) Ended(context.Context, string) (Ended, error) { return Ended{}, errNotLinux }
+
+// Stop implements Runtime.
+func (p *Podman) Stop(context.Context, string) error { return errNotLinux }
+
+// Images implements Runtime.
+func (p *Podman) Images(context.Context) ([]apps.Image, error) { return nil, errNotLinux }
+
+// HasImage implements Runtime.
+func (p *Podman) HasImage(context.Context, string) (bool, error) { return false, errNotLinux }
+
+// SetResolvers implements Runtime.
+func (p *Podman) SetResolvers(context.Context, string, []netip.Addr) error { return errNotLinux }
+
+// RemoveTree implements Runtime.
+func (p *Podman) RemoveTree(_ context.Context, dir string) error { return os.RemoveAll(dir) }
+
+// LoadImage is only implemented on Linux.
+func (p *Podman) LoadImage(context.Context, string) (string, error) { return "", errNotLinux }
+
+// FilterGuard is only implemented on Linux.
+type FilterGuard struct{}
+
+// Protected implements Guard.
+func (FilterGuard) Protected() error { return errors.New("apps only run on Linux") }
+
+// NewDisk returns the app disk.
+func NewDisk() Disk { return sandbox.QuotaDisk{Name: "app disk"} }
