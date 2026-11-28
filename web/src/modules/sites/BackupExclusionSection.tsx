@@ -1,15 +1,13 @@
 import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
 import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
-import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
-import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
 import { Section } from '../../shared/ui/index.ts'
-import { setSiteBackupExcluded } from './api.ts'
+import { changeSiteBackup } from './backupExclusion.ts'
 import type { Site } from './types.ts'
 
 /**
  * Leaves the site out of every backup, or takes it in again. The page shows
- * it only while backups are set up and the person may change the site
+ * it only while a target backs up sites and the person may change the site
  * (site.backups).
  */
 export function BackupExclusionSection({ site, onChanged }: { site: Site; onChanged: () => Promise<void> }) {
@@ -19,16 +17,10 @@ export function BackupExclusionSection({ site, onChanged }: { site: Site; onChan
   async function change(next: boolean) {
     setBusy(true)
     try {
-      await setSiteBackupExcluded(site.name, next)
-      toast.success(
-        next ? `${site.name} is left out of backups from now on.` : `${site.name} is backed up again from the next backup on.`,
-      )
-    } catch (error) {
-      if (isSavedButNotApplied(error)) toast.warning(errorMessage(error))
-      else toast.error(errorMessage(error))
+      await changeSiteBackup(site.name, next, onChanged)
+    } finally {
+      setBusy(false)
     }
-    await onChanged()
-    setBusy(false)
   }
 
   return (

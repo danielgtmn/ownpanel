@@ -1,9 +1,7 @@
 import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
 import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
-import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
-import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
-import { setMailboxBackupExcluded } from './api.ts'
+import { changeMailboxBackup } from './backupExclusion.ts'
 import type { Mailbox } from './types.ts'
 
 // MailboxBackupSwitch leaves a mailbox out of every backup, or takes it in
@@ -16,18 +14,10 @@ export function MailboxBackupSwitch({ mailbox, onChanged }: { mailbox: Mailbox; 
   async function change(next: boolean) {
     setBusy(true)
     try {
-      await setMailboxBackupExcluded(mailbox.id, next)
-      toast.success(
-        next
-          ? `${mailbox.address} is left out of backups from now on.`
-          : `${mailbox.address} is backed up again from the next backup on.`,
-      )
-    } catch (error) {
-      if (isSavedButNotApplied(error)) toast.warning(errorMessage(error))
-      else toast.error(errorMessage(error))
+      await changeMailboxBackup(mailbox, next, onChanged)
+    } finally {
+      setBusy(false)
     }
-    await onChanged()
-    setBusy(false)
   }
 
   return (
@@ -36,7 +26,9 @@ export function MailboxBackupSwitch({ mailbox, onChanged }: { mailbox: Mailbox; 
         <SwitchThumb />
       </Switch>
       <div className="choice-text">
-        <FieldLabel>Leave out of backups</FieldLabel>
+        <FieldLabel>
+          Leave<span className="visually-hidden"> {mailbox.address}</span> out of backups
+        </FieldLabel>
         <FieldDescription>
           Its mail, calendars and contacts are not in backups made from now on, so they can't be brought back from
           there.

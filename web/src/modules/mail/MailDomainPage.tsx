@@ -26,7 +26,7 @@ import { AliasDialog } from './AliasDialog.tsx'
 import {
   activateMailDomain,
   appleProfileHref,
-  backupsSetUp,
+  mailBackedUp,
   checkMailDomain,
   createAlias,
   createAppPassword,
@@ -190,7 +190,7 @@ function MailboxRow({
 }: {
   mailbox: Mailbox
   isAdmin: boolean
-  // Backups are set up (true), are not (false) or it isn't known (null).
+  // Mail is backed up (true), is not (false) or it isn't known (null).
   backups: boolean | null
   importsVersion: number
   restoreVersion: number
@@ -386,8 +386,8 @@ function startDownload(href: string) {
 function MailboxesSection({ domain, onChange }: { domain: string; onChange: () => void }) {
   const mailboxes = useResource(() => listMailboxes(domain), `mailboxes:${domain}`)
   const { isAdmin } = useSession()
-  // Only admins can see whether a backup target exists; for others it isn't known.
-  const backupTargets = useResource(() => (isAdmin ? backupsSetUp() : Promise.resolve(null)), `backups-set-up:${isAdmin}`)
+  // Only admins can see whether a backup target backs up mail; for others it isn't known.
+  const backupTargets = useResource(() => (isAdmin ? mailBackedUp() : Promise.resolve(null)), `mail-backed-up:${isAdmin}`)
   const backups = backupTargets.status === 'ready' ? backupTargets.data : isAdmin ? false : null
   const [creating, setCreating] = useState(false)
   const [passwordFor, setPasswordFor] = useState<Mailbox | null>(null)

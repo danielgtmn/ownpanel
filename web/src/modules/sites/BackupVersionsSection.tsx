@@ -25,7 +25,9 @@ type State =
 /**
  * Versions of the site that are no longer on the server but still in a
  * backup. Looking through the backups takes a while, so it starts only
- * when asked.
+ * when asked. The site page gives it a new key when the site is left out
+ * of backups or taken in again, so a list looked up before (and a look
+ * still under way) is dropped.
  */
 export function BackupVersionsSection({ site, excluded, onRestored }: BackupVersionsSectionProps) {
   const [state, setState] = useState<State>({ kind: 'idle' })
@@ -109,7 +111,11 @@ export function BackupVersionList({ data, onRestore }: { data: BackupVersions; o
       {data.excluded ? (
         <p className="muted">
           This site is left out of backups, so backups made since then hold none of its versions.
-          {data.versions.length === 0 ? ' No versions from before were found either.' : ' These are from before.'}
+          {data.versions.length > 0
+            ? ' These are from before.'
+            : data.problems.length === 0
+              ? ' No versions from before were found either.'
+              : ' No versions from before were found in the backups that could be read.'}
         </p>
       ) : null}
       {data.versions.length === 0 ? (
