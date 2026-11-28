@@ -32,6 +32,15 @@ const (
 	SecureSessionCookie = "__Host-ownpanel_session"
 )
 
+// A sign-in that waits for a two-factor code keeps its one-time token in
+// PendingCookie (SecurePendingCookie over HTTPS, see SecureSessionCookie)
+// for a few minutes. It is not a session: it only works for
+// POST /api/login/two-factor.
+const (
+	PendingCookie       = "ownpanel_pending"
+	SecurePendingCookie = "__Host-ownpanel_pending"
+)
+
 // CSRFHeader must be sent (with value "1") on every changing request that
 // is authenticated by the session cookie. Other sites cannot set custom
 // headers without a CORS preflight, which this API never allows.
@@ -247,6 +256,22 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, secret string) {
 
 func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	writeSessionCookie(w, sessionCookieName(r), "", -1, isHTTPS(r))
+}
+
+// pendingCookieName is the cookie that holds a waiting sign-in for r.
+func pendingCookieName(r *http.Request) string {
+	if isHTTPS(r) {
+		return SecurePendingCookie
+	}
+	return PendingCookie
+}
+
+func setPendingCookie(w http.ResponseWriter, r *http.Request, token string, ttl time.Duration) {
+	writeSessionCookie(w, pendingCookieName(r), token, max(int(ttl/time.Second), 1), isHTTPS(r))
+}
+
+func clearPendingCookie(w http.ResponseWriter, r *http.Request) {
+	writeSessionCookie(w, pendingCookieName(r), "", -1, isHTTPS(r))
 }
 
 // decodeJSON reads a JSON body into v; on failure it answers 400 with

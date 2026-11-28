@@ -7,6 +7,8 @@ export type User = {
   email: string
   role: Role
   created_at: string
+  // Two-factor sign-in is on (a code from an app after the password).
+  two_factor?: boolean
 }
 
 export type SessionInfo = {

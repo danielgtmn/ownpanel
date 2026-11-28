@@ -7,7 +7,7 @@
 | **Admin** | see and manage all sites; manage users; read the activity log; plus everything a member can |
 | **Member** | create sites and see and manage only the sites they created; change their own password and e-mail address; create access tokens; connect their own DNS accounts |
 
-The first admin is created during setup. Admins add further people under **People** (`POST /api/users`) with a name, an optional e-mail address, a password and a role. Admins can change a person's role, e-mail address or password, and delete a person.
+The first admin is created during setup. Admins add further people under **People** (`POST /api/users`) with a name, an optional e-mail address, a password and a role. Admins can change a person's role, e-mail address or password, turn off their two-factor sign-in, and delete a person.
 
 Refused by design:
 
@@ -46,6 +46,20 @@ While no user exists, ownpaneld writes a one-time code to `<data>/setup-code` (m
 - Signing out ends the session. **Sign out everywhere** in the account menu ends all of your sessions on every device, this one included; access tokens keep working. Expired sessions are cleaned up whenever someone signs in.
 
 Requests made with the cookie that change something must send the header `X-Ownpanel-Request: 1`; see [[API|API]].
+
+## Two-factor sign-in
+
+Everyone can turn on two-factor sign-in for their own account under **Two-factor sign-in** in the account menu. Signing in then takes the password and a 6-digit code from an authenticator app (Google Authenticator, Microsoft Authenticator, Aegis, 1Password, …), so a password alone is not enough.
+
+- **Turning it on:** scan the QR code with the app (or type in the key shown below it), then enter a code from the app to confirm. The panel then shows **10 backup codes** once. Each one signs in one time instead of a code from the app, for when the phone is lost; keep them apart from the phone.
+- **Signing in:** after the right password the sign-in page asks for the code. It may take an app code or a backup code. The waiting sign-in lasts 5 minutes; then sign in with the password again. Each app code works once, and codes from the 30 seconds before and after are accepted for clocks that are a little off.
+- **New backup codes** and **Turn off** in the same dialog need a code from the app or a backup code, so a computer left signed in is not enough.
+- **Codes are limited** to 5 tries per person within 15 minutes, for turning it on, signing in, new backup codes and turning it off together; a right code starts the count again. After that, codes are refused (`429`) until the window passes.
+- **Lost the phone and the backup codes:** an admin turns it off for that person under **People** (**Turn off two-factor sign-in**) after checking who asks. People shows who has it on. Admins cannot do this for themselves (that needs a code); another admin can.
+- **Access tokens are not affected**: they never sign in with a password, so scripts and MCP keep working with two-factor sign-in on. Managing your own two-factor sign-in needs a password sign-in, not a token; an admin turning it off for someone else follows the rules of the other admin changes to people.
+- The key the app shares with the panel is stored encrypted with `<data>/secret.key`. **Back that file up**: without it (for example after restoring only the database), nobody with two-factor sign-in can sign in ("cannot be checked right now"; the reason is in the server log) until an admin turns it off for them. Backup codes are stored only as hashes.
+
+Passkeys are not supported yet.
 
 ## Login throttling
 
@@ -92,7 +106,7 @@ Access tokens let scripts, CI and AI agents use the API and MCP without a passwo
 | List DNS connections | yes | yes | yes | no |
 | Choose which DNS domains are in the panel | yes | no | yes | no |
 | Manage access tokens | yes | no | no | no |
-| Change own password or e-mail address | yes | no | no | no |
+| Change own password or e-mail address, two-factor sign-in | yes | no | no | no |
 | List, create, change, delete users; read activity log | admins only | no | admins only | no |
 
 Notes:
@@ -109,13 +123,14 @@ Admins can read the newest entries (web interface: **Activity**; API: `GET /api/
 | Action | When |
 |---|---|
 | `setup` | first admin created |
-| `account.login` | someone signed in |
+| `account.login` | someone signed in (detail "with two-factor sign-in" when a code was entered) |
+| `account.two_factor` | someone turned their two-factor sign-in on or off, or made new backup codes |
 | `account.password` | someone changed their own password |
 | `account.email` | someone changed or removed their own e-mail address |
 | `account.password_reset` | a person chose a new password with a link from an e-mail (entries from before ownpanel named the person show "Someone") |
 | `account.password_reset_failed` | a link to choose a new password could not be sent |
 | `account.logout_everywhere` | someone signed out everywhere |
-| `user.create`, `user.update`, `user.delete` | admin changes to people |
+| `user.create`, `user.update`, `user.delete` | admin changes to people (including turning off someone's two-factor sign-in) |
 | `token.create`, `token.delete` | token created or revoked |
 | `site.create`, `site.domains`, `site.delete` | site changes |
 | `site.publish`, `site.make-live` | new version, version switched |

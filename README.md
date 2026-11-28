@@ -274,7 +274,9 @@ its own, ready for a site, a redirect or e-mail, without anything at a provider.
 **Secrets.** API tokens are stored in the database encrypted (AES-256-GCM)
 with a key in `<data>/secret.key`, created on first start (mode 0600). The
 API never returns a token after it was added. Without that file the stored
-tokens cannot be used; connections then have to be added again.
+tokens cannot be used; connections then have to be added again. The same key
+encrypts the keys of two-factor sign-in (optional per account: a code from
+an authenticator app or a backup code after the password).
 
 ## Install on a server
 

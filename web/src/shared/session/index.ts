@@ -1,4 +1,4 @@
-export { signInErrorMessage } from './messages.ts'
+export { codeErrorMessage, signInErrorMessage } from './messages.ts'
 export { useSession, type Session } from './context.ts'
 export { SessionProvider } from './SessionProvider.tsx'
 export {
@@ -13,7 +13,9 @@ export {
   setOwnEmail,
   signIn,
   subscribeSession,
+  verifySignIn,
   type SessionState,
+  type SignInResult,
 } from './store.ts'
 export { ROLE_LABEL, type Role, type SessionInfo, type User } from './types.ts'
 export {
@@ -27,3 +29,12 @@ export {
   validateUserName,
   type PasswordPairErrors,
 } from './validation.ts'
+export {
+  disableTwoFactor,
+  enableTwoFactor,
+  newBackupCodes,
+  startTwoFactor,
+  twoFactorStatus,
+  type TwoFactorSetup,
+  type TwoFactorStatus,
+} from './twoFactor.ts'

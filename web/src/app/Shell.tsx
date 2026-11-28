@@ -15,6 +15,7 @@ import { useSession } from '../shared/session/index.ts'
 import { EmptyState, MenuIcon } from '../shared/ui/index.ts'
 import { ChangePasswordDialog } from './ChangePasswordDialog.tsx'
 import { EmailAddressDialog } from './EmailAddressDialog.tsx'
+import { TwoFactorDialog } from './TwoFactorDialog.tsx'
 import { defaultModule, moduleFor, visibleModules } from './modules.ts'
 import { lazyPage } from './lazyPage.ts'
 import { ModulePage, PageFrame } from './ModulePage.tsx'
@@ -46,6 +47,7 @@ export function Shell() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [changingPassword, setChangingPassword] = useState(false)
   const [changingEmail, setChangingEmail] = useState(false)
+  const [twoFactor, setTwoFactor] = useState(false)
   const [lastTile, setLastTile] = useState(ALL)
   const mainRef = useRef<HTMLElement>(null)
   const firstRender = useRef(true)
@@ -116,6 +118,7 @@ export function Shell() {
     },
     onChangePassword: () => setChangingPassword(true),
     onChangeEmail: () => setChangingEmail(true),
+    onTwoFactor: () => setTwoFactor(true),
   }
 
   const content = familyDomain ? (
@@ -161,6 +164,7 @@ export function Shell() {
       </main>
       <ChangePasswordDialog open={changingPassword} onOpenChange={setChangingPassword} />
       <EmailAddressDialog open={changingEmail} onOpenChange={setChangingEmail} />
+      <TwoFactorDialog open={twoFactor} onOpenChange={setTwoFactor} />
     </div>
   )
 }
