@@ -150,7 +150,7 @@ Going back with no id returns to the last version before the live one that was l
 
 A version that is no longer kept on the server can still be in a backup, when the server makes [[scheduled backups|Backup-and-Restore#scheduled-backups-in-the-panel]]. Whoever may publish to a site may look for them and get one back:
 
-- Web interface: on the site's page, **Older versions in backups** → **Look in backups**. It lists each version that is in a backup but not on the server, newest first, with the newest backup that holds it, its number of files and size. **Restore** gets one back. (The section is only there when a backup target backs up the files of sites.)
+- Web interface: on the site's page, **Older versions in backups** → **Look in backups**. It lists each version that is in a backup but not on the server, newest first, with the newest backup that holds it, its number of files and size. **Restore** gets one back. (The section is only there when backup targets are set up.)
 - API: `GET /api/sites/{name}/backup-versions`, then `POST /api/sites/{name}/backup-versions/restore` with `{"target", "backup", "version"}` (see [[API|API#sites]]).
 - MCP: `list_site_versions_in_backups`, then `restore_site_version_from_backup`.
 
@@ -167,8 +167,8 @@ in backups. On the site's page, **Backups** → **Leave out of backups**
 leaves its files out of every backup made from now on, so its versions
 cannot be brought back from there; backups made before keep what they
 hold. Switch it off to back it up again from the next backup on. The switch
-is only there when a backup target backs up the files of sites and you
-may change the site (its owner and admins; not a read-only token). Switching
+is only there when backup targets are set up and you may change the
+site (its owner and admins; not a read-only token). Switching
 it on asks first; switching it off happens at once. While a site is left out,
 **Older versions in backups** says so: it can only offer versions from
 backups made before. The activity log notes the change

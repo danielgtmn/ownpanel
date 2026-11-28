@@ -162,17 +162,15 @@ func (j *siteJobs) done(key string) {
 	delete(j.busy, key)
 }
 
-// siteBackupsAvailable: there are backup targets the panel can look in,
-// and at least one of them backs up the files of sites.
+// siteBackupsAvailable: there are backup targets the panel can look in.
+// Any target counts, also one that no longer backs up sites: backups it
+// made before can still hold versions of them.
 func (s *Service) siteBackupsAvailable(ctx context.Context) bool {
 	if s.backups.cfg.Targets == nil || s.secrets == nil {
 		return false
 	}
 	list, err := s.store.BackupTargets(ctx)
-	if err != nil {
-		return false
-	}
-	return slices.ContainsFunc(list, func(t store.BackupTarget) bool { return worker.HasPart(targetParts(t), worker.PartSites) })
+	return err == nil && len(list) > 0
 }
 
 // onServer is the set of versions of a site that are on the server: kept

@@ -474,35 +474,3 @@ func TestRestoreSiteVersionEmpty(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
-
-// A site offers its backups (and leaving it out of them) only while a
-// target backs up the files of sites.
-func TestSiteBackupsNeedATargetWithSites(t *testing.T) {
-	w := newSiteBackupWorld(t)
-	ctx := context.Background()
-	backups := func() bool {
-		t.Helper()
-		v, err := w.svc.Site(ctx, bob, "bobsite")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return v.Backups
-	}
-	if !backups() {
-		t.Fatal("a target backing up everything: want backups")
-	}
-	mailOnly := []string{worker.PartMail}
-	if _, err := w.svc.UpdateBackupTarget(ctx, admin, w.target, BackupTargetChange{Parts: &mailOnly}); err != nil {
-		t.Fatal(err)
-	}
-	if backups() {
-		t.Fatal("no target backs up sites: want no backups")
-	}
-	if _, err := w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "Sites", Settings: s3Settings("b2"),
-		Parts: []string{worker.PartSites}}); err != nil {
-		t.Fatal(err)
-	}
-	if !backups() {
-		t.Fatal("a second target backs up sites: want backups")
-	}
-}
