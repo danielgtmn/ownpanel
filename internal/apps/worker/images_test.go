@@ -170,3 +170,37 @@ func TestLoadRefusesBadArchives(t *testing.T) {
 		t.Errorf("images: %+v", imgs)
 	}
 }
+
+// TestRunDuringLoad: a version run while its image is still arriving
+// keeps what it runs; the image that arrived is refused and removed
+// (review 2, L-a).
+func TestRunDuringLoad(t *testing.T) {
+	e := start(t, t.TempDir(), nil)
+	ctx := context.Background()
+	archive, id := archiveOf(t, "acme during", 1<<20)
+	pr, pw := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.w.LoadVersionImage(ctx, "acme", "v9", pr)
+		done <- err
+	}()
+	// The load waits for its archive; the version is run meanwhile.
+	pw.Write(archive[:512])
+	if _, err := e.w.RunVersion(ctx, "acme", "v9", spec()); err != nil {
+		t.Fatal(err)
+	}
+	pw.Write(archive[512:])
+	pw.Close()
+	if err := <-done; !isStatus(err, statusConflict) {
+		t.Fatalf("the load after the run: %v", err)
+	}
+	if has, _ := e.rt.HasImage(ctx, id); has {
+		t.Error("the refused image stayed")
+	}
+	imgs, _ := e.w.Images(ctx)
+	for _, i := range imgs {
+		if len(i.Kept) > 0 {
+			t.Errorf("an image is kept: %+v", i)
+		}
+	}
+}

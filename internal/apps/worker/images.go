@@ -242,14 +242,23 @@ func (w *Worker) LoadVersionImage(ctx context.Context, app, ver string, body io.
 
 	// The images the app's versions keep or run, with this one, must fit
 	// into its share; else this one goes again.
+	// Again, now that the image is here: the version may have been run
+	// while it arrived. (images.mu, then mu: never the other way round.)
 	w.images.mu.Lock()
 	kept := w.keptLocked()
 	_, taken := kept[keptKey(app, ver)]
+	w.mu.Lock()
+	_, known := w.versions[key{app, ver}]
+	w.mu.Unlock()
+	taken = taken || known
 	if !taken {
 		kept[keptKey(app, ver)] = info.ID
 	}
 	w.images.mu.Unlock()
 	if taken {
+		if !had {
+			w.pruneImage(context.WithoutCancel(ctx), info.ID)
+		}
 		return apps.Image{}, errorf(statusConflict, "version %s of %s has an image already", ver, app)
 	}
 	if err := w.checkImageBudget(ctx, app, ver, info.ID); err != nil {
