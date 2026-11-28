@@ -62,6 +62,9 @@ const (
 	// backupRunningStale: a run reported as under way for longer than this
 	// died without reporting (the service's time limit is shorter).
 	backupRunningStale = 25 * time.Hour
+	// backupRequestStale: a "back up now" not taken up for this long,
+	// while no backup runs, is replaced by a new one.
+	backupRequestStale = 15 * time.Minute
 	// backupFailMailGap: at most one failure mail per target this often.
 	backupFailMailGap = 12 * time.Hour
 	// backupTimeout bounds what the panel does on a target itself.
@@ -114,6 +117,8 @@ type backups struct {
 	// the last failure mail per target went out.
 	recordMu   sync.Mutex
 	failMailed map[string]time.Time
+	// failedRuns were taken in and wait for their mail (recordMu).
+	failedRuns []failedBackupRun
 }
 
 func newBackups(cfg BackupConfig) *backups {
@@ -237,13 +242,17 @@ type BackupTarget struct {
 	Overdue bool `json:"overdue"`
 	// Running is the run under way; Requested: "back up now" waits for
 	// the worker.
-	Running    *BackupRunning `json:"running"`
-	Requested  bool           `json:"requested"`
-	CheckedAt  *time.Time     `json:"checked_at"`
-	CheckError string         `json:"check_error"`
-	CreatedBy  string         `json:"created_by"`
-	CreatedAt  time.Time      `json:"created_at"`
-	UpdatedAt  time.Time      `json:"updated_at"`
+	Running   *BackupRunning `json:"running"`
+	Requested bool           `json:"requested"`
+	// RequestStuck: the "back up now" waited for more than 15 minutes
+	// while no backup ran, so the server's backup service does not take
+	// it up; asking again replaces it.
+	RequestStuck bool       `json:"request_stuck"`
+	CheckedAt    *time.Time `json:"checked_at"`
+	CheckError   string     `json:"check_error"`
+	CreatedBy    string     `json:"created_by"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
 // BackupStatus is everything the backup page shows.
@@ -350,11 +359,11 @@ func backupConfigOf(in BackupTargetSettings, old *target.Config) (target.Config,
 	case target.SFTP:
 		c.Endpoint, c.Region, c.Bucket, c.Prefix, c.PathStyle, c.AccessKeyID, c.SecretAccessKey = "", "", "", "", false, "", ""
 	case target.Local:
-		return target.Config{}, errorf(Invalid, "a local directory can only be used from the command line (ownpaneld backup-target); choose s3 or sftp")
+		return target.Config{}, errorf(Invalid, "backups to a folder on this server can only be set up on the server itself; choose cloud storage or another server")
 	case "":
-		return target.Config{}, errorf(Invalid, "type is missing (s3 or sftp)")
+		return target.Config{}, errorf(Invalid, "choose where the backups go")
 	default:
-		return target.Config{}, errorf(Invalid, "type must be s3 or sftp")
+		return target.Config{}, errorf(Invalid, "choose cloud storage or another server for the backups")
 	}
 	for _, v := range []string{c.Endpoint, c.Region, c.Bucket, c.Prefix, c.AccessKeyID, c.SecretAccessKey, c.Addr,
 		c.User, c.Password, c.PrivateKeyPassphrase, c.Root} {
@@ -366,17 +375,46 @@ func backupConfigOf(in BackupTargetSettings, old *target.Config) (target.Config,
 		return target.Config{}, errorf(Invalid, "the private key is too long")
 	}
 	if len(c.HostKeys) > maxBackupHostKeys {
-		return target.Config{}, errorf(Invalid, "at most %d host keys", maxBackupHostKeys)
+		return target.Config{}, errorf(Invalid, "at most %d server fingerprints", maxBackupHostKeys)
 	}
 	for _, k := range c.HostKeys {
 		if len(k) > maxBackupSetting {
-			return target.Config{}, errorf(Invalid, "a host key is too long")
+			return target.Config{}, errorf(Invalid, "a server fingerprint is too long")
 		}
 	}
 	if err := c.Validate(); err != nil {
-		return target.Config{}, errorf(Invalid, "%s", strings.TrimPrefix(err.Error(), "backup target: "))
+		return target.Config{}, errorf(Invalid, "%s", backupSettingsProblem(err))
 	}
 	return c, nil
+}
+
+// backupSettingsProblems words the problems target.Config.Validate finds
+// for people, after the fields of the panel's form; its own text names
+// settings of the command line. TestBackupSettingsProblems makes every
+// problem it can find appear here.
+var backupSettingsProblems = map[string]string{
+	"region is missing": "enter the region",
+	"bucket is missing": "enter the bucket",
+	"access_key_id and secret_access_key are required":                        "enter the access key and the secret key",
+	"prefix is not a valid name (letters, digits, '-', '_', '.', '/')":        "the folder in the bucket may only contain letters, digits, '-', '_', '.' and '/'",
+	"endpoint must be a base URL such as https://fsn1.your-objectstorage.com": "the storage address must be a web address such as https://fsn1.your-objectstorage.com, without a path",
+	"endpoint must use https (http only on a loopback address, for testing)":  "the storage address must start with https://",
+	"endpoint must use https":                  "the storage address must start with https://",
+	"addr is missing":                          "enter the server",
+	"user is missing":                          "enter the user name",
+	"password or private_key_file is required": "enter a password or a private key",
+	"host_keys is required: the server's public key (see ssh-keyscan)": "enter the server fingerprint, so the panel knows it talks to the right server",
+	"addr must be host or host:port":                                   "the server must be a host name or address, optionally with a port",
+	"root is not a valid directory name":                               "the folder is not a valid folder name",
+}
+
+// backupSettingsProblem is what people are told about invalid settings.
+func backupSettingsProblem(err error) string {
+	if msg, ok := backupSettingsProblems[strings.TrimPrefix(err.Error(), "backup target: ")]; ok {
+		return msg
+	}
+	slog.Warn("backup target settings refused", "err", err)
+	return "the settings are not complete or not valid; check each field"
 }
 
 // splitBackupConfig returns the settings without secrets (JSON) and the
@@ -466,7 +504,7 @@ func backupSchedule(in BackupSchedule) (BackupSchedule, error) {
 		return BackupSchedule{}, errorf(Invalid, "%s", err)
 	}
 	if in.AlertAfterDays < 0 || in.AlertAfterDays > backupMaxAlertDays {
-		return BackupSchedule{}, errorf(Invalid, "alert_after_days must be between 0 (never) and %d", backupMaxAlertDays)
+		return BackupSchedule{}, errorf(Invalid, "the days without a backup before the admins are told must be between 0 (never) and %d", backupMaxAlertDays)
 	}
 	return BackupSchedule{Times: times, AlertAfterDays: in.AlertAfterDays}, nil
 }
@@ -513,17 +551,26 @@ func logTargetError(what, code, text string, c target.Config, key string, args .
 
 // backupRunMessage is what people are told about a run: nothing for a run
 // without problems, else targetProblem of its code.
+// A problem without a code (backupUnknownCode) is not blamed on the target.
 func backupRunMessage(code, cause string) string {
 	switch code {
 	case "":
 		return ""
+	case backupUnknownCode:
+		return "the backup failed; the server log has the details"
 	case worker.CodePruneFailed:
+		if _, known := targetProblems[cause]; !known {
+			return "the backup worked, but old backups could not be removed; the server log has the details"
+		}
 		_, msg := targetProblem(cause)
 		return "the backup worked, but old backups could not be removed: " + msg
 	}
 	_, msg := targetProblem(code)
 	return msg
 }
+
+// backupUnknownCode marks a run whose problem came without a code.
+const backupUnknownCode = "unknown"
 
 // ---- views ----
 
@@ -552,6 +599,9 @@ func skippedView(r *store.BackupRun) []BackupSkipped {
 type backupWorkerState struct {
 	status    worker.Status
 	requested string // target of a waiting "back up now"
+	// stuck: the request waited longer than backupRequestStale while no
+	// backup ran, so the worker does not pick it up; a new one replaces it.
+	stuck bool
 }
 
 func (b *backups) readState(now time.Time) backupWorkerState {
@@ -559,29 +609,40 @@ func (b *backups) readState(now time.Time) backupWorkerState {
 	if b.cfg.Dir == "" {
 		return st
 	}
+	var requestedAt time.Time
 	if data, err := os.ReadFile(b.path(worker.RequestFile)); err == nil {
 		if _, t, err := worker.ParseRequest(data); err == nil {
 			st.requested = t
+			if fi, err := os.Lstat(b.path(worker.RequestFile)); err == nil {
+				requestedAt = fi.ModTime()
+			}
 		}
 	}
+	st.status = b.readStatus(now)
+	// A request waits while another backup runs; without one, the worker
+	// takes it within seconds.
+	st.stuck = st.requested != "" && st.status.Running == nil && now.Sub(requestedAt) > backupRequestStale
+	return st
+}
+
+func (b *backups) readStatus(now time.Time) worker.Status {
 	f, err := os.Open(b.path(worker.StatusFile))
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			slog.Warn("could not read the backup status", "err", err)
 		}
-		return st
+		return worker.Status{}
 	}
 	defer f.Close()
 	status, err := worker.ParseStatus(f)
 	if err != nil {
 		slog.Warn("could not read the backup status", "err", err)
-		return st
+		return worker.Status{}
 	}
 	if r := status.Running; r != nil && now.Sub(r.StartedAt) > backupRunningStale {
 		status.Running = nil
 	}
-	st.status = status
-	return st
+	return status
 }
 
 func (s *Service) backupTargetView(t store.BackupTarget, last, lastOK *store.BackupRun, ws backupWorkerState, now time.Time) BackupTarget {
@@ -620,6 +681,7 @@ func (s *Service) backupTargetView(t store.BackupTarget, last, lastOK *store.Bac
 		v.Running = &BackupRunning{Trigger: r.Trigger, StartedAt: r.StartedAt}
 	}
 	v.Requested = ws.requested == t.ID
+	v.RequestStuck = v.Requested && ws.stuck
 	v.Overdue = backupOverdue(t, lastOK, now)
 	return v
 }
@@ -661,7 +723,7 @@ func (s *Service) BackupStatus(ctx context.Context, a Actor) (BackupStatus, erro
 	if err := s.needBackups(a); err != nil {
 		return BackupStatus{}, err
 	}
-	s.RecordBackupResults(ctx)
+	s.takeBackupResults(ctx)
 	list, err := s.store.BackupTargets(ctx)
 	if err != nil {
 		return BackupStatus{}, storeError(err)
@@ -834,7 +896,7 @@ func (s *Service) AddBackupTarget(ctx context.Context, a Actor, in BackupTargetI
 			return BackupTargetAdded{}, backupFailure(terr, c, key)
 		}
 		if !res.Opens {
-			return BackupTargetAdded{}, errorf(Conflict, "this place holds backups made with another recovery key; choose an empty one (another bucket, prefix or directory)")
+			return BackupTargetAdded{}, errorf(Conflict, "this place holds backups made with another recovery key; choose an empty place (another bucket or folder)")
 		}
 		repoID, err, adopted = res.RepositoryID, nil, true
 	}
@@ -1040,7 +1102,7 @@ func (s *Service) RunBackupNow(ctx context.Context, a Actor, id string) (BackupT
 	}
 	b := s.backups
 	if !b.supported() {
-		return BackupTarget{}, errorf(Conflict, "This panel was not set up with the installer, so it cannot back up by itself. Use ownpaneld backup-target run.")
+		return BackupTarget{}, errorf(Conflict, "This panel was not set up with the installer, so it cannot start backups by itself. Back up from the server's command line instead (see the backup guide).")
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -1049,7 +1111,7 @@ func (s *Service) RunBackupNow(ctx context.Context, a Actor, id string) (BackupT
 		return BackupTarget{}, err
 	}
 	ws := b.readState(s.now())
-	if ws.requested != "" {
+	if ws.requested != "" && !ws.stuck {
 		return BackupTarget{}, errorf(Conflict, "a backup was asked for already and has not started yet")
 	}
 	if r := ws.status.Running; r != nil && r.Target == id {
@@ -1062,7 +1124,14 @@ func (s *Service) RunBackupNow(ctx context.Context, a Actor, id string) (BackupT
 	if err := writeFileAtomic(b.cfg.Dir, worker.RequestFile, body, 0o640); err != nil {
 		return BackupTarget{}, newError(Internal, fmt.Errorf("write backup request: %w", err))
 	}
-	s.record(ctx, a, "backup.run_request", t.Name, "")
+	detail := ""
+	if ws.stuck {
+		// The server log says which one, for whoever looks into why the
+		// backup service did not start.
+		slog.Warn("replaced a backup request the backup service did not take up", "target", ws.requested)
+		detail = "it replaces an earlier request that had not started"
+	}
+	s.record(ctx, a, "backup.run_request", t.Name, detail)
 	return s.oneBackupTargetView(ctx, t)
 }
 
@@ -1125,7 +1194,7 @@ func (s *Service) BackupRuns(ctx context.Context, a Actor, id string, limit int)
 	if _, err := s.backupTargetByID(ctx, id); err != nil {
 		return nil, err
 	}
-	s.RecordBackupResults(ctx)
+	s.takeBackupResults(ctx)
 	runs, err := s.store.BackupRuns(ctx, id, limit)
 	if err != nil {
 		return nil, storeError(err)
@@ -1233,7 +1302,8 @@ func (s *Service) WatchBackups(ctx context.Context, every time.Duration) {
 
 // RecordBackupResults takes the results the worker reported into the
 // database, once each: a run, an activity entry, and for a failure a mail
-// to the admins.
+// to the admins. Only WatchBackups calls it: the pages that show backups
+// take results in with takeBackupResults, which leaves the mails to it.
 func (s *Service) RecordBackupResults(ctx context.Context) {
 	b := s.backups
 	if b.cfg.Dir == "" || s.store == nil || s.secrets == nil {
@@ -1241,6 +1311,34 @@ func (s *Service) RecordBackupResults(ctx context.Context) {
 	}
 	b.recordMu.Lock()
 	defer b.recordMu.Unlock()
+	s.takeBackupResultsLocked(ctx)
+	failed := b.failedRuns
+	b.failedRuns = nil
+	for _, f := range failed {
+		s.mailBackupFailure(ctx, f.target, f.run)
+	}
+}
+
+// takeBackupResults takes the worker's results into the database without
+// sending mails: failed runs wait in failedRuns for RecordBackupResults.
+// Reading the backup pages so never sends mail.
+func (s *Service) takeBackupResults(ctx context.Context) {
+	b := s.backups
+	if b.cfg.Dir == "" || s.store == nil || s.secrets == nil {
+		return
+	}
+	b.recordMu.Lock()
+	defer b.recordMu.Unlock()
+	s.takeBackupResultsLocked(ctx)
+}
+
+type failedBackupRun struct {
+	target store.BackupTarget
+	run    store.BackupRun
+}
+
+func (s *Service) takeBackupResultsLocked(ctx context.Context) {
+	b := s.backups
 	ws := b.readState(s.now())
 	if len(ws.status.Runs) == 0 {
 		return
@@ -1265,8 +1363,8 @@ func (s *Service) RecordBackupResults(ctx context.Context) {
 		}
 		c, _ := s.backupConfig(t)
 		code := r.Code
-		if code == "" && r.Error != "" {
-			code = "unknown"
+		if code == "" && (r.Error != "" || r.Status == worker.Failed) {
+			code = backupUnknownCode
 		}
 		run := store.BackupRun{ID: r.ID, TargetID: r.Target, Trigger: r.Trigger, Status: r.Status, StartedAt: r.StartedAt,
 			FinishedAt: r.FinishedAt, SnapshotID: scrubBackupError(r.SnapshotID, c, key), Files: r.Files, Bytes: r.Bytes,
@@ -1291,8 +1389,8 @@ func (s *Service) RecordBackupResults(ctx context.Context) {
 			logTargetError("backup run with a problem", r.Code, r.Error, c, key, "run", r.ID, "cause", r.Cause)
 		}
 		s.record(ctx, System, "backup.run", t.Name, backupRunDetail(run))
-		if run.Status == store.BackupFailed {
-			s.mailBackupFailure(ctx, t, run)
+		if run.Status == store.BackupFailed && len(b.failedRuns) < worker.KeepResults {
+			b.failedRuns = append(b.failedRuns, failedBackupRun{target: t, run: run})
 		}
 	}
 }
@@ -1417,19 +1515,23 @@ func (s *Service) backupServerName() string {
 }
 
 // mailAdmins sends a mail to every admin with an e-mail address, from the
-// address password reset mails come from (see resetSender).
+// address password reset mails come from (see resetSender). Its error is a
+// fixed plain reason, fit for the activity log; what went wrong in detail
+// (addresses, mail server answers) only goes to the server log.
 func (s *Service) mailAdmins(ctx context.Context, subject, text string) error {
 	from, ok := s.resetSender(ctx)
 	if !ok {
-		return errors.New("this server has no mail domain to send from")
+		return errNoMailDomain
 	}
 	users, err := s.store.Users(ctx)
 	if err != nil {
-		return err
+		slog.Warn("could not mail the admins", "subject", subject, "err", err)
+		return errMailNotSent
 	}
 	auth, err := s.authUsers(ctx)
 	if err != nil {
-		return err
+		slog.Warn("could not mail the admins", "subject", subject, "err", err)
+		return errMailNotSent
 	}
 	var to []string
 	for _, u := range users {
@@ -1441,7 +1543,7 @@ func (s *Service) mailAdmins(ctx context.Context, subject, text string) error {
 		}
 	}
 	if len(to) == 0 {
-		return errors.New("no admin has an e-mail address")
+		return errNoAdminMail
 	}
 	var errs []error
 	for _, addr := range to {
@@ -1452,8 +1554,18 @@ func (s *Service) mailAdmins(ctx context.Context, subject, text string) error {
 			errs = append(errs, err)
 		}
 	}
+	if len(errs) > 0 {
+		slog.Warn("could not mail the admins", "subject", subject, "failed", len(errs), "of", len(to), "err", errors.Join(errs...))
+	}
 	if len(errs) == len(to) {
-		return fmt.Errorf("sending failed: %w", errors.Join(errs...))
+		return errMailNotSent
 	}
 	return nil
 }
+
+// The reasons mailAdmins gives.
+var (
+	errNoMailDomain = errors.New("no mail domain to send from")
+	errNoAdminMail  = errors.New("no admin has an e-mail address")
+	errMailNotSent  = errors.New("the mail could not be sent")
+)

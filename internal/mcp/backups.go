@@ -59,18 +59,19 @@ func backupTime(t time.Time) string {
 }
 
 type backupTargetInfo struct {
-	ID          string         `json:"id" jsonschema:"target id; pass it to list_backup_snapshots or run_backup_now"`
-	Name        string         `json:"name" jsonschema:"name given in the panel"`
-	Type        string         `json:"type" jsonschema:"s3 or sftp"`
-	Description string         `json:"description" jsonschema:"where the backups go, without credentials"`
-	Times       []string       `json:"times" jsonschema:"daily times of scheduled backups (server time); empty: only when asked"`
-	Retention   string         `json:"retention" jsonschema:"which backups are kept"`
-	NextRun     string         `json:"next_run,omitempty" jsonschema:"next scheduled backup, RFC 3339 (UTC)"`
-	LastRun     *backupRunInfo `json:"last_run,omitempty" jsonschema:"the newest run"`
-	LastSuccess *backupRunInfo `json:"last_success,omitempty" jsonschema:"the newest run that worked"`
-	Overdue     bool           `json:"overdue" jsonschema:"no backup worked for longer than the alert days set in the panel"`
-	Running     bool           `json:"running" jsonschema:"a backup to this target runs now"`
-	Requested   bool           `json:"requested" jsonschema:"a backup was asked for and waits to start"`
+	ID           string         `json:"id" jsonschema:"target id; pass it to list_backup_snapshots or run_backup_now"`
+	Name         string         `json:"name" jsonschema:"name given in the panel"`
+	Type         string         `json:"type" jsonschema:"s3 or sftp"`
+	Description  string         `json:"description" jsonschema:"where the backups go, without credentials"`
+	Times        []string       `json:"times" jsonschema:"daily times of scheduled backups (server time); empty: only when asked"`
+	Retention    string         `json:"retention" jsonschema:"which backups are kept"`
+	NextRun      string         `json:"next_run,omitempty" jsonschema:"next scheduled backup, RFC 3339 (UTC)"`
+	LastRun      *backupRunInfo `json:"last_run,omitempty" jsonschema:"the newest run"`
+	LastSuccess  *backupRunInfo `json:"last_success,omitempty" jsonschema:"the newest run that worked"`
+	Overdue      bool           `json:"overdue" jsonschema:"no backup worked for longer than the alert days set in the panel"`
+	Running      bool           `json:"running" jsonschema:"a backup to this target runs now"`
+	Requested    bool           `json:"requested" jsonschema:"a backup was asked for and waits to start"`
+	RequestStuck bool           `json:"request_stuck" jsonschema:"the backup asked for has waited more than 15 minutes while no backup ran: the server's backup service does not take it up; asking again replaces it"`
 }
 
 type backupStatusOutput struct {
@@ -81,7 +82,7 @@ type backupStatusOutput struct {
 func backupTargetInfoOf(t panel.BackupTarget) backupTargetInfo {
 	v := backupTargetInfo{ID: t.ID, Name: t.Name, Type: t.Type, Description: t.Description, Times: t.Schedule.Times,
 		Retention: retentionText(t.Retention), LastRun: backupRunInfoOf(t.LastRun), LastSuccess: backupRunInfoOf(t.LastSuccess),
-		Overdue: t.Overdue, Running: t.Running != nil, Requested: t.Requested}
+		Overdue: t.Overdue, Running: t.Running != nil, Requested: t.Requested, RequestStuck: t.RequestStuck}
 	if t.NextRun != nil {
 		v.NextRun = backupTime(*t.NextRun)
 	}

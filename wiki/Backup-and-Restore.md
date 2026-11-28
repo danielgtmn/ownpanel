@@ -218,7 +218,7 @@ Administrators set backup targets up in the panel (the API and the web page; age
 
 - **Targets:** S3 or S3-compatible storage and SFTP servers, with the settings of the table above (a private key is pasted in, not given as a file). A local directory can only be used from the command line. Before a target is added the panel tests it: it writes, reads back and deletes a small object, which also checks the credentials and, for SFTP, the server's host key.
 - **The recovery key** is made when the first target is set up and shown **once**, in the answer to adding it. Write it down and keep it somewhere other than the server: without it nobody can read the backups. Every later target uses the same key and shows none. The panel keeps it only sealed with the server's `secret.key`.
-- A target that already holds backups made with this server's recovery key (one that was removed from the panel and is added again) is taken as it is. One with backups made with another key is refused: choose another bucket, prefix or directory.
+- A target that already holds backups made with this server's recovery key (one that was removed from the panel and is added again) is taken as it is. One with backups made with another key is refused: choose another bucket or folder.
 - **Schedule:** daily times in the server's time zone (default `03:00`; several are allowed, none means only when asked). A new target waits for its first time. A backup starts within about five minutes after its time.
 - **Retention:** after each backup, old ones are removed: by default the newest of each of the last 7 days, 4 weeks and 6 months; also the newest *n* (`last`).
 - **Back up now** starts a backup at once (the root-side worker picks it up within seconds).

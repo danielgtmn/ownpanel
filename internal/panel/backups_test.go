@@ -501,25 +501,33 @@ func TestBackupRunNowAndResults(t *testing.T) {
 		!strings.Contains(runs[0].Detail+runs[1].Detail, "1 old backups removed") {
 		t.Fatalf("%+v", runs)
 	}
-	// The failure went to both admins with an address; once.
-	w.mail.mu.Lock()
-	var to []string
-	for _, m := range w.mail.sent {
-		if strings.Contains(m.Subject, "Backup of") {
-			to = append(to, m.To)
-			if !strings.Contains(m.Text, "does not allow this") || strings.Contains(m.Text, "403") || strings.Contains(m.Text, "very-secret-key") {
-				t.Fatalf("mail %q", m.Text)
+	failMails := func() []string {
+		w.mail.mu.Lock()
+		defer w.mail.mu.Unlock()
+		var to []string
+		for _, m := range w.mail.sent {
+			if strings.Contains(m.Subject, "Backup of") {
+				to = append(to, m.To)
+				if !strings.Contains(m.Text, "does not allow this") || strings.Contains(m.Text, "403") || strings.Contains(m.Text, "very-secret-key") {
+					t.Fatalf("mail %q", m.Text)
+				}
 			}
 		}
+		return to
 	}
-	w.mail.mu.Unlock()
-	if strings.Join(to, ",") != "carol@example.net" {
+	// Looking at the page sends no mail; the watcher does.
+	if _, err := w.svc.BackupRuns(ctx, admin, id, 0); err != nil || len(failMails()) != 0 {
+		t.Fatalf("mail from reading the page: %v %v", failMails(), err)
+	}
+	w.svc.RecordBackupResults(ctx)
+	// The failure went to the admin with an address; once.
+	if to := failMails(); strings.Join(to, ",") != "carol@example.net" {
 		t.Fatalf("mail to %v", to)
 	}
 
 	// Taken in once only.
 	w.svc.RecordBackupResults(ctx)
-	if len(w.activity(t, "backup.run")) != 2 {
+	if len(w.activity(t, "backup.run")) != 2 || len(failMails()) != 1 {
 		t.Fatal("results recorded twice")
 	}
 	list, err := w.svc.BackupRuns(ctx, admin, id, 0)
@@ -583,13 +591,184 @@ func TestBackupOverdueMail(t *testing.T) {
 		t.Fatal("not overdue any more")
 	}
 
-	// Without a mail domain, the activity log says so.
-	w.mail.sendErr = errors.New("queue full")
+	// When the mail does not go out, the activity log says so in plain
+	// words, without what the mail server answered.
+	w.mail.sendErr = errors.New("550 queue full for carol@example.net")
 	w.now = w.now.Add(72 * time.Hour)
 	w.svc.CheckBackupsOverdue(ctx)
 	got := w.activity(t, "backup.overdue")
-	if len(got) != 3 || !strings.Contains(got[0].Detail, "could not be told") {
+	if len(got) != 3 || !strings.HasSuffix(got[0].Detail, "the admins could not be told by mail: the mail could not be sent") ||
+		strings.Contains(got[0].Detail, "550") || strings.Contains(got[0].Detail, "carol@") {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestBackupFailureMailProblems(t *testing.T) {
+	w := newBackupWorld(t)
+	ctx := context.Background()
+	added, err := w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "S3", Settings: s3Settings("b1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := added.Target.ID
+	fail := func(code, text string) {
+		t.Helper()
+		w.now = w.now.Add(13 * time.Hour) // past the gap between failure mails
+		w.writeStatus(t, worker.Status{Runs: []worker.Result{{ID: worker.NewRunID(), Target: id, Trigger: worker.TriggerSchedule,
+			Status: worker.Failed, StartedAt: w.now, FinishedAt: w.now, Error: text, Code: code}}})
+		w.svc.RecordBackupResults(ctx)
+	}
+
+	// A failure without a code is not blamed on the target.
+	w.mail.sendErr = errors.New("dial tcp 10.0.0.1:25: connection refused")
+	fail("", "panic: something odd")
+	runs, _ := w.svc.BackupRuns(ctx, admin, id, 1)
+	if len(runs) != 1 || runs[0].Error != "the backup failed; the server log has the details" {
+		t.Fatalf("%+v", runs)
+	}
+	got := w.activity(t, "backup.alert_failed")
+	if len(got) != 1 || got[0].Detail != "the admins could not be told about the failed backup by mail: the mail could not be sent" {
+		t.Fatalf("%+v", got)
+	}
+
+	// No admin with an address.
+	w.mail.sendErr = nil
+	carol := ""
+	users, _ := w.svc.store.Users(ctx)
+	for _, u := range users {
+		if u.Name == "carol" {
+			carol = u.ID
+		}
+	}
+	if err := w.svc.DeleteUser(ctx, admin, carol); err != nil {
+		t.Fatal(err)
+	}
+	fail(worker.CodeDenied, "403")
+	got = w.activity(t, "backup.alert_failed")
+	if len(got) != 2 || !strings.HasSuffix(got[0].Detail, ": no admin has an e-mail address") {
+		t.Fatalf("%+v", got)
+	}
+
+	// A clean-up failure without a known cause.
+	if msg := backupRunMessage(worker.CodePruneFailed, ""); msg != "the backup worked, but old backups could not be removed; the server log has the details" {
+		t.Fatal(msg)
+	}
+}
+
+func TestBackupRequestStuck(t *testing.T) {
+	w := newBackupWorld(t)
+	ctx := context.Background()
+	added, err := w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "S3", Settings: s3Settings("b1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "S3 b", Settings: s3Settings("b2")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := added.Target.ID
+	req := filepath.Join(w.dir, worker.RequestFile)
+	if _, err := w.svc.RunBackupNow(ctx, admin, id); err != nil {
+		t.Fatal(err)
+	}
+	age := func(d time.Duration) {
+		t.Helper()
+		if err := os.Chtimes(req, w.now.Add(-d), w.now.Add(-d)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Waiting a little: one request at a time.
+	age(5 * time.Minute)
+	tg, _ := w.svc.BackupTarget(ctx, admin, id)
+	if !tg.Requested || tg.RequestStuck {
+		t.Fatalf("%+v", tg)
+	}
+	_, err = w.svc.RunBackupNow(ctx, admin, other.Target.ID)
+	wantKind(t, err, Conflict)
+
+	// While another backup runs, the request waits for it, however long.
+	age(3 * time.Hour)
+	w.writeStatus(t, worker.Status{Running: &worker.Running{ID: worker.NewRunID(), Target: other.Target.ID,
+		Trigger: worker.TriggerSchedule, StartedAt: w.now.Add(-4 * time.Hour)}})
+	tg, _ = w.svc.BackupTarget(ctx, admin, id)
+	if !tg.Requested || tg.RequestStuck {
+		t.Fatalf("%+v", tg)
+	}
+
+	// Nothing runs and nobody took it up: it is stuck and is replaced.
+	w.writeStatus(t, worker.Status{})
+	tg, _ = w.svc.BackupTarget(ctx, admin, id)
+	if !tg.Requested || !tg.RequestStuck {
+		t.Fatalf("%+v", tg)
+	}
+	tg, err = w.svc.RunBackupNow(ctx, admin, other.Target.ID)
+	if err != nil || !tg.Requested || tg.RequestStuck {
+		t.Fatalf("%+v %v", tg, err)
+	}
+	data, _ := os.ReadFile(req)
+	if _, rt, err := worker.ParseRequest(data); err != nil || rt != other.Target.ID {
+		t.Fatalf("%q %v", data, err)
+	}
+	got := w.activity(t, "backup.run_request")
+	if len(got) != 2 || !strings.Contains(got[0].Detail, "replaces an earlier request") {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// Every problem target.Config.Validate finds is told in the panel's words.
+func TestBackupSettingsProblems(t *testing.T) {
+	s3 := func(f func(*BackupTargetSettings)) BackupTargetSettings {
+		in := s3Settings("b1")
+		f(&in)
+		return in
+	}
+	sftp := func(f func(*BackupTargetSettings)) BackupTargetSettings {
+		in := sftpSettings()
+		f(&in)
+		return in
+	}
+	cases := []struct {
+		in   BackupTargetSettings
+		want string
+	}{
+		{s3(func(in *BackupTargetSettings) { in.Region = "" }), "enter the region"},
+		{s3(func(in *BackupTargetSettings) { in.Bucket = "" }), "enter the bucket"},
+		{s3(func(in *BackupTargetSettings) { in.AccessKeyID = "" }), "enter the access key and the secret key"},
+		{s3(func(in *BackupTargetSettings) { in.SecretAccessKey = "" }), "enter the access key and the secret key"},
+		{s3(func(in *BackupTargetSettings) { in.Prefix = "a b" }), "the folder in the bucket may only contain"},
+		{s3(func(in *BackupTargetSettings) { in.Endpoint = "https://x.example/path" }), "the storage address must be a web address"},
+		{s3(func(in *BackupTargetSettings) { in.Endpoint = "http://x.example" }), "the storage address must start with https://"},
+		{s3(func(in *BackupTargetSettings) { in.Endpoint = "ftp://x.example" }), "the storage address must start with https://"},
+		{sftp(func(in *BackupTargetSettings) { in.Addr = "" }), "enter the server"},
+		{sftp(func(in *BackupTargetSettings) { in.User = "" }), "enter the user name"},
+		{sftp(func(in *BackupTargetSettings) { in.Password = "" }), "enter a password or a private key"},
+		{sftp(func(in *BackupTargetSettings) { in.HostKeys = nil }), "enter the server fingerprint"},
+		{sftp(func(in *BackupTargetSettings) { in.Addr = "u@host" }), "the server must be a host name or address"},
+		{sftp(func(in *BackupTargetSettings) { in.Root = "a b" }), "the folder is not a valid folder name"},
+		{BackupTargetSettings{Type: "local"}, "backups to a folder on this server can only be set up on the server itself"},
+		{BackupTargetSettings{}, "choose where the backups go"},
+		{BackupTargetSettings{Type: "ftp"}, "choose cloud storage or another server"},
+	}
+	told := map[string]bool{}
+	for _, c := range cases {
+		_, err := backupConfigOf(c.in, nil)
+		wantKind(t, err, Invalid)
+		told[err.Error()] = true
+		if !strings.HasPrefix(err.Error(), c.want) {
+			t.Errorf("%+v: %q, want %q", c.in, err, c.want)
+		}
+		for _, tech := range []string{"access_key", "private_key", "host_keys", "ssh-keyscan", "ownpaneld", "addr ", "s3", "sftp"} {
+			if strings.Contains(err.Error(), tech) {
+				t.Errorf("%q names %q", err, tech)
+			}
+		}
+	}
+	// Each wording in the table is reached, so a change in Validate's text
+	// shows up here and not as a general message for people.
+	for text, msg := range backupSettingsProblems {
+		if !told[msg] {
+			t.Errorf("no case for %q", text)
+		}
 	}
 }
 

@@ -84,7 +84,7 @@ Administrators only. Targets, credentials, schedules and the recovery key are ma
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `backup_status` | none | Whether this server runs scheduled backups (`scheduled`) and each target with `id`, `name`, `type`, `description` (where, without credentials), `times`, `retention`, `next_run`, `last_run` and `last_success` (each with `status`, times, `snapshot_id`, `files`, `bytes`, `new_bytes`, `uploaded`, `pruned`, `error`, `skipped` and `skipped_first`: files left out because they could not be read), `overdue`, `running` and `requested`. Read-only. See [[Backup and Restore\|Backup-and-Restore#scheduled-backups-in-the-panel]]. |
+| `backup_status` | none | Whether this server runs scheduled backups (`scheduled`) and each target with `id`, `name`, `type`, `description` (where, without credentials), `times`, `retention`, `next_run`, `last_run` and `last_success` (each with `status`, times, `snapshot_id`, `files`, `bytes`, `new_bytes`, `uploaded`, `pruned`, `error`, `skipped` and `skipped_first`: files left out because they could not be read), `overdue`, `running`, `requested` and `request_stuck` (the request waited more than 15 minutes while no backup ran; asking again replaces it). Read-only. See [[Backup and Restore\|Backup-and-Restore#scheduled-backups-in-the-panel]]. |
 | `list_backup_snapshots` | `target` | The backups stored on the target, newest first: `id`, `time`, `host`, `parts`, `files`, `bytes`. Connects to the target. Read-only. |
 | `run_backup_now` | `target` | Starts a backup of the whole server to the target; it runs in the background, `backup_status` shows it and then its result. Refused while another one waits or one to the target runs. |
 
