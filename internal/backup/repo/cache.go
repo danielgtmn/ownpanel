@@ -14,17 +14,24 @@ import (
 )
 
 // The cache remembers, per target, which objects a file was cut into, keyed
-// by its path, size and modification time. A file found there with the same
-// size and time is not hashed again. It is only an optimisation: an entry is
-// used only if every object it names is on the target, a damaged or missing
-// cache is ignored, and files changed within two seconds before a backup
-// started are not remembered (their time could stay the same through
-// another change in the same second). The file is gzip of an HMAC-SHA256
-// (under a key derived from the naming key) followed by the JSON it covers,
-// so a cache that was changed, or belongs to another target, is not used.
+// by its path, size, modification time, inode change time and inode number
+// (the last two come from the producer as PAX records, see PAXChangeTime).
+// A file found there with all of them the same is still read from the
+// stream, but not hashed, and its objects are not looked at again. Files
+// without the records are never taken from the cache.
+//
+// So the cache trusts that a file whose size, times and inode did not
+// change did not change: a program that rewrites a file and then sets its
+// times back still changes the change time. An entry is used only if every
+// object it names is on the target, a damaged or missing cache is ignored,
+// and files changed within two seconds before a backup started are not
+// remembered (their times could stay the same through another change in
+// the same clock tick). The file is gzip of an HMAC-SHA256 (under a key
+// derived from the naming key) followed by the JSON it covers, so a cache
+// that was changed, or belongs to another target, is not used.
 
 const (
-	cacheVersion = 1
+	cacheVersion = 2
 	maxCacheSize = 4 << 30
 	cacheRacy    = 2 * time.Second
 	cacheKeyInfo = "ownpanel-backup/v1/local-cache"
@@ -46,6 +53,8 @@ type cacheFile struct {
 type cacheEntry struct {
 	Size   int64    `json:"size"`
 	MTime  int64    `json:"mtime"`
+	CTime  int64    `json:"ctime"`
+	Ino    uint64   `json:"ino"`
 	Chunks []string `json:"chunks"`
 }
 
@@ -89,11 +98,11 @@ func (r *Repo) loadCache() map[string]cacheEntry {
 	return c.Files
 }
 
-// lookup returns the chunks of a file if the cache knows it and all of its
-// objects are on the target.
-func (r *Repo) cacheLookup(c map[string]cacheEntry, known map[objKey]struct{}, path string, size int64, mtime int64) ([]string, bool) {
+// cacheLookup returns the chunks of a file if the cache knows it unchanged
+// and all of its objects are on the target.
+func (r *Repo) cacheLookup(c map[string]cacheEntry, known map[objKey]uint8, path string, size, mtime int64, id fileID) ([]string, bool) {
 	e, ok := c[path]
-	if !ok || e.Size != size || e.MTime != mtime || size <= 0 || int64(len(e.Chunks)) != chunkCount(size, r.chunkSize) {
+	if !ok || e.Size != size || e.MTime != mtime || e.CTime != id.ctime || e.Ino != id.ino || size <= 0 || int64(len(e.Chunks)) != chunkCount(size, r.chunkSize) {
 		return nil, false
 	}
 	for _, id := range e.Chunks {

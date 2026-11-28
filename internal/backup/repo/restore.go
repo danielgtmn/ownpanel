@@ -56,49 +56,45 @@ func Under(paths ...string) func(string) bool {
 	}
 }
 
-// selected returns the entries to restore and the path each one gets.
-func (o *RestoreOptions) selected(s *Snapshot) ([]*entry, []string, error) {
+// pick reports whether an entry is restored and the path it gets.
+func (o *RestoreOptions) pick(strip, p string) (string, bool) {
+	if o.Filter != nil && !o.Filter(p) {
+		return "", false
+	}
+	if strip == "" {
+		return p, true
+	}
+	return strings.CutPrefix(p, strip+"/")
+}
+
+func (o *RestoreOptions) strip() (string, error) {
 	strip := strings.TrimSuffix(o.Strip, "/")
 	if strip != "" && !validPath(strip) {
-		return nil, nil, errors.New("backup: bad folder to strip")
+		return "", errors.New("backup: bad folder to strip")
 	}
-	var es []*entry
-	var names []string
-	for i := range s.m.Entries {
-		e := &s.m.Entries[i]
-		if o.Filter != nil && !o.Filter(e.Path) {
-			continue
-		}
-		name := e.Path
-		if strip != "" {
-			rest, ok := strings.CutPrefix(e.Path, strip+"/")
-			if !ok {
-				continue
-			}
-			name = rest
-		}
-		es = append(es, e)
-		names = append(names, name)
-	}
-	return es, names, nil
+	return strip, nil
 }
 
 // RestoreTar writes the selected entries of a snapshot to w as a tar
 // stream, with the names they have in the snapshot (as in the archive of
-// `ownpaneld backup`).
+// `ownpaneld backup`), in tree order. Nothing in it lies below a link.
 func (r *Repo) RestoreTar(ctx context.Context, id string, w io.Writer, opts RestoreOptions) (RestoreSummary, error) {
 	var sum RestoreSummary
+	strip, err := opts.strip()
+	if err != nil {
+		return sum, err
+	}
 	s, err := r.Snapshot(ctx, id)
 	if err != nil {
 		return sum, err
 	}
-	es, names, err := opts.selected(s)
-	if err != nil {
-		return sum, err
-	}
 	tw := tar.NewWriter(w)
-	for i, e := range es {
-		hdr := &tar.Header{Name: names[i], Mode: int64(e.Mode), ModTime: time.Unix(0, e.MTime), Format: tar.FormatPAX}
+	err = s.walk(ctx, func(e *entry) error {
+		name, ok := opts.pick(strip, e.Path)
+		if !ok {
+			return nil
+		}
+		hdr := &tar.Header{Name: name, Mode: int64(e.Mode), ModTime: time.Unix(0, e.MTime), Format: tar.FormatPAX}
 		switch e.Type {
 		case typeDir:
 			hdr.Typeflag, hdr.Name = tar.TypeDir, hdr.Name+"/"
@@ -110,11 +106,11 @@ func (r *Repo) RestoreTar(ctx context.Context, id string, w io.Writer, opts Rest
 			hdr.Typeflag, hdr.Size = tar.TypeReg, e.Size
 		}
 		if err := tw.WriteHeader(hdr); err != nil {
-			return sum, err
+			return err
 		}
 		if e.Type == typeFile {
 			if err := r.writeContent(ctx, tw, e, s.m.ChunkSize); err != nil {
-				return sum, err
+				return err
 			}
 			sum.Files++
 			sum.Bytes += e.Size
@@ -122,20 +118,30 @@ func (r *Repo) RestoreTar(ctx context.Context, id string, w io.Writer, opts Rest
 				opts.Progress(RestoreProgress{Path: e.Path, Files: sum.Files, Bytes: sum.Bytes})
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return sum, err
 	}
 	return sum, tw.Close()
 }
 
 // RestoreFiles writes the selected entries of a snapshot below root. It
 // never overwrites: an existing file or link is an error, existing folders
-// are used as they are. Owners are not set (the caller does that).
+// are used as they are (their mode and time are left alone). Links are
+// created last, after every file and folder, so nothing is written through
+// one. Links inside root that were there before are followed (os.Root keeps
+// it all below root): restore into a folder you control.
+//
+// Owners are not set. A caller that sets them must use Lchown (or
+// os.Root.Lchown), never Chown: a restored link may point anywhere.
 func (r *Repo) RestoreFiles(ctx context.Context, id string, root *os.Root, opts RestoreOptions) (RestoreSummary, error) {
 	var sum RestoreSummary
-	s, err := r.Snapshot(ctx, id)
+	strip, err := opts.strip()
 	if err != nil {
 		return sum, err
 	}
-	es, names, err := opts.selected(s)
+	s, err := r.Snapshot(ctx, id)
 	if err != nil {
 		return sum, err
 	}
@@ -144,36 +150,40 @@ func (r *Repo) RestoreFiles(ctx context.Context, id string, root *os.Root, opts 
 		mode  fs.FileMode
 		mtime time.Time
 	}
+	type link struct{ name, target string }
 	var dirs []dirMeta
-	for i, e := range es {
-		if err := ctx.Err(); err != nil {
-			return sum, err
+	var links []link
+	err = s.walk(ctx, func(e *entry) error {
+		name, ok := opts.pick(strip, e.Path)
+		if !ok {
+			return nil
 		}
-		name := names[i]
 		if dir := path.Dir(name); dir != "." {
 			if err := root.MkdirAll(dir, 0o700); err != nil {
-				return sum, err
+				return err
 			}
 		}
-		mtime := time.Unix(0, e.MTime)
 		switch e.Type {
 		case typeDir:
-			if err := root.Mkdir(name, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-				return sum, err
+			err := root.Mkdir(name, 0o700)
+			switch {
+			case err == nil:
+				// Only folders made here get the mode and time of the
+				// snapshot.
+				dirs = append(dirs, dirMeta{name, fs.FileMode(e.Mode), time.Unix(0, e.MTime)})
+			case errors.Is(err, fs.ErrExist):
+				if fi, err := root.Lstat(name); err != nil || !fi.IsDir() {
+					return fmt.Errorf("backup: %s exists and is not a folder", name)
+				}
+			default:
+				return err
 			}
-			if fi, err := root.Lstat(name); err != nil || !fi.IsDir() {
-				return sum, fmt.Errorf("backup: %s exists and is not a folder", name)
-			}
-			dirs = append(dirs, dirMeta{name, fs.FileMode(e.Mode), mtime})
 			sum.Dirs++
 		case typeLink:
-			if err := root.Symlink(e.Link, name); err != nil {
-				return sum, err
-			}
-			sum.Links++
+			links = append(links, link{name, e.Link})
 		case typeFile:
 			if err := r.restoreFile(ctx, root, name, e, s.m.ChunkSize); err != nil {
-				return sum, err
+				return err
 			}
 			sum.Files++
 			sum.Bytes += e.Size
@@ -181,6 +191,16 @@ func (r *Repo) RestoreFiles(ctx context.Context, id string, root *os.Root, opts 
 				opts.Progress(RestoreProgress{Path: e.Path, Files: sum.Files, Bytes: sum.Bytes})
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return sum, err
+	}
+	for _, l := range links {
+		if err := root.Symlink(l.target, l.name); err != nil {
+			return sum, err
+		}
+		sum.Links++
 	}
 	// Folders get their mode and time last: writing into them changed the
 	// time, and a read-only folder could not have been filled.

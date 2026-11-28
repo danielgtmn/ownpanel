@@ -4,10 +4,13 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"encoding/json"
+	"hash/fnv"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -67,6 +70,7 @@ func tune(r *Repo) *Repo {
 	c := &fakeClock{t: time.Date(2026, 11, 28, 3, 0, 0, 0, time.UTC)}
 	clocks.Store(r, c)
 	r.chunkSize = testChunk
+	r.pageBits, r.pageMin, r.pageMax = 2, 2, 4096
 	r.now = c.now
 	return r
 }
@@ -84,6 +88,11 @@ type file struct {
 	link string // a symlink if set
 	dir  bool
 	mod  time.Time
+	// The producer's PAX records: ctime defaults to mod, ino to a hash of
+	// the name; noID leaves them out.
+	ctime time.Time
+	ino   uint64
+	noID  bool
 }
 
 var oldTime = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -101,7 +110,22 @@ func tarOf(files ...file) func(io.Writer) error {
 			if mode == 0 {
 				mode = 0o644
 			}
-			hdr := &tar.Header{Name: f.name, Mode: mode, ModTime: mod, Typeflag: tar.TypeReg, Size: int64(len(f.body))}
+			hdr := &tar.Header{Name: f.name, Mode: mode, ModTime: mod, Typeflag: tar.TypeReg, Size: int64(len(f.body)), Format: tar.FormatPAX}
+			if !f.noID && !f.dir && f.link == "" {
+				ctime, ino := f.ctime, f.ino
+				if ctime.IsZero() {
+					ctime = mod
+				}
+				if ino == 0 {
+					h := fnv.New64a()
+					io.WriteString(h, f.name)
+					ino = h.Sum64()
+				}
+				hdr.PAXRecords = map[string]string{
+					PAXChangeTime: strconv.FormatInt(ctime.UnixNano(), 10),
+					PAXInode:      strconv.FormatUint(ino, 10),
+				}
+			}
 			switch {
 			case f.dir:
 				hdr.Typeflag, hdr.Size, hdr.Name = tar.TypeDir, 0, f.name+"/"
@@ -210,3 +234,150 @@ func writeFile(t *testing.T, path string, data []byte) {
 }
 
 func objectPath(dir, id string) string { return filepath.Join(dir, "objects", id[:2], id) }
+
+// entriesOf walks a snapshot and returns its entries (copies).
+func entriesOf(t *testing.T, r *Repo, id string) []entry {
+	t.Helper()
+	snap, err := r.Snapshot(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []entry
+	if err := snap.walk(context.Background(), func(e *entry) error {
+		out = append(out, *e)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// hookStore lets a test step in before store operations.
+type hookStore struct {
+	depot.Store
+	mu     sync.Mutex
+	put    func(name string)
+	putNew func(name string)
+	list   func(prefix string)
+	del    func(name string)
+}
+
+func (h *hookStore) hook(f *func(string), name string) {
+	h.mu.Lock()
+	fn := *f
+	h.mu.Unlock()
+	if fn != nil {
+		fn(name)
+	}
+}
+
+func (h *hookStore) set(f *func(string), fn func(string)) {
+	h.mu.Lock()
+	*f = fn
+	h.mu.Unlock()
+}
+
+func (h *hookStore) Put(ctx context.Context, name string, r io.Reader, size int64, o *depot.PutOptions) error {
+	h.hook(&h.put, name)
+	return h.Store.Put(ctx, name, r, size, o)
+}
+
+func (h *hookStore) PutNew(ctx context.Context, name string, r io.Reader, size int64, o *depot.PutOptions) error {
+	h.hook(&h.putNew, name)
+	return h.Store.PutNew(ctx, name, r, size, o)
+}
+
+func (h *hookStore) List(ctx context.Context, prefix string, fn func(depot.Info) error) error {
+	h.hook(&h.list, prefix)
+	return h.Store.List(ctx, prefix, fn)
+}
+
+func (h *hookStore) Delete(ctx context.Context, name string) error {
+	h.hook(&h.del, name)
+	return h.Store.Delete(ctx, name)
+}
+
+// chunkBlobs lists the objects on the target that are not pages of a
+// snapshot.
+func chunkBlobs(t *testing.T, r *Repo) []string {
+	t.Helper()
+	snaps, err := r.Snapshots(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := map[string]bool{}
+	for _, s := range snaps {
+		snap, err := r.Snapshot(context.Background(), s.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range snap.m.Parts {
+			for _, id := range p.Pages {
+				pages[objectName(id)] = true
+			}
+		}
+	}
+	var out []string
+	for _, n := range blobs(t, r.store, "objects/") {
+		if !pages[n] {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// writeRaw stores a snapshot of one part with the given entries as they
+// are, without the checks Backup makes: what a damaged or forged target
+// could hold. Pages hold perPage entries.
+func writeRaw(t *testing.T, r *Repo, part string, es []entry, perPage int) string {
+	t.Helper()
+	pl := partList{Name: part}
+	for i := 0; i < len(es); i += perPage {
+		data, err := json.Marshal(page{Entries: es[i:min(i+perPage, len(es))]})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := r.objectID(data)
+		if _, err := r.putObject(context.Background(), id, data); err != nil {
+			t.Fatal(err)
+		}
+		pl.Pages = append(pl.Pages, id)
+	}
+	for _, e := range es {
+		switch e.Type {
+		case typeFile:
+			pl.Files++
+			pl.Bytes += e.Size
+		case typeDir:
+			pl.Dirs++
+		case typeLink:
+			pl.Links++
+		}
+	}
+	now := r.now()
+	id := now.UTC().Format(snapshotTimeStyle) + "-" + randomHex(8)
+	m := &manifest{Version: 1, ID: id, Time: now.UTC().Format(time.RFC3339Nano), Host: "forged", ChunkSize: r.chunkSize, Parts: []partList{pl}}
+	sealed, err := r.sealManifest(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.PutNew(context.Background(), snapshotName(id), bytes.NewReader(sealed), int64(len(sealed)), nil); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// fileEntry stores body as the content of a file entry.
+func fileEntry(t *testing.T, r *Repo, p, body string) entry {
+	t.Helper()
+	e := entry{Path: p, Type: typeFile, Mode: 0o644, MTime: oldTime.UnixNano(), Size: int64(len(body))}
+	for i := 0; i < len(body); i += r.chunkSize {
+		c := []byte(body[i:min(i+r.chunkSize, len(body))])
+		id := r.objectID(c)
+		if _, err := r.putObject(context.Background(), id, c); err != nil {
+			t.Fatal(err)
+		}
+		e.Chunks = append(e.Chunks, id)
+	}
+	return e
+}

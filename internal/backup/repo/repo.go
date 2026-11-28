@@ -4,10 +4,10 @@
 // # Format (version 1)
 //
 // Everything below is part of the stored format and must not change; a new
-// format gets a new version in config.
+// format gets a new version in config. testdata/v1 pins it.
 //
 //	config                         JSON, see below; written once with PutNew
-//	objects/<hh>/<64 hex>          one chunk of file content, sealed
+//	objects/<hh>/<64 hex>          a chunk of file content or a page of entries, sealed
 //	snapshots/<UTC time>-<16 hex>  the manifest of one backup, sealed
 //	locks/<32 hex>                 a writer's lock, sealed; written with PutNew
 //
@@ -15,26 +15,36 @@
 // where key is the random 32-byte data key sealed with panzerschrank under
 // the recovery key and the name "ownpanel-backup/v1/config/<id>".
 //
-// From the data key, HKDF-SHA256 (no salt) derives two keys: the seal key
-// (info "ownpanel-backup/v1/seal") for a panzerschrank Box that seals every
+// From the data key, HKDF-SHA256 (no salt) derives the seal key (info
+// "ownpanel-backup/v1/seal") for a panzerschrank Box that seals every
 // object, manifest and lock under its full name (so a blob only opens under
 // the name it was written to), and the naming key (info
 // "ownpanel-backup/v1/object-names"). An object's id is HMAC-SHA256 of its
 // plain content under the naming key, so equal content is stored once and the
 // provider cannot check whether the target holds a known file.
 //
-// A sealed object is one flag byte (0 plain, 1 deflate) and the data.
-// Files are cut into chunks of the manifest's chunk size (8 MiB when written
-// here); every chunk but the last is exactly that long.
+// A sealed object is one flag byte (0 plain, 1 deflate) and the data, at
+// most 16 MiB unpacked. Files are cut into chunks of the manifest's chunk
+// size (8 MiB when written here); every chunk but the last is exactly that
+// long, an empty file has none.
 //
-// A manifest is gzip-compressed JSON (see manifest); snapshot names carry
-// the UTC time ("20060102T150405Z") and a random id. Snapshots are written
-// last, so a backup that dies leaves only unreferenced objects, which the
-// next prune deletes.
+// A snapshot's manifest is gzip-compressed JSON naming its parts; each part
+// lists the ids of its pages. A page is an object holding JSON
+// {"entries":[…]}: the part's files, folders and links in tree order (see
+// cmpPath), continued across the part's pages. Pages are cut where a keyed
+// hash of an entry's path ends a page (see backupRun.paginate), so the
+// unchanged stretches of a part give the same pages, which are stored once
+// like any other object. Readers take pages as they are and never need the
+// whole list of entries in memory.
+//
+// Snapshot names carry the UTC time ("20060102T150405Z") and a random id.
+// Snapshots are written last, after checking that every object they use is
+// on the target, so a backup that dies leaves only unreferenced objects,
+// which the next prune deletes.
 //
 // Everything read from a target is treated as hostile: sizes are limited,
-// names and manifests strictly validated, and restored files written only
-// below an os.Root.
+// names and manifests strictly validated (nothing may lie below a file or
+// a link), and restored files written only below an os.Root.
 package repo
 
 import (
@@ -65,6 +75,7 @@ const (
 	configPurpose     = "ownpanel-backup/v1/config/" // + repository id
 	sealKeyInfo       = "ownpanel-backup/v1/seal"
 	namingKeyInfo     = "ownpanel-backup/v1/object-names"
+	pageKeyInfo       = "ownpanel-backup/v1/page-boundaries"
 	objectsPrefix     = "objects/"
 	snapshotsPrefix   = "snapshots/"
 	locksPrefix       = "locks/"
@@ -81,9 +92,8 @@ const ChunkSize = 8 << 20
 const (
 	maxConfigSize   = 64 << 10
 	maxChunkSize    = 16 << 20
-	maxObjectSize   = 1 + maxChunkSize + 28 // flag, data, nonce and tag
-	maxManifestSize = 512 << 20
-	maxManifestJSON = 4 << 30
+	maxManifestSize = 64 << 20
+	maxManifestJSON = 256 << 20
 	maxLockSize     = 4 << 10
 )
 
@@ -105,9 +115,11 @@ var (
 type Options struct {
 	// Host names this server in locks and snapshots; "" means os.Hostname.
 	Host string
-	// CacheDir keeps the local cache (path, size, time → objects), so
-	// unchanged files are not hashed again. "" means no cache. The cache
-	// holds file names and object ids, not content; it is written 0600.
+	// CacheDir keeps the local cache (path, size, times, inode → objects),
+	// so unchanged files are not hashed again, and the random id of this
+	// installation that lets a crashed writer's lock be taken over at once.
+	// "" means neither. The cache holds file names and object ids, not
+	// content; it is written 0600.
 	CacheDir string
 	// Concurrency is how many objects are uploaded at once; 0 means 4.
 	Concurrency int
@@ -119,15 +131,21 @@ type Repo struct {
 	id      string
 	box     *panzerschrank.Box
 	nameKey []byte
+	pageKey []byte
 	host    string
 	opts    Options
 
 	// For tests.
 	chunkSize   int
+	pageBits    int
+	pageMin     int
+	pageMax     int
 	now         func() time.Time
 	pidAlive    func(pid int) bool
+	bootID      func() string
 	lockStale   time.Duration
 	lockRefresh time.Duration
+	pruneBatch  int
 }
 
 type config struct {
@@ -217,6 +235,10 @@ func newRepo(store depot.Store, id string, dataKey []byte, opts Options) (*Repo,
 	if err != nil {
 		return nil, err
 	}
+	pageKey, err := hkdf.Key(sha256.New, dataKey, nil, pageKeyInfo, 32)
+	if err != nil {
+		return nil, err
+	}
 	clear(dataKey)
 	box, err := panzerschrank.New(sealKey)
 	if err != nil {
@@ -231,14 +253,23 @@ func newRepo(store depot.Store, id string, dataKey []byte, opts Options) (*Repo,
 		opts.Concurrency = 4
 	}
 	return &Repo{
-		store: store, id: id, box: box, nameKey: nameKey, host: host, opts: opts,
+		store: store, id: id, box: box, nameKey: nameKey, pageKey: pageKey, host: host, opts: opts,
 		chunkSize:   ChunkSize,
+		pageBits:    pageBits,
+		pageMin:     pageMin,
+		pageMax:     pageMax,
 		now:         time.Now,
 		pidAlive:    pidAlive,
+		bootID:      readBootID,
 		lockStale:   30 * time.Minute,
 		lockRefresh: 5 * time.Minute,
+		pruneBatch:  1000,
 	}, nil
 }
+
+// maxObjectSize is how large a sealed object may be: flag, data, nonce
+// and tag.
+func (r *Repo) maxObjectSize() int64 { return 1 + maxChunkSize + int64(r.box.Overhead()) }
 
 // ID is the random id of the target, fixed when it was set up.
 func (r *Repo) ID() string { return r.id }

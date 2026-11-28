@@ -16,7 +16,12 @@ import (
 
 func openAs(t *testing.T, r *Repo, host string) *Repo {
 	t.Helper()
-	o, err := Open(ctx, r.store, testKey, Options{Host: host})
+	return openWith(t, r, Options{Host: host})
+}
+
+func openWith(t *testing.T, r *Repo, opts Options) *Repo {
+	t.Helper()
+	o, err := Open(ctx, r.store, testKey, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,13 +68,6 @@ func TestBackupBlocksPrune(t *testing.T) {
 func TestConcurrentLock(t *testing.T) {
 	store, _ := newStore(t)
 	r, _ := testRepo(t, store, Options{})
-	// depot/local removes a folder that became empty on Delete; on macOS a
-	// PutNew racing with that fails with EINVAL or EEXIST (depot only
-	// retries ENOENT). Keep locks/ from becoming empty; Locks ignores the
-	// name.
-	if err := store.Put(ctx, "locks/keep", strings.NewReader(""), 0, nil); err != nil {
-		t.Fatal(err)
-	}
 	var holders, maxHeld, wins atomic.Int32
 	var wg sync.WaitGroup
 	for i := range 16 {
@@ -104,26 +102,45 @@ func TestConcurrentLock(t *testing.T) {
 	if wins.Load() == 0 {
 		t.Fatal("nobody got the lock")
 	}
-	if l := blobs(t, store, "locks/"); len(l) != 1 {
+	if l := blobs(t, store, "locks/"); len(l) != 0 {
 		t.Fatalf("locks left: %v", l)
+	}
+}
+
+// ageLock sets the storage time of a lock back by d.
+func ageLock(t *testing.T, dir, id string, d time.Duration) {
+	t.Helper()
+	p := filepath.Join(dir, "locks", id)
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := fi.ModTime().Add(-d)
+	if err := os.Chtimes(p, old, old); err != nil {
+		t.Fatal(err)
 	}
 }
 
 func TestStaleLocks(t *testing.T) {
 	store, dir := newStore(t)
-	r, clock := testRepo(t, store, Options{Host: "srv1"})
+	r, _ := testRepo(t, store, Options{Host: "srv1"})
 	_, held, err := r.lock(ctx, "backup")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Another host: the lock is fresh, then stale after lockStale.
+	// Another host whose clock runs two hours ahead: the lock is fresh by
+	// the storage's times, whatever the clocks say.
 	other := openAs(t, r, "srv2")
-	clockOf(other).t = clock.now().Add(10 * time.Minute)
+	clockOf(other).add(2 * time.Hour)
+	if _, _, err := other.lock(ctx, "prune"); !errors.Is(err, ErrLocked) {
+		t.Fatalf("fresh lock, clock ahead: %v", err)
+	}
+	ageLock(t, dir, held.id, 10*time.Minute)
 	if _, _, err := other.lock(ctx, "prune"); !errors.Is(err, ErrLocked) {
 		t.Fatalf("fresh lock: %v", err)
 	}
-	clockOf(other).t = clock.now().Add(31 * time.Minute)
+	ageLock(t, dir, held.id, 21*time.Minute)
 	_, l2, err := other.lock(ctx, "prune")
 	if err != nil {
 		t.Fatalf("stale lock not taken over: %v", err)
@@ -135,35 +152,16 @@ func TestStaleLocks(t *testing.T) {
 	held.unlock()
 	l2.unlock()
 
-	// Same host: stale as soon as the process is gone.
-	_, held, err = r.lock(ctx, "backup")
-	if err != nil {
-		t.Fatal(err)
-	}
-	same := openAs(t, r, "srv1")
-	clockOf(same).t = clock.now()
-	if _, _, err := same.lock(ctx, "prune"); !errors.Is(err, ErrLocked) {
-		t.Fatalf("live process: %v", err)
-	}
-	same.pidAlive = func(int) bool { return false }
-	_, l3, err := same.lock(ctx, "prune")
-	if err != nil {
-		t.Fatalf("dead process: %v", err)
-	}
-	held.unlock()
-	l3.unlock()
-
-	// A lock that does not open counts by its file time.
+	// A lock that does not open counts by its storage time.
 	garbage := filepath.Join(dir, "locks", "0123456789abcdef0123456789abcdef")
 	os.MkdirAll(filepath.Dir(garbage), 0o700)
 	writeFile(t, garbage, []byte("garbage"))
 	fresh := openAs(t, r, "srv3")
-	clockOf(fresh).t = time.Now()
 	var le *LockedError
 	if _, _, err := fresh.lock(ctx, "prune"); !errors.As(err, &le) || !le.Holder.Unreadable {
 		t.Fatalf("unreadable lock: %v", err)
 	}
-	clockOf(fresh).t = time.Now().Add(time.Hour)
+	ageLock(t, dir, "0123456789abcdef0123456789abcdef", time.Hour)
 	_, l4, err := fresh.lock(ctx, "prune")
 	if err != nil {
 		t.Fatalf("old unreadable lock: %v", err)
@@ -173,7 +171,7 @@ func TestStaleLocks(t *testing.T) {
 	// An admin can remove a lock by hand.
 	_, held, _ = r.lock(ctx, "backup")
 	locks, _ := r.Locks(ctx)
-	if len(locks) != 1 || locks[0].Op != "backup" || locks[0].Stale {
+	if len(locks) != 1 || locks[0].Op != "backup" || locks[0].Host != "srv1" {
 		t.Fatalf("locks %+v", locks)
 	}
 	if err := r.RemoveLock(ctx, locks[0].ID); err != nil {
@@ -185,6 +183,55 @@ func TestStaleLocks(t *testing.T) {
 	held.unlock()
 	if err := r.RemoveLock(ctx, "../config"); err == nil {
 		t.Fatal("bad lock id accepted")
+	}
+}
+
+// A lock whose process is gone is taken over at once only by the same
+// installation in the same boot; a server with the same host name (a
+// restored copy, another PID namespace) waits for the lock to go stale.
+func TestDeadProcessLocks(t *testing.T) {
+	store, _ := newStore(t)
+	cacheA, cacheB := t.TempDir(), t.TempDir()
+	r, _ := testRepo(t, store, Options{Host: "srv1", CacheDir: cacheA})
+	r.bootID = func() string { return "boot-1" }
+	_, held, err := r.lock(ctx, "backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.unlock()
+	on := func(o *Repo, boot string, alive bool) *Repo {
+		o.bootID = func() string { return boot }
+		o.pidAlive = func(int) bool { return alive }
+		return o
+	}
+	dead := func(o *Repo, boot string) *Repo { return on(o, boot, false) }
+	cases := []struct {
+		name     string
+		o        *Repo
+		takeOver bool
+	}{
+		{"same name, other installation", dead(openWith(t, r, Options{Host: "srv1", CacheDir: cacheB}), "boot-1"), false},
+		{"same installation, other boot", dead(openWith(t, r, Options{Host: "srv1", CacheDir: cacheA}), "boot-2"), false},
+		{"same name, no cache folder", dead(openWith(t, r, Options{Host: "srv1"}), "boot-1"), false},
+		{"no boot id", dead(openWith(t, r, Options{Host: "srv1", CacheDir: cacheA}), ""), false},
+		{"same installation, process alive", on(openWith(t, r, Options{Host: "srv1", CacheDir: cacheA}), "boot-1", true), false},
+		{"same installation and boot", dead(openWith(t, r, Options{Host: "other-name", CacheDir: cacheA}), "boot-1"), true},
+	}
+	for _, c := range cases {
+		_, l, err := c.o.lock(ctx, "prune")
+		if c.takeOver != (err == nil) {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if err == nil {
+			l.unlock()
+		} else if !errors.Is(err, ErrLocked) {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+	}
+	// The installation id is created once.
+	id, err := os.ReadFile(filepath.Join(cacheA, installationFile))
+	if err != nil || !isHex(strings.TrimSpace(string(id)), 32) || r.installationID() != strings.TrimSpace(string(id)) {
+		t.Fatalf("installation id %q %v", id, err)
 	}
 }
 
@@ -254,5 +301,102 @@ func TestBackupWithLostLock(t *testing.T) {
 	}
 	if s := blobs(t, store, "snapshots/"); len(s) != 0 {
 		t.Fatal("snapshot written")
+	}
+}
+
+// A renewal that took so long that the lock may have been removed and
+// written again meanwhile counts as lost.
+func TestRenewNoticesRecreatedLock(t *testing.T) {
+	base, _ := newStore(t)
+	store := &hookStore{Store: base}
+	r, clock := testRepo(t, store, Options{})
+	r.lockRefresh = time.Hour // no renewals but the one below
+	r.lockStale = 2 * time.Hour
+	_, l, err := r.lock(ctx, "backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.unlock()
+	clock.add(30 * time.Minute)
+	store.set(&store.put, func(name string) {
+		if name == lockName(l.id) {
+			// Stat saw the lock; while the Put hung, another writer
+			// removed it as stale.
+			base.Delete(ctx, name)
+			clock.add(r.lockStale)
+		}
+	})
+	if err := l.renew(ctx); !errors.Is(err, errLockLost) {
+		t.Fatalf("renew: %v", err)
+	}
+}
+
+// Prune checks its lock by time while it deletes, not by count.
+func TestPruneChecksLockWhileDeleting(t *testing.T) {
+	base, _ := newStore(t)
+	store := &hookStore{Store: base}
+	r, clock := testRepo(t, store, Options{})
+	r.pruneBatch = 1
+	var files []file
+	for i := range 20 {
+		files = append(files, file{name: fmt.Sprintf("sites/f%02d", i), body: big(fmt.Sprint(i), 100)})
+	}
+	mustBackup(t, r, Part{Name: "sites", Tar: tarOf(files...)})
+	clock.add(time.Hour)
+	mustBackup(t, r, Part{Name: "sites", Tar: tarOf(file{name: "sites/x", body: "x"})})
+	before := len(blobs(t, store, "objects/"))
+	deletes := 0
+	store.set(&store.del, func(name string) {
+		if !strings.HasPrefix(name, "objects/") {
+			return
+		}
+		deletes++
+		if deletes == 1 {
+			// Another writer takes the target over; time goes on.
+			for _, n := range blobs(t, base, "locks/") {
+				base.Delete(ctx, n)
+			}
+			clock.add(time.Minute)
+		}
+	})
+	_, err := r.Prune(ctx, Policy{Last: 1}, PruneOptions{})
+	if !errors.Is(err, errLockLost) {
+		t.Fatalf("prune: %v", err)
+	}
+	if deletes > 2 || len(blobs(t, base, "objects/")) < before-2 {
+		t.Fatalf("went on deleting: %d deletes", deletes)
+	}
+}
+
+// A backup whose objects vanish while it runs (a clean-up that took the
+// target over) writes no snapshot that would miss them.
+func TestBackupChecksObjectsBeforeSnapshot(t *testing.T) {
+	store, dir := newStore(t)
+	r, clock := testRepo(t, store, Options{})
+	parts := func(hook func()) []Part {
+		return []Part{{Name: "sites", Tar: func(w io.Writer) error {
+			if hook != nil {
+				hook()
+			}
+			return tarOf(file{name: "sites/a", body: big("a", 3*testChunk)}, file{name: "sites/b", body: "b"})(w)
+		}}}
+	}
+	first := mustBackup(t, r, parts(nil)...)
+	clock.add(time.Hour)
+	chunk := entriesOf(t, r, first.SnapshotID)[0].Chunks[1]
+	_, err := r.Backup(ctx, parts(func() { os.Remove(objectPath(dir, chunk)) }), BackupOptions{})
+	if !errors.Is(err, ErrObjectsRemoved) {
+		t.Fatalf("got %v", err)
+	}
+	if s := blobs(t, store, "snapshots/"); len(s) != 1 {
+		t.Fatalf("snapshots %v", s)
+	}
+	// The next run uploads it again.
+	sum := mustBackup(t, r, parts(nil)...)
+	if sum.NewObjects != 1 {
+		t.Fatalf("%+v", sum)
+	}
+	if _, err := r.Check(ctx, CheckOptions{ReadData: true}); err != nil {
+		t.Fatal(err)
 	}
 }

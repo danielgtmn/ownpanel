@@ -67,7 +67,7 @@ func (r *Repo) putObject(ctx context.Context, id string, content []byte) (int64,
 // readObject downloads, opens and verifies one chunk: it must open under its
 // name, decompress to at most maxChunkSize bytes and hash to its id.
 func (r *Repo) readObject(ctx context.Context, id string) ([]byte, error) {
-	sealed, err := readAll(ctx, r.store, objectName(id), maxObjectSize)
+	sealed, err := readAll(ctx, r.store, objectName(id), r.maxObjectSize())
 	if errors.Is(err, depot.ErrNotFound) {
 		return nil, fmt.Errorf("%w: object %s is missing", ErrFormat, id)
 	}

@@ -6,13 +6,16 @@ import (
 	"crypto/subtle"
 	"encoding/base32"
 	"errors"
+	"fmt"
+	"io"
+	"log/slog"
 	"strings"
 )
 
 // RecoveryKey opens a backup target. It is random (not a password), shown to
 // the admin once when the target is set up and needed to restore anywhere
-// else. It never appears in logs or errors: String and GoString print a
-// placeholder, only Reveal gives the printable form.
+// else. It never appears in logs or errors: every fmt verb and slog print
+// a placeholder, only Reveal gives the printable form.
 type RecoveryKey struct {
 	k [32]byte
 }
@@ -36,13 +39,20 @@ func NewRecoveryKey() RecoveryKey {
 }
 
 // ParseRecoveryKey reads the printed form of a key. Case, spaces and dashes
-// do not matter.
+// do not matter; the digits 0, 1 and 8 (which the key never contains) are
+// read as the letters O, I and B they are easily mistaken for.
 func ParseRecoveryKey(s string) (RecoveryKey, error) {
 	var b strings.Builder
 	for _, c := range strings.ToUpper(s) {
 		switch c {
 		case ' ', '-', '\t', '\n', '\r':
 			continue
+		case '0':
+			c = 'O'
+		case '1':
+			c = 'I'
+		case '8':
+			c = 'B'
 		}
 		b.WriteRune(c)
 	}
@@ -74,10 +84,25 @@ func (k RecoveryKey) Reveal() string {
 	return b.String()
 }
 
+const redactedKey = "[recovery key]"
+
 // String keeps the key out of logs and error messages.
-func (RecoveryKey) String() string { return "[recovery key]" }
+func (RecoveryKey) String() string { return redactedKey }
 
 // GoString keeps the key out of %#v.
 func (RecoveryKey) GoString() string { return "repo.RecoveryKey{[redacted]}" }
+
+// Format keeps the key out of every fmt verb (%d or %x would otherwise
+// print its bytes).
+func (k RecoveryKey) Format(f fmt.State, verb rune) {
+	if verb == 'v' && f.Flag('#') {
+		io.WriteString(f, k.GoString())
+		return
+	}
+	io.WriteString(f, redactedKey)
+}
+
+// LogValue keeps the key out of slog.
+func (RecoveryKey) LogValue() slog.Value { return slog.StringValue(redactedKey) }
 
 func (k RecoveryKey) isZero() bool { return k.k == [32]byte{} }

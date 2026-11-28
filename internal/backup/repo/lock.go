@@ -19,13 +19,21 @@ import (
 // Locks: every writer (Backup, Prune) puts its own lock locks/<random> with
 // PutNew, then lists locks/. If it finds another lock that is not stale, it
 // removes its own and gives up, so of two writers that start together at
-// least one sees the other. A holder rewrites its lock every few minutes; a
-// lock is stale when it was not rewritten for lockStale, or at once when it
-// names this host and its process no longer runs. Stale locks are removed.
-// A holder that could not renew its lock for nearly that long stops before
-// it writes a snapshot or deletes anything, because another writer may
-// already have removed it.
-// Reading (Snapshots, Restore, Check) takes no lock.
+// least one sees the other. A holder rewrites its lock every few minutes.
+//
+// A lock is stale when it was not rewritten for lockStale, judged by the
+// storage's own times: the blob's ModTime against the ModTime of the lock
+// just written, so the clocks of two servers are never compared. It is
+// stale at once when it was written by this installation (the random id in
+// the cache folder) during this boot (Linux' boot id) and its process no
+// longer runs; another machine with the same host name, a copy of this
+// server, or a process in another PID namespace waits the full period.
+// Stale locks are removed.
+//
+// A holder that could not renew its lock for nearly lockStale (by the wall
+// clock too, which goes on while the machine sleeps) stops before it writes
+// a snapshot or deletes anything, because another writer may already have
+// removed it. Reading (Snapshots, Restore, Check) takes no lock.
 
 // ErrLocked is matched (errors.Is) by a LockedError.
 var ErrLocked = errors.New("backup: the target is in use")
@@ -52,9 +60,10 @@ type LockInfo struct {
 	Host string
 	PID  int
 	Op   string // "backup" or "prune"
-	// Time is when the holder last renewed it.
+	// Time is when the holder last renewed it, by its own clock.
 	Time time.Time
-	// Stale is true when the holder is gone (see the package's lock rule).
+	// Stale is true when the holder is gone (see the lock rule in lock.go).
+	// From Locks, staleness is judged by this machine's clock.
 	Stale bool
 	// Unreadable is true when the lock does not open (damaged, or written
 	// with another key); then only Time (the blob's time) is known.
@@ -66,6 +75,27 @@ type lockRecord struct {
 	PID  int    `json:"pid"`
 	Op   string `json:"op"`
 	Time string `json:"time"`
+	// Install and Boot are the installation id and boot id of the holder,
+	// or "" when it has none of them (no cache folder, not Linux).
+	Install string `json:"install,omitempty"`
+	Boot    string `json:"boot,omitempty"`
+}
+
+// identity is what a lock tells about the process that holds it, besides
+// its PID.
+type identity struct{ install, boot string }
+
+// identity returns this process's installation and boot id, or neither.
+func (r *Repo) identity() identity {
+	boot := r.bootID()
+	if boot == "" {
+		return identity{}
+	}
+	install := r.installationID()
+	if install == "" {
+		return identity{}
+	}
+	return identity{install: install, boot: boot}
 }
 
 func lockName(id string) string { return locksPrefix + id }
@@ -78,9 +108,11 @@ type heldLock struct {
 	wg     sync.WaitGroup
 	cancel context.CancelCauseFunc
 
+	ident identity
+
 	mu      sync.Mutex
 	lost    bool
-	renewed time.Time // the time in the lock as last written
+	renewed time.Time // when the lock was last written, by this clock
 }
 
 // lockAttempts: writers that start at the same moment see each other's lock
@@ -119,13 +151,23 @@ func (r *Repo) lock(ctx context.Context, op string) (context.Context, *heldLock,
 }
 
 func (r *Repo) tryLock(ctx context.Context, op string) (*heldLock, error) {
-	l := &heldLock{r: r, id: randomHex(16), op: op}
-	data, t := r.sealLock(l.id, op)
+	l := &heldLock{r: r, id: randomHex(16), op: op, ident: r.identity()}
+	data, t := r.sealLock(l.id, op, l.ident)
 	l.renewed = t
 	if err := r.store.PutNew(ctx, lockName(l.id), bytes.NewReader(data), int64(len(data)), nil); err != nil {
 		return nil, fmt.Errorf("backup: write lock: %w", err)
 	}
-	locks, err := r.Locks(ctx)
+	// The storage's time of our own lock is "now" for judging the others.
+	own, err := r.store.Stat(ctx, lockName(l.id))
+	if err != nil {
+		r.removeLock(l.id)
+		return nil, fmt.Errorf("backup: read lock: %w", err)
+	}
+	ref := own.ModTime
+	if ref.IsZero() {
+		ref = r.now()
+	}
+	locks, err := r.locks(ctx, ref, l.ident)
 	if err != nil {
 		r.removeLock(l.id)
 		return nil, err
@@ -175,18 +217,34 @@ func (l *heldLock) refresh(ctx context.Context) {
 }
 
 // expired reports whether so much time passed since the lock was last
-// written that others may soon call it stale (a process that was paused,
-// or renewals that kept failing). Its holder must then stop: another
-// writer may have removed the lock even if it is there again.
+// written that others may soon call it stale (a process that was paused or
+// asleep, or renewals that kept failing). Its holder must then stop:
+// another writer may have removed the lock even if it is there again.
 func (l *heldLock) expired() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.lost || l.r.now().Sub(l.renewed) > l.r.lockStale-l.r.lockRefresh
+	return l.lost || l.tooOld(l.renewed)
+}
+
+func (l *heldLock) tooOld(since time.Time) bool {
+	return elapsed(since, l.r.now()) > l.r.lockStale-l.r.lockRefresh
+}
+
+// elapsed is the time from a to b by the monotonic clock or by the wall
+// clock, whichever is longer: the monotonic clock stops while the machine
+// sleeps, the wall clock may be set back.
+func elapsed(a, b time.Time) time.Duration {
+	return max(b.Sub(a), b.Round(0).Sub(a.Round(0)))
 }
 
 // renew rewrites the lock with the current time, after checking it is
-// still there.
+// still there. Stat and Put are not one step: if they took so long that
+// another writer may have removed the lock meanwhile, the Put may just have
+// written it again, so the lock counts as lost.
 func (l *heldLock) renew(ctx context.Context) error {
+	l.mu.Lock()
+	prev := l.renewed
+	l.mu.Unlock()
 	if l.expired() {
 		return errLockLost
 	}
@@ -195,9 +253,12 @@ func (l *heldLock) renew(ctx context.Context) error {
 	} else if err != nil {
 		return err
 	}
-	data, t := l.r.sealLock(l.id, l.op)
+	data, t := l.r.sealLock(l.id, l.op, l.ident)
 	if err := l.r.store.Put(ctx, lockName(l.id), bytes.NewReader(data), int64(len(data)), nil); err != nil {
 		return err
+	}
+	if l.tooOld(prev) {
+		return errLockLost
 	}
 	l.mu.Lock()
 	l.renewed = t
@@ -232,15 +293,25 @@ func (r *Repo) removeLock(id string) {
 	_ = r.store.Delete(ctx, lockName(id))
 }
 
-func (r *Repo) sealLock(id, op string) ([]byte, time.Time) {
+func (r *Repo) sealLock(id, op string, ident identity) ([]byte, time.Time) {
 	now := r.now()
-	rec := lockRecord{Host: r.host, PID: os.Getpid(), Op: op, Time: now.UTC().Format(time.RFC3339Nano)}
+	rec := lockRecord{
+		Host: r.host, PID: os.Getpid(), Op: op, Time: now.UTC().Format(time.RFC3339Nano),
+		Install: ident.install, Boot: ident.boot,
+	}
 	data, _ := json.Marshal(rec)
 	return r.box.Seal(data, lockName(id)), now
 }
 
-// Locks lists the locks on the target.
+// Locks lists the locks on the target. Whether one is stale is judged here
+// against this machine's clock (Backup and Prune use the storage's).
 func (r *Repo) Locks(ctx context.Context) ([]LockInfo, error) {
+	return r.locks(ctx, r.now(), r.identity())
+}
+
+// locks lists the locks, calling those stale that were last written more
+// than lockStale before ref (a time of the storage).
+func (r *Repo) locks(ctx context.Context, ref time.Time, ident identity) ([]LockInfo, error) {
 	var infos []depot.Info
 	err := r.store.List(ctx, locksPrefix, func(info depot.Info) error {
 		id, _ := strings.CutPrefix(info.Name, locksPrefix)
@@ -255,7 +326,7 @@ func (r *Repo) Locks(ctx context.Context) ([]LockInfo, error) {
 	var out []LockInfo
 	for _, info := range infos {
 		id := strings.TrimPrefix(info.Name, locksPrefix)
-		li, err := r.readLock(ctx, id, info.ModTime)
+		li, err := r.readLock(ctx, id, info.ModTime, ref, ident)
 		if errors.Is(err, depot.ErrNotFound) {
 			continue // released meanwhile
 		}
@@ -267,8 +338,9 @@ func (r *Repo) Locks(ctx context.Context) ([]LockInfo, error) {
 	return out, nil
 }
 
-func (r *Repo) readLock(ctx context.Context, id string, modTime time.Time) (LockInfo, error) {
+func (r *Repo) readLock(ctx context.Context, id string, modTime, ref time.Time, ident identity) (LockInfo, error) {
 	li := LockInfo{ID: id, Time: modTime}
+	li.Stale = ref.Sub(modTime) > r.lockStale
 	sealed, err := readAll(ctx, r.store, lockName(id), maxLockSize)
 	if errors.Is(err, depot.ErrNotFound) {
 		return li, err
@@ -290,11 +362,13 @@ func (r *Repo) readLock(ctx context.Context, id string, modTime time.Time) (Lock
 	}
 	if err != nil {
 		li.Unreadable = true
-		li.Stale = r.now().Sub(modTime) > r.lockStale
 		return li, nil
 	}
 	li.Host, li.PID, li.Op, li.Time = rec.Host, rec.PID, rec.Op, t
-	li.Stale = r.now().Sub(t) > r.lockStale || (rec.Host == r.host && !r.pidAlive(rec.PID))
+	sameBoot := ident.install != "" && ident.boot != "" && rec.Install == ident.install && rec.Boot == ident.boot
+	if sameBoot && !r.pidAlive(rec.PID) {
+		li.Stale = true
+	}
 	return li, nil
 }
 

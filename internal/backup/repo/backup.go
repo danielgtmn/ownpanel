@@ -4,8 +4,13 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"path"
 	"slices"
@@ -23,11 +28,13 @@ import (
 //
 // The streams come from children that run as the owner of the data (see
 // cmd/ownpaneld) and are checked like untrusted input: only plain files,
-// folders and links whose clean names lie at or below Name are accepted.
+// folders and links whose clean names lie at or below Name are accepted,
+// and nothing below a file or a link.
 type Part struct {
 	Name string
-	// Tar writes an uncompressed tar stream (backup.WriteMail, or a
-	// folder as the archive holds it).
+	// Tar writes an uncompressed tar stream (backup.WriteMail,
+	// backup.WriteTree). Regular files that carry the PAX records
+	// PAXChangeTime and PAXInode may be taken from the local cache.
 	Tar func(w io.Writer) error
 	// File writes the content of the single file Name (backup.WriteDB).
 	// It is stored with mode 0600 and the time of the backup.
@@ -36,7 +43,7 @@ type Part struct {
 
 // BackupOptions are optional settings of a backup.
 type BackupOptions struct {
-	// Progress, if set, is called after every entry.
+	// Progress, if set, is called after every file.
 	Progress func(BackupProgress)
 }
 
@@ -57,8 +64,9 @@ type BackupSummary struct {
 	Dirs       int64
 	Links      int64
 	Bytes      int64
-	// NewObjects and NewBytes: chunks that were not on the target yet and
-	// their plain size. Uploaded is what was sent.
+	// NewObjects and NewBytes: chunks of file content that were not on the
+	// target yet and their plain size. Uploaded is what was sent, pages of
+	// entries and the manifest included.
 	NewObjects int64
 	NewBytes   int64
 	Uploaded   int64
@@ -67,9 +75,20 @@ type BackupSummary struct {
 	Duration    time.Duration
 }
 
+// ErrObjectsRemoved means objects a backup needed were removed from the
+// target while it ran (by a clean-up that took the target over). No
+// snapshot was written; the next backup uploads them again.
+var ErrObjectsRemoved = errors.New("backup: data this backup needs was removed from the target while it ran; nothing was saved, run the backup again")
+
 const (
 	maxTarTrailer = 1 << 20
 	lockOpBackup  = "backup"
+)
+
+// Flags of the objects a backup knows of.
+const (
+	objUsed    = 1 << iota // the new snapshot refers to it
+	objPresent             // seen in the last listing
 )
 
 type backupRun struct {
@@ -77,18 +96,19 @@ type backupRun struct {
 	opts   BackupOptions
 	start  time.Time
 	cache  map[string]cacheEntry
-	known  map[objKey]struct{}
+	known  map[objKey]uint8 // objects on the target or uploaded by this run
 	cancel context.CancelCauseFunc
 
-	entries  []entry
-	seen     map[string]bool
+	entries  []entry // of the current part
+	parts    []partList
 	newCache map[string]cacheEntry
 	sum      BackupSummary
 	uploaded atomic.Int64
 
-	jobs chan uploadJob
-	wg   sync.WaitGroup
-	buf  []byte
+	jobs     chan uploadJob
+	wg       sync.WaitGroup
+	buf      []byte
+	boundary hash.Hash
 }
 
 type uploadJob struct {
@@ -97,8 +117,13 @@ type uploadJob struct {
 }
 
 // Backup stores the parts as a new snapshot: every file is cut into chunks,
-// chunks that are not on the target yet are uploaded, and the manifest is
-// written last. A backup that fails leaves no snapshot.
+// chunks that are not on the target yet are uploaded, each part's entries
+// are stored as pages, and the manifest is written last, after checking
+// that every object it uses is on the target. A backup that fails leaves
+// no snapshot.
+//
+// It holds the entries of one part in memory at a time (about 200 bytes
+// each) and the ids of the objects on the target (about 40 bytes each).
 func (r *Repo) Backup(ctx context.Context, parts []Part, opts BackupOptions) (BackupSummary, error) {
 	if len(parts) == 0 || len(parts) > maxParts {
 		return BackupSummary{}, errors.New("backup: no parts given")
@@ -121,9 +146,9 @@ func (r *Repo) Backup(ctx context.Context, parts []Part, opts BackupOptions) (Ba
 	if err != nil {
 		return BackupSummary{}, err
 	}
-	known := make(map[objKey]struct{}, len(objs))
+	known := make(map[objKey]uint8, len(objs))
 	for k := range objs {
-		known[k] = struct{}{}
+		known[k] = 0
 	}
 	objs = nil
 
@@ -131,9 +156,10 @@ func (r *Repo) Backup(ctx context.Context, parts []Part, opts BackupOptions) (Ba
 	defer cancel(nil)
 	b := &backupRun{
 		r: r, opts: opts, start: start, cache: r.loadCache(), known: known, cancel: cancel,
-		seen: make(map[string]bool), newCache: make(map[string]cacheEntry),
-		jobs: make(chan uploadJob, r.opts.Concurrency),
-		buf:  make([]byte, r.chunkSize),
+		newCache: make(map[string]cacheEntry),
+		jobs:     make(chan uploadJob, r.opts.Concurrency),
+		buf:      make([]byte, r.chunkSize),
+		boundary: hmac.New(sha256.New, r.pageKey),
 	}
 	for range r.opts.Concurrency {
 		b.wg.Add(1)
@@ -153,22 +179,23 @@ func (r *Repo) Backup(ctx context.Context, parts []Part, opts BackupOptions) (Ba
 		return BackupSummary{}, err
 	}
 
-	slices.SortFunc(b.entries, func(x, y entry) int { return strings.Compare(x.Path, y.Path) })
 	id := start.UTC().Format(snapshotTimeStyle) + "-" + randomHex(8)
 	m := &manifest{
 		Version:   formatVersion,
 		ID:        id,
 		Time:      start.UTC().Format(time.RFC3339Nano),
 		Host:      r.host,
-		Parts:     names,
 		ChunkSize: r.chunkSize,
-		Entries:   b.entries,
+		Parts:     b.parts,
 	}
 	if err := m.validate(); err != nil {
 		return BackupSummary{}, fmt.Errorf("backup: %v", err)
 	}
 	sealed, err := r.sealManifest(m)
 	if err != nil {
+		return BackupSummary{}, err
+	}
+	if err := b.verifyObjects(ctx); err != nil {
 		return BackupSummary{}, err
 	}
 	if err := lk.check(ctx); err != nil {
@@ -188,6 +215,28 @@ func (r *Repo) Backup(ctx context.Context, parts []Part, opts BackupOptions) (Ba
 	return b.sum, nil
 }
 
+// verifyObjects lists the objects once more and makes sure every object the
+// snapshot uses is there. Another writer that took the lock over (it
+// thought this run dead) may have deleted objects this run took as present
+// or had just uploaded; a snapshot written now would miss them.
+func (b *backupRun) verifyObjects(ctx context.Context) error {
+	objs, err := b.r.listObjects(ctx)
+	if err != nil {
+		return err
+	}
+	for k := range objs {
+		if f, ok := b.known[k]; ok {
+			b.known[k] = f | objPresent
+		}
+	}
+	for _, f := range b.known {
+		if f&objUsed != 0 && f&objPresent == 0 {
+			return ErrObjectsRemoved
+		}
+	}
+	return nil
+}
+
 func (b *backupRun) uploader(ctx context.Context) {
 	defer b.wg.Done()
 	for job := range b.jobs {
@@ -203,8 +252,27 @@ func (b *backupRun) uploader(ctx context.Context) {
 	}
 }
 
-// part reads one part's stream. The writer runs in its own goroutine; when
-// reading fails, the pipe is closed so the writer stops too.
+// use marks an object as needed by the snapshot and queues it for upload
+// unless it is on the target. It reports whether it was new; data is
+// copied.
+func (b *backupRun) use(ctx context.Context, id string, data []byte) (bool, error) {
+	k := keyOf(id)
+	if f, ok := b.known[k]; ok {
+		b.known[k] = f | objUsed
+		return false, nil
+	}
+	b.known[k] = objUsed
+	select {
+	case b.jobs <- uploadJob{id: id, data: bytes.Clone(data)}:
+		return true, nil
+	case <-ctx.Done():
+		return false, context.Cause(ctx)
+	}
+}
+
+// part reads one part's stream, then stores its entries as pages. The
+// writer runs in its own goroutine; when reading fails, the pipe is closed
+// so the writer stops too.
 func (b *backupRun) part(ctx context.Context, p Part) error {
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
@@ -229,6 +297,10 @@ func (b *backupRun) part(ctx context.Context, p Part) error {
 	if werr := <-done; err == nil && werr != nil {
 		err = werr
 	}
+	if err == nil {
+		err = b.paginate(ctx, p.Name)
+	}
+	b.entries = nil
 	if err != nil {
 		return fmt.Errorf("backup: %s: %w", p.Name, err)
 	}
@@ -240,7 +312,7 @@ func (b *backupRun) readFile(ctx context.Context, name string, r io.Reader) erro
 	if err := b.addEntry(e); err != nil {
 		return err
 	}
-	return b.storeContent(ctx, name, &b.entries[len(b.entries)-1], r, -1, false)
+	return b.storeContent(ctx, name, &b.entries[len(b.entries)-1], r, -1, nil)
 }
 
 func (b *backupRun) readTar(ctx context.Context, part string, r io.Reader) error {
@@ -254,7 +326,7 @@ func (b *backupRun) readTar(ctx context.Context, part string, r io.Reader) error
 			return err
 		}
 		name, ok := cleanEntryName(hdr.Name)
-		if !ok || partOf([]string{part}, name) == "" {
+		if !ok || !inPart(part, name) {
 			return fmt.Errorf("unexpected entry %q", hdr.Name)
 		}
 		e := entry{Path: name, Mode: uint32(hdr.Mode) & 0o777, MTime: hdr.ModTime.UnixNano()}
@@ -275,7 +347,11 @@ func (b *backupRun) readTar(ctx context.Context, part string, r io.Reader) error
 			return err
 		}
 		if e.Type == typeFile {
-			if err := b.storeContent(ctx, part, &b.entries[len(b.entries)-1], tr, hdr.Size, true); err != nil {
+			var id *fileID
+			if ctime, ino, ok := fileIdentity(hdr.PAXRecords); ok {
+				id = &fileID{ctime: ctime, ino: ino}
+			}
+			if err := b.storeContent(ctx, part, &b.entries[len(b.entries)-1], tr, hdr.Size, id); err != nil {
 				return err
 			}
 		}
@@ -293,29 +369,26 @@ func (b *backupRun) readTar(ctx context.Context, part string, r io.Reader) error
 }
 
 func (b *backupRun) addEntry(e entry) error {
-	if b.seen[e.Path] {
-		return fmt.Errorf("%q appears twice", e.Path)
-	}
 	if len(b.entries) >= maxEntries {
 		return errors.New("too many entries")
 	}
-	b.seen[e.Path] = true
 	b.entries = append(b.entries, e)
-	switch e.Type {
-	case typeDir:
-		b.sum.Dirs++
-	case typeLink:
-		b.sum.Links++
-	}
 	return nil
 }
 
+// fileID is what the producer of a stream told about a file besides its
+// size and time (PAXChangeTime, PAXInode).
+type fileID struct {
+	ctime int64
+	ino   uint64
+}
+
 // storeContent cuts the content of a file into chunks and queues the new
-// ones for upload. size is the announced size (-1: unknown); useCache
-// allows the local cache.
-func (b *backupRun) storeContent(ctx context.Context, part string, e *entry, r io.Reader, size int64, useCache bool) error {
-	if useCache && size > 0 {
-		if chunks, ok := b.r.cacheLookup(b.cache, b.known, e.Path, size, e.MTime); ok {
+// ones for upload. size is the announced size (-1: unknown); with id the
+// local cache may be used.
+func (b *backupRun) storeContent(ctx context.Context, part string, e *entry, r io.Reader, size int64, id *fileID) error {
+	if id != nil && size > 0 {
+		if chunks, ok := b.r.cacheLookup(b.cache, b.known, e.Path, size, e.MTime, *id); ok {
 			n, err := io.Copy(io.Discard, r)
 			if err != nil {
 				return err
@@ -323,9 +396,12 @@ func (b *backupRun) storeContent(ctx context.Context, part string, e *entry, r i
 			if n != size {
 				return fmt.Errorf("%q is shorter than announced", e.Path)
 			}
+			for _, c := range chunks {
+				b.known[keyOf(c)] |= objUsed
+			}
 			e.Size, e.Chunks = size, slices.Clone(chunks)
 			b.sum.CachedFiles++
-			b.fileDone(part, e, useCache)
+			b.fileDone(part, e, id)
 			return nil
 		}
 	}
@@ -334,18 +410,16 @@ func (b *backupRun) storeContent(ctx context.Context, part string, e *entry, r i
 		n, err := io.ReadFull(r, b.buf)
 		if n > 0 {
 			chunk := b.buf[:n]
-			id := b.r.objectID(chunk)
-			e.Chunks = append(e.Chunks, id)
+			cid := b.r.objectID(chunk)
+			e.Chunks = append(e.Chunks, cid)
 			total += int64(n)
-			if k := keyOf(id); !b.has(k) {
-				b.known[k] = struct{}{}
+			isNew, uerr := b.use(ctx, cid, chunk)
+			if uerr != nil {
+				return uerr
+			}
+			if isNew {
 				b.sum.NewObjects++
 				b.sum.NewBytes += int64(n)
-				select {
-				case b.jobs <- uploadJob{id: id, data: bytes.Clone(chunk)}:
-				case <-ctx.Done():
-					return context.Cause(ctx)
-				}
 			}
 		}
 		if err == io.EOF || err == io.ErrUnexpectedEOF {
@@ -359,20 +433,16 @@ func (b *backupRun) storeContent(ctx context.Context, part string, e *entry, r i
 		return fmt.Errorf("%q is shorter than announced", e.Path)
 	}
 	e.Size = total
-	b.fileDone(part, e, useCache)
+	b.fileDone(part, e, id)
 	return nil
 }
 
-func (b *backupRun) has(k objKey) bool {
-	_, ok := b.known[k]
-	return ok
-}
-
-func (b *backupRun) fileDone(part string, e *entry, useCache bool) {
+func (b *backupRun) fileDone(part string, e *entry, id *fileID) {
 	b.sum.Files++
 	b.sum.Bytes += e.Size
-	if useCache && e.Size > 0 && time.Unix(0, e.MTime).Before(b.start.Add(-cacheRacy)) {
-		b.newCache[e.Path] = cacheEntry{Size: e.Size, MTime: e.MTime, Chunks: e.Chunks}
+	racy := b.start.Add(-cacheRacy)
+	if id != nil && e.Size > 0 && time.Unix(0, e.MTime).Before(racy) && time.Unix(0, id.ctime).Before(racy) {
+		b.newCache[e.Path] = cacheEntry{Size: e.Size, MTime: e.MTime, CTime: id.ctime, Ino: id.ino, Chunks: e.Chunks}
 	}
 	if b.opts.Progress != nil {
 		b.opts.Progress(BackupProgress{
@@ -382,6 +452,67 @@ func (b *backupRun) fileDone(part string, e *entry, useCache bool) {
 			Uploaded: b.uploaded.Load(),
 		})
 	}
+}
+
+// paginate sorts the part's entries into tree order, checks them as a
+// restore will, and stores them as pages. A page ends after an entry whose
+// path, hashed under the page key, ends in pageBits zero bits, if it holds
+// pageMin entries; or once it is about pageMax bytes long. So an unchanged
+// stretch of entries gives the same pages as last time, which are not
+// uploaded again.
+func (b *backupRun) paginate(ctx context.Context, part string) error {
+	slices.SortFunc(b.entries, func(x, y entry) int { return cmpPath(x.Path, y.Path) })
+	pl := partList{Name: part}
+	c := newEntryCheck(part, b.r.chunkSize)
+	start, size := 0, 0
+	for i := range b.entries {
+		e := &b.entries[i]
+		if err := c.check(e); err != nil {
+			return err
+		}
+		size += 100 + len(e.Path) + len(e.Link) + 67*len(e.Chunks)
+		if i+1-start >= b.r.pageMin && b.endsPage(e.Path) || size >= b.r.pageMax {
+			if err := b.storePage(ctx, &pl, b.entries[start:i+1]); err != nil {
+				return err
+			}
+			start, size = i+1, 0
+		}
+	}
+	if start < len(b.entries) {
+		if err := b.storePage(ctx, &pl, b.entries[start:]); err != nil {
+			return err
+		}
+	}
+	if len(pl.Pages) > maxPagesPerPart {
+		return errors.New("too many entries")
+	}
+	pl.Files, pl.Dirs, pl.Links, pl.Bytes = c.files, c.dirs, c.links, c.bytes
+	b.sum.Dirs += c.dirs
+	b.sum.Links += c.links
+	b.parts = append(b.parts, pl)
+	return nil
+}
+
+func (b *backupRun) endsPage(p string) bool {
+	b.boundary.Reset()
+	io.WriteString(b.boundary, p)
+	var sum [sha256.Size]byte
+	h := binary.LittleEndian.Uint64(b.boundary.Sum(sum[:0]))
+	return h&(1<<b.r.pageBits-1) == 0
+}
+
+func (b *backupRun) storePage(ctx context.Context, pl *partList, es []entry) error {
+	data, err := json.Marshal(page{Entries: es})
+	if err != nil {
+		return err
+	}
+	if len(data) > maxChunkSize {
+		return fmt.Errorf("%q is too large to store", es[len(es)-1].Path)
+	}
+	id := b.r.objectID(data)
+	pl.Pages = append(pl.Pages, id)
+	_, err = b.use(ctx, id, data)
+	return err
 }
 
 // cleanEntryName returns the clean form of a tar entry name, if it is a

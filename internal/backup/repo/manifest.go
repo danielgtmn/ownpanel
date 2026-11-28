@@ -2,6 +2,7 @@ package repo
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -18,31 +19,60 @@ import (
 	"github.com/danielgtmn/depot"
 )
 
-// Limits on manifests and the names in them.
+// Limits on manifests, pages and the names in them.
 const (
-	maxEntries     = 50_000_000
-	maxPathLen     = 4096
-	maxSegmentLen  = 255
-	maxLinkLen     = 4096
-	maxParts       = 64
-	maxPartNameLen = 64
-	maxHostLen     = 255
+	maxPathLen      = 4096
+	maxSegmentLen   = 255
+	maxLinkLen      = 4096
+	maxParts        = 64
+	maxPartNameLen  = 64
+	maxHostLen      = 255
+	maxPagesPerPart = 1 << 22
+	maxPageEntries  = 1 << 20
+	// maxEntries bounds one part of one backup: Backup sorts a part's
+	// entries in memory.
+	maxEntries = 50_000_000
+)
+
+// How Backup cuts a part's entries into pages. Not part of the format (a
+// reader takes the pages as they are), but changing it makes the next
+// backup store every page anew.
+const (
+	pageBits = 9       // a page ends after an entry whose keyed path hash ends in 9 zero bits,
+	pageMin  = 64      // once it has at least 64 entries,
+	pageMax  = 1 << 20 // and in any case once it holds about 1 MiB.
 )
 
 // manifest is the stored form of a snapshot (gzip-compressed JSON, sealed
 // under the snapshot's name). Field names are part of the format.
 type manifest struct {
-	Version   int      `json:"version"`
-	ID        string   `json:"id"`
-	Time      string   `json:"time"` // RFC 3339 with nanoseconds, UTC
-	Host      string   `json:"host"`
-	Parts     []string `json:"parts"`
-	ChunkSize int      `json:"chunk_size"`
-	Entries   []entry  `json:"entries"`
+	Version   int        `json:"version"`
+	ID        string     `json:"id"`
+	Time      string     `json:"time"` // RFC 3339 with nanoseconds, UTC
+	Host      string     `json:"host"`
+	ChunkSize int        `json:"chunk_size"`
+	Parts     []partList `json:"parts"`
 }
 
-// entry is one file, folder or link. Entries are sorted by path, which is
-// slash-separated and relative, and lies at or below one of the parts.
+// partList is one part of a snapshot: what it holds and the ids of its
+// pages, in order.
+type partList struct {
+	Name  string   `json:"name"`
+	Files int64    `json:"files"`
+	Dirs  int64    `json:"dirs"`
+	Links int64    `json:"links"`
+	Bytes int64    `json:"bytes"`
+	Pages []string `json:"pages"`
+}
+
+// page is the content of a page object: a stretch of a part's entries.
+type page struct {
+	Entries []entry `json:"entries"`
+}
+
+// entry is one file, folder or link. A part's entries are in tree order
+// (cmpPath) across its pages; paths are slash-separated and relative, and
+// lie at or below the part's name.
 type entry struct {
 	Path   string   `json:"path"`
 	Type   string   `json:"type"` // typeFile, typeDir, typeLink
@@ -65,7 +95,8 @@ type SnapshotInfo struct {
 	Time time.Time
 }
 
-// Snapshot is one backup, read from the target.
+// Snapshot is one backup, read from the target. Its entries are read page
+// by page when they are walked (Entries, the restores).
 type Snapshot struct {
 	ID    string
 	Time  time.Time
@@ -75,6 +106,7 @@ type Snapshot struct {
 	Files, Dirs, Links int64
 	Bytes              int64
 
+	r *Repo
 	m *manifest
 }
 
@@ -87,13 +119,20 @@ type Entry struct {
 	Link    string // target of a link
 }
 
-// Entries returns the entries in path order.
-func (s *Snapshot) Entries() iter.Seq[Entry] {
-	return func(yield func(Entry) bool) {
-		for i := range s.m.Entries {
-			if !yield(s.m.Entries[i].public()) {
-				return
+// Entries returns the entries, part by part in tree order (a folder comes
+// right before what it holds). The pages are read from the target as the
+// loop goes on; an error (damaged data, a cancelled ctx) ends it.
+func (s *Snapshot) Entries(ctx context.Context) iter.Seq2[Entry, error] {
+	return func(yield func(Entry, error) bool) {
+		stop := errors.New("stop")
+		err := s.walk(ctx, func(e *entry) error {
+			if !yield(e.public(), nil) {
+				return stop
 			}
+			return nil
+		})
+		if err != nil && err != stop {
+			yield(Entry{}, err)
 		}
 	}
 }
@@ -107,6 +146,50 @@ func (e *entry) public() Entry {
 		mode |= fs.ModeSymlink
 	}
 	return Entry{Path: e.Path, Mode: mode, ModTime: time.Unix(0, e.MTime), Size: e.Size, Link: e.Link}
+}
+
+// walk reads the pages of every part in order and calls fn with each entry
+// after checking it against those before it. fn must not keep e.
+func (s *Snapshot) walk(ctx context.Context, fn func(e *entry) error) error {
+	for _, p := range s.m.Parts {
+		c := newEntryCheck(p.Name, s.m.ChunkSize)
+		for _, id := range p.Pages {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			pg, err := s.r.readPage(ctx, id)
+			if err != nil {
+				return fmt.Errorf("backup: snapshot %s: %w", s.ID, err)
+			}
+			for i := range pg.Entries {
+				if err := c.check(&pg.Entries[i]); err != nil {
+					return fmt.Errorf("%w: snapshot %s: %v", ErrFormat, s.ID, err)
+				}
+				if err := fn(&pg.Entries[i]); err != nil {
+					return err
+				}
+			}
+		}
+		if c.files != p.Files || c.dirs != p.Dirs || c.links != p.Links || c.bytes != p.Bytes {
+			return fmt.Errorf("%w: snapshot %s: part %s does not hold what it says", ErrFormat, s.ID, p.Name)
+		}
+	}
+	return nil
+}
+
+// readPage reads one page object. Its entries are checked by the caller.
+func (r *Repo) readPage(ctx context.Context, id string) (*page, error) {
+	data, err := r.readObject(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	var pg page
+	if err := dec.Decode(&pg); err != nil || dec.More() || len(pg.Entries) == 0 || len(pg.Entries) > maxPageEntries {
+		return nil, fmt.Errorf("%w: page %s", ErrFormat, id)
+	}
+	return &pg, nil
 }
 
 func snapshotName(id string) string { return snapshotsPrefix + id }
@@ -152,7 +235,8 @@ func sortNewestFirst(s []SnapshotInfo) {
 	})
 }
 
-// Snapshot reads, opens and checks one snapshot.
+// Snapshot reads, opens and checks the manifest of one snapshot. Its pages
+// are read (and checked) when its entries are walked.
 func (r *Repo) Snapshot(ctx context.Context, id string) (*Snapshot, error) {
 	t, ok := parseSnapshotID(id)
 	if !ok {
@@ -173,17 +257,13 @@ func (r *Repo) Snapshot(ctx context.Context, id string) (*Snapshot, error) {
 	if !mt.Truncate(time.Second).Equal(t) {
 		return nil, fmt.Errorf("%w: snapshot %s", ErrFormat, id)
 	}
-	s := &Snapshot{ID: id, Time: mt, Host: m.Host, Parts: m.Parts, m: m}
-	for _, e := range m.Entries {
-		switch e.Type {
-		case typeFile:
-			s.Files++
-			s.Bytes += e.Size
-		case typeDir:
-			s.Dirs++
-		case typeLink:
-			s.Links++
-		}
+	s := &Snapshot{ID: id, Time: mt, Host: m.Host, r: r, m: m}
+	for _, p := range m.Parts {
+		s.Parts = append(s.Parts, p.Name)
+		s.Files += p.Files
+		s.Dirs += p.Dirs
+		s.Links += p.Links
+		s.Bytes += p.Bytes
 	}
 	return s, nil
 }
@@ -229,7 +309,8 @@ func (r *Repo) openManifest(id string, sealed []byte) (*manifest, error) {
 	return &m, nil
 }
 
-// validate checks everything a restore relies on.
+// validate checks the manifest itself; the entries are checked page by
+// page (entryCheck).
 func (m *manifest) validate() error {
 	if m.Version != formatVersion {
 		return fmt.Errorf("version %d", m.Version)
@@ -240,55 +321,133 @@ func (m *manifest) validate() error {
 	if len(m.Host) > maxHostLen || !printable(m.Host) {
 		return errors.New("bad host")
 	}
+	if m.ChunkSize <= 0 || m.ChunkSize > maxChunkSize {
+		return errors.New("bad chunk size")
+	}
 	if len(m.Parts) == 0 || len(m.Parts) > maxParts {
 		return errors.New("bad parts")
 	}
 	for i, p := range m.Parts {
-		if !validPartName(p) || slices.Contains(m.Parts[:i], p) {
+		if !validPartName(p.Name) || slices.ContainsFunc(m.Parts[:i], func(o partList) bool { return o.Name == p.Name }) {
 			return errors.New("bad parts")
 		}
-	}
-	if m.ChunkSize <= 0 || m.ChunkSize > maxChunkSize {
-		return errors.New("bad chunk size")
-	}
-	if len(m.Entries) > maxEntries {
-		return errors.New("too many entries")
-	}
-	for i := range m.Entries {
-		e := &m.Entries[i]
-		if !validPath(e.Path) || partOf(m.Parts, e.Path) == "" {
-			return fmt.Errorf("bad path %q", e.Path)
+		if p.Files < 0 || p.Dirs < 0 || p.Links < 0 || p.Bytes < 0 || len(p.Pages) > maxPagesPerPart {
+			return fmt.Errorf("bad part %s", p.Name)
 		}
-		if i > 0 && m.Entries[i-1].Path >= e.Path {
-			return errors.New("entries out of order")
-		}
-		if e.Mode&^0o777 != 0 {
-			return fmt.Errorf("bad mode of %q", e.Path)
-		}
-		switch e.Type {
-		case typeFile:
-			if e.Size < 0 || e.Link != "" || int64(len(e.Chunks)) != chunkCount(e.Size, m.ChunkSize) {
-				return fmt.Errorf("bad file %q", e.Path)
+		for _, id := range p.Pages {
+			if !isHex(id, 64) {
+				return fmt.Errorf("bad part %s", p.Name)
 			}
-			for _, c := range e.Chunks {
-				if !isHex(c, 64) {
-					return fmt.Errorf("bad file %q", e.Path)
-				}
-			}
-		case typeDir:
-			if e.Size != 0 || e.Link != "" || len(e.Chunks) != 0 {
-				return fmt.Errorf("bad folder %q", e.Path)
-			}
-		case typeLink:
-			if e.Size != 0 || len(e.Chunks) != 0 || e.Link == "" || len(e.Link) > maxLinkLen ||
-				strings.ContainsRune(e.Link, 0) || !utf8.ValidString(e.Link) {
-				return fmt.Errorf("bad link %q", e.Path)
-			}
-		default:
-			return fmt.Errorf("bad type of %q", e.Path)
 		}
 	}
 	return nil
+}
+
+// entryCheck checks a part's entries one after the other: each on its own,
+// that they are in tree order, and that none lies below a file or a link
+// (a restore would write through the link). It keeps only the entries
+// above the current one.
+type entryCheck struct {
+	part      string
+	chunkSize int
+	n         int64
+	prev      string
+	above     []ancestor // entries the current one may lie below, outermost first
+
+	files, dirs, links, bytes int64
+}
+
+type ancestor struct {
+	path string
+	dir  bool
+}
+
+func newEntryCheck(part string, chunkSize int) *entryCheck {
+	return &entryCheck{part: part, chunkSize: chunkSize}
+}
+
+func (c *entryCheck) check(e *entry) error {
+	if !validPath(e.Path) || !inPart(c.part, e.Path) {
+		return fmt.Errorf("bad path %q", e.Path)
+	}
+	if c.n > 0 {
+		switch d := cmpPath(c.prev, e.Path); {
+		case d == 0:
+			return fmt.Errorf("%q appears twice", e.Path)
+		case d > 0:
+			return errors.New("entries out of order")
+		}
+	}
+	if e.Mode&^0o777 != 0 {
+		return fmt.Errorf("bad mode of %q", e.Path)
+	}
+	switch e.Type {
+	case typeFile:
+		if e.Size < 0 || e.Link != "" || int64(len(e.Chunks)) != chunkCount(e.Size, c.chunkSize) {
+			return fmt.Errorf("bad file %q", e.Path)
+		}
+		for _, id := range e.Chunks {
+			if !isHex(id, 64) {
+				return fmt.Errorf("bad file %q", e.Path)
+			}
+		}
+	case typeDir:
+		if e.Size != 0 || e.Link != "" || len(e.Chunks) != 0 {
+			return fmt.Errorf("bad folder %q", e.Path)
+		}
+	case typeLink:
+		if e.Size != 0 || len(e.Chunks) != 0 || e.Link == "" || len(e.Link) > maxLinkLen ||
+			strings.ContainsRune(e.Link, 0) || !utf8.ValidString(e.Link) {
+			return fmt.Errorf("bad link %q", e.Path)
+		}
+	default:
+		return fmt.Errorf("bad type of %q", e.Path)
+	}
+	// In tree order, everything below an entry follows it directly, so the
+	// entries above this one are a stack.
+	for len(c.above) > 0 && !strings.HasPrefix(e.Path, c.above[len(c.above)-1].path+"/") {
+		c.above = c.above[:len(c.above)-1]
+	}
+	if len(c.above) > 0 && !c.above[len(c.above)-1].dir {
+		return fmt.Errorf("%q lies below a file or link", e.Path)
+	}
+	c.above = append(c.above, ancestor{path: e.Path, dir: e.Type == typeDir})
+	c.prev = e.Path
+	c.n++
+	switch e.Type {
+	case typeFile:
+		c.files++
+		c.bytes += e.Size
+	case typeDir:
+		c.dirs++
+	case typeLink:
+		c.links++
+	}
+	return nil
+}
+
+// inPart reports whether p is the part's name or lies below it.
+func inPart(part, p string) bool { return p == part || strings.HasPrefix(p, part+"/") }
+
+// cmpPath orders paths as a tree is walked: segment by segment, so that a
+// folder comes right before everything below it ("a", "a/b", "a.b"). It
+// compares bytes with '/' lowest (paths never hold a 0 byte).
+func cmpPath(a, b string) int {
+	n := min(len(a), len(b))
+	for i := 0; i < n; i++ {
+		x, y := a[i], b[i]
+		if x == y {
+			continue
+		}
+		if x == '/' {
+			return -1
+		}
+		if y == '/' {
+			return 1
+		}
+		return cmp.Compare(x, y)
+	}
+	return cmp.Compare(len(a), len(b))
 }
 
 func chunkCount(size int64, chunk int) int64 {
@@ -327,15 +486,6 @@ func validPartName(name string) bool {
 		}
 	}
 	return true
-}
-
-// partOf returns the part p lies in, or "".
-func partOf(parts []string, p string) string {
-	top, _, _ := strings.Cut(p, "/")
-	if slices.Contains(parts, top) {
-		return top
-	}
-	return ""
 }
 
 func printable(s string) bool {
