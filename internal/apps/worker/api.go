@@ -110,7 +110,7 @@ func checkNames(app, ver string) error {
 
 func (w *Worker) getLocked(app, ver string) (*version, error) {
 	v := w.versions[key{app, ver}]
-	if v == nil {
+	if v == nil || v.gone {
 		return nil, errorf(statusNotFound, "there is no version %s of the app %s", ver, app)
 	}
 	return v, nil
@@ -122,7 +122,9 @@ func (w *Worker) List() []apps.Instance {
 	defer w.mu.Unlock()
 	out := make([]apps.Instance, 0, len(w.versions))
 	for _, v := range w.versions {
-		out = append(out, w.view(v))
+		if !v.gone {
+			out = append(out, w.view(v))
+		}
 	}
 	slices.SortFunc(out, func(a, b apps.Instance) int {
 		return strings.Compare(a.App+"/"+a.Version, b.App+"/"+b.Version)
@@ -182,6 +184,9 @@ func (w *Worker) RunVersion(ctx context.Context, app, ver string, spec apps.Spec
 	}
 	v := w.versions[key{app, ver}]
 	switch {
+	case v != nil && v.gone:
+		w.mu.Unlock()
+		return apps.Instance{}, errorf(statusConflict, "version %s of %s is being removed; try again in a moment", ver, app)
 	case v != nil && v.desired == apps.DesiredRunning && sameSpec(v.spec, spec):
 		// Asked for what runs (or is being started) already.
 		out := w.view(v)
@@ -451,24 +456,20 @@ func (w *Worker) StartVersion(ctx context.Context, app, ver string) (apps.Instan
 }
 
 // RemoveVersion stops a version and forgets it with its log; the last
-// version of an app takes the app's folder and slot with it.
+// version of an app takes the app's folder and slot with it. Until its
+// container is really gone, its id range and port stay taken: a new app
+// never gets those of a container that still runs.
 func (w *Worker) RemoveVersion(ctx context.Context, app, ver string) error {
 	if err := checkNames(app, ver); err != nil {
 		return err
 	}
 	w.mu.Lock()
-	if _, err := w.getLocked(app, ver); err != nil {
+	v, err := w.getLocked(app, ver)
+	if err != nil {
 		w.mu.Unlock()
 		return err
 	}
-	name := containerName(app, ver)
-	image := w.versions[key{app, ver}].spec.Image
-	delete(w.versions, key{app, ver})
-	w.removing[name] = true
-	last := w.countVersionsLocked(app) == 0
-	if last {
-		w.clearing[app] = true
-	}
+	v.gone, v.desired, v.retryAt = true, apps.DesiredStopped, time.Time{}
 	if err := w.saveLocked(); err != nil {
 		w.mu.Unlock()
 		return fmt.Errorf("saving what should run: %w", err)
@@ -477,15 +478,19 @@ func (w *Worker) RemoveVersion(ctx context.Context, app, ver string) error {
 	w.log.Info("app version removed", "app", app, "version", ver)
 	w.poke()
 
-	// Wait until its container is gone (the next pass removes it).
+	// Wait until the pass forgot it, which it does once its container is
+	// gone.
 	deadline := time.Now().Add(w.cfg.StartWait)
 	for {
 		w.mu.Lock()
-		gone := !w.removing[name]
+		forgotten := w.versions[key{app, ver}] != v
 		ch := w.changed
 		w.mu.Unlock()
-		if gone || time.Now().After(deadline) || ctx.Err() != nil {
+		if forgotten {
 			break
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return errorf(statusConflict, "version %s of %s could not be stopped yet; it is removed as soon as it is", ver, app)
 		}
 		select {
 		case <-ch:
@@ -494,11 +499,17 @@ func (w *Worker) RemoveVersion(ctx context.Context, app, ver string) error {
 		}
 	}
 	os.Remove(w.logPath(app, ver))
-	w.pruneImage(ctx, image)
+	w.pruneImage(ctx, v.spec.Image)
+	w.mu.Lock()
+	last := w.countVersionsLocked(app) == 0 && !w.clearing[app]
+	if last {
+		w.clearing[app] = true
+	}
+	w.mu.Unlock()
 	if !last {
 		return nil
 	}
-	err := w.cfg.Runtime.RemoveTree(context.WithoutCancel(ctx), w.appDir(app))
+	err = w.cfg.Runtime.RemoveTree(context.WithoutCancel(ctx), w.appDir(app))
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	delete(w.clearing, app)

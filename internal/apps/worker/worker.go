@@ -147,6 +147,9 @@ type version struct {
 	message  string
 	replace  bool // the container runs with an older spec
 	health   health
+	// gone: removed. It stays (stopped, invisible) until its container is
+	// gone, and with it its id range and port stay taken.
+	gone bool
 }
 
 // Worker keeps the apps.
@@ -157,7 +160,6 @@ type Worker struct {
 	mu        sync.Mutex
 	slots     map[string]int // app → slot (its project and id range)
 	versions  map[key]*version
-	removing  map[string]bool // containers to stop that belong to no version
 	clearing  map[string]bool // apps whose folder is being removed
 	ready     bool
 	down      *Unavailable
@@ -201,7 +203,6 @@ func New(cfg Config) (*Worker, error) {
 		log:      cfg.Logger,
 		slots:    map[string]int{},
 		versions: map[key]*version{},
-		removing: map[string]bool{},
 		clearing: map[string]bool{},
 		down:     unavailable(apps.UnavailablePreparing, "the app service is starting"),
 		defaults: apps.DefaultLimits,
@@ -333,6 +334,29 @@ func (w *Worker) prepare(ctx context.Context) error {
 	}
 	if adopted > 0 {
 		w.log.Info("apps kept running", "versions", adopted)
+	}
+	// Apps whose last version was removed while their container could not
+	// be stopped (the service stopped meanwhile): now that it is gone, their
+	// folder and slot go.
+	w.mu.Lock()
+	var empty []string
+	for app := range w.slots {
+		if w.countVersionsLocked(app) == 0 {
+			empty = append(empty, app)
+		}
+	}
+	w.mu.Unlock()
+	for _, app := range empty {
+		if err := w.cfg.Runtime.RemoveTree(ctx, w.appDir(app)); err != nil {
+			return unavailable(apps.UnavailableDisk, "removing the folder of a removed app: %v", err)
+		}
+		w.mu.Lock()
+		delete(w.slots, app)
+		err := w.saveLocked()
+		w.mu.Unlock()
+		if err != nil {
+			return unavailable(apps.UnavailableDisk, "%v", err)
+		}
 	}
 	// Volumes of containers (there should be none: image volumes are
 	// memory) would count against the images area.
@@ -610,20 +634,8 @@ func (w *Worker) Reconcile(ctx context.Context) {
 	for name := range have {
 		if !known[name] {
 			w.stop(ctx, name)
-			w.mu.Lock()
-			delete(w.removing, name)
-			w.notifyLocked()
-			w.mu.Unlock()
 		}
 	}
-	w.mu.Lock()
-	for name := range w.removing {
-		if _, there := have[name]; !there {
-			delete(w.removing, name)
-		}
-	}
-	w.notifyLocked()
-	w.mu.Unlock()
 
 	for _, v := range todo {
 		// Every runtime call takes a while; the filter may be gone by now.
@@ -645,7 +657,7 @@ func (w *Worker) reconcileOne(ctx context.Context, v *version, have map[string]C
 		w.mu.Unlock()
 		return // removed meanwhile; the next pass removes its container
 	}
-	desired, replace := v.desired, v.replace
+	desired, replace, gone := v.desired, v.replace, v.gone
 	// A container made from something else (an older spec, or not by this
 	// service) is replaced.
 	if exists && c.Spec != w.wantedHashLocked(v) {
@@ -654,6 +666,18 @@ func (w *Worker) reconcileOne(ctx context.Context, v *version, have map[string]C
 	w.mu.Unlock()
 
 	switch {
+	case gone:
+		// Forgotten only once its container is gone; a stop that fails is
+		// tried again on the next pass.
+		if exists {
+			w.stop(ctx, name)
+			return
+		}
+		w.mu.Lock()
+		delete(w.versions, key{v.app, v.version})
+		w.notifyLocked()
+		w.mu.Unlock()
+
 	case desired == apps.DesiredStopped || replace:
 		if exists {
 			w.stop(ctx, name)

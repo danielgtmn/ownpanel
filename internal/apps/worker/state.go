@@ -112,6 +112,9 @@ func (w *Worker) saveLocked() error {
 		st.Slots[app] = slot
 	}
 	for _, v := range w.versions {
+		if v.gone {
+			continue // its slot stays saved until its app's folder is gone
+		}
 		st.Versions = append(st.Versions, savedVersion{App: v.app, Version: v.version, Spec: v.spec, Desired: v.desired, HostPort: v.hostPort})
 	}
 	slices.SortFunc(st.Versions, func(a, b savedVersion) int {
