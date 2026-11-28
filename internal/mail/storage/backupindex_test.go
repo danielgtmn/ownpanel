@@ -160,10 +160,14 @@ func TestReadBackupIndexRefusesCraftedSchemas(t *testing.T) {
 	for name, stmts := range map[string][]string{
 		"view": {msgs, `CREATE VIEW folders AS WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r)
 			SELECT 'x' AS id, '` + idA + `' AS storage_id, 'INBOX' AS name, '' AS special_use, 0 AS subscribed FROM r`},
-		"trigger":    {msgs, folders, `CREATE TABLE other (x)`, `CREATE TRIGGER t AFTER INSERT ON other BEGIN SELECT 1; END`},
-		"other view": {msgs, folders, `CREATE VIEW v AS SELECT 1`},
-		"missing":    {folders},
-		"huge value": {msgs, folders, `INSERT INTO folders VALUES ('f', '` + idA + `', hex(randomblob(600000)), '', 0)`},
+		"trigger":           {msgs, folders, `CREATE TABLE other (x)`, `CREATE TRIGGER t AFTER INSERT ON other BEGIN SELECT 1; END`},
+		"other view":        {msgs, folders, `CREATE VIEW v AS SELECT 1`},
+		"missing":           {folders},
+		"huge value":        {msgs, folders, `INSERT INTO folders VALUES ('f', '` + idA + `', hex(randomblob(600000)), '', 0)`},
+		"value over 64 KiB": {msgs, folders, `INSERT INTO folders VALUES ('f', '` + idA + `', hex(randomblob(40000)), '', 0)`},
+		"generated column": {folders, `CREATE TABLE messages (rid TEXT, id TEXT GENERATED ALWAYS AS (printf('%.*c', 900, 'a') || rid) VIRTUAL,
+			folder_id TEXT, storage_id TEXT, file TEXT, internal_date INTEGER,
+			seen INTEGER, answered INTEGER, flagged INTEGER, deleted INTEGER, draft INTEGER, keywords TEXT)`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := ReadBackupIndex(context.Background(), backupDB(t, stmts...), idA); err == nil {

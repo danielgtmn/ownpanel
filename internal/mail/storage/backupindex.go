@@ -35,7 +35,7 @@ import (
 // Limits of ReadBackupIndex.
 const (
 	MaxBackupIndexFolders  = 10_000
-	MaxBackupIndexMessages = 5_000_000
+	MaxBackupIndexMessages = 2_000_000
 	backupIndexPage        = 1_000
 	// maxBackupIndexFlagBytes bounds the distinct flag lists kept; past it
 	// messages keep only their system flags.
@@ -43,8 +43,11 @@ const (
 	// maxBackupKeywordsField: a longer keyword list of one message is not
 	// read (a client can set at most 60 keywords of 100 bytes).
 	maxBackupKeywordsField = 8 << 10
-	// backupIndexValue bounds one value SQLite reads from the file.
-	backupIndexValue = 1 << 20
+	// backupIndexValue bounds one value (and one row) SQLite reads from the
+	// file. Real values are far smaller (names up to 255 bytes, keyword
+	// lists up to maxBackupKeywordsField); a sort of a page keeps up to
+	// backupIndexPage rows in memory, so this also bounds that.
+	backupIndexValue = 64 << 10
 	// backupIndexTime bounds reading the index (a file without the usual
 	// indexes would make every page a full scan).
 	backupIndexTime = 10 * time.Minute
@@ -202,6 +205,17 @@ func checkBackupSchema(ctx context.Context, conn *sql.Conn) error {
 	}
 	if tables != 2 {
 		return errors.New("the index has no table of folders or messages")
+	}
+	// Generated (hidden) columns would compute values on every read: the
+	// real index has none.
+	for _, t := range []string{"folders", "messages"} {
+		var n int
+		if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_xinfo(?) WHERE hidden <> 0`, t).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return fmt.Errorf("the index has computed columns in %q, which are not read", t)
+		}
 	}
 	return nil
 }

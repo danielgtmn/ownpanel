@@ -199,6 +199,20 @@ func (b *mailboxBuilder) readIndex(ctx context.Context, r *backuprepo.Repo, snap
 	if err := b.needSpace(); err != nil {
 		return err
 	}
+	// The index of every mailbox can be large: only fetch it if it fits
+	// with restoreMinFree to spare.
+	size, err := indexSize(ctx, r, snapshot)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("look up the mail index: %w", err)
+	}
+	if size > 0 {
+		if err := b.needSpaceFor(size); err != nil {
+			return err
+		}
+	}
 	_, err = r.RestoreFiles(ctx, snapshot, root, backuprepo.RestoreOptions{Filter: backuprepo.Under("mail/mail.db"), Strip: "mail"})
 	if errors.Is(err, backuprepo.ErrNothingSelected) {
 		err = nil // no index in the backup: handled below
@@ -412,12 +426,40 @@ func (b *mailboxBuilder) wrote(n int64) error {
 // needSpace stops the work before the disk gets full.
 func (b *mailboxBuilder) needSpace() error {
 	b.checked = b.written
+	return b.needSpaceFor(0)
+}
+
+// needSpaceFor: the disk has room for n more bytes with restoreMinFree to
+// spare.
+func (b *mailboxBuilder) needSpaceFor(n int64) error {
 	var st syscall.Statfs_t
-	if err := syscall.Statfs(b.work, &st); err == nil && int64(st.Bavail)*int64(st.Bsize) < restoreMinFree {
+	if err := syscall.Statfs(b.work, &st); err == nil && int64(st.Bavail)*int64(st.Bsize)-n < restoreMinFree {
 		free := int64(st.Bavail) * int64(st.Bsize)
 		return &worker.TargetError{Code: worker.CodeServerFull, Msg: fmt.Sprintf("not enough free space on the server's disk (%d MB left)", free>>20)}
 	}
 	return nil
+}
+
+// indexSize returns the size of mail/mail.db in the snapshot, 0 if it has
+// none. Entries come in tree order, so the search stops at the messages,
+// which follow the index.
+func indexSize(ctx context.Context, r *backuprepo.Repo, snapshot string) (int64, error) {
+	snap, err := r.Snapshot(ctx, snapshot)
+	if err != nil {
+		return 0, err
+	}
+	for e, err := range snap.Entries(ctx) {
+		if err != nil {
+			return 0, err
+		}
+		switch {
+		case e.Path == "mail/mail.db":
+			return e.Size, nil
+		case e.Path > "mail/mail.db" && strings.HasPrefix(e.Path, "mail/"):
+			return 0, nil
+		}
+	}
+	return 0, nil
 }
 
 // report writes a progress line, at most every two seconds (final: now).
@@ -449,7 +491,7 @@ func (b *mailboxBuilder) restoredName(name string, used map[string]bool) (out st
 	if maxRestoreName-len(parent) < 32 {
 		parent, leaf, renamed = b.top+storage.Separator, strings.Join(levels, " - "), true
 	}
-	for i := 1; ; i++ {
+	for i := 1; i <= 10_000; i++ {
 		suffix := ""
 		if i > 1 {
 			suffix = fmt.Sprintf(" (%d)", i)
@@ -465,6 +507,15 @@ func (b *mailboxBuilder) restoredName(name string, used map[string]bool) (out st
 		if _, err := storage.NormalizeFolderName(out); err == nil && !used[strings.ToLower(out)] {
 			used[strings.ToLower(out)] = true
 			return out, renamed || l != leaf || i > 1
+		}
+	}
+	// Not reached with names the mail service takes; a bound in case its
+	// rules change: a plain numbered folder below the new folder.
+	for n := len(used) + 1; ; n++ {
+		out = b.top + storage.Separator + fmt.Sprintf("Folder %d", n)
+		if !used[strings.ToLower(out)] {
+			used[strings.ToLower(out)] = true
+			return out, true
 		}
 	}
 }
