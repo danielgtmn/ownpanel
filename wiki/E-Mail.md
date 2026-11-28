@@ -713,8 +713,9 @@ Its mail, calendars and contacts are then not in backups made from now on,
 so they cannot be brought back from there; backups made before keep what
 they hold. Switch it off to back it up again from the next backup on. The
 switch is there while backups are set up (administrators see it only when
-a backup target exists; for others the panel cannot tell, so it is always
-there), and on a mailbox that is left out already. The owner of the mail
+a backup target backs up mail; for others the panel cannot tell, so it is
+always there), and on a mailbox that is left out already. Switching it on
+asks first; switching it off happens at once. The owner of the mail
 domain and administrators can change it; the activity log notes it
 (`mailbox.backup_excluded`). Restoring a mailbox that is left out answers
 that it is left out of backups. API: `PUT /api/mail/mailboxes/{id}/backup`
