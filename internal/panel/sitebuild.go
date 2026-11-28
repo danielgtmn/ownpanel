@@ -305,6 +305,11 @@ func (s *Service) BuildSite(ctx context.Context, a Actor, req BuildRequest) (Bui
 		return BuildResult{}, errorf(Invalid, "a live version cannot be the preview of a pull request")
 	}
 	if req.App != nil {
+		if req.Untrusted {
+			// Until previews of apps exist (#143), an image built from
+			// a source nobody of the site vouches for is not made.
+			return BuildResult{}, errorf(Invalid, "an app cannot be built from an untrusted source yet")
+		}
 		if !apps.ValidVersion(req.App.Version) {
 			return BuildResult{}, errorf(Invalid, "the version of the app is not valid")
 		}

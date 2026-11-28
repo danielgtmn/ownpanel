@@ -115,7 +115,7 @@ func TestKeptImageRunsAndGoesWithItsVersion(t *testing.T) {
 	}
 }
 
-func TestImageShareAndReplace(t *testing.T) {
+func TestImageShareAndNoReplace(t *testing.T) {
 	e := start(t, t.TempDir(), nil) // images area 1 GB, a quarter per app
 	ctx := context.Background()
 	a1, id1 := archiveOf(t, "acme big 1", 150<<20)
@@ -135,15 +135,23 @@ func TestImageShareAndReplace(t *testing.T) {
 	if _, err := e.w.LoadVersionImage(ctx, "other", "v1", bytes.NewReader(a2)); err != nil {
 		t.Fatal(err)
 	}
-	// A new image for the same version replaces the old one.
-	if _, err := e.w.LoadVersionImage(ctx, "acme", "v1", bytes.NewReader(a3)); err != nil {
+	// A version's image is never replaced (the review of #176): neither
+	// one it keeps nor one that runs.
+	if _, err := e.w.LoadVersionImage(ctx, "acme", "v1", bytes.NewReader(a3)); !isStatus(err, statusConflict) {
+		t.Errorf("replacing a kept image: %v", err)
+	}
+	s := spec()
+	if _, err := e.w.RunVersion(ctx, "acme", "running", s); err != nil {
 		t.Fatal(err)
 	}
-	if has, _ := e.rt.HasImage(ctx, id1); has {
-		t.Error("the replaced image stayed")
+	if _, err := e.w.LoadVersionImage(ctx, "acme", "running", bytes.NewReader(a3)); !isStatus(err, statusConflict) {
+		t.Errorf("an image for a running version: %v", err)
 	}
-	if has, _ := e.rt.HasImage(ctx, id3); !has {
-		t.Error("the new image is missing")
+	if has, _ := e.rt.HasImage(ctx, id1); !has {
+		t.Error("the kept image went")
+	}
+	if has, _ := e.rt.HasImage(ctx, id3); has {
+		t.Error("a refused image was loaded")
 	}
 }
 

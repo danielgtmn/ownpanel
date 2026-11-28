@@ -85,6 +85,14 @@ func TestBuildAppImage(t *testing.T) {
 		t.Errorf("refused: %+v %v", res, err)
 	}
 
+	// Untrusted sources (pull requests from forks) are not built as apps.
+	r.App = &AppBuild{Version: "pr-7"}
+	r.Untrusted = true
+	if _, err := svc.BuildSite(ctx, admin, r); KindOf(err) != Invalid {
+		t.Errorf("untrusted: %v", err)
+	}
+	r.Untrusted = false
+
 	// A bad version name.
 	r.App = &AppBuild{Version: "../x"}
 	if _, err := svc.BuildSite(ctx, admin, r); KindOf(err) != Invalid {

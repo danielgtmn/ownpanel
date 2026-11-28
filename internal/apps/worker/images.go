@@ -183,6 +183,11 @@ func (w *Worker) LoadVersionImage(ctx context.Context, app, ver string, body io.
 		return apps.Image{}, errorf(statusTooMany, "another image is being loaded; try again in a moment")
 	}
 	defer w.images.load.Unlock()
+	// A version's image is never replaced: what runs, or was checked to
+	// run, under a version stays what it is. A new image is a new version.
+	if err := w.versionTaken(app, ver); err != nil {
+		return apps.Image{}, err
+	}
 
 	dir := w.path(dirImages, incomingDir)
 	// Whatever an interrupted load left.
@@ -237,19 +242,19 @@ func (w *Worker) LoadVersionImage(ctx context.Context, app, ver string, body io.
 
 	// The images the app's versions keep or run, with this one, must fit
 	// into its share; else this one goes again.
-	var old string
 	w.images.mu.Lock()
 	kept := w.keptLocked()
-	old = kept[keptKey(app, ver)]
-	kept[keptKey(app, ver)] = info.ID
+	_, taken := kept[keptKey(app, ver)]
+	if !taken {
+		kept[keptKey(app, ver)] = info.ID
+	}
 	w.images.mu.Unlock()
+	if taken {
+		return apps.Image{}, errorf(statusConflict, "version %s of %s has an image already", ver, app)
+	}
 	if err := w.checkImageBudget(ctx, app, ver, info.ID); err != nil {
 		w.images.mu.Lock()
-		if old != "" {
-			kept[keptKey(app, ver)] = old
-		} else {
-			delete(kept, keptKey(app, ver))
-		}
+		delete(kept, keptKey(app, ver))
 		w.images.mu.Unlock()
 		if !had {
 			w.pruneImage(context.WithoutCancel(ctx), info.ID)
@@ -258,14 +263,14 @@ func (w *Worker) LoadVersionImage(ctx context.Context, app, ver string, body io.
 	}
 	w.images.mu.Lock()
 	err = w.saveKeptLocked()
+	if err != nil {
+		delete(kept, keptKey(app, ver))
+	}
 	w.images.mu.Unlock()
 	if err != nil {
 		return apps.Image{}, fmt.Errorf("saving the record of kept images: %w", err)
 	}
 	w.log.Info("image loaded and kept", "app", app, "version", ver, "image", info.ID, "archive_bytes", info.Bytes, "layers", info.Layers)
-	if old != "" && old != info.ID {
-		w.pruneImage(context.WithoutCancel(ctx), old)
-	}
 	img := apps.Image{ID: info.ID}
 	if imgs, err := w.cfg.Runtime.Images(ctx); err == nil {
 		for _, i := range imgs {
@@ -307,3 +312,18 @@ func (w *Worker) handleImage(rw http.ResponseWriter, r *http.Request) {
 
 // loadDeadline bounds receiving and loading one image.
 const loadDeadline = 30 * time.Minute
+
+// versionTaken refuses a version that keeps an image or that the service
+// runs (or knows) already.
+func (w *Worker) versionTaken(app, ver string) error {
+	w.images.mu.Lock()
+	_, kept := w.keptLocked()[keptKey(app, ver)]
+	w.images.mu.Unlock()
+	w.mu.Lock()
+	_, known := w.versions[key{app, ver}]
+	w.mu.Unlock()
+	if kept || known {
+		return errorf(statusConflict, "version %s of %s has an image already; an image is handed over for a new version only", ver, app)
+	}
+	return nil
+}

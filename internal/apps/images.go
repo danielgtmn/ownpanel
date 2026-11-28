@@ -19,8 +19,8 @@ import (
 // it and keeps it for that version, also while the version does not run,
 // so the version can be run (again) later. It counts against the app's
 // share of the images area. DELETE /apps/{app}/{version} lets go of it;
-// an image no version keeps or runs is removed. Loading another image for
-// the same version replaces the one it kept.
+// an image no version keeps or runs is removed. A version that keeps an
+// image or runs already gets none (409): a new image is a new version.
 
 // MaxImageArchiveBytes bounds an image archive the service accepts, and
 // MaxImageLayers its layers (the build service's own limits are the same).
