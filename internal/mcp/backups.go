@@ -12,8 +12,9 @@ import (
 
 // Backups (#162): agents can see the state of backups, list the backups on
 // a target and start one. Targets, credentials, schedules and the recovery
-// key are managed by people in the panel; nothing here restores or hands
-// out a secret.
+// key are managed by people in the panel; nothing here hands out a secret.
+// Whoever may publish a version of a site may also get an old version of
+// it back from a backup (#165), as a new version that is not live.
 
 type backupRunInfo struct {
 	ID         string `json:"id" jsonschema:"id of the run"`
@@ -111,6 +112,35 @@ type backupSnapshotsOutput struct {
 	Snapshots []backupSnapshotInfo `json:"snapshots" jsonschema:"newest first"`
 }
 
+type siteBackupVersionInfo struct {
+	Version     string `json:"version" jsonschema:"id the version had on the server; pass it to restore_site_version_from_backup"`
+	PublishedAt string `json:"published_at,omitempty" jsonschema:"when it was published, RFC 3339 (UTC)"`
+	Target      string `json:"target" jsonschema:"id of the backup target that holds it"`
+	TargetName  string `json:"target_name" jsonschema:"name of that target"`
+	Backup      string `json:"backup" jsonschema:"id of the newest backup that holds it"`
+	BackupTime  string `json:"backup_time" jsonschema:"when that backup was made, RFC 3339 (UTC)"`
+	Files       int64  `json:"files"`
+	Bytes       int64  `json:"bytes" jsonschema:"size of its files"`
+}
+
+type siteBackupProblemInfo struct {
+	Target     string `json:"target"`
+	TargetName string `json:"target_name"`
+	Error      string `json:"error" jsonschema:"why its backups could not be looked at"`
+}
+
+type siteBackupVersionsOutput struct {
+	Versions []siteBackupVersionInfo `json:"versions" jsonschema:"versions in backups that are not on the server, newest first"`
+	Problems []siteBackupProblemInfo `json:"problems" jsonschema:"backup targets that could not be read; the list may lack their versions"`
+}
+
+type restoreSiteVersionInput struct {
+	Site    string `json:"site" jsonschema:"site name"`
+	Target  string `json:"target" jsonschema:"id of the backup target, from list_site_versions_in_backups"`
+	Backup  string `json:"backup" jsonschema:"id of the backup, from list_site_versions_in_backups"`
+	Version string `json:"version" jsonschema:"id of the version, from list_site_versions_in_backups"`
+}
+
 type runBackupOutput struct {
 	Target backupTargetInfo `json:"target"`
 }
@@ -166,5 +196,44 @@ func addBackupTools(s *sdk.Server, p *panel.Service) {
 			return runBackupOutput{}, err
 		}
 		return runBackupOutput{Target: backupTargetInfoOf(t)}, nil
+	})
+
+	add(s, &sdk.Tool{
+		Name:  "list_site_versions_in_backups",
+		Title: "List versions of a site in backups",
+		Description: "List the versions of a site that are in the server's backups but no longer on the server, newest " +
+			"first, each with the newest backup that holds it. Needs the right to publish to the site. It connects to " +
+			"every backup target and looks through their backups, so it can take a while.",
+		Annotations: annotations("List versions of a site in backups", true, false, true),
+	}, func(ctx context.Context, c call, in siteInput) (siteBackupVersionsOutput, error) {
+		v, err := p.SiteBackupVersions(ctx, c.actor, in.Site)
+		if err != nil {
+			return siteBackupVersionsOutput{}, err
+		}
+		out := siteBackupVersionsOutput{Versions: []siteBackupVersionInfo{}, Problems: []siteBackupProblemInfo{}}
+		for _, x := range v.Versions {
+			info := siteBackupVersionInfo{Version: x.ID, Target: x.Target, TargetName: x.TargetName, Backup: x.Backup,
+				BackupTime: backupTime(x.BackupTime), Files: x.Files, Bytes: x.Bytes}
+			if x.PublishedAt != nil {
+				info.PublishedAt = backupTime(*x.PublishedAt)
+			}
+			out.Versions = append(out.Versions, info)
+		}
+		for _, pr := range v.Problems {
+			out.Problems = append(out.Problems, siteBackupProblemInfo{Target: pr.Target, TargetName: pr.TargetName, Error: pr.Error})
+		}
+		return out, nil
+	})
+
+	add(s, &sdk.Tool{
+		Name:  "restore_site_version_from_backup",
+		Title: "Restore a site version from a backup",
+		Description: "Get a version of a site back from a backup (see list_site_versions_in_backups). It is added as a new " +
+			"version that is not live: check it at its preview_url, then make it live with make_version_live. Nothing " +
+			"on the server is overwritten. Needs the right to publish to the site.",
+		Annotations: annotations("Restore a site version from a backup", false, false, false),
+	}, func(ctx context.Context, c call, in restoreSiteVersionInput) (publishOutput, error) {
+		pub, err := p.RestoreSiteVersion(ctx, c.actor, in.Site, panel.RestoreSiteVersionInput{Target: in.Target, Backup: in.Backup, Version: in.Version})
+		return publishOutput{Site: siteView(pub.Site), Version: pub.Release, Live: pub.Live, PreviewURL: pub.PreviewURL}, err
 	})
 }

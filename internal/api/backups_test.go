@@ -1,7 +1,9 @@
 package api
 
 import (
+	"archive/tar"
 	"context"
+	"io"
 	"crypto/rand"
 	"encoding/json"
 	"os"
@@ -46,6 +48,24 @@ func (f *apiTargets) Test(_ context.Context, c target.Config, key string) (panel
 func (f *apiTargets) Snapshots(context.Context, target.Config, string) ([]panel.BackupSnapshot, error) {
 	return []panel.BackupSnapshot{{ID: "20261128T030000Z-0123456789abcdef", Time: time.Date(2026, 11, 28, 3, 0, 0, 0, time.UTC),
 		Host: "srv", Parts: []string{"ownpanel.db", "sites"}, Files: 3, Bytes: 300}}, nil
+}
+
+func (f *apiTargets) SiteVersions(_ context.Context, _ target.Config, _, site string) ([]panel.BackupSiteVersion, error) {
+	if site != "blog" {
+		return nil, nil
+	}
+	return []panel.BackupSiteVersion{{Snapshot: "20261128T030000Z-0123456789abcdef", SnapshotTime: time.Date(2026, 11, 28, 3, 0, 0, 0, time.UTC),
+		Release: "20261001T120000.000Z-abcdef", Files: 1, Bytes: 3}}, nil
+}
+
+func (f *apiTargets) RestoreSiteVersion(_ context.Context, _ target.Config, _, backup, site, version string, w io.Writer) error {
+	if site != "blog" || version != "20261001T120000.000Z-abcdef" {
+		return &worker.TargetError{Code: worker.CodeNotFound, Msg: "this version is not in the backup"}
+	}
+	tw := tar.NewWriter(w)
+	tw.WriteHeader(&tar.Header{Name: "index.html", Typeflag: tar.TypeReg, Mode: 0o644, Size: 3})
+	tw.Write([]byte("old"))
+	return tw.Close()
 }
 
 func newBackupEnv(t *testing.T) (*env, string) {
@@ -193,5 +213,58 @@ func TestBackupEndpoints(t *testing.T) {
 	}
 	if rec := e.as("DELETE", "/api/backups/targets/"+id, ""); rec.Code != 404 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSiteBackupVersionEndpoints(t *testing.T) {
+	e, _ := newBackupEnv(t)
+	if rec := e.as("PUT", "/api/sites/blog", `{"domains":["blog.example.com"]}`); rec.Code != 200 && rec.Code != 201 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	// Without targets: nothing to offer.
+	rec := e.as("GET", "/api/sites/blog/backup-versions", "")
+	if rec.Code != 200 || rec.Body.String() != `{"versions":[],"problems":[]}`+"\n" {
+		t.Fatalf("%d %q", rec.Code, rec.Body)
+	}
+	rec = e.as("POST", "/api/backups/targets", s3Target)
+	if rec.Code != 201 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	tid := decode[panel.BackupTargetAdded](t, rec).Target.ID
+	rec = e.as("GET", "/api/sites/blog/backup-versions", "")
+	if rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	for _, want := range []string{`"id":"20261001T120000.000Z-abcdef"`, `"published_at":"2026-10-01T12:00:00Z"`, `"target":"` + tid + `"`,
+		`"target_name":"S3"`, `"backup":"20261128T030000Z-0123456789abcdef"`, `"files":1`, `"bytes":3`} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("answer lacks %s: %s", want, rec.Body)
+		}
+	}
+	body := `{"target":"` + tid + `","backup":"20261128T030000Z-0123456789abcdef","version":"20261001T120000.000Z-abcdef"}`
+	if rec := e.as("POST", "/api/sites/blog/backup-versions/restore", `{"target":`); rec.Code != 400 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	rec = e.as("POST", "/api/sites/blog/backup-versions/restore", body)
+	if rec.Code != 201 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	p := decode[panel.Publication](t, rec)
+	if p.Live || p.Release == "" || len(p.Versions) != 1 || p.Versions[0].RestoredFrom != "20261001T120000.000Z-abcdef" || !p.Versions[0].Pending {
+		t.Fatalf("%s", rec.Body)
+	}
+	if rec := e.as("POST", "/api/sites/blog/backup-versions/restore", body); rec.Code != 409 {
+		t.Fatalf("again: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.as("POST", "/api/sites/blog/rollback", `{"release":"`+p.Release+`"}`); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"current_release":"`+p.Release+`"`) {
+		t.Fatalf("make live: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.as("GET", "/api/sites/nope/backup-versions", ""); rec.Code != 404 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	// A read-only token may not restore.
+	_, ro := e.createToken("read", "null")
+	if rec := e.do(req{method: "POST", path: "/api/sites/blog/backup-versions/restore", token: ro, body: body}); rec.Code != 403 {
+		t.Fatalf("read token: %d %s", rec.Code, rec.Body)
 	}
 }

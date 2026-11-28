@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -88,6 +89,14 @@ type BackupTargets interface {
 	Test(ctx context.Context, t target.Config, key string) (BackupTest, error)
 	// Snapshots lists the backups on the target.
 	Snapshots(ctx context.Context, t target.Config, key string) ([]BackupSnapshot, error)
+	// SiteVersions lists the versions of a site in every backup on the
+	// target (one entry per version and backup).
+	SiteVersions(ctx context.Context, t target.Config, key, site string) ([]BackupSiteVersion, error)
+	// RestoreSiteVersion writes the files of a version of a site in a
+	// backup to w as an uncompressed tar stream, with names relative to
+	// the version's folder. Untrusted, like an upload. Errors with
+	// worker.CodeNotFound: no such backup, or the version is not in it.
+	RestoreSiteVersion(ctx context.Context, t target.Config, key, backup, site, version string, w io.Writer) error
 }
 
 // BackupTest is what BackupTargets.Test found.

@@ -69,6 +69,10 @@ type targetRequest struct {
 	// for "restore".
 	Snapshot string   `json:"snapshot,omitempty"`
 	Exclude  []string `json:"exclude,omitempty"`
+	// Site, Snapshot and Release choose the version of a site that
+	// "site-versions" looks for and "restore-site-version" restores.
+	Site    string `json:"site,omitempty"`
+	Release string `json:"release,omitempty"`
 }
 
 // restoreHead opens the stream of a restore.
@@ -96,6 +100,17 @@ type targetResponse struct {
 	Check     *backuprepo.CheckResult    `json:"check,omitempty"`
 	Restore   *backuprepo.RestoreSummary `json:"restore,omitempty"`
 	Forgot    string                     `json:"forgot,omitempty"`
+	// SiteVersions: what "site-versions" found, one row per version and
+	// backup that holds it.
+	SiteVersions []siteVersionRow `json:"site_versions,omitempty"`
+}
+
+type siteVersionRow struct {
+	Snapshot     string    `json:"snapshot"`
+	SnapshotTime time.Time `json:"snapshot_time"`
+	Release      string    `json:"release"`
+	Files        int64     `json:"files"`
+	Bytes        int64     `json:"bytes"`
 }
 
 type snapshotRow struct {
@@ -119,13 +134,31 @@ func (e notStartedError) Unwrap() error { return e.err }
 // runTargetChild starts the child (as backupUser when we are root), sends
 // it req and the parts, and returns its response.
 func runTargetChild(ctx context.Context, req targetRequest, parts []sourcePart) (targetResponse, error) {
-	return runTargetChildStream(ctx, req, parts, nil)
+	return runTargetChildIO(ctx, req, parts, nil, nil)
 }
 
 // runTargetChildStream is runTargetChild for operations whose child sends
 // sections before its response (a restore): consume reads them from the
 // child's stdout. If consume fails, the child is stopped.
 func runTargetChildStream(ctx context.Context, req targetRequest, parts []sourcePart, consume func(io.Reader) error) (targetResponse, error) {
+	return runTargetChildIO(ctx, req, parts, consume, nil)
+}
+
+// restoreFD is where the child writes what it restores (a tar stream): a
+// pipe the parent hands it besides stdin, stdout and stderr.
+const restoreFD = 3
+
+// runTargetChildOut is runTargetChild that also copies what the child
+// writes to restoreFD into restored. What comes through there is from the
+// target: whoever reads it must not trust it.
+func runTargetChildOut(ctx context.Context, req targetRequest, parts []sourcePart, restored io.Writer) (targetResponse, error) {
+	return runTargetChildIO(ctx, req, parts, nil, restored)
+}
+
+// runTargetChildIO runs the child; consume (when not nil) reads what it
+// sends on stdout before its response, restored (when not nil) gets what it
+// writes to restoreFD.
+func runTargetChildIO(ctx context.Context, req targetRequest, parts []sourcePart, consume func(io.Reader) error, restored io.Writer) (targetResponse, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	self, err := os.Executable()
@@ -159,13 +192,24 @@ func runTargetChildStream(ctx context.Context, req targetRequest, parts []source
 	if err != nil {
 		return targetResponse{}, notStartedError{err}
 	}
+	var outR, outW *os.File
+	if restored != nil {
+		if outR, outW, err = os.Pipe(); err != nil {
+			return targetResponse{}, notStartedError{err}
+		}
+		defer outR.Close()
+		cmd.ExtraFiles = []*os.File{outW} // restoreFD
+	}
 	if err := cmd.Start(); err != nil {
+		if outW != nil {
+			outW.Close()
+		}
 		return targetResponse{}, notStartedError{fmt.Errorf("start the backup process: %w", err)}
 	}
-	if consume != nil {
+	if consume != nil || restored != nil {
 		// When the run is stopped, the child is too, but a process it
-		// started may hold its stdout open and never send: close our end
-		// after a moment, so consume does not wait for it.
+		// started may hold its stdout (or restoreFD) open and never send:
+		// close our end after a moment, so we do not wait for it.
 		done := make(chan struct{})
 		defer close(done)
 		go func() {
@@ -179,9 +223,29 @@ func runTargetChildStream(ctx context.Context, req targetRequest, parts []source
 			select {
 			case <-done:
 			case <-t.C:
-				stdout.Close()
+				if stdout != nil {
+					stdout.Close()
+				}
+				if outR != nil {
+					outR.Close()
+				}
 			}
 		}()
+	}
+	copied := make(chan error, 1)
+	if restored != nil {
+		outW.Close()
+		go func() {
+			_, err := io.Copy(restored, outR)
+			if err != nil {
+				// Whoever reads gave up: the child's writes fail from now on.
+				outR.Close()
+				cancel()
+			}
+			copied <- err
+		}()
+	} else {
+		copied <- nil
 	}
 	sendErr := sendRequest(stdin, req, parts)
 	stdin.Close()
@@ -203,10 +267,15 @@ func runTargetChildStream(ctx context.Context, req targetRequest, parts []source
 		}
 	}
 	waitErr := cmd.Wait()
+	copyErr := <-copied
 	if consumeErr != nil {
 		return targetResponse{}, consumeErr
 	}
-
+	if copyErr != nil {
+		// Whoever read what the child restored gave up first; what the
+		// child then reports follows from that.
+		return targetResponse{}, copyErr
+	}
 	var resp targetResponse
 	if jerr := json.Unmarshal(out.Bytes(), &resp); jerr != nil {
 		if waitErr != nil {
@@ -520,6 +589,16 @@ func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writ
 			return resp, err
 		}
 		resp.Forgot = req.ID
+	case "site-versions":
+		rows, err := siteVersions(ctx, r, req.Site)
+		if err != nil {
+			return resp, err
+		}
+		resp.SiteVersions = rows
+	case "restore-site-version":
+		if err := restoreSiteVersion(ctx, r, req); err != nil {
+			return resp, err
+		}
 	case "check":
 		pr := &progressPrinter{w: progress, every: 10 * time.Second}
 		res, err := r.Check(ctx, backuprepo.CheckOptions{ReadData: req.ReadData, Progress: pr.check})
