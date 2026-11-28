@@ -1,0 +1,299 @@
+import { Button } from '@ui-sdk/react/button'
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible'
+import { useEffect, useState } from 'react'
+import { errorMessage } from '../../shared/api/index.ts'
+import { formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
+import { StatusBadge } from '../../shared/ui/index.ts'
+import { listRuns, listSnapshots, type BackupRun, type BackupTarget, type Snapshot } from './api.ts'
+import {
+  explainError,
+  formatDuration,
+  formatSize,
+  isBusy,
+  partsText,
+  placeText,
+  providerLabel,
+  retentionText,
+  runSummary,
+  scheduleText,
+  targetState,
+} from './rules.ts'
+
+function When({ value }: { value: string }) {
+  return <time dateTime={isoTimestamp(value)}>{formatDateTime(value)}</time>
+}
+
+export function Progress({ target }: { target: BackupTarget }) {
+  if (target.running) {
+    return (
+      <div className="backup-progress" role="status" aria-live="polite">
+        <span className="spinner" aria-hidden="true" />
+        <div className="choice-text">
+          <strong>Backing up…</strong>
+          <span className="muted">
+            Started <When value={target.running.started_at} />. Only new and changed files are sent, so this is usually
+            quick after the first time.
+          </span>
+        </div>
+      </div>
+    )
+  }
+  if (target.requested) {
+    return (
+      <div className="backup-progress" role="status" aria-live="polite">
+        <span className="spinner" aria-hidden="true" />
+        <div className="choice-text">
+          <strong>Waiting to start…</strong>
+          <span className="muted">The backup starts in a few seconds.</span>
+        </div>
+      </div>
+    )
+  }
+  return null
+}
+
+export function ErrorText({ error }: { error: string }) {
+  const { summary, detail } = explainError(error)
+  return (
+    <>
+      <p className="backup-error-summary">{summary}</p>
+      {detail && detail !== summary ? <p className="muted backup-detail">{detail}</p> : null}
+    </>
+  )
+}
+
+export function RunRow({ run }: { run: BackupRun }) {
+  const failed = run.status === 'failed'
+  return (
+    <li className="backup-run" data-status={run.status}>
+      <div className="backup-run-head">
+        <StatusBadge tone={failed ? 'warning' : 'positive'}>{failed ? 'Failed' : 'Backed up'}</StatusBadge>
+        <When value={run.started_at} />
+        <span className="muted">{run.trigger === 'manual' ? 'Started by hand' : 'On schedule'}</span>
+      </div>
+      <ul className="record-facts">
+        {failed ? null : <li>{runSummary(run)}</li>}
+        <li>Took {formatDuration(run.started_at, run.finished_at)}</li>
+        {run.pruned > 0 ? <li>{run.pruned === 1 ? '1 old backup removed' : `${run.pruned} old backups removed`}</li> : null}
+      </ul>
+      {run.error ? (
+        <div className="backup-run-error">
+          {failed ? null : <p className="muted">The backup worked, but removing old backups did not:</p>}
+          <ErrorText error={run.error} />
+        </div>
+      ) : null}
+    </li>
+  )
+}
+
+function Runs({ target }: { target: BackupTarget }) {
+  const [runs, setRuns] = useState<BackupRun[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const lastRun = target.last_run?.id ?? ''
+
+  useEffect(() => {
+    let live = true
+    listRuns(target.id)
+      .then((next) => {
+        if (live) setRuns(next)
+      })
+      .catch((caught: unknown) => {
+        if (live) setError(errorMessage(caught))
+      })
+    return () => {
+      live = false
+    }
+  }, [target.id, lastRun])
+
+  if (error) return <p className="form-error">{error}</p>
+  if (!runs) return <p className="muted">Loading…</p>
+  if (runs.length === 0) return <p className="muted">No backups have run yet.</p>
+  return (
+    <ul className="backup-runs" aria-label={`Recent backups of ${target.name}`}>
+      {runs.map((run) => (
+        <RunRow key={run.id} run={run} />
+      ))}
+    </ul>
+  )
+}
+
+function Snapshots({ target }: { target: BackupTarget }) {
+  const [snapshots, setSnapshots] = useState<Snapshot[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const lastSuccess = target.last_success?.id ?? ''
+
+  useEffect(() => {
+    let live = true
+    listSnapshots(target.id)
+      .then((next) => {
+        if (live) {
+          setSnapshots(next)
+          setError(null)
+        }
+      })
+      .catch((caught: unknown) => {
+        if (live) setError(errorMessage(caught))
+      })
+    return () => {
+      live = false
+    }
+  }, [target.id, lastSuccess, attempt])
+
+  if (error) {
+    return (
+      <div className="backup-run-error">
+        <p className="muted">Couldn't look at the storage.</p>
+        <ErrorText error={error} />
+        <Button onClick={() => { setError(null); setSnapshots(null); setAttempt((n) => n + 1) }}>Try again</Button>
+      </div>
+    )
+  }
+  if (!snapshots) {
+    return (
+      <p className="muted backup-loading">
+        <span className="spinner" aria-hidden="true" /> Looking at the storage…
+      </p>
+    )
+  }
+  if (snapshots.length === 0) return <p className="muted">No backups are stored there yet.</p>
+  return (
+    <ul className="backup-snapshots" aria-label={`Backups stored at ${target.name}`}>
+      {snapshots.map((snapshot) => (
+        <li key={snapshot.id}>
+          <strong>
+            <When value={snapshot.time} />
+          </strong>
+          <span className="muted">
+            {snapshot.error
+              ? "Couldn't read what it holds."
+              : [`${snapshot.files.toLocaleString()} files`, formatSize(snapshot.bytes), partsText(snapshot.parts)].filter(Boolean).join(' · ')}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+type TargetCardProps = {
+  target: BackupTarget
+  scheduled: boolean
+  onRun: (target: BackupTarget) => Promise<void>
+  onEdit: (target: BackupTarget) => void
+  onSchedule: (target: BackupTarget) => void
+  onTest: (target: BackupTarget) => Promise<void>
+  onRemove: (target: BackupTarget) => Promise<void>
+}
+
+export function TargetCard({ target, scheduled, onRun, onEdit, onSchedule, onTest, onRemove }: TargetCardProps) {
+  const state = targetState(target)
+  const busy = isBusy(target)
+  const failed = target.last_run?.status === 'failed' ? target.last_run : null
+  const checkRepeats =
+    failed !== null && !busy && explainError(target.check_error).summary === explainError(failed.error).summary
+  return (
+    <article className="backup-target" aria-labelledby={`backup-${target.id}`}>
+      <div className="backup-target-head">
+        <div className="backup-target-title">
+          <h2 id={`backup-${target.id}`}>{target.name}</h2>
+          <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
+        </div>
+        <div className="record-actions">
+          <Button data-variant="solid" disabled={busy || !scheduled} pendingAnnouncement="Starting" onClick={() => onRun(target)}>
+            Back up now<span className="visually-hidden"> to {target.name}</span>
+          </Button>
+          <Button onClick={() => onSchedule(target)}>
+            When to back up<span className="visually-hidden"> ({target.name})</span>
+          </Button>
+        </div>
+      </div>
+
+      <dl className="backup-facts">
+        <div>
+          <dt>Where</dt>
+          <dd>
+            {providerLabel(target)}: {placeText(target)}
+          </dd>
+        </div>
+        <div>
+          <dt>When</dt>
+          <dd>
+            {scheduled ? scheduleText(target.schedule) : 'Only by hand on this server'}
+            {scheduled && target.next_run ? (
+              <span className="muted">
+                {' '}
+                · next <When value={target.next_run} />
+              </span>
+            ) : null}
+          </dd>
+        </div>
+        <div>
+          <dt>Kept</dt>
+          <dd>{retentionText(target.retention)}</dd>
+        </div>
+        <div>
+          <dt>Last good backup</dt>
+          <dd>
+            {target.last_success ? (
+              <>
+                <When value={target.last_success.finished_at} />
+                <span className="muted"> · {formatSize(target.last_success.bytes)}</span>
+              </>
+            ) : (
+              <span className="muted">None yet</span>
+            )}
+          </dd>
+        </div>
+      </dl>
+
+      <Progress target={target} />
+
+      {!busy && failed ? (
+        <div className="backup-alert" role="alert">
+          <strong>
+            The last backup failed (<When value={failed.finished_at} />)
+          </strong>
+          <ErrorText error={failed.error} />
+        </div>
+      ) : null}
+      {!busy && !failed && target.overdue ? (
+        <div className="backup-alert">
+          <strong>No backup has worked for more than {target.schedule.alert_after_days} days.</strong>
+        </div>
+      ) : null}
+      {target.check_error && target.checked_at && !checkRepeats ? (
+        <div className="backup-alert">
+          <strong>
+            The last connection test failed (<When value={target.checked_at} />)
+          </strong>
+          <ErrorText error={target.check_error} />
+        </div>
+      ) : null}
+
+      <Collapsible className="backup-more">
+        <CollapsibleTrigger>Recent backups</CollapsibleTrigger>
+        <CollapsiblePanel>
+          <Runs target={target} />
+        </CollapsiblePanel>
+      </Collapsible>
+      <Collapsible className="backup-more">
+        <CollapsibleTrigger>Backups stored there</CollapsibleTrigger>
+        <CollapsiblePanel>
+          <Snapshots target={target} />
+        </CollapsiblePanel>
+      </Collapsible>
+
+      <div className="backup-target-foot">
+        <Button pendingAnnouncement="Testing" onClick={() => onTest(target)}>
+          Test connection<span className="visually-hidden"> ({target.name})</span>
+        </Button>
+        <Button onClick={() => onEdit(target)}>
+          Change settings<span className="visually-hidden"> ({target.name})</span>
+        </Button>
+        <Button data-variant="destructive" pendingAnnouncement="Removing" onClick={() => onRemove(target)}>
+          Remove<span className="visually-hidden"> {target.name}</span>
+        </Button>
+      </div>
+    </article>
+  )
+}
