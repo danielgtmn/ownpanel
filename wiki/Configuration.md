@@ -128,33 +128,42 @@ Run by `ownpanel-build.service` as `ownpanel-build`; it refuses to run as root. 
 
 ## Apps
 
-The app service ([[Security|Security#apps]], [[Installation|Installation#running-apps]]). `install.sh` writes its settings to `/etc/ownpanel/apps.env` once and keeps them on upgrades. Sizes are numbers with `K`, `M`, `G` or `T` (powers of 1024). Apply a change with `systemctl restart ownpanel-apps-setup ownpanel-apps` (every app restarts).
+The app service ([[Security|Security#apps]], [[Installation|Installation#running-apps]]). `install.sh` writes its settings to `/etc/ownpanel/apps.env` once and keeps them on upgrades. Sizes are numbers with `K`, `M`, `G` or `T` (powers of 1024). Apply a change with `systemctl restart ownpanel-apps-setup ownpanel-apps`: the apps keep running. A larger disk is applied while no app runs: at the next start of the server, or after `systemctl stop ownpanel-apps-runtime` (every app stops), then `systemctl restart ownpanel-apps-setup` and `systemctl start ownpanel-apps-runtime ownpanel-apps`.
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `OWNPANEL_APPS` | `on` | `off` after `install.sh --no-apps`; the installer then leaves apps off. |
-| `OWNPANEL_APPS_DISK_SIZE` | 10 % of the disk, 6G to 64G | Size of the app disk, reserved in full on the server's disk. It can grow (`install.sh --apps-disk`, or a larger value here): the disk keeps what is on it. It cannot shrink: the app service refuses to start until the value is at least the disk's size again. To start over with a smaller disk, stop both services and delete `/var/lib/ownpanel-apps/disk.img` (every app's logs and images go; the panel starts its apps again, #143). |
+| `OWNPANEL_APPS_DISK_SIZE` | 10 % of the disk, 6G to 64G | Size of the app disk, reserved in full on the server's disk. It can grow (`install.sh --apps-disk`, or a larger value here), while no app runs (see above): the disk keeps what is on it. It cannot shrink: the setup refuses until the value is at least the disk's size again. To start over with a smaller disk, run `/usr/local/lib/ownpanel/ownpanel-apps-setup teardown` (every app stops) and delete `/var/lib/ownpanel-apps/disk.img` (every app's logs and images go; the panel starts its apps again, #143). |
 | `OWNPANEL_APPS_MAX` | `20` | How many apps may exist (1 to 200). Each gets a disk area of `OWNPANEL_APP_SIZE` and a range of 65536 user ids of its own. |
 | `OWNPANEL_APP_SIZE` | `128M` | Disk space of one app: its logs (and later its data). |
-| `OWNPANEL_APPS_IMAGES_SIZE` | the rest of the disk, less 3 % | Disk space for the apps' images. An image an app runs takes about twice its size (Podman keeps a copy with the app's user ids). |
-| `OWNPANEL_APPS_PORTS` | `20000-20999` | Ports on the server's loopback (127.0.0.1) the apps are published on. Only Caddy's user may connect to them; nothing else on the server should listen there. |
+| `OWNPANEL_APPS_IMAGES_SIZE` | the rest of the disk, less 3 % | Disk space for the apps' images. An image an app runs costs its full size once more for that app (Podman keeps a copy with the app's user ids, see [[Security\|Security#apps]]); an image no version uses any more is removed. |
+| `OWNPANEL_APP_IMAGES_SIZE` | a quarter of `OWNPANEL_APPS_IMAGES_SIZE` | How much of the images area the images of one app's versions may take, so no app can fill it for the others. A version whose image would go beyond it is refused. |
+| `OWNPANEL_APPS_PORTS` | `20000-20999` | Ports on the server's loopback (127.0.0.1) the apps are published on. Only Caddy's user (and the app service's health checks) may connect to them, and only the app runtime may answer on them; nothing else on the server should listen there. |
 
 The images, the state (64 MB) and `OWNPANEL_APPS_MAX` apps of `OWNPANEL_APP_SIZE` must fit on the disk together, so no app can take space another one needs.
 
-The limits of one app (processor, memory with `/tmp`, processes, log size) are chosen per version by the panel, up to fixed maxima the service lowers to the server: 4 CPUs (at most the server's), 4 GB of memory (at most half the server's), 4096 processes, 100 MB of log. Without a choice an app gets 1 CPU, 512 MB, 512 processes and 10 MB of log.
+The limits of one app (processor, memory with `/tmp`, processes, log size) are chosen per version by the panel, up to fixed maxima the service lowers to the server: 4 CPUs (at most the server's), 4 GB of memory (at most half the server's), 4096 processes, 100 MB of log. Without a choice an app gets 1 CPU, 512 MB, 512 processes and 10 MB of log. A version may also have a health check (path, which statuses count, interval, timeout, start period); see [[Security|Security#apps]].
 
 ### `ownpaneld app-service`
 
-Run by `ownpanel-apps.service` as `ownpanel-apps`; it refuses to run as root. Its flags come from `apps.env`:
+Run by `ownpanel-apps.service` (the app service) and, with `-runtime`, by `ownpanel-apps-runtime.service` (the runtime every app runs below), both as `ownpanel-apps`; it refuses to run as root. The app service's flags come from `apps.env`:
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `-socket` | `/run/ownpanel-apps/apps.sock` | Unix socket the panel uses (`-app-service unix://…` of `serve`). |
 | `-work` | `/var/lib/ownpanel-apps/work` | Mount point of the app disk. |
 | `-resolvers` | `/run/ownpanel-apps-setup/resolvers` | Name servers for apps, written by `ownpanel-apps-setup`. |
-| `-run-dir` | `/run/ownpanel-apps/podman` | Podman's private runtime directory. |
-| `-max-apps`, `-app-size`, `-images-size`, `-ports` | | As in `apps.env`; they must match the quotas and the packet filter `ownpanel-apps-setup` set, or apps are reported unavailable. |
+| `-agent` | `/run/ownpanel-apps-runtime/agent.sock` | The runtime's socket (with `-runtime`: the one it listens on). |
+| `-runtime` | | Run the runtime instead of the app service. |
+| `-run-dir` | `/run/ownpanel-apps-runtime/podman` | With `-runtime`: Podman's private runtime directory. |
+| `-seccomp` | `/run/ownpanel-apps-setup/seccomp.json` | With `-runtime`: the system call filter of the containers; it must belong to root. |
+| `-runtime-protocol` | | Print the version of the protocol between the two and exit (install.sh restarts the runtime only when it changed). |
+| `-max-apps`, `-app-size`, `-images-size`, `-app-images-size`, `-ports` | | As in `apps.env`; they must match the quotas and the packet filter `ownpanel-apps-setup` set, or apps are reported unavailable. |
 | `-load-image FILE` | | Only loads an image archive (as `podman save` writes it) into the service's store and exits. For tests, and by hand until images are built on the server ([#142](https://github.com/danielgtmn/ownpanel/issues/142)); run it as the app user: `sudo runuser -u ownpanel-apps -- env HOME=/var/lib/ownpanel-apps/home ownpaneld app-service -load-image /var/lib/ownpanel-apps/home/image.tar` (the file must be readable by `ownpanel-apps`). |
+
+### `ownpaneld seccomp-profile`
+
+`ownpaneld seccomp-profile -out FILE` writes the system call filter of builds and apps: Podman's default as installed (`/usr/share/containers/seccomp.json`), without new namespaces. The setup units run it as root when they start.
 
 ## Version
 
