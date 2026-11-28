@@ -2,6 +2,8 @@ import { formatBytes } from './rules.ts'
 import type { MailRestore } from './types.ts'
 
 export const RESTORE_FOLDER_MAX = 100
+// Folders from the backup go below the new folder, within 255 bytes in all.
+const RESTORE_FOLDER_MAX_BYTES = 200
 
 // The new folder is named after today's date in the person's own time zone.
 export function defaultRestoreFolder(now: Date): string {
@@ -18,6 +20,8 @@ export function validateRestoreFolder(name: string): string | null {
   }
   if (value.toUpperCase() === 'INBOX') return 'Choose another name than INBOX.'
   if ([...value].length > RESTORE_FOLDER_MAX) return `Use at most ${RESTORE_FOLDER_MAX} characters.`
+  if (new TextEncoder().encode(value).length > RESTORE_FOLDER_MAX_BYTES) return 'Use a shorter name.'
+
   return null
 }
 

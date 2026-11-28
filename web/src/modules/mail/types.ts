@@ -353,6 +353,7 @@ export interface MailRestore {
   skipped: number
   failed: number
   left_out: number
+  renamed: number
   no_index: boolean
   error: string
   started_by: string

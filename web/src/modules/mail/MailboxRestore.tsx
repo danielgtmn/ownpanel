@@ -82,6 +82,12 @@ export function MailboxRestore({ target, refreshKey, onSettled }: { target: Targ
               as deleted, or too large.
             </p>
           ) : null}
+          {current.renamed > 0 ? (
+            <p className="muted">
+              {current.renamed.toLocaleString('en')} {current.renamed === 1 ? 'folder got' : 'folders got'} another name, as
+              the name was taken or too long below “{current.folder}”.
+            </p>
+          ) : null}
           {current.no_index ? (
             <p className="notice">
               The backup’s list of folders couldn’t be read, so the mail went into one folder without read marks.

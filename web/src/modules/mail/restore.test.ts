@@ -20,6 +20,7 @@ const base: MailRestore = {
   skipped: 0,
   failed: 0,
   left_out: 0,
+  renamed: 0,
   no_index: false,
   error: '',
   started_by: 'admin',
@@ -38,6 +39,7 @@ describe('restore folder', () => {
     expect(validateRestoreFolder('inbox')).toMatch(/INBOX/)
     expect(validateRestoreFolder('a*b')).toMatch(/control/)
     expect(validateRestoreFolder('x'.repeat(101))).toMatch(/100/)
+    expect(validateRestoreFolder('€'.repeat(70))).toMatch(/shorter/)
   })
 })
 
