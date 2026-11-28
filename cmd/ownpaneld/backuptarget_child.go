@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"os/user"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -52,6 +53,7 @@ type targetRequest struct {
 	Policy   backuprepo.Policy `json:"policy"`
 	DryRun   bool              `json:"dry_run,omitempty"`
 	ReadData bool              `json:"read_data,omitempty"`
+	ID       string            `json:"id,omitempty"`
 }
 
 type partSpec struct {
@@ -67,6 +69,7 @@ type targetResponse struct {
 	Prune     *backuprepo.PruneSummary  `json:"prune,omitempty"`
 	DryRun    bool                      `json:"dry_run,omitempty"`
 	Check     *backuprepo.CheckResult   `json:"check,omitempty"`
+	Forgot    string                    `json:"forgot,omitempty"`
 }
 
 type snapshotRow struct {
@@ -396,9 +399,17 @@ func serveTargetRequest(ctx context.Context, in io.Reader, progress io.Writer) (
 	case "prune":
 		sum, err := r.Prune(ctx, req.Policy, backuprepo.PruneOptions{DryRun: req.DryRun})
 		if err != nil {
+			if ctx.Err() == nil && strings.Contains(err.Error(), "forget it") {
+				err = fmt.Errorf("%w; to forget it: ownpaneld backup-target forget <id>", err)
+			}
 			return resp, err
 		}
 		resp.Prune, resp.DryRun = &sum, req.DryRun
+	case "forget":
+		if err := r.Forget(ctx, req.ID); err != nil {
+			return resp, err
+		}
+		resp.Forgot = req.ID
 	case "check":
 		pr := &progressPrinter{w: progress, every: 10 * time.Second}
 		res, err := r.Check(ctx, backuprepo.CheckOptions{ReadData: req.ReadData, Progress: pr.check})

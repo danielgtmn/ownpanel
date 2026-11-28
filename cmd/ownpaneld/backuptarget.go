@@ -61,6 +61,7 @@ commands:
   list    list the backups on the target
   prune   remove old backups by a retention rule
   check   check that every backup on the target is complete
+  forget  remove one backup that cannot be read any more (its id as argument)
 
 Run "ownpaneld backup-target <command> -h" for the flags of a command.`
 
@@ -71,7 +72,7 @@ func runBackupTarget(args []string) error {
 	}
 	op, args := args[0], args[1:]
 	switch op {
-	case "init", "run", "list", "prune", "check":
+	case "init", "run", "list", "prune", "check", "forget":
 	case "help":
 		fmt.Fprintln(os.Stderr, backupTargetUsage)
 		return nil
@@ -108,7 +109,13 @@ func runBackupTarget(args []string) error {
 		readData = fl.Bool("read-data", false, "download and verify every piece (slow, reads the whole target)")
 	}
 	fl.Parse(args)
-	if fl.NArg() > 0 {
+	var forgetID string
+	if op == "forget" {
+		if fl.NArg() != 1 {
+			return errors.New("forget needs the id of one backup (see \"backup-target list\")")
+		}
+		forgetID = fl.Arg(0)
+	} else if fl.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", fl.Arg(0))
 	}
 
@@ -148,6 +155,8 @@ func runBackupTarget(args []string) error {
 		req.Policy, req.DryRun = policy, *dryRun
 	case "check":
 		req.ReadData = *readData
+	case "forget":
+		req.ID = forgetID
 	}
 
 	fmt.Fprintf(os.Stderr, "Target: %s\n", cfg)
@@ -411,6 +420,7 @@ func printResponse(w io.Writer, op string, resp targetResponse) error {
 			fmt.Fprintf(os.Stderr, "; %d files unchanged since the last run", s.CachedFiles)
 		}
 		fmt.Fprintln(os.Stderr)
+		printSkipped(os.Stderr, s.Skipped, s.SkippedFirst)
 		fmt.Fprintln(w, clean(s.SnapshotID))
 	case "list":
 		if len(resp.Snapshots) == 0 {
@@ -440,6 +450,8 @@ func printResponse(w io.Writer, op string, resp targetResponse) error {
 		}
 		fmt.Fprintf(os.Stderr, "%s %d backups and %d unused pieces (%s); kept %d backups.\n",
 			verb, len(p.Removed), p.DeletedObjects, size(p.DeletedBytes), len(p.Kept))
+	case "forget":
+		fmt.Fprintf(os.Stderr, "Removed backup %s; the next prune deletes the pieces no other backup uses.\n", clean(resp.Forgot))
 	case "check":
 		c := resp.Check
 		if c == nil {
@@ -455,6 +467,21 @@ func printResponse(w io.Writer, op string, resp targetResponse) error {
 		fmt.Fprintln(os.Stderr, "No problems found.")
 	}
 	return nil
+}
+
+// printSkipped lists the files a backup left out. Names are quoted (%q),
+// so any bytes in them are shown escaped and cannot steer the terminal.
+func printSkipped(w io.Writer, n int64, first []backuprepo.SkippedEntry) {
+	if n <= 0 {
+		return
+	}
+	fmt.Fprintf(w, "Left out %d files that could not be read (the rest of the backup is complete):\n", n)
+	for _, e := range first {
+		fmt.Fprintf(w, "  %q: %s\n", e.Path, clean(e.Reason))
+	}
+	if more := n - int64(len(first)); more > 0 {
+		fmt.Fprintf(w, "  … and %d more\n", more)
+	}
 }
 
 // clean replaces control characters, so text from the network cannot

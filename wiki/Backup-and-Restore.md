@@ -75,6 +75,7 @@ sudo ownpaneld backup-target run   -data /var/lib/ownpanel   # back up now
 sudo ownpaneld backup-target list  -data /var/lib/ownpanel   # the backups on the target
 sudo ownpaneld backup-target prune -data /var/lib/ownpanel   # remove old ones (7 daily, 4 weekly, 6 monthly)
 sudo ownpaneld backup-target check -data /var/lib/ownpanel   # is every backup complete?
+sudo ownpaneld backup-target forget -data /var/lib/ownpanel <id>  # remove one backup that cannot be read any more
 ```
 
 A backup holds the same parts as `ownpaneld backup`: the database, `secret.key`, `sites/`, Caddy's storage, `mail-tls/` and the mail data. Progress and a summary (files, new data, what was uploaded, how long it took) go to standard error, the id of the new backup to standard output; a failure ends with a non-zero exit code and leaves no half backup on the target.
@@ -171,6 +172,10 @@ So that later runs can open the target without asking, the server keeps the key 
 ### Clean-up and checks
 
 `prune` keeps the newest backup of each of the last 7 days, 4 weeks and 6 months, and always the newest one; `-keep-last n`, `-keep-daily`, `-keep-weekly` and `-keep-monthly` change that, `-dry-run` only shows what would go. It then deletes every piece no remaining backup uses. `run` and `prune` also delete what uploads cut off by a crash left on a local or SFTP target more than a day ago. `check` reads every backup and checks that all their pieces are on the target; `-read-data` also downloads and decrypts every piece (slow, it reads the whole target).
+
+If one backup cannot be read any more (damaged on the target), `prune` stops without deleting anything and names it. `forget <id>` removes just that backup; the next `prune` deletes the pieces no other backup uses.
+
+`run` lists the files it had to leave out (one that could not be read or disappeared while it was read, a special file such as a socket or pipe) with the reason, the first few by name and the rest as a count; the rest of the backup is complete.
 
 ### Who does what
 

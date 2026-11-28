@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -200,8 +201,14 @@ func TestBackupTargetCommandLine(t *testing.T) {
 		t.Errorf("no mail index in the backup: %v", keys(got))
 	}
 
-	// -no-mail leaves the mail out.
-	out3, _ := c.must(cmd("run", append(runFlags, "-no-mail")...)...)
+	// -no-mail leaves the mail out. A special file is left out and named.
+	if err := syscall.Mkfifo(filepath.Join(release, "pipe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out3, err3 := c.must(cmd("run", append(runFlags, "-no-mail")...)...)
+	if !strings.Contains(err3, "Left out 1 files") || !strings.Contains(err3, `"sites/blog/releases/1/pipe"`) {
+		t.Errorf("skipped file not reported:\n%s", err3)
+	}
 	snap, err := r.Snapshot(ctx, strings.TrimSpace(out3))
 	if err != nil {
 		t.Fatal(err)
@@ -228,6 +235,20 @@ func TestBackupTargetCommandLine(t *testing.T) {
 		t.Errorf("list after prune:\n%s", list)
 	}
 	c.must(cmd("check", "-read-data")...)
+
+	// forget removes one backup by its id.
+	if _, _, err := c.run(cmd("forget")...); err == nil {
+		t.Error("forget without an id succeeded")
+	}
+	for _, id := range []string{id1, id2, strings.TrimSpace(out3)} {
+		if strings.Contains(list, id) {
+			c.must(cmd("forget", id)...)
+		}
+	}
+	if _, errOut := c.must(cmd("list")...); !strings.Contains(errOut, "No backups") {
+		t.Errorf("list after forget:\n%s", errOut)
+	}
+	c.must(cmd("prune")...)
 
 	// The key from the environment wins; a wrong one does not open.
 	wrong := cli{t: t, env: []string{recoveryKeyEnv + "=" + backuprepo.NewRecoveryKey().Reveal()}}
