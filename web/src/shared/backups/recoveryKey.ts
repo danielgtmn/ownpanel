@@ -69,6 +69,33 @@ export async function fetchRecoveryKey(): Promise<string | null> {
   }
 }
 
+// Once after an admin signs in, on whatever page is open: if nobody
+// confirmed yet that the recovery key is kept safe, it is fetched and shown,
+// so admins who never open the backups page see it too. Any problem (an
+// access token may not see the key, there is none, the panel can't be
+// reached) leaves it to the backups page, which says so.
+let checking: Promise<void> | null = null
+
+export function checkRecoveryKeyOnce(): Promise<void> {
+  checking ??= (async () => {
+    try {
+      if (pending !== null) return
+      const status = await request<{ recovery_key_unconfirmed?: boolean }>('/backups')
+      if (!status.recovery_key_unconfirmed || pending !== null) return
+      const key = await fetchRecoveryKey()
+      if (key && pending === null) showRecoveryKey(key)
+    } catch {
+      // See above: the backups page shows what went wrong.
+    }
+  })()
+  return checking
+}
+
+// The next sign-in checks again.
+export function resetRecoveryKeyCheck() {
+  checking = null
+}
+
 export type DoneResult = { ok: true } | { ok: false; signedOut: boolean; message: string }
 
 // "Done" in the dialog: the panel learns the key is kept safe, and only then
