@@ -6,6 +6,7 @@ export {
   ActivityIcon,
   AppsIcon,
   ArrowLeftIcon,
+  BackupIcon,
   CopyIcon,
   ExternalIcon,
   GlobeIcon,
