@@ -7,7 +7,7 @@ generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T21:00:00Z }
 sources:
   - id: issue-158
     resource: https://github.com/danielgtmn/ownpanel/issues/158
-    title: Issue #158: scheduled backups and restore (epic)
+    title: Issue #158: Offsite backups to S3 and SFTP (Hetzner Storage Box)
   - id: depot
     resource: https://github.com/danielgtmn/depot
     title: depot module README
@@ -37,7 +37,7 @@ touching storage backends.[^depot]
 * The format in `internal/backup/repo` is stored data and frozen since its
   release; `testdata/v1` pins it, and changes need a design review.[^commit-backup-format] [^agents]
 
-[^issue-158]: Issue #158: scheduled backups and restore (epic)
+[^issue-158]: Issue #158: Offsite backups to S3 and SFTP (Hetzner Storage Box)
 [^commit-backup-format]: Commit cc71d9a: feat(backup): encrypted, incremental backup format on depot
 [^depot]: depot module README
 [^agents]: AGENTS.md, "Parallel work and stacked PRs"

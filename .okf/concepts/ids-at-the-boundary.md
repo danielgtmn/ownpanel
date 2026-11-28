@@ -31,9 +31,10 @@ sources:
   mailboxes, aliases, redirects, site sources, runs, GitHub App rows) are
   strings everywhere: store, API, MCP, web. Old numeric records render their
   number as text (`"42"`).[^commit-string-ids] [^commit-store-ablage]
-* Ids belonging to another system stay in its type: GitHub App id,
-  installation id, repository id and delivery id are `int64` natural keys, so a
-  repository rename does not break a link.[^commit-github-ablage] [^repos-go]
+* Ids belonging to another system keep GitHub's meaning: the App,
+  installation and repository ids are GitHub's numbers (`int64` in the store
+  API), so a repository rename does not break a link; a webhook's delivery id
+  is GitHub's own string, kept to detect repeats.[^commit-github-ablage] [^repos-go]
 * Mail import job ids are strings too, across the mail service protocol, the
   API routes `/imports/{id}` and `/uploads/{id}`, and MCP `import_id`.[^commit-mail-ablage]
 

@@ -81,15 +81,15 @@ authenticated data: **changing it makes existing values unreadable**.[^agents]
 A new kind of secret gets a **new** purpose string.
 
 [^agents]: AGENTS.md, secrets rule
-[^purpose-dns]: dns
-[^purpose-mail]: mail
-[^purpose-previews]: previews
-[^purpose-mailfilter]: mailfilter
-[^purpose-mailaccounts]: mailaccounts
-[^purpose-buildsettings]: buildsettings
-[^purpose-gitsource]: gitsource
-[^purpose-github]: github
-[^purpose-backups]: backups
-[^purpose-worker]: worker
-[^purpose-repo]: repo
-[^purpose-target]: target
+[^purpose-dns]: Purpose constant in internal/panel/dns.go
+[^purpose-mail]: Purpose constant in internal/panel/mail.go
+[^purpose-previews]: Purpose constant in internal/panel/previews.go
+[^purpose-mailfilter]: Purpose constant in internal/panel/mailfilter.go
+[^purpose-mailaccounts]: Purpose constant in internal/panel/mailaccounts.go
+[^purpose-buildsettings]: Purpose constant in internal/panel/buildsettings.go
+[^purpose-gitsource]: Purpose constant in internal/panel/gitsource.go
+[^purpose-github]: Purpose constant in internal/panel/github.go
+[^purpose-backups]: Purpose constant in internal/panel/backups.go
+[^purpose-worker]: Purpose constant in internal/backup/worker/worker.go
+[^purpose-repo]: Purpose constant in internal/backup/repo/repo.go
+[^purpose-target]: Purpose constant in cmd/ownpaneld/backuptarget.go

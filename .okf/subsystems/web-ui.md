@@ -7,7 +7,7 @@ tags: [web, react, csp]
 generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T21:00:00Z }
 sources:
   - id: web-src
-    resource: https://github.com/danielgtmn/ownpanel/blob/main/web/src
+    resource: https://github.com/danielgtmn/ownpanel/tree/main/web/src
     title: web/src (folder layout)
   - id: commit-bundle-split
     resource: https://github.com/danielgtmn/ownpanel/commit/bf59848
