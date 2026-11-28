@@ -94,7 +94,9 @@ const movedSuffix = ".before-restore-"
 var dbJournals = []string{"-wal", "-shm", "-journal"}
 
 const (
-	maxEntryPath = 4096
+	// maxEntryPath is the longest path the backup format stores (paths
+	// are kept as the bytes the file system gave, also invalid UTF-8).
+	maxEntryPath = 64 << 10
 	// maxTop bounds the names a restore creates directly in one directory
 	// (a few for each part; the listing is not trusted).
 	maxTop = 10000
@@ -278,7 +280,7 @@ func checkEntry(hdr *tar.Header, part, rest string) error {
 	switch hdr.Typeflag {
 	case tar.TypeReg, tar.TypeDir, tar.TypeSymlink:
 	default:
-		return fmt.Errorf("restore: %s in the backup is of an unknown type", hdr.Name)
+		return fmt.Errorf("restore: %q in the backup is of an unknown type", hdr.Name)
 	}
 	switch {
 	case part == DBFile || part == SecretKeyFile:
@@ -291,7 +293,7 @@ func checkEntry(hdr *tar.Header, part, rest string) error {
 		}
 	}
 	if hdr.Typeflag == tar.TypeSymlink && !linkInside(strings.TrimSuffix(hdr.Name, "/"), hdr.Linkname) {
-		return fmt.Errorf("restore: the link %s in the backup points outside its part (%s)", hdr.Name, hdr.Linkname)
+		return fmt.Errorf("restore: the link %q in the backup points outside its part (%q)", hdr.Name, hdr.Linkname)
 	}
 	return nil
 }
@@ -496,11 +498,11 @@ func (d *extractDest) write(r io.Reader, hdr *tar.Header, name string, x *extrac
 	top, _, _ := strings.Cut(name, "/")
 	if !slices.Contains(d.top, top) {
 		// Everything that is created was checked not to exist.
-		return fmt.Errorf("%s is not in the list of files", name)
+		return fmt.Errorf("%q is not in the list of files", name)
 	}
 	for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
 		if d.linkSet[dir] {
-			return fmt.Errorf("%s lies below a link", name)
+			return fmt.Errorf("%q lies below a link", name)
 		}
 	}
 	if dir := path.Dir(name); dir != "." {
@@ -521,7 +523,7 @@ func (d *extractDest) write(r io.Reader, hdr *tar.Header, name string, x *extrac
 			}
 		case errors.Is(err, fs.ErrExist):
 			if fi, err := d.root.Lstat(name); err != nil || !fi.IsDir() {
-				return fmt.Errorf("%s exists and is not a folder", name)
+				return fmt.Errorf("%q exists and is not a folder", name)
 			}
 		default:
 			return err
@@ -531,7 +533,7 @@ func (d *extractDest) write(r io.Reader, hdr *tar.Header, name string, x *extrac
 		// Created last, after every file and folder, so nothing is written
 		// through one.
 		if d.linkSet[name] {
-			return fmt.Errorf("%s is in the backup twice", name)
+			return fmt.Errorf("%q is in the backup twice", name)
 		}
 		d.linkSet[name] = true
 		d.links = append(d.links, linkEntry{name, hdr.Linkname})

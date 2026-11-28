@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -370,5 +371,47 @@ func TestRestoreTargetChecksListing(t *testing.T) {
 	}
 	if _, err := os.Lstat(l.Data); !errors.Is(err, os.ErrNotExist) {
 		t.Error("something was written")
+	}
+}
+
+// Names are restored as the bytes the backup holds, also names that are
+// not UTF-8 (Linux file systems take any bytes), and paths far beyond 4 KiB.
+func TestRestoreTargetRawAndLongNames(t *testing.T) {
+	deep := "sites/blog/releases/r1"
+	var extra []tfile
+	for len(deep) < 5000 {
+		deep += "/" + strings.Repeat("d", 50)
+		extra = append(extra, tfile{name: deep, dir: true})
+	}
+	extra = append(extra, tfile{name: deep + "/deep.html", body: "deep"})
+	raw := "sites/blog/releases/r1/caf\xe9.html"
+	if runtime.GOOS == "linux" {
+		extra = append(extra, tfile{name: raw, body: "latin-1"})
+	}
+	r, id := backupTo(t, serverParts(extra...))
+	l := testLayout(t)
+	if _, err := restoreFrom(t, r, id, l, TargetRestoreOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(l.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	read := func(name string) string {
+		t.Helper()
+		b, err := root.ReadFile(name)
+		if err != nil {
+			t.Fatalf("%q: %v", name, err)
+		}
+		return string(b)
+	}
+	if got := read(deep + "/deep.html"); got != "deep" {
+		t.Errorf("deep file %q", got)
+	}
+	if runtime.GOOS == "linux" {
+		if got := read(raw); got != "latin-1" {
+			t.Errorf("raw name %q", got)
+		}
 	}
 }
