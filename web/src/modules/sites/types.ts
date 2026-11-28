@@ -8,6 +8,8 @@ export type Site = {
   versions?: Version[]
   /** Versions can be opened on an address of their own. */
   preview_addresses?: boolean
+  /** Older versions can be looked for in backups. */
+  backups?: boolean
 }
 
 export type Version = {
@@ -19,6 +21,25 @@ export type Version = {
   preview_url: string
   /** The pull request this version is the preview of; removed when it is closed. */
   pull_request?: number
+  /** The id of the version in a backup this one was restored from. */
+  restored_from?: string
+}
+
+/** A version that a backup holds and the server does not. */
+export type BackupVersion = {
+  id: string
+  published_at?: string
+  target: string
+  target_name: string
+  backup: string
+  backup_time: string
+  files: number
+  bytes: number
+}
+
+export type BackupVersions = {
+  versions: BackupVersion[]
+  problems: { target: string; target_name: string; error: string }[]
 }
 
 /** The answer to publishing: the site and the new version. */

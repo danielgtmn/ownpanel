@@ -1,0 +1,66 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import { BackupVersionList } from './BackupVersionsSection.tsx'
+import { backupVersionLabel, backupVersionPhrase, capitalized, formatSize, releasePhrase, versionContents } from './releases.ts'
+import type { BackupVersion } from './types.ts'
+
+const version: BackupVersion = {
+  id: '20261001T120000.000Z-abcdef',
+  published_at: '2026-10-01T12:00:00Z',
+  target: 't1',
+  target_name: 'Storage box',
+  backup: '20261128T030000Z-0123456789abcdef',
+  backup_time: '2026-11-28T03:00:00Z',
+  files: 12,
+  bytes: 1_400_000,
+}
+
+const restore = async () => undefined
+
+describe('versions in backups', () => {
+  it('says how large a version is', () => {
+    expect(formatSize(1)).toBe('1 byte')
+    expect(formatSize(820)).toBe('820 bytes')
+    expect(formatSize(1_400_000)).toBe('1.4 MB')
+    expect(formatSize(25_000)).toBe('25 KB')
+    expect(versionContents(1, 3)).toBe('1 file, 3 bytes')
+    expect(versionContents(12, 1_400_000)).toBe('12 files, 1.4 MB')
+  })
+
+  it('names a version by when it was published', () => {
+    expect(backupVersionLabel(version)).not.toBe('Unknown date')
+    expect(backupVersionLabel({ ...version, published_at: undefined })).toBe('Unknown date')
+  })
+
+  it('words a version without a date as such in sentences', () => {
+    expect(backupVersionPhrase(version)).toMatch(/^the version from /)
+    expect(capitalized(backupVersionPhrase({ ...version, published_at: undefined }))).toBe('A version without a known date')
+    expect(releasePhrase('20261001T120000.000Z-abcdef')).toMatch(/^the version from /)
+    expect(releasePhrase('handmade')).toBe('a version without a known date')
+    const html = renderToStaticMarkup(<BackupVersionList data={{ versions: [{ ...version, published_at: undefined }], problems: [] }} onRestore={restore} />)
+    expect(html).toContain('(a version without a known date)')
+    expect(html).not.toContain('from Unknown date')
+  })
+
+  it('lists each version with where it is and a way to restore it', () => {
+    const html = renderToStaticMarkup(<BackupVersionList data={{ versions: [version], problems: [] }} onRestore={restore} />)
+    expect(html).toContain('aria-label="Versions in backups"')
+    expect(html).toContain('12 files, 1.4 MB')
+    expect(html).toContain('Storage box')
+    expect(html).toContain('dateTime="2026-10-01T12:00:00.000Z"')
+    expect(html).toContain('Restore')
+  })
+
+  it('reports targets that could not be read, and when nothing is missing', () => {
+    let html = renderToStaticMarkup(<BackupVersionList data={{ versions: [], problems: [] }} onRestore={restore} />)
+    expect(html).toContain('Every version in the backups is still here.')
+    html = renderToStaticMarkup(
+      <BackupVersionList
+        data={{ versions: [], problems: [{ target: 't1', target_name: 'Storage box', error: 'the target did not answer in time' }] }}
+        onRestore={restore}
+      />,
+    )
+    expect(html).toContain('Could not look in “Storage box”: the target did not answer in time')
+    expect(html).not.toContain('Every version')
+  })
+})

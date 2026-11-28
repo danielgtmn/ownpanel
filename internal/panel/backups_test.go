@@ -28,6 +28,7 @@ type fakeTargets struct {
 	calls  []string
 	keys   []string
 	snaps  []BackupSnapshot
+	sites  fakeSiteBackups
 }
 
 type fakePlace struct{ id, key string }

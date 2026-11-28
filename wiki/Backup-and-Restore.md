@@ -278,4 +278,10 @@ The panel runs without root and never backs up itself. Like updates, it leaves f
 
 Testing a target, setting it up and listing its backups happen in the panel itself, through the same process the worker uses, running as the panel's user.
 
-Not covered yet: restoring from the panel (one mailbox or one site version, issues #164 and #165).
+### Restoring a site version from the panel
+
+Whoever may publish to a site can get back a version of it that is no longer on the server but still in a backup (see [[Sites and Publishing|Sites-and-Publishing#getting-an-older-version-back-from-a-backup]]). It is added as a new version that is not live; nothing on the server is overwritten.
+
+It goes the way listing backups does, never through root: the panel starts the same process that talks to the target (`ownpaneld backup-target-child`), as its own user, with the target's settings and the recovery key on a pipe. To find versions it reads the lists of files of every backup (only the part `sites/<site>/releases/`); to restore one, it writes the version's files as a tar stream to a second pipe. The panel trusts nothing that comes back: ids are checked, and the stream is unpacked like an uploaded archive (only files and folders, names inside the version, the size and file limits of a release) before the version is put in place. A restore runs for at most an hour. It is recorded in the activity log (`site.restore-version`).
+
+Not covered yet: restoring one mailbox from the panel (issue #164).

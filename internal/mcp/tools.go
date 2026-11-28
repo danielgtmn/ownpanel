@@ -20,11 +20,12 @@ const stampLayout = "20060102T150405.000Z"
 // ---- Output types ----
 
 type versionInfo struct {
-	ID         string `json:"id" jsonschema:"version id; pass it to make_version_live"`
-	CreatedAt  string `json:"created_at" jsonschema:"when the version was published, RFC 3339 (UTC)"`
-	Live       bool   `json:"live" jsonschema:"whether visitors currently see this version"`
-	NeverLive  bool   `json:"never_live" jsonschema:"published without being made live, and not live since"`
-	PreviewURL string `json:"preview_url" jsonschema:"address where this version can be opened, live or not; anyone with it can open the version, so share it only with people who should see it. Empty when the administrator has not set a domain for previews"`
+	ID           string `json:"id" jsonschema:"version id; pass it to make_version_live"`
+	CreatedAt    string `json:"created_at" jsonschema:"when the version was published, RFC 3339 (UTC)"`
+	Live         bool   `json:"live" jsonschema:"whether visitors currently see this version"`
+	NeverLive    bool   `json:"never_live" jsonschema:"published without being made live, and not live since"`
+	PreviewURL   string `json:"preview_url" jsonschema:"address where this version can be opened, live or not; anyone with it can open the version, so share it only with people who should see it. Empty when the administrator has not set a domain for previews"`
+	RestoredFrom string `json:"restored_from,omitempty" jsonschema:"id of the version in a backup this one was restored from (restore_site_version_from_backup)"`
 }
 
 type siteInfo struct {
@@ -50,7 +51,7 @@ func siteView(s panel.Site) siteInfo {
 	}
 	for _, pv := range s.Versions { // newest first
 		id := pv.ID
-		v := versionInfo{ID: id, Live: pv.Live, NeverLive: pv.Pending, PreviewURL: pv.PreviewURL}
+		v := versionInfo{ID: id, Live: pv.Live, NeverLive: pv.Pending, PreviewURL: pv.PreviewURL, RestoredFrom: pv.RestoredFrom}
 		if len(id) >= len(stampLayout) {
 			if t, err := time.Parse(stampLayout, id[:len(stampLayout)]); err == nil {
 				v.CreatedAt = t.UTC().Format(time.RFC3339)
