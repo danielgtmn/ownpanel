@@ -1,0 +1,247 @@
+/* One typeface (Geist, served from this site), a monospace from the system
+   for commands. Colours follow the panel: its blue, white and near-black
+   surfaces, light and dark from the visitor's system setting. Spacing uses
+   4/8/12/16/24/32/40/48/64/80/96 px only. */
+
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --surface: #f4f5f7;
+  --surface-strong: #e9ebef;
+  --line: #d9dce2;
+  --text: #16181c;
+  --muted: #555b65;
+  --accent: #2f5fb3;
+  --accent-text: #ffffff;
+  --accent-hover: #264f97;
+  --head-from: #000000;
+  --head-to: #666666;
+  --focus: #2f5fb3;
+  --planned: #8a5a00;
+  --planned-bg: #fdf1d9;
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --font: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #181818;
+    --surface: #1f1f1f;
+    --surface-strong: #272727;
+    --line: #313131;
+    --text: #ededed;
+    --muted: #a6a6a6;
+    --accent: #9db6ff;
+    --accent-text: #0f1a33;
+    --accent-hover: #b8caff;
+    --head-from: #ffffff;
+    --head-to: #9b9b9b;
+    --focus: #9db6ff;
+    --planned: #f2c46d;
+    --planned-bg: #313131;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  scroll-padding-top: 24px;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 1rem;
+  line-height: 1.5rem;
+  font-optical-sizing: auto;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-weight: 600;
+  text-wrap: balance;
+  letter-spacing: -0.01em;
+}
+
+p,
+li,
+dd {
+  text-wrap: pretty;
+}
+
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--accent);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
+code,
+pre {
+  font-family: var(--mono);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+:not(pre) > code {
+  background: var(--surface-strong);
+  border-radius: 4px;
+  padding: 2px 4px;
+}
+
+.wrap {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+.skip {
+  position: absolute;
+  left: 16px;
+  top: -64px;
+  background: var(--accent);
+  color: var(--accent-text);
+  padding: 8px 12px;
+  border-radius: 8px;
+  z-index: 10;
+}
+
+.skip:focus {
+  top: 16px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+/* Section headings: one size for every h2, sentence case, no eyebrows. */
+.section {
+  padding: 96px 0 0;
+}
+
+.section > .wrap > h2,
+.section-head h2 {
+  font-size: 1.875rem;
+  line-height: 2.25rem;
+  max-width: 680px;
+}
+
+.section-head p {
+  margin-top: 12px;
+  max-width: 680px;
+  color: var(--muted);
+  font-size: 1.125rem;
+  line-height: 1.75rem;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 600;
+  text-decoration: none;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition:
+    background-color 300ms var(--ease),
+    transform 300ms var(--ease);
+}
+
+.button:active {
+  transform: translateY(1px);
+}
+
+.button.primary {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.button.primary:hover {
+  background: var(--accent-hover);
+}
+
+.button.quiet {
+  color: var(--text);
+  border-color: var(--line);
+  background: transparent;
+}
+
+.button.quiet:hover {
+  background: var(--surface);
+}
+
+.tag-planned {
+  display: inline-block;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 600;
+  color: var(--planned);
+  background: var(--planned-bg);
+  border-radius: 9999px;
+  padding: 2px 8px;
+  vertical-align: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+}
+
+.tag-nightly {
+  display: inline-block;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--surface-strong);
+  border-radius: 9999px;
+  padding: 2px 8px;
+  vertical-align: 2px;
+}

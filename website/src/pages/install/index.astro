@@ -1,0 +1,181 @@
+---
+import Base from '../../layouts/Base.astro';
+import Command from '../../components/Command.astro';
+import { installCommand, links, siteInstallCommand } from '../../site';
+// Written by scripts/install-script.mjs before every build.
+import installer from '../../generated/install.json';
+
+const optionsCommand =
+  'curl -fsSL https://raw.githubusercontent.com/danielgtmn/ownpanel/main/install.sh | sudo bash -s -- --panel-domain panel.example.com --server-ip 203.0.113.5';
+const readFirst = 'curl -fsSLO https://ownpanel.dev/install.sh && less install.sh && sudo bash install.sh';
+---
+
+<Base
+  title="Install ownpanel"
+  description="Install ownpanel on a Debian or Ubuntu server with one command: what you need, what the installer does, options, updates and uninstalling."
+  current="install"
+>
+  <article class="wrap doc">
+    <h1>Install ownpanel</h1>
+    <p class="lede">
+      One command installs the panel, the web server and the mail service as system services on a fresh server, and
+      prints how to open the panel.
+    </p>
+
+    <section aria-labelledby="need">
+      <h2 id="need">What you need</h2>
+      <ul>
+        <li>A server with <strong>Debian 12+ or Ubuntu 22.04+</strong>, systemd, <strong>amd64 or arm64</strong>.</li>
+        <li>A public IPv4 or IPv6 address, and ports <strong>80 and 443</strong> reachable from the Internet.</li>
+        <li>Root access.</li>
+        <li>A domain you control, for your sites and, if you like, for the panel itself.</li>
+        <li>
+          To build sites on the server (in the nightly build for now): Debian 12+ or Ubuntu 24.04+ and at least 12 GB of free disk space. Without it
+          everything else works, and the panel says why builds are not available.
+        </li>
+        <li>
+          For e-mail: port 25 open in both directions (many providers block it on new servers until you ask) and a
+          reverse name for the server's address. See <a href={`${links.wiki}/E-Mail`}>E-Mail</a>.
+        </li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="run">
+      <h2 id="run">Run the installer</h2>
+      <Command command={installCommand} label="Install command" />
+      <p>
+        It downloads the latest stable release, checks it against the release's checksums, installs the panel, the
+        mail service and Caddy as system services. When it is done it prints:
+      </p>
+      <ul>
+        <li>
+          the address to open, <code>https://&lt;your server's address&gt;/</code>. The panel has no domain yet, so
+          it uses a self signed certificate: accept the browser's warning once.
+        </li>
+        <li>
+          the one time <strong>setup code</strong>. Enter it in the panel, create the first administrator and follow
+          the setup steps for the panel's domain and the server's addresses.
+        </li>
+      </ul>
+      <p>To set everything up front, pass options:</p>
+      <Command command={optionsCommand} label="Install command with options" />
+      <p>
+        <code>--channel nightly</code> follows the build of every merged change instead of stable releases.
+        There it sets up the isolated environment for building sites, which <code>--no-builds</code> leaves out. All options are on the wiki page{' '}
+        <a href={links.install}>Installation</a>.
+      </p>
+    </section>
+
+    <section aria-labelledby="here">
+      <h2 id="here">The installer on this site</h2>
+      <p>
+        This site serves the installer of the latest stable release{installer.version ? ` (${installer.version})` : ''}{' '}
+        at <a href="/install.sh">ownpanel.dev/install.sh</a>. It is the file from that release, so it always matches
+        the release it installs:
+      </p>
+      <Command command={siteInstallCommand} label="Install command from this site" />
+      <p>
+        The command above, from the repository, uses the newest installer instead. Both download releases only from
+        GitHub and check them against the release's checksums. For <code>--channel nightly</code> use the one from
+        the repository.
+      </p>
+      <p>Prefer to read a script before running it as root? Download it first:</p>
+      <Command command={readFirst} label="Download, read, then run the installer" />
+    </section>
+
+    <section aria-labelledby="updates">
+      <h2 id="updates">Updates</h2>
+      <p>
+        In the panel under Settings → Updates: one button installs the new release, with a backup first and an
+        automatic rollback if the new version does not start. Updates can also run on their own in a nightly time
+        window. On the server, <code>sudo /usr/local/lib/ownpanel/update.sh</code> does the same, and running the
+        installer again upgrades too.
+      </p>
+    </section>
+
+    <section aria-labelledby="remove">
+      <h2 id="remove">Uninstall</h2>
+      <p>
+        Run the installer with <code>--uninstall</code>: it removes ownpanel and keeps the data in
+        <code>/var/lib/ownpanel</code>. <code>--purge</code> deletes the data too.
+      </p>
+    </section>
+
+    <section aria-labelledby="before">
+      <h2 id="before">Before you rely on it</h2>
+      <p>
+        ownpanel is early. The installer and updates have been tested on one real server (Ubuntu 24.04, amd64) and in
+        containers. Try it on a throwaway server first, and read <a href={links.security}>Security</a> for what is
+        protected and what is not.
+      </p>
+    </section>
+
+    <p class="back"><a href="/">Back to the overview</a></p>
+  </article>
+</Base>
+
+<style>
+  .doc {
+    max-width: 776px;
+    padding-top: 64px;
+  }
+
+  h1 {
+    font-size: 3rem;
+    line-height: 1;
+    background: linear-gradient(90deg, var(--head-from), var(--head-to));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    padding-bottom: 4px;
+  }
+
+  .lede {
+    margin-top: 24px;
+    font-size: 1.25rem;
+    line-height: 1.75rem;
+    color: var(--muted);
+  }
+
+  section {
+    margin-top: 64px;
+  }
+
+  h2 {
+    font-size: 1.5rem;
+    line-height: 2rem;
+    margin-bottom: 16px;
+  }
+
+  /* The copy button's script sits between a command and the next element,
+     so the gap is set on every element after the heading. */
+  section > h2 ~ :not(h2, script) {
+    margin-top: 16px;
+  }
+
+  section > h2 + :not(h2, script) {
+    margin-top: 0;
+  }
+
+  ul {
+    margin: 0;
+    padding-left: 24px;
+    display: grid;
+    gap: 8px;
+  }
+
+  .back {
+    margin-top: 64px;
+  }
+
+  @media (max-width: 640px) {
+    .doc {
+      padding-top: 32px;
+    }
+
+    h1 {
+      font-size: 2.25rem;
+      line-height: 2.5rem;
+    }
+  }
+</style>
