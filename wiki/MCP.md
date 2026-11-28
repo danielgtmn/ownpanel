@@ -117,7 +117,7 @@ Administrators only. Targets, credentials, schedules and the recovery key are ma
 | `cancel_mail_import` | `id` (mailbox), `import_id` | Stops an import that has not finished (copied mail stays), or removes a finished one from the list. |
 | `list_mailbox_backups` | `id` (mailbox) | The backups the mailbox can be restored from, newest first: `target`, `target_name`, `snapshot`, `time`; and targets that could not be read. Connects to the backup targets. Read-only. |
 | `restore_mailbox` | `id` (mailbox), `target`, `snapshot`, `folder` (optional) | Puts the mail of the mailbox in that backup back into a new folder (`Restored <date>` by default) with the folders, marks and dates of then; nothing is overwritten or deleted. Runs in the background. Same permission as importing. |
-| `get_mailbox_restore` | `id` (mailbox) | How the restore goes or how the last one ended: `state`, counts (`fetched`, `messages`, `copied`, `skipped`, `failed`, `left_out`), `error`. Read-only. |
+| `get_mailbox_restore` | `id` (mailbox) | How the restore goes or how the last one ended: `state`, counts (`fetched`, `messages`, `copied`, `skipped`, `failed`, `left_out`, `renamed`), `error`. Read-only. |
 
 ### Mailbox settings
 
