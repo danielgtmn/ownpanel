@@ -231,11 +231,27 @@ func openSSH(ctx context.Context, a Address, key ssh.Signer, hostKey ssh.PublicK
 
 // failure turns an error during the conversation into what the server
 // said on its error output, if anything.
+// serverTextWait bounds how long failure waits for the server's message.
+const serverTextWait = 2 * time.Second
+
 func (s *sshSession) failure(err error) error {
 	var se *ServerError
 	var le *LimitError
 	if errors.As(err, &se) || errors.As(err, &le) {
 		return err
+	}
+	// The error output arrives on a channel of its own: when the server
+	// closes the conversation right after writing its message, the end of
+	// the regular output can be seen before the message was copied. Give
+	// the session a moment to finish copying it.
+	ended := make(chan struct{})
+	go func() {
+		s.session.Wait()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+	case <-time.After(serverTextWait):
 	}
 	if msg := serverText([]byte(s.stderr.String())); msg != "" {
 		return &ServerError{Msg: msg}
