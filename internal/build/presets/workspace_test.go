@@ -51,14 +51,14 @@ func detectIn(t *testing.T, files map[string]string, folder string) Result {
 // Turborepo, Astro apps in apps/*, shared packages in packages/*.
 func myWebsites() map[string]string {
 	return map[string]string{
-		"package.json": `{"name":"my_websites","private":true,"scripts":{"build":"turbo run build"},
+		"package.json": `{"name":"acme-sites","private":true,"scripts":{"build":"turbo run build"},
 			"devDependencies":{"prettier":"^3","turbo":"^2.11.5","typescript":"7.0.2"},
 			"packageManager":"pnpm@11.10.0","engines":{"node":">=22.12.0"}}`,
 		"pnpm-workspace.yaml": "packages:\n  - \"apps/*\"\n  - \"packages/*\"\n\nallowBuilds:\n  esbuild: true\n  sharp: true\n",
 		"pnpm-lock.yaml":      "lockfileVersion: '9.0'\n",
 		"turbo.json":          `{"tasks":{"build":{"dependsOn":["^build"],"outputs":["dist/**"]}}}`,
 		".npmrc":              "auto-install-peers=true\n",
-		"apps/web/package.json": `{"name":"gietmanic","private":true,"type":"module","engines":{"node":">=22.12.0"},
+		"apps/web/package.json": `{"name":"acme-web","private":true,"type":"module","engines":{"node":">=22.12.0"},
 			"scripts":{"dev":"astro dev","build":"astro build"},
 			"dependencies":{"@astrojs/node":"^11","@repo/forms":"workspace:*","astro":"^7.1.3"}}`,
 		"apps/web/astro.config.mjs": "import node from \"@astrojs/node\";\nexport default defineConfig({\n  output: \"server\",\n  adapter: node({ mode: \"standalone\" }),\n});\n",
@@ -73,9 +73,9 @@ func myWebsites() map[string]string {
 func TestDetectInPnpmTurboMonorepo(t *testing.T) {
 	files := myWebsites()
 	res := detectIn(t, files, "apps/web")
-	want := "export COREPACK_ENABLE_DOWNLOAD_PROMPT=0\ncorepack pnpm install --frozen-lockfile\ncorepack pnpm exec turbo run build --filter=gietmanic"
+	want := "export COREPACK_ENABLE_DOWNLOAD_PROMPT=0\ncorepack pnpm install --frozen-lockfile\ncorepack pnpm exec turbo run build --filter=acme-web"
 	if res.Preset != Astro || res.Settings.Command != want || res.Settings.Output != "dist" || res.Settings.Image != "node-24" ||
-		res.PackageManager != PNPM || res.Workspace != WorkspacePNPM || res.Package != "gietmanic" || !res.Turbo || res.Folder != "apps/web" ||
+		res.PackageManager != PNPM || res.Workspace != WorkspacePNPM || res.Package != "acme-web" || !res.Turbo || res.Folder != "apps/web" ||
 		!res.Buildable {
 		t.Fatalf("apps/web: %+v", res)
 	}
@@ -92,7 +92,7 @@ func TestDetectInPnpmTurboMonorepo(t *testing.T) {
 	// Without Turborepo: pnpm builds the package and what it depends on.
 	delete(files, "turbo.json")
 	res = detectIn(t, files, "apps/web")
-	if !strings.HasSuffix(res.Settings.Command, "\ncorepack pnpm --filter gietmanic... run build") || res.Turbo {
+	if !strings.HasSuffix(res.Settings.Command, "\ncorepack pnpm --filter acme-web... run build") || res.Turbo {
 		t.Fatalf("pnpm without turbo: %q", res.Settings.Command)
 	}
 
@@ -113,7 +113,7 @@ func TestDetectInPnpmTurboMonorepo(t *testing.T) {
 
 func TestDetectInNodeVersionFromRoot(t *testing.T) {
 	files := myWebsites()
-	files["apps/web/package.json"] = `{"name":"gietmanic","scripts":{"build":"astro build"},"dependencies":{"astro":"^7"}}`
+	files["apps/web/package.json"] = `{"name":"acme-web","scripts":{"build":"astro build"},"dependencies":{"astro":"^7"}}`
 	files["package.json"] = `{"private":true,"devDependencies":{"turbo":"^2"},"packageManager":"pnpm@11.10.0"}`
 	files[".nvmrc"] = "22\n"
 	if res := detectIn(t, files, "apps/web"); res.Settings.Image != "node-22" {
