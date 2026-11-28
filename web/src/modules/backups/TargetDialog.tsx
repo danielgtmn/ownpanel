@@ -9,7 +9,8 @@ import { Textarea } from '@ui-sdk/react/textarea'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { CopyIcon, FormDialog, PasswordField, StatusBadge, copyText } from '../../shared/ui/index.ts'
-import { testSettings, testTarget, type BackupTarget, type TestResult } from './api.ts'
+import { ALL_PARTS, testSettings, testTarget, type BackupPart, type BackupTarget, type TestResult } from './api.ts'
+import { PartsChoice } from './PartsChoice.tsx'
 import {
   draftFromTarget,
   emptyDraft,
@@ -19,6 +20,7 @@ import {
   settingsFromDraft,
   storageBoxHost,
   mayClose,
+  normalParts,
   validateDraft,
   type Draft,
   type DraftErrors,
@@ -345,7 +347,12 @@ type FieldsProps = {
   change: (patch: Partial<Draft>) => void
 }
 
-export type SaveRequest = { name: string; settings: ReturnType<typeof settingsFromDraft>; settingsChanged: boolean }
+export type SaveRequest = {
+  name: string
+  settings: ReturnType<typeof settingsFromDraft>
+  settingsChanged: boolean
+  parts: BackupPart[]
+}
 
 type FormProps = {
   target: BackupTarget | null
@@ -362,6 +369,7 @@ function TargetForm({ target, onSubmit, onSavingChange }: FormProps) {
   const stored = target ? (target.credentials_set ?? []) : null
   const [initial] = useState(() => (target ? draftFromTarget(target) : emptyDraft()))
   const [draft, setDraft] = useState<Draft>(initial)
+  const [parts, setParts] = useState<BackupPart[]>(() => normalParts(target ? target.parts : ALL_PARTS))
   const [errors, setErrors] = useState<DraftErrors>({})
   const [busy, setBusy] = useState<'test' | 'save' | null>(null)
   const [result, setResult] = useState<TestResult | null>(null)
@@ -421,7 +429,7 @@ function TargetForm({ target, onSubmit, onSavingChange }: FormProps) {
     setBusy('save')
     onSavingChange(true)
     try {
-      await onSubmit({ name: draft.name.trim(), settings: settingsFromDraft(draft), settingsChanged })
+      await onSubmit({ name: draft.name.trim(), settings: settingsFromDraft(draft), settingsChanged, parts })
     } catch (error) {
       setErrors({ form: errorMessage(error) })
       setBusy(null)
@@ -458,6 +466,7 @@ function TargetForm({ target, onSubmit, onSavingChange }: FormProps) {
         onChange={(name) => change({ name })}
       />
       {draft.provider === 's3' ? <CloudFields {...fieldsProps} /> : <ServerFields {...fieldsProps} />}
+      <PartsChoice value={parts} disabled={busy !== null} onChange={setParts} />
       {result ? <TestOutcome result={result} /> : null}
       {errors.form ? <FormError message={errors.form} /> : null}
       <div className="form-actions">

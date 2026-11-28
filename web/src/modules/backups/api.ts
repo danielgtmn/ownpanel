@@ -31,6 +31,33 @@ export type Schedule = {
 
 export type Retention = { last: number; daily: number; weekly: number; monthly: number }
 
+/** What a target backs up. `panel` is always included and listed first. */
+export type BackupPart = 'panel' | 'sites' | 'mail' | 'certificates'
+
+export const ALL_PARTS: readonly BackupPart[] = ['panel', 'sites', 'mail', 'certificates']
+
+export type BackupRunPart = { name: string; files: number; bytes: number; new_bytes: number }
+
+/** How far the backup under way is. The counts are over all parts so far. */
+export type BackupProgress = {
+  part: string
+  done: string[] | null
+  files: number
+  bytes: number
+  new_bytes: number
+  uploaded: number
+  updated_at: string
+}
+
+export type BackupRunning = {
+  trigger: 'schedule' | 'manual'
+  started_at: string
+  /** Null right after the start, until the server first reports it. */
+  progress?: BackupProgress | null
+  /** Files of the last backup that worked, or null. */
+  expected_files?: number | null
+}
+
 export type BackupRun = {
   id: string
   trigger: 'schedule' | 'manual'
@@ -46,6 +73,10 @@ export type BackupRun = {
   error: string
   skipped?: number
   skipped_first?: { path: string; reason: string }[] | null
+  /** Sizes of the parts it backed up; empty for failed runs and older ones. */
+  parts?: BackupRunPart[] | null
+  excluded_sites?: number
+  excluded_mailboxes?: number
 }
 
 export type BackupTarget = {
@@ -58,11 +89,12 @@ export type BackupTarget = {
   repository_id: string
   schedule: Schedule
   retention: Retention
+  parts: BackupPart[]
   next_run: string | null
   last_run: BackupRun | null
   last_success: BackupRun | null
   overdue: boolean
-  running: { trigger: 'schedule' | 'manual'; started_at: string } | null
+  running: BackupRunning | null
   requested: boolean
   /** "Back up now" waited more than 15 minutes while no backup ran; asking again replaces it. */
   request_stuck?: boolean
@@ -104,6 +136,7 @@ export async function getBackups(): Promise<BackupStatus> {
     targets: (status.targets ?? []).map((target) => ({
       ...target,
       schedule: { ...target.schedule, times: target.schedule?.times ?? [] },
+      parts: target.parts?.length ? target.parts : [...ALL_PARTS],
     })),
   }
 }
@@ -117,11 +150,13 @@ export function addTarget(input: {
   settings: TargetSettings
   schedule?: Schedule
   retention?: Retention
+  /** Always the explicit list: a missing list would mean every part. */
+  parts: BackupPart[]
 }): Promise<{ target: BackupTarget; recovery_key?: string }> {
   return request('/backups/targets', { method: 'POST', body: input })
 }
 
-export function updateTarget(id: string, change: { name?: string; settings?: TargetSettings }): Promise<BackupTarget> {
+export function updateTarget(id: string, change: { name?: string; settings?: TargetSettings; parts?: BackupPart[] }): Promise<BackupTarget> {
   return request<BackupTarget>(targetPath(id), { method: 'PATCH', body: change })
 }
 

@@ -19,6 +19,7 @@ import {
   type BackupTarget,
 } from './api.ts'
 import { explainError, isBusy, targetChange } from './rules.ts'
+import { LeaveOutHint } from './PartsChoice.tsx'
 import { ScheduleDialog, type ScheduleChange } from './ScheduleDialog.tsx'
 import { TargetCard } from './TargetCard.tsx'
 import { TargetDialog, type SaveRequest } from './TargetDialog.tsx'
@@ -127,14 +128,14 @@ export function BackupsPage() {
 
   async function save(request: SaveRequest) {
     if (dialog?.kind === 'edit') {
-      const change = targetChange(dialog.target, request.name, request.settings, request.settingsChanged)
+      const change = targetChange(dialog.target, request.name, request.settings, request.settingsChanged, request.parts)
       if (change) await updateTarget(dialog.target.id, change)
       setDialogOpen(false)
       toast.success(`${request.name} was saved.`)
       await reload()
     } else {
       try {
-        const added = await addTarget({ name: request.name, settings: request.settings })
+        const added = await addTarget({ name: request.name, settings: request.settings, parts: request.parts })
         setDialogOpen(false)
         // Shown above the pages, so it survives this page being left meanwhile.
         if (added.recovery_key) showRecoveryKey(added.recovery_key)
@@ -247,6 +248,7 @@ export function BackupsPage() {
                   onRemove={remove}
                 />
               ))}
+              <LeaveOutHint />
             </div>
           ) : (
             <EmptyState

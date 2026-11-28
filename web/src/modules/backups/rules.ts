@@ -1,4 +1,4 @@
-import type { BackupRun, BackupTarget, Retention, Schedule, TargetSettings, TargetType } from './api.ts'
+import { ALL_PARTS, type BackupPart, type BackupProgress, type BackupRun, type BackupRunPart, type BackupTarget, type Retention, type Schedule, type TargetSettings, type TargetType } from './api.ts'
 
 export const DEFAULT_TIME = '03:00'
 export const DEFAULT_ALERT_DAYS = 3
@@ -205,14 +205,109 @@ export function settingsFromDraft(draft: Draft): TargetSettings {
   return settings
 }
 
-export type TargetChange = { name?: string; settings?: TargetSettings }
+export type TargetChange = { name?: string; settings?: TargetSettings; parts?: BackupPart[] }
 
 // What saving the form changes on an existing place, or null if nothing.
-export function targetChange(target: BackupTarget, name: string, settings: TargetSettings, settingsChanged: boolean): TargetChange | null {
+export function targetChange(
+  target: BackupTarget,
+  name: string,
+  settings: TargetSettings,
+  settingsChanged: boolean,
+  parts: BackupPart[],
+): TargetChange | null {
   const change: TargetChange = {}
   if (name !== target.name) change.name = name
   if (settingsChanged) change.settings = settings
-  return change.name !== undefined || change.settings ? change : null
+  const chosen = normalParts(parts)
+  if (chosen.join() !== normalParts(target.parts).join()) change.parts = chosen
+  return change.name !== undefined || change.settings || change.parts ? change : null
+}
+
+// The parts of a backup in words, and why each one matters.
+export const PART_INFO: Record<BackupPart, { label: string; word: string; description: string }> = {
+  panel: {
+    label: 'Panel settings',
+    word: 'panel settings',
+    description:
+      'People, sites, domains, mailboxes and the key that unlocks stored passwords. Always included: nothing else can be brought back without them.',
+  },
+  sites: { label: 'Sites', word: 'sites', description: 'The files of every version of every site.' },
+  mail: { label: 'E-mail', word: 'e-mail', description: 'The messages, calendars and contacts of every mailbox.' },
+  certificates: {
+    label: 'Certificates',
+    word: 'certificates',
+    description: 'What makes your addresses secure. They can be issued again if lost; keeping them saves the wait after a restore.',
+  },
+}
+
+export function isPart(name: string): name is BackupPart {
+  return (ALL_PARTS as readonly string[]).includes(name)
+}
+
+// The parts in their usual order, always with the panel settings.
+export function normalParts(parts: readonly string[] | null | undefined): BackupPart[] {
+  return ALL_PARTS.filter((part) => part === 'panel' || (parts ?? []).includes(part))
+}
+
+export function partLabel(name: string): string {
+  return isPart(name) ? PART_INFO[name].label : name
+}
+
+// What a target backs up, in words: "Everything" or "Panel settings and e-mail".
+export function chosenPartsText(parts: readonly string[]): string {
+  const chosen = normalParts(parts)
+  if (chosen.length === ALL_PARTS.length) return 'Everything'
+  const words = chosen.map((part) => PART_INFO[part].word)
+  const text = listWords(words)
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+export type StepState = 'done' | 'running' | 'waiting'
+export type Step = { part: string; state: StepState }
+
+// The parts of a backup under way as steps. Before the first report every
+// part waits; a part the server names that the target no longer lists (it
+// was changed during the backup) is still shown.
+export function progressSteps(parts: readonly string[], progress: BackupProgress | null | undefined): Step[] {
+  const done = progress?.done ?? []
+  const order: string[] = [...done]
+  if (progress && !order.includes(progress.part)) order.push(progress.part)
+  for (const part of normalParts(parts)) if (!order.includes(part)) order.push(part)
+  return order.map((part) => ({
+    part,
+    state: done.includes(part) ? 'done' : part === progress?.part ? 'running' : 'waiting',
+  }))
+}
+
+// How far along the backup is, from the files of the last backup that
+// worked: 0 to 99 (the count may differ this time, so it never claims to
+// be finished), or null when there is nothing to compare with.
+export function progressShare(progress: BackupProgress | null | undefined, expected: number | null | undefined): number | null {
+  if (!progress || !expected || expected <= 0) return null
+  return Math.max(0, Math.min(99, Math.floor((progress.files / expected) * 100)))
+}
+
+export function progressCounts(progress: BackupProgress): string {
+  const files = progress.files === 1 ? '1 file' : `${progress.files.toLocaleString()} files`
+  return progress.new_bytes > 0 ? `${files} so far, ${formatSize(progress.new_bytes)} of it new` : `${files} so far, nothing new yet`
+}
+
+export function runPartText(part: BackupRunPart): string {
+  const files = part.files === 1 ? '1 file' : `${part.files.toLocaleString()} files`
+  const parts = [`${files}, ${formatSize(part.bytes)}`]
+  parts.push(part.new_bytes > 0 ? `${formatSize(part.new_bytes)} new` : 'nothing new')
+  return parts.join(', ')
+}
+
+// "2 sites and 1 mailbox were left out, as set on their pages." or null.
+export function excludedText(run: BackupRun): string | null {
+  const sites = run.excluded_sites ?? 0
+  const mailboxes = run.excluded_mailboxes ?? 0
+  if (sites <= 0 && mailboxes <= 0) return null
+  const items: string[] = []
+  if (sites > 0) items.push(plural(sites, 'site', 'sites'))
+  if (mailboxes > 0) items.push(plural(mailboxes, 'mailbox', 'mailboxes'))
+  return `${listWords(items)} not backed up, as set on ${sites + mailboxes === 1 ? 'its page' : 'their pages'}.`
 }
 
 // A form dialog stays open while it saves: closed early, the answer (like a
@@ -314,8 +409,10 @@ export function scheduleProblem(times: (string | null)[], alertDays: number): st
 
 export function partsText(parts: string[] | null): string {
   const names: Record<string, string> = {
-    'ownpanel.db': 'panel data',
-    'secret.key': 'panel data',
+    panel: 'panel settings',
+    'ownpanel.db': 'panel settings',
+    'secret.key': 'panel settings',
+    certificates: 'certificates',
     sites: 'sites',
     mail: 'e-mail',
     caddy: 'certificates',

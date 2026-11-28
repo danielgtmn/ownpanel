@@ -314,3 +314,104 @@ textarea.backup-mono,
     padding: 1rem;
   }
 }
+
+/* What is backed up, and how far a backup is */
+
+.backup-part {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.backup-fact-action {
+  margin-top: 0.5rem;
+}
+
+.backup-progress-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.backup-progress-counts {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.backup-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+.backup-steps li {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.backup-step-mark {
+  flex: none;
+  width: 0.625rem;
+  height: 0.625rem;
+  border: 2px solid var(--ui-muted-foreground);
+  border-radius: 50%;
+}
+
+.backup-steps li[data-state='done'] .backup-step-mark {
+  border-color: var(--ui-primary);
+  background: var(--ui-primary);
+}
+
+.backup-steps li[data-state='running'] {
+  font-weight: 600;
+}
+
+.backup-steps li[data-state='running'] .backup-step-mark {
+  border-color: var(--ui-primary);
+  background: color-mix(in oklab, var(--ui-primary) 30%, transparent);
+}
+
+.backup-step-state {
+  font-weight: 400;
+}
+
+.backup-step-state::before {
+  content: '· ';
+}
+
+.backup-progress-bar {
+  max-width: 32rem;
+}
+
+.backup-run-parts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.125rem 1rem;
+  margin: 0.25rem 0 0;
+  font-size: 0.875rem;
+}
+
+.backup-run-parts > div {
+  display: contents;
+}
+
+.backup-run-parts dt {
+  color: var(--ui-muted-foreground);
+}
+
+.backup-run-parts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The box around it has the track's colour already. */
+.backup-progress-bar [data-slot='progress-track'] {
+  background: var(--ui-background);
+}

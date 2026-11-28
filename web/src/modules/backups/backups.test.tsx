@@ -5,6 +5,7 @@ import { Notices } from './BackupsPage.tsx'
 import { RecoveryKeyView } from '../../shared/backups/index.ts'
 import { targetFixture } from './testing.ts'
 import { RunRow, TargetCard } from './TargetCard.tsx'
+import { PartsChoice } from './PartsChoice.tsx'
 
 const noop = () => Promise.resolve()
 
@@ -80,6 +81,25 @@ describe('a target', () => {
     expect(html).toContain('Only by hand on this server')
   })
 
+  it('shows the size of each part and what was left out by choice', () => {
+    const html = renderToStaticMarkup(
+      <RunRow
+        run={{
+          ...run,
+          parts: [
+            { name: 'panel', files: 3, bytes: 500_000, new_bytes: 0 },
+            { name: 'sites', files: 1197, bytes: 44_500_000, new_bytes: 2_000_000 },
+          ],
+          excluded_sites: 2,
+          excluded_mailboxes: 1,
+        }}
+      />,
+    )
+    expect(html).toContain('<dt>Panel settings</dt><dd>3 files, 500 KB, nothing new</dd>')
+    expect(html).toContain('<dt>Sites</dt><dd>1,197 files, 45 MB, 2.0 MB new</dd>')
+    expect(html).toContain('2 sites and 1 mailbox not backed up')
+  })
+
   it('names the files a backup left out', () => {
     const html = renderToStaticMarkup(
       <RunRow run={{ ...run, skipped: 7, skipped_first: [{ path: 'sites/blog/releases/1/sock', reason: 'special file' }] }} />,
@@ -102,6 +122,61 @@ describe('a target', () => {
     expect(same).not.toContain('The last connection test failed')
     const other = card({ checked_at: run.finished_at, check_error: 'the target refused the sign-in; check the user name, password or key' })
     expect(other).toContain('The last connection test failed')
+  })
+})
+
+describe('what is backed up', () => {
+  it('shows the panel settings as always included, with why', () => {
+    const html = renderToStaticMarkup(<PartsChoice value={['panel', 'mail']} onChange={() => {}} />)
+    expect(html).toContain('Panel settings')
+    expect(html).toContain('Always included')
+    expect(html).toContain('can be issued again')
+    expect(html).toContain('href="#/sites"')
+    expect(html).toContain('href="#/mail"')
+  })
+
+  it('says on the card what is backed up and when', () => {
+    expect(card({ parts: ['panel', 'mail'] })).toContain('Panel settings and e-mail')
+    expect(card({})).toContain('Everything')
+    const html = card({})
+    expect(html).toContain('Every day at 03:00')
+    expect(html).toContain('Keeps one a day for 7 days')
+    expect(html).toMatch(/<button[^>]*>Schedule and keeping/)
+  })
+})
+
+describe('a backup under way', () => {
+  const running = {
+    trigger: 'manual' as const,
+    started_at: '2026-11-28T03:00:00Z',
+    progress: {
+      part: 'mail',
+      done: ['panel', 'sites'],
+      files: 1500,
+      bytes: 30_000_000,
+      new_bytes: 2_500_000,
+      uploaded: 4,
+      updated_at: '2026-11-28T03:01:00Z',
+    },
+    expected_files: 3000,
+  }
+
+  it('shows its steps, counts and how far it is', () => {
+    const html = card({ running })
+    expect(html).toContain('Backing up e-mail…')
+    expect(html).toMatch(/data-state="done"[^>]*>.*?Panel settings/)
+    expect(html).toMatch(/data-state="running"[^>]*aria-current="step"[^>]*>.*?E-mail/)
+    expect(html).toMatch(/data-state="waiting"[^>]*>.*?Certificates/)
+    expect(html).toContain('1,500 files so far, 2.5 MB of it new')
+    expect(html).toContain('3,000 files of the last backup')
+    expect(html).toContain('aria-valuenow="50"')
+  })
+
+  it('gets ready before the first report, without an estimate', () => {
+    const html = card({ running: { ...running, progress: null, expected_files: null } })
+    expect(html).toContain('Backing up…')
+    expect(html).toContain('Getting ready…')
+    expect(html).not.toContain('of the last backup')
   })
 })
 

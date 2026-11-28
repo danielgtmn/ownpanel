@@ -1,16 +1,24 @@
 import { Button } from '@ui-sdk/react/button'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible'
+import { Progress as Bar, ProgressIndicator, ProgressLabel, ProgressTrack, ProgressValue } from '@ui-sdk/react/progress'
 import { useEffect, useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
 import { StatusBadge } from '../../shared/ui/index.ts'
 import { listRuns, listSnapshots, type BackupRun, type BackupTarget, type Snapshot } from './api.ts'
 import {
+  chosenPartsText,
+  excludedText,
   explainError,
   formatDuration,
   formatSize,
   isBusy,
+  partLabel,
   partsText,
+  progressCounts,
+  progressShare,
+  progressSteps,
+  runPartText,
   placeText,
   providerLabel,
   retentionText,
@@ -19,23 +27,60 @@ import {
   scheduleText,
   skippedText,
   targetState,
+  type StepState,
 } from './rules.ts'
 
 function When({ value }: { value: string }) {
   return <time dateTime={isoTimestamp(value)}>{formatDateTime(value)}</time>
 }
 
+const STEP_WORDS: Record<StepState, string> = { done: 'Done', running: 'Now', waiting: 'Waiting' }
+
+function Steps({ target }: { target: BackupTarget }) {
+  const steps = progressSteps(target.parts, target.running?.progress)
+  return (
+    <ol className="backup-steps" aria-label="Parts of this backup">
+      {steps.map((step) => (
+        <li key={step.part} data-state={step.state} aria-current={step.state === 'running' ? 'step' : undefined}>
+          <span className="backup-step-mark" aria-hidden="true" />
+          <span>{partLabel(step.part)}</span>
+          <span className="muted backup-step-state">{STEP_WORDS[step.state]}</span>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
 export function Progress({ target }: { target: BackupTarget }) {
   if (target.running) {
+    const { progress, expected_files: expected } = target.running
+    const share = progressShare(progress, expected)
     return (
       <div className="backup-progress" role="status" aria-live="polite">
         <span className="spinner" aria-hidden="true" />
-        <div className="choice-text">
-          <strong>Backing up…</strong>
-          <span className="muted">
-            Started <When value={target.running.started_at} />. Only new and changed files are sent, so this is usually
-            quick after the first time.
-          </span>
+        <div className="backup-progress-body">
+          <div className="choice-text">
+            <strong>{progress ? `Backing up ${partLabel(progress.part).toLowerCase()}…` : 'Backing up…'}</strong>
+            <span className="muted">
+              Started <When value={target.running.started_at} />. Only new and changed files are sent, so this is usually
+              quick after the first time.
+            </span>
+          </div>
+          <Steps target={target} />
+          {progress ? (
+            <p className="backup-progress-counts">{progressCounts(progress)}</p>
+          ) : (
+            <p className="muted backup-progress-counts">Getting ready…</p>
+          )}
+          {share !== null && expected ? (
+            <Bar value={share} className="backup-progress-bar">
+              <ProgressLabel>About how far, compared with the {expected.toLocaleString()} files of the last backup</ProgressLabel>
+              <ProgressValue />
+              <ProgressTrack>
+                <ProgressIndicator />
+              </ProgressTrack>
+            </Bar>
+          ) : null}
         </div>
       </div>
     )
@@ -90,8 +135,24 @@ function Skipped({ run }: { run: BackupRun }) {
   )
 }
 
+function RunParts({ run }: { run: BackupRun }) {
+  const parts = run.parts ?? []
+  if (parts.length === 0) return null
+  return (
+    <dl className="backup-run-parts">
+      {parts.map((part) => (
+        <div key={part.name}>
+          <dt>{partLabel(part.name)}</dt>
+          <dd>{runPartText(part)}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
 export function RunRow({ run }: { run: BackupRun }) {
   const failed = run.status === 'failed'
+  const excluded = excludedText(run)
   return (
     <li className="backup-run" data-status={run.status}>
       <div className="backup-run-head">
@@ -104,6 +165,8 @@ export function RunRow({ run }: { run: BackupRun }) {
         <li>Took {formatDuration(run.started_at, run.finished_at)}</li>
         {run.pruned > 0 ? <li>{run.pruned === 1 ? '1 old backup removed' : `${run.pruned} old backups removed`}</li> : null}
       </ul>
+      {failed ? null : <RunParts run={run} />}
+      {excluded ? <p className="muted backup-fine">{excluded}</p> : null}
       <Skipped run={run} />
       {run.error ? (
         <div className="backup-run-error">
@@ -242,9 +305,6 @@ export function TargetCard({ target, scheduled, onRun, onEdit, onSchedule, onTes
           <Button data-variant="solid" disabled={busy || !scheduled} pendingAnnouncement="Starting" onClick={() => onRun(target)}>
             Back up now<span className="visually-hidden"> to {target.name}</span>
           </Button>
-          <Button onClick={() => onSchedule(target)}>
-            When to back up<span className="visually-hidden"> ({target.name})</span>
-          </Button>
         </div>
       </div>
 
@@ -256,7 +316,18 @@ export function TargetCard({ target, scheduled, onRun, onEdit, onSchedule, onTes
           </dd>
         </div>
         <div>
-          <dt>When</dt>
+          <dt>What</dt>
+          <dd>
+            {chosenPartsText(target.parts)}
+            <div>
+              <Button data-variant="ghost" className="backup-fact-action" onClick={() => onEdit(target)}>
+                Choose what is backed up<span className="visually-hidden"> ({target.name})</span>
+              </Button>
+            </div>
+          </dd>
+        </div>
+        <div>
+          <dt>Schedule and keeping</dt>
           <dd>
             {scheduled ? scheduleText(target.schedule) : 'Only by hand on this server'}
             {scheduled && target.next_run ? (
@@ -265,11 +336,14 @@ export function TargetCard({ target, scheduled, onRun, onEdit, onSchedule, onTes
                 · next <When value={target.next_run} />
               </span>
             ) : null}
+            <br />
+            <span className="muted">{retentionText(target.retention)}</span>
+            <div>
+              <Button data-variant="ghost" className="backup-fact-action" onClick={() => onSchedule(target)}>
+                Schedule and keeping<span className="visually-hidden"> ({target.name})</span>
+              </Button>
+            </div>
           </dd>
-        </div>
-        <div>
-          <dt>Kept</dt>
-          <dd>{retentionText(target.retention)}</dd>
         </div>
         <div>
           <dt>Last good backup</dt>

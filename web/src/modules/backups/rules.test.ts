@@ -20,6 +20,16 @@ import {
   targetChange,
   validateDraft,
 } from './rules.ts'
+import {
+  chosenPartsText,
+  excludedText,
+  normalParts,
+  progressCounts,
+  progressShare,
+  progressSteps,
+  runPartText,
+} from './rules.ts'
+import type { BackupProgress, BackupRun } from './api.ts'
 import { recoveryKeyGroups } from '../../shared/backups/index.ts'
 import { HOST_KEY, targetFixture } from './testing.ts'
 
@@ -46,7 +56,7 @@ describe('words', () => {
 
   it('names the parts of a backup in plain words', () => {
     expect(partsText(['ownpanel.db', 'secret.key', 'sites', 'caddy', 'mail-tls', 'mail'])).toBe(
-      'Holds panel data, sites, certificates and e-mail',
+      'Holds panel settings, sites, certificates and e-mail',
     )
   })
 
@@ -199,15 +209,93 @@ describe('changing a place', () => {
   })
 
   it('sends only what changed', () => {
-    expect(targetChange(target, target.name, settings, false)).toBeNull()
-    expect(targetChange(target, 'Offsite', settings, false)).toEqual({ name: 'Offsite' })
-    expect(targetChange(target, target.name, settings, true)).toEqual({ settings })
-    expect(targetChange(target, 'Offsite', settings, true)).toEqual({ name: 'Offsite', settings })
+    const all = target.parts
+    expect(targetChange(target, target.name, settings, false, all)).toBeNull()
+    expect(targetChange(target, 'Offsite', settings, false, all)).toEqual({ name: 'Offsite' })
+    expect(targetChange(target, target.name, settings, true, all)).toEqual({ settings })
+    expect(targetChange(target, 'Offsite', settings, true, all)).toEqual({ name: 'Offsite', settings })
+    expect(targetChange(target, target.name, settings, false, ['mail', 'panel'])).toEqual({ parts: ['panel', 'mail'] })
+    // Nothing but the panel settings is an explicit choice, never left out.
+    expect(targetChange(target, target.name, settings, false, [])).toEqual({ parts: ['panel'] })
+    expect(targetChange(targetFixture({ parts: ['panel'] }), target.name, settings, false, ['panel'])).toBeNull()
   })
 
   it('keeps the form open while it saves', () => {
     expect(mayClose(false, true)).toBe(false)
     expect(mayClose(false, false)).toBe(true)
     expect(mayClose(true, true)).toBe(true)
+  })
+})
+
+const progress: BackupProgress = {
+  part: 'mail',
+  done: ['panel', 'sites'],
+  files: 1500,
+  bytes: 30_000_000,
+  new_bytes: 2_500_000,
+  uploaded: 4,
+  updated_at: '2026-11-28T03:01:00Z',
+}
+
+describe('parts', () => {
+  it('always include the panel settings, in the usual order', () => {
+    expect(normalParts([])).toEqual(['panel'])
+    expect(normalParts(['certificates', 'sites'])).toEqual(['panel', 'sites', 'certificates'])
+    expect(normalParts(['mail', 'unknown'])).toEqual(['panel', 'mail'])
+  })
+
+  it('are named in plain words', () => {
+    expect(chosenPartsText(['panel', 'sites', 'mail', 'certificates'])).toBe('Everything')
+    expect(chosenPartsText(['panel', 'mail'])).toBe('Panel settings and e-mail')
+    expect(chosenPartsText(['panel'])).toBe('Panel settings')
+  })
+})
+
+describe('progress', () => {
+  it('shows the parts as steps', () => {
+    expect(progressSteps(['panel', 'sites', 'mail', 'certificates'], progress)).toEqual([
+      { part: 'panel', state: 'done' },
+      { part: 'sites', state: 'done' },
+      { part: 'mail', state: 'running' },
+      { part: 'certificates', state: 'waiting' },
+    ])
+    expect(progressSteps(['panel', 'mail'], null).map((s) => s.state)).toEqual(['waiting', 'waiting'])
+    // A part the target no longer backs up but the backup under way does.
+    expect(progressSteps(['panel', 'mail'], { ...progress, done: ['panel'], part: 'sites' }).map((s) => s.part)).toEqual([
+      'panel',
+      'sites',
+      'mail',
+    ])
+  })
+
+  it('estimates how far it is from the last backup, never finished', () => {
+    expect(progressShare(progress, 3000)).toBe(50)
+    expect(progressShare({ ...progress, files: 4000 }, 3000)).toBe(99)
+    expect(progressShare(progress, null)).toBeNull()
+    expect(progressShare(progress, 0)).toBeNull()
+    expect(progressShare(null, 3000)).toBeNull()
+  })
+
+  it('counts files and new data', () => {
+    expect(progressCounts(progress)).toBe('1,500 files so far, 2.5 MB of it new')
+    expect(progressCounts({ ...progress, files: 1, new_bytes: 0 })).toBe('1 file so far, nothing new yet')
+  })
+})
+
+describe('history', () => {
+  const run = { excluded_sites: 0, excluded_mailboxes: 0 } as BackupRun
+
+  it('says how many sites and mailboxes were left out', () => {
+    expect(excludedText(run)).toBeNull()
+    expect(excludedText({ ...run, excluded_sites: 2, excluded_mailboxes: 1 })).toBe(
+      '2 sites and 1 mailbox not backed up, as set on their pages.',
+    )
+    expect(excludedText({ ...run, excluded_mailboxes: 1 })).toBe('1 mailbox not backed up, as set on its page.')
+    expect(excludedText({} as BackupRun)).toBeNull()
+  })
+
+  it('gives the size of a part', () => {
+    expect(runPartText({ name: 'sites', files: 1200, bytes: 45_000_000, new_bytes: 0 })).toBe('1,200 files, 45 MB, nothing new')
+    expect(runPartText({ name: 'mail', files: 1, bytes: 2000, new_bytes: 2000 })).toBe('1 file, 2.0 KB, 2.0 KB new')
   })
 })
