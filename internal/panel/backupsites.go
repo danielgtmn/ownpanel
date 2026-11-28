@@ -120,13 +120,16 @@ func backupVersionsOpen(a Actor, site store.Site) (bool, time.Time) {
 
 // ownVersion: a version with this id belongs to the site as it is since
 // since (see backupVersionsOpen). An id that does not tell its time is
-// not taken when there is a time to compare with.
+// not taken when there is a time to compare with. Creation times are kept
+// in whole seconds and version ids in milliseconds, so versions from the
+// site's first second are not taken: one of an earlier site of the same
+// name could fall into that second.
 func ownVersion(id string, since time.Time) bool {
 	if since.IsZero() {
 		return true
 	}
 	pt := deploy.ReleaseTime(id)
-	return !pt.IsZero() && !pt.Before(since)
+	return !pt.IsZero() && !pt.Before(since.Add(time.Second))
 }
 
 // siteJobs keeps at most one scan of the backups and one restore per site

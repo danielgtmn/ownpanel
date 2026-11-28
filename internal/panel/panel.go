@@ -553,6 +553,13 @@ func (s *Service) DeleteSite(ctx context.Context, a Actor, name string) error {
 	if a.Sites != nil {
 		return errorf(Forbidden, "this access token is limited to certain sites and cannot delete sites")
 	}
+	// A restore from a backup that is still running would otherwise add its
+	// version to a new site of the same name created meanwhile. Holding its
+	// slot also keeps a restore from starting while the site goes away.
+	if !s.siteJobs.start("restore " + name) {
+		return errorf(Conflict, "a version of this site is being restored from a backup; delete the site when that is done")
+	}
+	defer s.siteJobs.done("restore " + name)
 	if err := s.store.DeleteSite(ctx, name); err != nil {
 		return storeError(err)
 	}
