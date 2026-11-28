@@ -24,7 +24,9 @@ type fakeApps struct {
 	in apps.Instance
 }
 
-func (f *fakeApps) Status(context.Context) (apps.Status, error) { return apps.Status{Available: true}, nil }
+func (f *fakeApps) Status(context.Context) (apps.Status, error) {
+	return apps.Status{Available: true}, nil
+}
 
 func (f *fakeApps) List(context.Context) ([]apps.Instance, error) {
 	f.mu.Lock()
