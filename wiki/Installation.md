@@ -50,7 +50,7 @@ The installer never asks questions, except to confirm `--uninstall --purge`.
 | `--builds` | Set it up again after `--no-builds`. |
 | `--build-disk SIZE` | Disk space reserved for builds, e.g. `20G`. Default: 15 % of the disk, at least 8 GB, at most 32 GB, and never so much that less than 4 GB stay free. Changing it later makes a new build disk (the build caches are lost). |
 | `-y`, `--yes` | Do not ask for confirmation (only `--purge` asks). |
-| `--uninstall` | Remove services and binaries, keep data and settings. |
+| `--uninstall` | Remove services, binaries and the user `ownpanel-backup` (it holds only a cache), keep data and settings. |
 | `--purge` | With `--uninstall`: also delete all data, settings, the users and the group `ownpanel-mail-web`. |
 | `-h`, `--help` | Show the options. |
 
@@ -109,6 +109,7 @@ Values given as installer options (`--panel-domain`, `--server-ip`, `--acme-emai
 | `/var/lib/ownpanel-update` | the updater's directory, owned by root (0755) |
 | `/var/lib/ownpanel-update/requests` | `root:ownpanel`, mode 1770: update requests from the panel and the update status |
 | `/var/lib/ownpanel-update/backups` | root only: the backups made before each update (the last three) |
+| User `ownpanel-backup` | system user with its own group, home `/var/lib/ownpanel-backup` (0700, holds only a cache). Backups to a target encrypt and upload as this user, so root never talks to the network ([[Backup and Restore\|Backup-and-Restore#backup-targets]]); `--uninstall` removes it |
 | User `ownpanel-build` | system user with its own group and 65536 subordinate user and group ids (`/etc/subuid`, `/etc/subgid`), home `/var/lib/ownpanel-build/home`; `ownpanel` is in its group. Only when builds are set up |
 | `/var/lib/ownpanel-build` | root (0755): `home` (the build user's, 0700), `disk.img` (the build disk, root 0600) and `work` (its mount point) |
 | `/etc/systemd/system/ownpanel-build-setup.service`, `ownpanel-build.service` | the root unit that mounts the build disk and sets the packet filter for builds, and the build service (runs as `ownpanel-build`), see [Building sites](#building-sites) |

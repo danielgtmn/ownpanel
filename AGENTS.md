@@ -18,7 +18,7 @@ e-mail and apps are planned (see the issues).
 ## Layout
 
 ```
-cmd/ownpaneld/        entry point: flags, wiring, serve / backup / version
+cmd/ownpaneld/        entry point: flags, wiring, serve / backup / backup-target / version
 internal/panel/       the single place where operations and permission checks live
 internal/api/         HTTP routes, one file per area, registered in api.go
 internal/mcp/         MCP tools on top of internal/panel
@@ -28,7 +28,7 @@ internal/deploy/      releases of a site (unpack, versions, make live)
 internal/dns/         provider-neutral DNS + hetzner/ (Cloud API only)
 internal/github/      GitHub App client (manifest, JWT, installations) + githubtest/
 internal/gitsource/   fetching a commit from any Git host (SSH, HTTPS) without running git + gitsourcetest/
-internal/backup/      the backup command; repo/ the encrypted format on a backup target (depot)
+internal/backup/      the backup command; repo/ the encrypted format on a backup target (depot); target/ target settings, opening the store
 internal/build/       builds of sites: shared types, the panel's client; worker/ is the build service
 internal/webui/       serves the embedded web app
 internal/timeouts/    time limits of the HTTP server (Caddy has its own in caddy/)

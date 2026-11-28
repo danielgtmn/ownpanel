@@ -1,0 +1,362 @@
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/danielgtmn/depot/local"
+	"github.com/danielgtmn/ownpanel/internal/backup"
+	backuprepo "github.com/danielgtmn/ownpanel/internal/backup/repo"
+	"github.com/danielgtmn/ownpanel/internal/backup/target"
+	"github.com/danielgtmn/ownpanel/internal/mail/storage"
+	"github.com/danielgtmn/ownpanel/internal/store"
+	"github.com/danielgtmn/panzerschrank"
+)
+
+// TestMain lets the test binary stand in for ownpaneld: started with a
+// command (as backup-target starts its child, or as the tests below start
+// the command line), it runs main.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
+		main()
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+type cli struct {
+	t   *testing.T
+	env []string
+}
+
+// run starts the test binary as ownpaneld with args.
+func (c cli) run(args ...string) (stdout, stderr string, err error) {
+	c.t.Helper()
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Env = append(os.Environ(), c.env...)
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	err = cmd.Run()
+	return out.String(), errb.String(), err
+}
+
+func (c cli) must(args ...string) (string, string) {
+	c.t.Helper()
+	out, errOut, err := c.run(args...)
+	if err != nil {
+		c.t.Fatalf("%v: %v\nstdout:\n%s\nstderr:\n%s", args, err, out, errOut)
+	}
+	return out, errOut
+}
+
+var recoveryKeyPattern = regexp.MustCompile(`[A-Z2-7]{5}(-[A-Z2-7]{1,5}){10}`)
+
+// The whole command line against a local directory: set up, back up twice
+// (the second run sends almost nothing), list, check, prune, and the backup
+// restores to what was on the server.
+func TestBackupTargetCommandLine(t *testing.T) {
+	ctx := context.Background()
+	data, mailDir, caddyDir, targetDir, etc := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+
+	st, err := store.Open(filepath.Join(data, backup.DBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	panelKey, err := panzerschrank.LoadOrCreateKey(filepath.Join(data, panzerschrank.KeyFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := filepath.Join(data, "sites", "blog", "releases", "1")
+	writeFile(t, filepath.Join(release, "index.html"), "<h1>blog</h1>")
+	if err := os.Symlink("releases/1", filepath.Join(data, "sites", "blog", "current")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(data, "mail-tls", "cert.pem"), "CERT")
+	writeFile(t, filepath.Join(caddyDir, "certificates", "a.crt"), "CADDY CERT")
+	ms, err := storage.Open(mailDir, storage.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ms.Append(ctx, "0123456789abcdef0123456789abcdef", storage.Inbox, strings.NewReader("Subject: hi\r\n\r\nbody\r\n"), storage.AppendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ms.Close()
+
+	// Older than the cache's racy window, so the second run may use it.
+	old := time.Now().Add(-time.Hour)
+	for _, dir := range []string{data, mailDir, caddyDir} {
+		filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+			if err == nil && d.Type().IsRegular() {
+				os.Chtimes(p, old, old)
+			}
+			return nil
+		})
+	}
+
+	conf := filepath.Join(etc, "backup-target.conf")
+	if err := os.WriteFile(conf, []byte("# test\nkind = local\npath = "+targetDir+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keyFile := filepath.Join(etc, "backup-target.key")
+	c := cli{t: t}
+	common := []string{"-target", conf, "-key-file", keyFile, "-data", data}
+	cmd := func(op string, extra ...string) []string {
+		return append(append([]string{"backup-target", op}, common...), extra...)
+	}
+	runFlags := []string{"-mail-data", mailDir, "-caddy-storage", caddyDir, "-cache", filepath.Join(etc, "cache")}
+
+	out, _ := c.must(cmd("init")...)
+	printed := recoveryKeyPattern.FindString(out)
+	key, err := backuprepo.ParseRecoveryKey(printed)
+	if err != nil {
+		t.Fatalf("no recovery key in the output of init:\n%s", out)
+	}
+	sealed, err := os.ReadFile(keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(keyFile); fi.Mode().Perm() != 0o600 {
+		t.Errorf("key file mode %v", fi.Mode().Perm())
+	}
+	if strings.Contains(string(sealed), printed) || strings.Contains(strings.ReplaceAll(string(sealed), "-", ""), strings.ReplaceAll(printed, "-", "")) {
+		t.Fatal("the recovery key is stored readable")
+	}
+	if _, _, err := c.run(cmd("init")...); err == nil {
+		t.Fatal("a second init succeeded")
+	}
+
+	out1, err1 := c.must(cmd("run", runFlags...)...)
+	objects1 := countFiles(t, filepath.Join(targetDir, "objects"))
+	out2, err2 := c.must(cmd("run", runFlags...)...)
+	objects2 := countFiles(t, filepath.Join(targetDir, "objects"))
+	if objects1 == 0 || objects2-objects1 > 2 {
+		t.Errorf("objects after the first run %d, after the second %d", objects1, objects2)
+	}
+	for _, s := range []string{out1, err1, out2, err2} {
+		if strings.Contains(s, printed) {
+			t.Fatal("the recovery key appears in the output of run")
+		}
+	}
+	if !strings.Contains(err2, "unchanged since the last run") {
+		t.Errorf("second run did not use the cache:\n%s", err2)
+	}
+	id1, id2 := strings.TrimSpace(out1), strings.TrimSpace(out2)
+
+	list, _ := c.must(cmd("list")...)
+	if !strings.Contains(list, id1) || !strings.Contains(list, id2) || !strings.Contains(list, "mail") {
+		t.Errorf("list:\n%s", list)
+	}
+	c.must(cmd("check")...)
+	c.must(cmd("check", "-read-data")...)
+
+	// Restore the newest snapshot and compare.
+	s, err := local.New(targetDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := backuprepo.Open(ctx, s, key, backuprepo.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tarOut bytes.Buffer
+	if _, err := r.RestoreTar(ctx, id2, &tarOut, backuprepo.RestoreOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	got := readTar(t, &tarOut)
+	for name, want := range map[string]string{
+		"sites/blog/releases/1/index.html": "<h1>blog</h1>",
+		"sites/blog/current":               "-> releases/1",
+		"mail-tls/cert.pem":                "CERT",
+		"caddy/certificates/a.crt":         "CADDY CERT",
+		"secret.key":                       string(panelKey),
+	} {
+		if got[name] != want {
+			t.Errorf("%s: got %q, want %q", name, got[name], want)
+		}
+	}
+	if !strings.HasPrefix(got[backup.DBFile], "SQLite format 3\x00") {
+		t.Error("no database in the backup")
+	}
+	if _, ok := got["mail/mail.db"]; !ok {
+		t.Errorf("no mail index in the backup: %v", keys(got))
+	}
+
+	// -no-mail leaves the mail out.
+	out3, _ := c.must(cmd("run", append(runFlags, "-no-mail")...)...)
+	snap, err := r.Snapshot(ctx, strings.TrimSpace(out3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(snap.Parts, " "), "mail ") || strings.HasSuffix(strings.Join(snap.Parts, " "), " mail") {
+		t.Errorf("parts with -no-mail: %v", snap.Parts)
+	}
+
+	pruneOut, _ := c.must(cmd("prune", "-keep-last", "1", "-keep-daily", "0", "-keep-weekly", "0", "-keep-monthly", "0", "-dry-run")...)
+	if strings.Count(pruneOut, "would remove") != 2 {
+		t.Errorf("prune -dry-run:\n%s", pruneOut)
+	}
+	c.must(cmd("prune", "-keep-last", "1", "-keep-daily", "0", "-keep-weekly", "0", "-keep-monthly", "0")...)
+	list, _ = c.must(cmd("list")...)
+	if strings.Contains(list, id1) || strings.Contains(list, id2) || !strings.Contains(list, strings.TrimSpace(out3)) {
+		t.Errorf("list after prune:\n%s", list)
+	}
+	c.must(cmd("check", "-read-data")...)
+
+	// The key from the environment wins; a wrong one does not open.
+	wrong := cli{t: t, env: []string{recoveryKeyEnv + "=" + backuprepo.NewRecoveryKey().Reveal()}}
+	if _, errOut, err := wrong.run(cmd("list")...); err == nil || !strings.Contains(errOut, "recovery key does not fit") {
+		t.Errorf("wrong key: %v\n%s", err, errOut)
+	}
+	right := cli{t: t, env: []string{recoveryKeyEnv + "=" + strings.ToLower(printed)}}
+	right.must("backup-target", "list", "-target", conf, "-key-file", filepath.Join(etc, "missing"))
+
+	// Settings readable by others are refused.
+	os.Chmod(conf, 0o644)
+	if _, errOut, err := c.run(cmd("list")...); err == nil || !strings.Contains(errOut, "chmod 600") {
+		t.Errorf("readable settings: %v\n%s", err, errOut)
+	}
+}
+
+// A part that fails while it is read stops the backup; no snapshot is
+// written. Parts larger than one frame arrive whole.
+func TestBackupTargetChildStream(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	cfg := target.Config{Kind: target.Local, Path: dir}
+	key := backuprepo.NewRecoveryKey()
+	s, _ := local.New(dir)
+	if _, err := backuprepo.Init(ctx, s, key, backuprepo.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	big := bytes.Repeat([]byte("0123456789"), 300_000) // 3 MB, several frames
+	serve := func(parts []sourcePart) (targetResponse, error, error) {
+		req := targetRequest{Op: "run", Target: cfg, Key: key.Reveal()}
+		for _, p := range parts {
+			req.Parts = append(req.Parts, partSpec{Name: p.name, File: p.file})
+		}
+		pr, pw := io.Pipe()
+		sendErr := make(chan error, 1)
+		go func() {
+			err := sendRequest(pw, req, parts)
+			pw.CloseWithError(err)
+			sendErr <- err
+		}()
+		resp, err := serveTargetRequest(ctx, pr, io.Discard)
+		pr.CloseWithError(errors.New("done"))
+		return resp, err, <-sendErr
+	}
+
+	resp, err, sendErr := serve([]sourcePart{
+		{name: "ownpanel.db", file: true, write: func(w io.Writer) error { _, err := w.Write(big); return err }},
+		{name: "sites", write: func(w io.Writer) error {
+			tw := tar.NewWriter(w)
+			tw.WriteHeader(&tar.Header{Name: "sites/a", Typeflag: tar.TypeReg, Mode: 0o644, Size: 2})
+			tw.Write([]byte("hi"))
+			return tw.Close()
+		}},
+	})
+	if err != nil || sendErr != nil {
+		t.Fatal(err, sendErr)
+	}
+	r, err := backuprepo.Open(ctx, s, key, backuprepo.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if _, err := r.RestoreTar(ctx, resp.Backup.SnapshotID, &out, backuprepo.RestoreOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	got := readTar(t, &out)
+	if got["ownpanel.db"] != string(big) || got["sites/a"] != "hi" {
+		t.Fatalf("restored %d bytes of the database, sites/a %q", len(got["ownpanel.db"]), got["sites/a"])
+	}
+
+	_, err, sendErr = serve([]sourcePart{
+		{name: "ownpanel.db", file: true, write: func(w io.Writer) error {
+			w.Write(big[:1000])
+			return errors.New("the database copy failed")
+		}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "the database copy failed") || sendErr == nil {
+		t.Fatalf("failing part: %v / %v", err, sendErr)
+	}
+	snaps, _ := r.Snapshots(ctx)
+	if len(snaps) != 1 {
+		t.Fatalf("%d snapshots after a failed run", len(snaps))
+	}
+}
+
+func TestClean(t *testing.T) {
+	if got := clean("a\x1b[31mb\nc\u009b"); got != "a?[31mb?c?" {
+		t.Fatalf("clean: %q", got)
+	}
+	var b bytes.Buffer
+	(&cleanWriter{w: &b}).Write([]byte("x\x1b]0;t\x07\ty\n"))
+	if b.String() != "x?]0;t?\ty\n" {
+		t.Fatalf("cleanWriter: %q", b.String())
+	}
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func countFiles(t *testing.T, dir string) int {
+	t.Helper()
+	n := 0
+	filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			n++
+		}
+		return nil
+	})
+	return n
+}
+
+// readTar returns name → content ("-> target" for links).
+func readTar(t *testing.T, r io.Reader) map[string]string {
+	t.Helper()
+	got := map[string]string{}
+	tr := tar.NewReader(r)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			return got
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch hdr.Typeflag {
+		case tar.TypeReg:
+			b, _ := io.ReadAll(tr)
+			got[strings.TrimPrefix(hdr.Name, "./")] = string(b)
+		case tar.TypeSymlink:
+			got[hdr.Name] = "-> " + hdr.Linkname
+		}
+	}
+}
+
+func keys(m map[string]string) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}

@@ -1,0 +1,460 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"os/user"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
+
+	backuprepo "github.com/danielgtmn/ownpanel/internal/backup/repo"
+	"github.com/danielgtmn/ownpanel/internal/backup/target"
+)
+
+// backupTargetChildCommand is the internal command that talks to the target.
+// The parent (root, or the same user when not run as root) writes a
+// targetRequest and then the parts on its stdin, and reads one
+// targetResponse from its stdout; progress goes to stderr.
+//
+// The stream on stdin: the request as a 4-byte big-endian length and JSON,
+// then for each part, in the order of the request, frames of one type byte
+// and a 4-byte length: frameData (up to maxFrame bytes), then frameEnd, or
+// frameError with a message when reading the part failed.
+const backupTargetChildCommand = "backup-target-child"
+
+const (
+	frameData  = 'd'
+	frameEnd   = 'e'
+	frameError = 'x'
+
+	maxFrame    = 1 << 20
+	maxRequest  = 1 << 20
+	maxResponse = 16 << 20
+)
+
+type targetRequest struct {
+	Op       string            `json:"op"`
+	Target   target.Config     `json:"target"`
+	Key      string            `json:"key"`
+	CacheDir string            `json:"cache_dir,omitempty"`
+	Parts    []partSpec        `json:"parts,omitempty"`
+	Policy   backuprepo.Policy `json:"policy"`
+	DryRun   bool              `json:"dry_run,omitempty"`
+	ReadData bool              `json:"read_data,omitempty"`
+}
+
+type partSpec struct {
+	Name string `json:"name"`
+	File bool   `json:"file,omitempty"`
+}
+
+type targetResponse struct {
+	Error     string                    `json:"error,omitempty"`
+	TargetID  string                    `json:"target_id,omitempty"`
+	Backup    *backuprepo.BackupSummary `json:"backup,omitempty"`
+	Snapshots []snapshotRow             `json:"snapshots,omitempty"`
+	Prune     *backuprepo.PruneSummary  `json:"prune,omitempty"`
+	DryRun    bool                      `json:"dry_run,omitempty"`
+	Check     *backuprepo.CheckResult   `json:"check,omitempty"`
+}
+
+type snapshotRow struct {
+	ID    string    `json:"id"`
+	Time  time.Time `json:"time"`
+	Host  string    `json:"host,omitempty"`
+	Parts []string  `json:"parts,omitempty"`
+	Files int64     `json:"files"`
+	Bytes int64     `json:"bytes"`
+	Error string    `json:"error,omitempty"`
+}
+
+// runTargetChild starts the child (as backupUser when we are root), sends
+// it req and the parts, and returns its response.
+func runTargetChild(ctx context.Context, req targetRequest, parts []sourcePart) (targetResponse, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return targetResponse{}, err
+	}
+	cmd := exec.CommandContext(ctx, self, backupTargetChildCommand)
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 30 * time.Second
+	cmd.Dir = "/"
+	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "TMPDIR=/tmp"}
+	if os.Geteuid() == 0 {
+		cred, home, err := backupUserCredential()
+		if err != nil {
+			return targetResponse{}, err
+		}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: cred}
+		cmd.Env = append(cmd.Env, "HOME="+home)
+	}
+	var out bytes.Buffer
+	cmd.Stdout = &limitWriter{w: &out, n: maxResponse}
+	cmd.Stderr = &cleanWriter{w: os.Stderr}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return targetResponse{}, err
+	}
+	if err := cmd.Start(); err != nil {
+		return targetResponse{}, fmt.Errorf("start the backup process: %w", err)
+	}
+	sendErr := sendRequest(stdin, req, parts)
+	stdin.Close()
+	waitErr := cmd.Wait()
+
+	var resp targetResponse
+	if jerr := json.Unmarshal(out.Bytes(), &resp); jerr != nil {
+		if waitErr != nil {
+			return targetResponse{}, fmt.Errorf("the backup process failed: %w", waitErr)
+		}
+		return targetResponse{}, errors.New("the backup process gave no valid result")
+	}
+	if resp.Error != "" {
+		return resp, errors.New(clean(resp.Error))
+	}
+	if waitErr != nil {
+		return resp, fmt.Errorf("the backup process failed: %w", waitErr)
+	}
+	if sendErr != nil {
+		return resp, sendErr
+	}
+	return resp, nil
+}
+
+// backupUserCredential returns the ids of backupUser, with no extra groups.
+func backupUserCredential() (*syscall.Credential, string, error) {
+	u, err := user.Lookup(backupUser)
+	if err != nil {
+		return nil, "", fmt.Errorf("the user %s is missing (run update.sh, or install.sh, to create it): %w", backupUser, err)
+	}
+	uid, err1 := strconv.ParseUint(u.Uid, 10, 32)
+	gid, err2 := strconv.ParseUint(u.Gid, 10, 32)
+	if err1 != nil || err2 != nil || uid == 0 {
+		return nil, "", fmt.Errorf("the user %s has unexpected ids", backupUser)
+	}
+	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{}}, u.HomeDir, nil
+}
+
+// sendRequest writes the request and then each part's stream as frames.
+// When reading a part fails, the child learns it from a frameError and
+// stops; the parent stops sending.
+func sendRequest(w io.Writer, req targetRequest, parts []sourcePart) error {
+	bw := bufio.NewWriterSize(w, 64<<10)
+	data, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	var n [4]byte
+	binary.BigEndian.PutUint32(n[:], uint32(len(data)))
+	if _, err := bw.Write(n[:]); err != nil {
+		return err
+	}
+	if _, err := bw.Write(data); err != nil {
+		return err
+	}
+	for _, p := range parts {
+		fw := &frameWriter{w: bw}
+		if err := p.write(fw); err != nil {
+			if fw.err == nil {
+				// The source failed (not the pipe to the child): tell it.
+				writeFrame(bw, frameError, []byte(err.Error()))
+				bw.Flush()
+			}
+			return fmt.Errorf("%s: %w", p.name, err)
+		}
+		if err := writeFrame(bw, frameEnd, nil); err != nil {
+			return err
+		}
+	}
+	return bw.Flush()
+}
+
+func writeFrame(w io.Writer, typ byte, p []byte) error {
+	var hdr [5]byte
+	hdr[0] = typ
+	binary.BigEndian.PutUint32(hdr[1:], uint32(len(p)))
+	if _, err := w.Write(hdr[:]); err != nil {
+		return err
+	}
+	_, err := w.Write(p)
+	return err
+}
+
+// frameWriter cuts what is written into data frames.
+type frameWriter struct {
+	w   io.Writer
+	err error // a write to the child failed
+}
+
+func (f *frameWriter) Write(p []byte) (int, error) {
+	if f.err != nil {
+		return 0, f.err
+	}
+	written := 0
+	for len(p) > 0 {
+		n := min(len(p), maxFrame)
+		if err := writeFrame(f.w, frameData, p[:n]); err != nil {
+			f.err = fmt.Errorf("the backup process stopped reading: %w", err)
+			return written, f.err
+		}
+		written += n
+		p = p[n:]
+	}
+	return written, nil
+}
+
+// frameReader reads the data frames of one part, up to its end.
+type frameReader struct {
+	r    io.Reader
+	left int
+	done bool
+}
+
+func (f *frameReader) Read(p []byte) (int, error) {
+	for f.left == 0 {
+		if f.done {
+			return 0, io.EOF
+		}
+		var hdr [5]byte
+		if _, err := io.ReadFull(f.r, hdr[:]); err != nil {
+			return 0, fmt.Errorf("stream from the parent ended early: %w", err)
+		}
+		n := binary.BigEndian.Uint32(hdr[1:])
+		if n > maxFrame {
+			return 0, errors.New("stream from the parent: frame too large")
+		}
+		switch hdr[0] {
+		case frameData:
+			f.left = int(n)
+		case frameEnd:
+			if n != 0 {
+				return 0, errors.New("stream from the parent: bad frame")
+			}
+			f.done = true
+		case frameError:
+			msg := make([]byte, n)
+			if _, err := io.ReadFull(f.r, msg); err != nil {
+				return 0, err
+			}
+			return 0, errors.New(clean(string(msg)))
+		default:
+			return 0, errors.New("stream from the parent: bad frame")
+		}
+	}
+	p = p[:min(len(p), f.left)]
+	n, err := f.r.Read(p)
+	f.left -= n
+	if err == io.EOF {
+		err = io.ErrUnexpectedEOF
+	}
+	return n, err
+}
+
+// runBackupTargetChild is the child: it reads the request, does the work
+// and writes the response. It is the only part that talks to the target.
+func runBackupTargetChild(args []string) error {
+	if len(args) > 0 {
+		return errors.New("backup-target-child takes no arguments (it is started by backup-target)")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	in := bufio.NewReaderSize(os.Stdin, 64<<10)
+	resp, err := serveTargetRequest(ctx, in, os.Stderr)
+	if err != nil {
+		resp.Error = err.Error()
+	}
+	if jerr := json.NewEncoder(os.Stdout).Encode(resp); jerr != nil && err == nil {
+		err = jerr
+	}
+	if err != nil {
+		os.Exit(1)
+	}
+	return nil
+}
+
+func readRequest(r io.Reader) (targetRequest, error) {
+	var n [4]byte
+	if _, err := io.ReadFull(r, n[:]); err != nil {
+		return targetRequest{}, fmt.Errorf("read the request: %w", err)
+	}
+	size := binary.BigEndian.Uint32(n[:])
+	if size > maxRequest {
+		return targetRequest{}, errors.New("the request is too large")
+	}
+	data := make([]byte, size)
+	if _, err := io.ReadFull(r, data); err != nil {
+		return targetRequest{}, fmt.Errorf("read the request: %w", err)
+	}
+	var req targetRequest
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		return targetRequest{}, errors.New("the request is not valid")
+	}
+	clear(data)
+	return req, nil
+}
+
+func serveTargetRequest(ctx context.Context, in io.Reader, progress io.Writer) (targetResponse, error) {
+	var resp targetResponse
+	req, err := readRequest(in)
+	if err != nil {
+		return resp, err
+	}
+	key, err := backuprepo.ParseRecoveryKey(req.Key)
+	req.Key = ""
+	if err != nil {
+		return resp, err
+	}
+	store, err := req.Target.Open(ctx)
+	if err != nil {
+		return resp, err
+	}
+	defer store.Close()
+
+	opts := backuprepo.Options{}
+	if req.CacheDir != "" {
+		if err := os.MkdirAll(req.CacheDir, 0o700); err != nil {
+			fmt.Fprintf(progress, "Warning: no local cache (%v); every file is read in full\n", err)
+		} else {
+			opts.CacheDir = req.CacheDir
+		}
+	}
+
+	var r *backuprepo.Repo
+	if req.Op == "init" {
+		r, err = backuprepo.Init(ctx, store, key, opts)
+	} else {
+		r, err = backuprepo.Open(ctx, store, key, opts)
+	}
+	if err != nil {
+		return resp, err
+	}
+	resp.TargetID = r.ID()
+
+	switch req.Op {
+	case "init":
+	case "run":
+		parts := make([]backuprepo.Part, len(req.Parts))
+		for i, p := range req.Parts {
+			fr := &frameReader{r: in}
+			copyPart := func(w io.Writer) error {
+				_, err := io.Copy(w, fr)
+				return err
+			}
+			parts[i] = backuprepo.Part{Name: p.Name}
+			if p.File {
+				parts[i].File = copyPart
+			} else {
+				parts[i].Tar = copyPart
+			}
+		}
+		pr := &progressPrinter{w: progress, every: 10 * time.Second}
+		sum, err := r.Backup(ctx, parts, backuprepo.BackupOptions{Progress: pr.print})
+		if err != nil {
+			return resp, err
+		}
+		resp.Backup = &sum
+	case "list":
+		infos, err := r.Snapshots(ctx)
+		if err != nil {
+			return resp, err
+		}
+		resp.Snapshots = []snapshotRow{}
+		for _, info := range infos {
+			row := snapshotRow{ID: info.ID, Time: info.Time}
+			s, err := r.Snapshot(ctx, info.ID)
+			if err != nil {
+				if ctx.Err() != nil {
+					return resp, ctx.Err()
+				}
+				row.Error = err.Error()
+			} else {
+				row.Host, row.Parts, row.Files, row.Bytes = s.Host, s.Parts, s.Files, s.Bytes
+			}
+			resp.Snapshots = append(resp.Snapshots, row)
+		}
+	case "prune":
+		sum, err := r.Prune(ctx, req.Policy, backuprepo.PruneOptions{DryRun: req.DryRun})
+		if err != nil {
+			return resp, err
+		}
+		resp.Prune, resp.DryRun = &sum, req.DryRun
+	case "check":
+		pr := &progressPrinter{w: progress, every: 10 * time.Second}
+		res, err := r.Check(ctx, backuprepo.CheckOptions{ReadData: req.ReadData, Progress: pr.check})
+		resp.Check = &res
+		if err != nil && !errors.Is(err, backuprepo.ErrCheckFailed) {
+			return resp, err
+		}
+	default:
+		return resp, fmt.Errorf("unknown operation %q", clean(req.Op))
+	}
+	return resp, nil
+}
+
+// progressPrinter writes a progress line at most every so often.
+type progressPrinter struct {
+	w     io.Writer
+	every time.Duration
+	mu    sync.Mutex
+	last  time.Time
+}
+
+func (p *progressPrinter) due() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now()
+	if p.last.IsZero() {
+		p.last = now
+		return false
+	}
+	if now.Sub(p.last) < p.every {
+		return false
+	}
+	p.last = now
+	return true
+}
+
+func (p *progressPrinter) print(b backuprepo.BackupProgress) {
+	if p.due() {
+		fmt.Fprintf(p.w, "… %s: %d files, %s read, %s new, %s uploaded\n", b.Part, b.Files, size(b.Bytes), size(b.NewBytes), size(b.Uploaded))
+	}
+}
+
+func (p *progressPrinter) check(c backuprepo.CheckProgress) {
+	if p.due() {
+		fmt.Fprintf(p.w, "… read %d of %d pieces\n", c.Read, c.Total)
+	}
+}
+
+// cleanWriter passes text on with control characters other than newline
+// and tab replaced, so the child cannot steer the terminal.
+type cleanWriter struct{ w io.Writer }
+
+func (c *cleanWriter) Write(p []byte) (int, error) {
+	q := bytes.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+			return '?'
+		}
+		return r
+	}, p)
+	if _, err := c.w.Write(q); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}

@@ -52,6 +52,12 @@ BACKUP_DIR=$UPDATE_ROOT/backups
 # the last config in home.
 CADDY_DATA=/var/lib/ownpanel-caddy
 MAIL_DATA=/var/lib/ownpanel-mail
+# Backups to a target (ownpaneld backup-target): root reads the parts as
+# their owners and pipes them into a child running as this user, which
+# encrypts and uploads them, so root never talks to the network. Its
+# directory (0700) holds only a cache of which files were unchanged.
+BACKUP_USER=ownpanel-backup
+BACKUP_HOME=/var/lib/ownpanel-backup
 MAIL_ADMIN_ARG="-mail-admin unix:///run/ownpanel-mail/admin.sock"
 # The mail service's web socket, which Caddy passes the mail host's account
 # pages to (see ownpanel-mail.service).
@@ -103,7 +109,8 @@ Options:
   --build-disk SIZE         space reserved for builds, e.g. 20G (default: 15% of the disk,
                             8G to 32G)
   -y, --yes                 do not ask for confirmation (only --purge asks)
-  --uninstall               stop and remove services and binaries; keeps data and settings
+  --uninstall               stop and remove services, binaries and the user ownpanel-backup;
+                            keeps data and settings
   --purge                   with --uninstall: also delete /var/lib/ownpanel, /var/lib/ownpanel-mail
                             (all stored mail), /etc/ownpanel, the users ownpanel,
                             ownpanel-mail, ownpanel-build and caddy and the group
@@ -720,6 +727,8 @@ install_files() {
       useradd --system --user-group --home-dir "$BUILD_HOME" --no-create-home --shell /usr/sbin/nologin "$BUILD_USER"
     usermod -a -G "$BUILD_USER" ownpanel
   fi
+  id -u "$BACKUP_USER" >/dev/null 2>&1 ||
+    useradd --system --user-group --home-dir "$BACKUP_HOME" --no-create-home --shell /usr/sbin/nologin "$BACKUP_USER"
 
   [ "$installed" = 1 ] && systemctl stop ownpaneld ownpanel-mail ownpanel-caddy 2>/dev/null || true
 
@@ -745,6 +754,7 @@ install_files() {
   install -d -m 0755 -o root -g root "$UPDATE_ROOT"
   install -d -m 1770 -o root -g ownpanel "$UPDATE_DIR"
   install -d -m 0700 -o root -g root "$BACKUP_DIR"
+  install -d -m 0700 -o "$BACKUP_USER" -g "$BACKUP_USER" "$BACKUP_HOME"
   migrate_layout
   install -d -m 0755 "$ETC"
   install -m 0644 "$src/deploy/caddy-bootstrap.json" "$ETC/caddy-bootstrap.json"
@@ -1299,6 +1309,17 @@ do_uninstall() {
   if [ -d "$LIB" ]; then
     rm -rf "$LIB"
     say "Removed $LIB"
+  fi
+  # The backup user keeps nothing but a cache; the target settings and the
+  # sealed recovery key stay in $ETC.
+  if id -u "$BACKUP_USER" >/dev/null 2>&1; then
+    pkill -KILL -u "$BACKUP_USER" 2>/dev/null || true
+    userdel "$BACKUP_USER" && say "Removed user $BACKUP_USER"
+  fi
+  if getent group "$BACKUP_USER" >/dev/null; then groupdel "$BACKUP_USER" 2>/dev/null || true; fi
+  if [ -d "$BACKUP_HOME" ]; then
+    rm -rf -- "${BACKUP_HOME:?}"
+    say "Removed $BACKUP_HOME"
   fi
 
   if [ "$opt_purge" = 1 ]; then

@@ -65,9 +65,118 @@ Notes:
 - A backup made with an older version can be restored into a newer one: the database is brought up to date when ownpaneld starts. The other direction is not supported.
 - Every update saves a backup first, in `/var/lib/ownpanel-update/backups/` (`/var/lib/ownpanel/backups/` before the version that moved it). Restore one of those the same way.
 
-## Offsite backups (in progress)
+## Backup targets
 
-Backups to S3, S3-compatible storage or an SFTP server (such as a Hetzner Storage Box) are being built (see issue #158); there is no command or page for them yet. The format they use is fixed already and is described here, so that a backup can always be read again.
+`ownpaneld backup-target` backs the server up to a place off the server: S3 or S3-compatible object storage (AWS, Hetzner Object Storage, Backblaze B2, MinIO), an SFTP server such as a Hetzner Storage Box, or a local directory (a mounted disk). Backups there are encrypted and incremental: after the first run, only new and changed files are sent. Restoring from a target with the command line and scheduled backups in the panel are being built (issue #158).
+
+```sh
+sudo ownpaneld backup-target init  -data /var/lib/ownpanel   # once: set up the target, shows the recovery key
+sudo ownpaneld backup-target run   -data /var/lib/ownpanel   # back up now
+sudo ownpaneld backup-target list  -data /var/lib/ownpanel   # the backups on the target
+sudo ownpaneld backup-target prune -data /var/lib/ownpanel   # remove old ones (7 daily, 4 weekly, 6 monthly)
+sudo ownpaneld backup-target check -data /var/lib/ownpanel   # is every backup complete?
+```
+
+A backup holds the same parts as `ownpaneld backup`: the database, `secret.key`, `sites/`, Caddy's storage, `mail-tls/` and the mail data. Progress and a summary (files, new data, what was uploaded, how long it took) go to standard error, the id of the new backup to standard output; a failure ends with a non-zero exit code and leaves no half backup on the target.
+
+### Settings
+
+The target is described in `/etc/ownpanel/backup-target.conf`. It holds credentials: it must belong to root and have mode 0600, or the command refuses it.
+
+```sh
+sudo install -m 0600 /dev/null /etc/ownpanel/backup-target.conf
+sudo nano /etc/ownpanel/backup-target.conf
+```
+
+One `key = value` per line, `#` starts a comment.
+
+| Key | Kind | |
+|---|---|---|
+| `kind` | all | `s3`, `sftp` or `local` |
+| `endpoint` | s3 | base address of the service, see below; empty for Amazon S3. Must be `https://` (`http://` only on 127.0.0.1/localhost, for testing) |
+| `region` | s3 | required, e.g. `eu-central-1`, `fsn1` |
+| `bucket` | s3 | required; create it first |
+| `prefix` | s3 | optional folder in the bucket, e.g. `server1`, so several servers can share one bucket |
+| `path_style` | s3 | `true` puts the bucket into the path; needed for MinIO and bucket names with dots |
+| `access_key_id`, `secret_access_key` | s3 | the access key |
+| `address` | sftp | `host:port` (port 22 if left out) |
+| `user` | sftp | the SSH user |
+| `password` | sftp | password, or: |
+| `private_key_file` | sftp | an SSH private key (OpenSSH or PEM; mode 0600, owned by root), relative to `/etc/ownpanel` or absolute |
+| `private_key_passphrase` | sftp | if the key is encrypted |
+| `host_key` | sftp | **required**: the server's public key, so nobody in between can pose as the server. Repeat the line for several keys |
+| `root` | sftp | optional directory on the server (must exist), relative to the login directory |
+| `path` | local | absolute path of an existing directory, writable by the user `ownpanel-backup` |
+
+Every key except `host_key` and `private_key_file` can also come from the environment as `OWNPANEL_BACKUP_` plus the key in capitals (for example `OWNPANEL_BACKUP_SECRET_ACCESS_KEY`), which wins over the file. Use `-target <file>` for another settings file. Credentials never appear in the output, in logs or in error messages, and never on the command line (where other users could see them in `ps`).
+
+#### Hetzner Storage Box (SFTP)
+
+A Storage Box speaks SFTP on **port 23**. Turn on SSH support for it (or for a sub-account) in the Hetzner console, create a directory for the backups (for example with `sftp -P 23 u12345@u12345.your-storagebox.de` and `mkdir ownpanel`), then get its host key:
+
+```sh
+ssh-keyscan -p 23 u12345.your-storagebox.de 2>/dev/null
+```
+
+Check the output against the fingerprints Hetzner publishes for Storage Boxes (`ssh-keyscan -p 23 u12345.your-storagebox.de 2>/dev/null | ssh-keygen -lf -`) before you trust it. Put one or more of the lines in as `host_key`:
+
+```
+kind = sftp
+address = u12345.your-storagebox.de:23
+user = u12345
+password = …
+host_key = [u12345.your-storagebox.de]:23 ssh-ed25519 AAAAC3Nza…
+root = ownpanel
+```
+
+With a key instead of the password: add its public half to the Storage Box (`.ssh/authorized_keys` there, or the console), store the private half as `/etc/ownpanel/backup-target-ssh-key` (root, 0600) and write `private_key_file = backup-target-ssh-key`. A sub-account limited to the backup directory keeps the rest of the Storage Box out of reach.
+
+#### S3 and S3-compatible storage
+
+```
+kind = s3
+endpoint = https://fsn1.your-objectstorage.com
+region = fsn1
+bucket = my-backups
+prefix = server1
+access_key_id = …
+secret_access_key = …
+```
+
+| Provider | `endpoint` | `region` |
+|---|---|---|
+| Amazon S3 | leave out | the bucket's region, e.g. `eu-central-1` |
+| Hetzner Object Storage | `https://fsn1.your-objectstorage.com` (or `nbg1`, `hel1`) | `fsn1` (or `nbg1`, `hel1`) |
+| Backblaze B2 | `https://s3.<region>.backblazeb2.com`, e.g. `https://s3.eu-central-003.backblazeb2.com` | `eu-central-003` |
+| MinIO | its address, with `path_style = true` | as set up, often `us-east-1` |
+
+Give the key only what it needs: reading, writing, listing and deleting in that bucket (or prefix). Prune deletes, so object lock or versioning rules that forbid deleting make prune fail; a lifecycle rule that deletes old objects on its own breaks backups.
+
+### The recovery key
+
+`init` sets up the empty target and shows a **recovery key** once. Write it down and keep it somewhere other than this server (a password manager): together with the target settings it is all that is needed to restore on a new server, and without it nobody can read the backups, also not you. `init` refuses a target that is already set up.
+
+So that later runs can open the target without asking, the server keeps the key in `/etc/ownpanel/backup-target.key` (root, 0600), sealed with the panel's `secret.key`; it is never stored readable. For a target set up elsewhere, give the key for one run in `OWNPANEL_BACKUP_RECOVERY_KEY`. To set up a new target, move the old key file away first.
+
+### Clean-up and checks
+
+`prune` keeps the newest backup of each of the last 7 days, 4 weeks and 6 months, and always the newest one; `-keep-last n`, `-keep-daily`, `-keep-weekly` and `-keep-monthly` change that, `-dry-run` only shows what would go. It then deletes every piece no remaining backup uses. `check` reads every backup and checks that all their pieces are on the target; `-read-data` also downloads and decrypts every piece (slow, it reads the whole target).
+
+### Who does what
+
+Run as root, like `ownpaneld backup`: the database is copied by a process running as `ownpanel`, the mail data by one running as `ownpanel-mail`, the sites and `mail-tls` as `ownpanel`, Caddy's storage as `caddy`; root never opens files in those directories itself. Encrypting and uploading happen in a process running as the user `ownpanel-backup` (created by the installer and by updates), which root hands the settings, the recovery key and the data to through a pipe: root itself never connects to the target. That process keeps a cache in `/var/lib/ownpanel-backup/cache` that saves reading unchanged files again (`-cache ""` turns it off); it holds file names and sizes, no content.
+
+| Flag | Default | |
+|---|---|---|
+| `-target` | `/etc/ownpanel/backup-target.conf` | the settings |
+| `-key-file` | `/etc/ownpanel/backup-target.key` | the sealed recovery key |
+| `-data` | `./data` | data directory of the daemon |
+| `-mail-data`, `-caddy-storage`, `-no-mail` | as for `ownpaneld backup` | `run` only |
+| `-cache` | `/var/lib/ownpanel-backup/cache` as root | |
+
+### The format
+
+The format of a target is fixed and described here, so that a backup can always be read again.
 
 A backup target holds only encrypted data:
 

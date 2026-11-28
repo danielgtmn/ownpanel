@@ -3,6 +3,8 @@
 //
 //	ownpaneld [serve] [flags]                    run the daemon
 //	ownpaneld backup -data <dir> -out <file>     write a backup archive (with -mail-data, -no-mail)
+//	ownpaneld backup-target init|run|list|prune|check [flags]
+//	                                             back up to S3, SFTP or a directory
 //	ownpaneld mail [flags]                       run the mail service
 //	ownpaneld build-worker [flags]               run the build service
 //	ownpaneld version                            print the version
@@ -66,6 +68,12 @@ func main() {
 		err = serve(args)
 	case "backup":
 		err = runBackup(args)
+	case "backup-target":
+		err = runBackupTarget(args)
+	case backupTargetChildCommand:
+		err = runBackupTargetChild(args)
+	case backupReadCommand:
+		err = runBackupRead(args)
 	case backupMailCommand:
 		err = runBackupMail(args)
 	case backupDBCommand:
@@ -77,7 +85,7 @@ func main() {
 	case "version":
 		fmt.Println(version)
 	default:
-		err = fmt.Errorf("unknown command %q (use serve, backup, mail, build-worker or version)", cmd)
+		err = fmt.Errorf("unknown command %q (use serve, backup, backup-target, mail, build-worker or version)", cmd)
 	}
 	if err != nil {
 		slog.Error("fatal", "err", err)

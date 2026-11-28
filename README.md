@@ -336,6 +336,10 @@ The archive (mode 0600) holds a consistent copy of the database, all site
 releases, Caddy's certificates and `secret.key`. It can be made while
 everything runs; run it as root so the certificates are readable.
 
+Encrypted, incremental backups to S3, S3-compatible storage or an SFTP server
+such as a Hetzner Storage Box: `sudo ownpaneld backup-target init` and `run`
+(see [Backup and Restore](https://github.com/danielgtmn/ownpanel/wiki/Backup-and-Restore#backup-targets)).
+
 **The backup contains secrets**: with `secret.key` next to the database,
 anyone who has the archive can decrypt the stored DNS API tokens and the
 keys of GitHub connections (and use
