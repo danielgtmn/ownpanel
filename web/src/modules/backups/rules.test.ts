@@ -23,11 +23,13 @@ import {
 import {
   chosenPartsText,
   excludedText,
+  initialParts,
   normalParts,
   progressCounts,
   progressShare,
   progressSteps,
   runPartText,
+  staleText,
 } from './rules.ts'
 import type { BackupProgress, BackupRun } from './api.ts'
 import { recoveryKeyGroups } from '../../shared/backups/index.ts'
@@ -209,7 +211,7 @@ describe('changing a place', () => {
   })
 
   it('sends only what changed', () => {
-    const all = target.parts
+    const all = initialParts(target)
     expect(targetChange(target, target.name, settings, false, all)).toBeNull()
     expect(targetChange(target, 'Offsite', settings, false, all)).toEqual({ name: 'Offsite' })
     expect(targetChange(target, target.name, settings, true, all)).toEqual({ settings })
@@ -218,6 +220,21 @@ describe('changing a place', () => {
     // Nothing but the panel settings is an explicit choice, never left out.
     expect(targetChange(target, target.name, settings, false, [])).toEqual({ parts: ['panel'] })
     expect(targetChange(targetFixture({ parts: ['panel'] }), target.name, settings, false, ['panel'])).toBeNull()
+  })
+
+  it('keeps parts this page does not know', () => {
+    const newer = targetFixture({ parts: ['panel', 'sites', 'calendars'] })
+    expect(initialParts(newer)).toEqual(['panel', 'sites'])
+    expect(targetChange(newer, newer.name, settings, false, ['panel', 'sites'])).toBeNull()
+    expect(targetChange(newer, newer.name, settings, false, ['panel'])).toEqual({ parts: ['panel', 'calendars'] })
+    expect(targetChange(newer, newer.name, settings, false, ['panel', 'sites', 'mail'])).toEqual({
+      parts: ['panel', 'sites', 'mail', 'calendars'],
+    })
+  })
+
+  it('starts a new place with every part, a changed one with its own', () => {
+    expect(initialParts(null)).toEqual(['panel', 'sites', 'mail', 'certificates'])
+    expect(initialParts(targetFixture({ parts: [] }))).toEqual(['panel'])
   })
 
   it('keeps the form open while it saves', () => {
@@ -277,8 +294,18 @@ describe('progress', () => {
   })
 
   it('counts files and new data', () => {
-    expect(progressCounts(progress)).toBe('1,500 files so far, 2.5 MB of it new')
-    expect(progressCounts({ ...progress, files: 1, new_bytes: 0 })).toBe('1 file so far, nothing new yet')
+    expect(progressCounts(progress)).toBe('1,500 files so far in this backup, 2.5 MB of it new')
+    expect(progressCounts({ ...progress, files: 1, new_bytes: 0 })).toBe('1 file so far in this backup, nothing new yet')
+  })
+
+  it('says how old the numbers are once the backup has been quiet for a minute', () => {
+    const at = Date.parse(progress.updated_at)
+    expect(staleText(progress, at + 30_000)).toBeNull()
+    expect(staleText(progress, at + 59_000)).toBeNull()
+    expect(staleText(progress, at + 3 * 60_000)).toBe('Last news from the backup 3 minutes ago.')
+    expect(staleText(progress, at + 65 * 60_000)).toBe('Last news from the backup 1 hour 5 min ago.')
+    expect(staleText(null, at + 3 * 60_000)).toBeNull()
+    expect(staleText({ ...progress, updated_at: '' }, at)).toBeNull()
   })
 })
 

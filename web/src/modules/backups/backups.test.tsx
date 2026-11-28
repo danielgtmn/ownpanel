@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { BackupRun } from './api.ts'
 import { Notices } from './BackupsPage.tsx'
 import { RecoveryKeyView } from '../../shared/backups/index.ts'
@@ -167,9 +167,26 @@ describe('a backup under way', () => {
     expect(html).toMatch(/data-state="done"[^>]*>.*?Panel settings/)
     expect(html).toMatch(/data-state="running"[^>]*aria-current="step"[^>]*>.*?E-mail/)
     expect(html).toMatch(/data-state="waiting"[^>]*>.*?Certificates/)
-    expect(html).toContain('1,500 files so far, 2.5 MB of it new')
+    expect(html).toContain('1,500 files so far in this backup, 2.5 MB of it new')
     expect(html).toContain('3,000 files of the last backup')
     expect(html).toContain('aria-valuenow="50"')
+  })
+
+  it('announces only the heading, not the numbers of every look', () => {
+    const html = card({ running })
+    expect(html.match(/role="status"|aria-live/g)).toEqual(['role="status"'])
+    expect(html).toContain('<strong role="status">Backing up e-mail…</strong>')
+  })
+
+  it('says how old the numbers are when the backup has been quiet', () => {
+    vi.useFakeTimers({ now: Date.parse(running.progress.updated_at) + 4 * 60_000 })
+    try {
+      expect(card({ running })).toContain('Last news from the backup 4 minutes ago.')
+      vi.setSystemTime(Date.parse(running.progress.updated_at) + 10_000)
+      expect(card({ running })).not.toContain('Last news')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('gets ready before the first report, without an estimate', () => {

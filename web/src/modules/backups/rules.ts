@@ -205,7 +205,7 @@ export function settingsFromDraft(draft: Draft): TargetSettings {
   return settings
 }
 
-export type TargetChange = { name?: string; settings?: TargetSettings; parts?: BackupPart[] }
+export type TargetChange = { name?: string; settings?: TargetSettings; parts?: string[] }
 
 // What saving the form changes on an existing place, or null if nothing.
 export function targetChange(
@@ -218,8 +218,11 @@ export function targetChange(
   const change: TargetChange = {}
   if (name !== target.name) change.name = name
   if (settingsChanged) change.settings = settings
-  const chosen = normalParts(parts)
-  if (chosen.join() !== normalParts(target.parts).join()) change.parts = chosen
+  // Parts this page doesn't know (a newer server may back up more) can't be
+  // chosen here; they are kept as they are instead of being dropped.
+  const unknown = target.parts.filter((part) => !isPart(part))
+  const chosen = [...normalParts(parts), ...unknown]
+  if (chosen.join() !== [...normalParts(target.parts), ...unknown].join()) change.parts = chosen
   return change.name !== undefined || change.settings || change.parts ? change : null
 }
 
@@ -247,6 +250,12 @@ export function isPart(name: string): name is BackupPart {
 // The parts in their usual order, always with the panel settings.
 export function normalParts(parts: readonly string[] | null | undefined): BackupPart[] {
   return ALL_PARTS.filter((part) => part === 'panel' || (parts ?? []).includes(part))
+}
+
+// What the form starts with: everything for a new place, so the request
+// always carries the explicit list.
+export function initialParts(target: BackupTarget | null): BackupPart[] {
+  return normalParts(target ? target.parts : ALL_PARTS)
 }
 
 export function partLabel(name: string): string {
@@ -287,9 +296,22 @@ export function progressShare(progress: BackupProgress | null | undefined, expec
   return Math.max(0, Math.min(99, Math.floor((progress.files / expected) * 100)))
 }
 
+// The counts are for the whole backup so far, not for the part under way.
 export function progressCounts(progress: BackupProgress): string {
   const files = progress.files === 1 ? '1 file' : `${progress.files.toLocaleString()} files`
-  return progress.new_bytes > 0 ? `${files} so far, ${formatSize(progress.new_bytes)} of it new` : `${files} so far, nothing new yet`
+  const sofar = `${files} so far in this backup`
+  return progress.new_bytes > 0 ? `${sofar}, ${formatSize(progress.new_bytes)} of it new` : `${sofar}, nothing new yet`
+}
+
+// After about a minute without news from the backup, says how old the
+// numbers on screen are, so they don't look current; otherwise null.
+export const STALE_AFTER_MS = 60_000
+
+export function staleText(progress: BackupProgress | null | undefined, now: number): string | null {
+  if (!progress) return null
+  const updated = new Date(progress.updated_at).getTime()
+  if (!Number.isFinite(updated) || now - updated < STALE_AFTER_MS) return null
+  return `Last news from the backup ${formatDuration(progress.updated_at, new Date(now).toISOString())} ago.`
 }
 
 export function runPartText(part: BackupRunPart): string {

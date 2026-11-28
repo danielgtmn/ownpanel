@@ -89,7 +89,8 @@ export type BackupTarget = {
   repository_id: string
   schedule: Schedule
   retention: Retention
-  parts: BackupPart[]
+  /** Known parts, plus any a newer server knows and this page doesn't: those are kept as they are. */
+  parts: string[]
   next_run: string | null
   last_run: BackupRun | null
   last_success: BackupRun | null
@@ -136,7 +137,8 @@ export async function getBackups(): Promise<BackupStatus> {
     targets: (status.targets ?? []).map((target) => ({
       ...target,
       schedule: { ...target.schedule, times: target.schedule?.times ?? [] },
-      parts: target.parts?.length ? target.parts : [...ALL_PARTS],
+      // Missing: an older server, which backs up everything. Empty: the panel settings only.
+      parts: target.parts ?? [...ALL_PARTS],
     })),
   }
 }
@@ -156,7 +158,7 @@ export function addTarget(input: {
   return request('/backups/targets', { method: 'POST', body: input })
 }
 
-export function updateTarget(id: string, change: { name?: string; settings?: TargetSettings; parts?: BackupPart[] }): Promise<BackupTarget> {
+export function updateTarget(id: string, change: { name?: string; settings?: TargetSettings; parts?: string[] }): Promise<BackupTarget> {
   return request<BackupTarget>(targetPath(id), { method: 'PATCH', body: change })
 }
 

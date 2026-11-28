@@ -20,17 +20,27 @@ export function LeaveOutHint() {
   )
 }
 
+function markAutofocus(element: HTMLElement | null) {
+  element?.setAttribute('autofocus', '')
+}
+
 // What a place backs up. The panel settings are always part of it: they
-// are shown ticked and can't be unticked.
+// are shown ticked and can't be unticked. autoFocus puts the focus (and so
+// the scroll position of the dialog) on the first part that can be chosen:
+// the dialog focuses an element with the autofocus attribute when it opens,
+// which React's autoFocus doesn't write, so the ref sets it.
 export function PartsChoice({
   value,
   disabled,
+  autoFocus,
   onChange,
 }: {
   value: readonly BackupPart[]
   disabled?: boolean
+  autoFocus?: boolean
   onChange: (parts: BackupPart[]) => void
 }) {
+  const first = ALL_PARTS.find((part) => part !== 'panel')
   return (
     <fieldset className="backup-fieldset backup-parts">
       <legend>What is backed up</legend>
@@ -41,6 +51,8 @@ export function PartsChoice({
             <Checkbox
               checked={always || value.includes(part)}
               disabled={disabled || always}
+              autoFocus={autoFocus && part === first ? true : undefined}
+              ref={autoFocus && part === first ? markAutofocus : undefined}
               onCheckedChange={(next) =>
                 onChange(normalParts(next === true ? [...value, part] : value.filter((p) => p !== part)))
               }

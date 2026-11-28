@@ -28,7 +28,7 @@ const TITLE = 'Backups'
 const DESCRIPTION = 'Copies of your sites, e-mail and settings, kept somewhere other than this server.'
 const POLL_BUSY = 3000
 
-type Dialog = { kind: 'add' } | { kind: 'edit'; target: BackupTarget } | null
+type Dialog = { kind: 'add' } | { kind: 'edit'; target: BackupTarget; atParts?: boolean } | null
 
 export function Notices({ status }: { status: BackupStatus }) {
   return (
@@ -243,6 +243,7 @@ export function BackupsPage() {
                   scheduled={status.scheduled}
                   onRun={run}
                   onEdit={(t) => openDialog({ kind: 'edit', target: t })}
+                  onChooseParts={(t) => openDialog({ kind: 'edit', target: t, atParts: true })}
                   onSchedule={setScheduleFor}
                   onTest={test}
                   onRemove={remove}
@@ -268,6 +269,7 @@ export function BackupsPage() {
       <TargetDialog
         open={dialogOpen}
         target={dialog?.kind === 'edit' ? dialog.target : null}
+        atParts={dialog?.kind === 'edit' && dialog.atParts === true}
         first={!status?.recovery_key_set}
         onOpenChange={setDialogOpen}
         onSubmit={save}
