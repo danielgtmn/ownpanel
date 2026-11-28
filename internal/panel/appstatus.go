@@ -388,17 +388,49 @@ func (s *Service) FollowSiteAppLog(ctx context.Context, a Actor, name, version s
 		return err
 	}
 	defer release()
-	ctx, cancel := context.WithTimeout(ctx, AppLogStreamTime)
-	defer cancel()
+	ctx, stop := context.WithTimeout(ctx, AppLogStreamTime)
+	defer stop()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	// Whoever lost access meanwhile (signed out, token deleted, site given
+	// away, version removed) stops getting lines within appLogRecheck.
+	go func() {
+		tick := time.NewTicker(appLogRecheck)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+			fresh, err := s.refreshActor(ctx, a)
+			if err == nil {
+				_, _, err = s.appVersion(ctx, fresh, name, v.Version)
+			}
+			if err != nil && ctx.Err() == nil {
+				cancel(errAccessEnded)
+				return
+			}
+		}
+	}()
 	started(v.Version)
 	err = s.appControl().FollowLog(ctx, app.Site, v.Version, appLogBytes(bytes), func(at, text string) error {
 		return line(AppLogLine{Time: at, Text: text})
 	})
+	if errors.Is(context.Cause(ctx), errAccessEnded) {
+		return errorf(NotFound, "this log is no longer available to you")
+	}
 	if err != nil && ctx.Err() == nil {
 		return appError(err)
 	}
 	return nil
 }
+
+// appLogRecheck is how often a live log checks that its reader may still
+// read it.
+var appLogRecheck = 2 * time.Minute
+
+var errAccessEnded = errors.New("access ended")
 
 // streamLimiter counts the open live logs.
 type streamLimiter struct {

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
 )
@@ -358,4 +359,57 @@ func (c *cancelOnStop) Stop(ctx context.Context, app, version string) (apps.Inst
 		return apps.Instance{}, ctx.Err()
 	}
 	return c.fakeAppControl.Stop(ctx, app, version)
+}
+
+// A live log ends when its reader loses access meanwhile (review L5).
+func TestFollowSiteAppLogEndsWhenAccessEnds(t *testing.T) {
+	w, fa := appWorld(t)
+	ctx := context.Background()
+	old := appLogRecheck
+	appLogRecheck = 20 * time.Millisecond
+	t.Cleanup(func() { appLogRecheck = old })
+	tok, err := w.svc.CreateToken(ctx, bob, "live", "read", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := w.svc.TokenActor(ctx, tok.Secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := make(chan struct{})
+	stream := &blockingFollow{fakeAppControl: fa, opened: opened}
+	w.svc.apps = stream
+	done := make(chan error, 1)
+	go func() {
+		done <- w.svc.FollowSiteAppLog(ctx, reader, "bobsite", "", 0, func(string) {}, func(AppLogLine) error { return nil })
+	}()
+	<-opened
+	select {
+	case err := <-done:
+		t.Fatalf("ended while access still holds: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := w.svc.store.DeleteToken(ctx, bob.UserID, tok.Token.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if KindOf(err) != NotFound {
+			t.Errorf("end: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the live log goes on after the token was deleted")
+	}
+}
+
+// blockingFollow follows until its context ends.
+type blockingFollow struct {
+	*fakeAppControl
+	opened chan struct{}
+}
+
+func (b *blockingFollow) FollowLog(ctx context.Context, _, _ string, _ int, _ func(at, text string) error) error {
+	close(b.opened)
+	<-ctx.Done()
+	return nil
 }
