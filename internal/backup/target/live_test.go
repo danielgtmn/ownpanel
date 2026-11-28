@@ -42,7 +42,7 @@ func TestLiveSFTP(t *testing.T) {
 		t.Skip("OWNPANEL_LIVE_SFTP_ADDR not set")
 	}
 	cfg := Config{
-		Kind: SFTP, Address: addr, User: os.Getenv("OWNPANEL_LIVE_SFTP_USER"),
+		Kind: SFTP, Addr: addr, User: os.Getenv("OWNPANEL_LIVE_SFTP_USER"),
 		Password: os.Getenv("OWNPANEL_LIVE_SFTP_PASSWORD"),
 		HostKeys: hostKeys(os.Getenv("OWNPANEL_LIVE_SFTP_HOSTKEY")), Root: os.Getenv("OWNPANEL_LIVE_SFTP_ROOT"),
 	}

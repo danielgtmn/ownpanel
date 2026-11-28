@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/danielgtmn/depot"
 )
@@ -27,24 +28,21 @@ func parse(t *testing.T, text string) (Config, error) {
 }
 
 func TestParseS3(t *testing.T) {
-	c, err := parse(t, `
-# Hetzner Object Storage
-kind = s3
-endpoint = https://fsn1.your-objectstorage.com
-region   = fsn1
-bucket = backups
-prefix = server1/ownpanel
-path_style = true
-access_key_id = AKID
-secret_access_key = `+secret+`
-`)
+	c, err := parse(t, `{
+  "type": "s3",
+  "endpoint": "https://fsn1.your-objectstorage.com",
+  "region": "fsn1",
+  "bucket": "backups",
+  "prefix": "server1/ownpanel",
+  "path_style": true,
+  "access_key_id": "AKID",
+  "secret_access_key": "`+secret+`"
+}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{Kind: S3, Endpoint: "https://fsn1.your-objectstorage.com", Region: "fsn1", Bucket: "backups",
-		Prefix: "server1/ownpanel", PathStyle: true, AccessKeyID: "AKID", SecretAccessKey: secret}
-	if fmt.Sprint(c.HostKeys) != "[]" || c.Kind != want.Kind || c.Endpoint != want.Endpoint || c.Region != want.Region ||
-		c.Bucket != want.Bucket || c.Prefix != want.Prefix || !c.PathStyle || c.AccessKeyID != want.AccessKeyID || c.SecretAccessKey != secret {
+	if c.Kind != S3 || c.Endpoint != "https://fsn1.your-objectstorage.com" || c.Region != "fsn1" || c.Bucket != "backups" ||
+		c.Prefix != "server1/ownpanel" || !c.PathStyle || c.AccessKeyID != "AKID" || c.SecretAccessKey != secret {
 		t.Fatalf("got %#v", c)
 	}
 	if err := c.Validate(); err != nil {
@@ -53,19 +51,15 @@ secret_access_key = `+secret+`
 }
 
 func TestParseSFTP(t *testing.T) {
-	c, err := parse(t, `kind=sftp
-address = u12345.your-storagebox.de:23
-user = u12345
-private_key_file = /keys/id
-private_key_passphrase = `+secret+`
-host_key = [u12345.your-storagebox.de]:23 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA
-host_key = ssh-rsa AAAAB3NzaC1yc2E
-root = backups
-`)
+	c, err := parse(t, `{"type": "sftp",
+  "addr": "u12345.your-storagebox.de:23", "user": "u12345",
+  "private_key_file": "/keys/id", "private_key_passphrase": "`+secret+`",
+  "host_keys": ["[u12345.your-storagebox.de]:23 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA", "ssh-rsa AAAAB3NzaC1yc2E"],
+  "root": "backups"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Kind != SFTP || c.Address != "u12345.your-storagebox.de:23" || c.User != "u12345" ||
+	if c.Kind != SFTP || c.Addr != "u12345.your-storagebox.de:23" || c.User != "u12345" || c.PrivateKeyFile != "" ||
 		c.PrivateKey != "PRIVATE "+secret || len(c.HostKeys) != 2 || c.Root != "backups" {
 		t.Fatalf("got %#v", c)
 	}
@@ -76,12 +70,15 @@ root = backups
 
 func TestParseErrors(t *testing.T) {
 	for _, tc := range []struct{ text, want string }{
-		{"kind = s3\nkind = sftp", "set twice"},
-		{"kind s3", "expected key = value"},
-		{"acess_key_id = x", "line 1: unknown setting"},
-		{"kind = s3\n" + secret + " = x", "line 2: unknown setting"},
-		{"path_style = maybe", "true or false"},
-		{"private_key_file = /nope", "private_key_file"},
+		{`{"type": "s3"} {}`, "unexpected data"},
+		{`type = s3`, "not valid JSON"},
+		{`{"type": "s3", "acess_key_id": "x"}`, "unknown setting"},
+		{`{"type": "s3", "` + secret + `": "x"}`, "unknown setting"},
+		{`{"type": "s3", "password": "` + secret + ``, "cut off"},
+		{`{"path_style": "` + secret + `"}`, "path_style has the wrong type"},
+		{`{"private_key_file": "/nope"}`, "private_key_file"},
+		{`{"private_key": "` + secret + `"}`, "not inline"},
+		{``, "empty"},
 	} {
 		_, err := parse(t, tc.text)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -91,24 +88,24 @@ func TestParseErrors(t *testing.T) {
 			t.Errorf("%q: error shows the secret: %v", tc.text, err)
 		}
 	}
-	if _, err := Parse(strings.NewReader("private_key_file = x"), nil); err == nil {
+	if _, err := Parse(strings.NewReader(`{"private_key_file": "x"}`), nil); err == nil {
 		t.Error("private_key_file without readFile was accepted")
 	}
-	if _, err := Parse(strings.NewReader(strings.Repeat("# x\n", maxFileSize)), nil); err == nil {
+	if _, err := Parse(strings.NewReader(`{"root": "`+strings.Repeat("x", maxFileSize)+`"}`), nil); err == nil {
 		t.Error("a huge file was accepted")
 	}
 }
 
 func TestValidate(t *testing.T) {
 	s3 := Config{Kind: S3, Region: "r", Bucket: "b", AccessKeyID: "a", SecretAccessKey: secret}
-	sftp := Config{Kind: SFTP, Address: "h:23", User: "u", Password: secret, HostKeys: []string{"ssh-ed25519 AAAA"}}
+	sftp := Config{Kind: SFTP, Addr: "h:23", User: "u", Password: secret, HostKeys: []string{"ssh-ed25519 AAAA"}}
 	for _, tc := range []struct {
 		name string
 		c    Config
 		want string
 	}{
-		{"no kind", Config{}, "kind is missing"},
-		{"bad kind", Config{Kind: secret}, "unknown kind"},
+		{"no type", Config{}, "type is missing"},
+		{"bad type", Config{Kind: secret}, "unknown type"},
 		{"s3 no region", with(s3, func(c *Config) { c.Region = "" }), "region"},
 		{"s3 no bucket", with(s3, func(c *Config) { c.Bucket = "" }), "bucket"},
 		{"s3 no secret", with(s3, func(c *Config) { c.SecretAccessKey = "" }), "secret_access_key"},
@@ -117,13 +114,13 @@ func TestValidate(t *testing.T) {
 		{"s3 path", with(s3, func(c *Config) { c.Endpoint = "https://s3.example.com/bucket" }), "base URL"},
 		{"s3 user", with(s3, func(c *Config) { c.Endpoint = "https://a:" + secret + "@s3.example.com" }), "base URL"},
 		{"s3 prefix", with(s3, func(c *Config) { c.Prefix = "../x" }), "prefix"},
-		{"sftp no host key", with(sftp, func(c *Config) { c.HostKeys = nil }), "host_key is required"},
+		{"sftp no host key", with(sftp, func(c *Config) { c.HostKeys = nil }), "host_keys is required"},
 		{"sftp no auth", with(sftp, func(c *Config) { c.Password = "" }), "password or private_key_file"},
 		{"sftp no user", with(sftp, func(c *Config) { c.User = "" }), "user"},
-		{"sftp bad address", with(sftp, func(c *Config) { c.Address = "user@host" }), "address"},
+		{"sftp bad address", with(sftp, func(c *Config) { c.Addr = "user@host" }), "addr"},
 		{"sftp bad root", with(sftp, func(c *Config) { c.Root = "a/../b" }), "root"},
-		{"local relative", Config{Kind: Local, Path: "backups"}, "absolute"},
-		{"local unclean", Config{Kind: Local, Path: "/a/../b"}, "absolute"},
+		{"local relative", Config{Kind: Local, Dir: "backups"}, "absolute"},
+		{"local unclean", Config{Kind: Local, Dir: "/a/../b"}, "absolute"},
 	} {
 		err := tc.c.Validate()
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -138,9 +135,9 @@ func TestValidate(t *testing.T) {
 		with(s3, func(c *Config) { c.Endpoint = "http://127.0.0.1:9000" }),
 		with(s3, func(c *Config) { c.Endpoint = "http://localhost:9000/" }),
 		sftp,
-		with(sftp, func(c *Config) { c.Address = "host" }),
+		with(sftp, func(c *Config) { c.Addr = "host" }),
 		with(sftp, func(c *Config) { c.Root = "/srv/backups" }),
-		{Kind: Local, Path: "/mnt/backup"},
+		{Kind: Local, Dir: "/mnt/backup"},
 	} {
 		if err := ok.Validate(); err != nil {
 			t.Errorf("%v: %v", ok, err)
@@ -157,7 +154,7 @@ func with(c Config, f func(*Config)) Config {
 func TestNoSecretsInStrings(t *testing.T) {
 	for _, c := range []Config{
 		{Kind: S3, Region: "r", Bucket: "b", AccessKeyID: "a", SecretAccessKey: secret},
-		{Kind: SFTP, Address: "h", User: "u", Password: secret, PrivateKey: secret, PrivateKeyPassphrase: secret, HostKeys: []string{"k"}},
+		{Kind: SFTP, Addr: "h", User: "u", Password: secret, PrivateKey: secret, PrivateKeyPassphrase: secret, HostKeys: []string{"k"}},
 	} {
 		for _, s := range []string{c.String(), fmt.Sprint(c), fmt.Sprintf("%v %+v %#v %s", c, c, c, c), fmt.Sprint(&c)} {
 			if strings.Contains(s, secret) {
@@ -200,7 +197,7 @@ func TestLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	conf := filepath.Join(dir, "target.conf")
-	text := "kind = sftp\naddress = h\nuser = u\nprivate_key_file = id\nhost_key = ssh-ed25519 AAAA\n"
+	text := `{"type": "sftp", "addr": "h", "user": "u", "private_key_file": "id", "host_keys": ["ssh-ed25519 AAAA"]}`
 	if err := os.WriteFile(conf, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +231,7 @@ func TestLoad(t *testing.T) {
 
 func TestOpenLocal(t *testing.T) {
 	dir := t.TempDir()
-	s, err := Config{Kind: Local, Path: dir}.Open(context.Background())
+	s, err := Config{Kind: Local, Dir: dir}.Open(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,11 +243,40 @@ func TestOpenLocal(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "a", "b")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (Config{Kind: Local, Path: filepath.Join(dir, "missing")}).Open(ctx); err == nil {
+	if _, err := (Config{Kind: Local, Dir: filepath.Join(dir, "missing")}).Open(ctx); err == nil {
 		t.Fatal("missing directory opened")
 	}
 	if _, err := (Config{Kind: S3}).Open(ctx); err == nil {
 		t.Fatal("invalid settings opened")
 	}
 	var _ depot.Store = s
+}
+
+func TestRemoveTemp(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	s, err := Config{Kind: Local, Dir: dir}.Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	old := filepath.Join(dir, depot.ReservedPrefix+"cut-off")
+	fresh := filepath.Join(dir, depot.ReservedPrefix+"running")
+	for _, f := range []string{old, fresh} {
+		if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	long := time.Now().Add(-48 * time.Hour)
+	os.Chtimes(old, long, long)
+	n, err := RemoveTemp(ctx, s)
+	if err != nil || n != 1 {
+		t.Fatalf("removed %d: %v", n, err)
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Fatal("a recent temporary file was removed")
+	}
+	if n, err := RemoveTemp(ctx, nopCloser{}); n != 0 || err != nil {
+		t.Fatalf("store without temporary files: %d %v", n, err)
+	}
 }

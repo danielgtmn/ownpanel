@@ -125,7 +125,7 @@ func TestServiceSFTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := Config{
-		Kind: SFTP, Address: addr, User: os.Getenv("DEPOT_TEST_SFTP_USER"), PrivateKey: string(key),
+		Kind: SFTP, Addr: addr, User: os.Getenv("DEPOT_TEST_SFTP_USER"), PrivateKey: string(key),
 		HostKeys: hostKeys(os.Getenv("DEPOT_TEST_SFTP_HOSTKEY")), Root: os.Getenv("DEPOT_TEST_SFTP_ROOT"),
 	}
 	roundTrip(t, cfg)

@@ -81,34 +81,34 @@ A backup holds the same parts as `ownpaneld backup`: the database, `secret.key`,
 
 ### Settings
 
-The target is described in `/etc/ownpanel/backup-target.conf`. It holds credentials: it must belong to root and have mode 0600, or the command refuses it.
+The target is described in `/etc/ownpanel/backup-target.json`. It holds credentials: it must belong to root and have mode 0600, or the command refuses it.
 
 ```sh
-sudo install -m 0600 /dev/null /etc/ownpanel/backup-target.conf
-sudo nano /etc/ownpanel/backup-target.conf
+sudo install -m 0600 /dev/null /etc/ownpanel/backup-target.json
+sudo nano /etc/ownpanel/backup-target.json
 ```
 
-One `key = value` per line, `#` starts a comment.
+It is one JSON object; unknown fields are refused, so a typo does not go unnoticed.
 
-| Key | Kind | |
+| Field | Type | |
 |---|---|---|
-| `kind` | all | `s3`, `sftp` or `local` |
+| `type` | all | `s3`, `sftp` or `local` |
 | `endpoint` | s3 | base address of the service, see below; empty for Amazon S3. Must be `https://` (`http://` only on 127.0.0.1/localhost, for testing) |
 | `region` | s3 | required, e.g. `eu-central-1`, `fsn1` |
 | `bucket` | s3 | required; create it first |
 | `prefix` | s3 | optional folder in the bucket, e.g. `server1`, so several servers can share one bucket |
 | `path_style` | s3 | `true` puts the bucket into the path; needed for MinIO and bucket names with dots |
 | `access_key_id`, `secret_access_key` | s3 | the access key |
-| `address` | sftp | `host:port` (port 22 if left out) |
+| `addr` | sftp | `host:port` (port 22 if left out) |
 | `user` | sftp | the SSH user |
 | `password` | sftp | password, or: |
 | `private_key_file` | sftp | an SSH private key (OpenSSH or PEM; mode 0600, owned by root), relative to `/etc/ownpanel` or absolute |
 | `private_key_passphrase` | sftp | if the key is encrypted |
-| `host_key` | sftp | **required**: the server's public key, so nobody in between can pose as the server. Repeat the line for several keys |
+| `host_keys` | sftp | **required**: a list of the server's public keys, so nobody in between can pose as the server |
 | `root` | sftp | optional directory on the server (must exist), relative to the login directory |
-| `path` | local | absolute path of an existing directory, writable by the user `ownpanel-backup` |
+| `dir` | local | absolute path of an existing directory, writable by the user `ownpanel-backup` |
 
-Every key except `host_key` and `private_key_file` can also come from the environment as `OWNPANEL_BACKUP_` plus the key in capitals (for example `OWNPANEL_BACKUP_SECRET_ACCESS_KEY`), which wins over the file. Use `-target <file>` for another settings file. Credentials never appear in the output, in logs or in error messages, and never on the command line (where other users could see them in `ps`).
+Every field except `host_keys` and `private_key_file` can also come from the environment as `OWNPANEL_BACKUP_` plus the field name in capitals (for example `OWNPANEL_BACKUP_SECRET_ACCESS_KEY`), which wins over the file. Use `-target <file>` for another settings file. Credentials never appear in the output, in logs or in error messages, and never on the command line (where other users could see them in `ps`).
 
 #### Hetzner Storage Box (SFTP)
 
@@ -118,29 +118,33 @@ A Storage Box speaks SFTP on **port 23**. Turn on SSH support for it (or for a s
 ssh-keyscan -p 23 u12345.your-storagebox.de 2>/dev/null
 ```
 
-Check the output against the fingerprints Hetzner publishes for Storage Boxes (`ssh-keyscan -p 23 u12345.your-storagebox.de 2>/dev/null | ssh-keygen -lf -`) before you trust it. Put one or more of the lines in as `host_key`:
+Check the output against the fingerprints Hetzner publishes for Storage Boxes (`ssh-keyscan -p 23 u12345.your-storagebox.de 2>/dev/null | ssh-keygen -lf -`) before you trust it. Put one or more of the lines into `host_keys`:
 
-```
-kind = sftp
-address = u12345.your-storagebox.de:23
-user = u12345
-password = …
-host_key = [u12345.your-storagebox.de]:23 ssh-ed25519 AAAAC3Nza…
-root = ownpanel
+```json
+{
+  "type": "sftp",
+  "addr": "u12345.your-storagebox.de:23",
+  "user": "u12345",
+  "password": "…",
+  "host_keys": ["[u12345.your-storagebox.de]:23 ssh-ed25519 AAAAC3Nza…"],
+  "root": "ownpanel"
+}
 ```
 
-With a key instead of the password: add its public half to the Storage Box (`.ssh/authorized_keys` there, or the console), store the private half as `/etc/ownpanel/backup-target-ssh-key` (root, 0600) and write `private_key_file = backup-target-ssh-key`. A sub-account limited to the backup directory keeps the rest of the Storage Box out of reach.
+With a key instead of the password: add its public half to the Storage Box (`.ssh/authorized_keys` there, or the console), store the private half as `/etc/ownpanel/backup-target-ssh-key` (root, 0600) and write `"private_key_file": "backup-target-ssh-key"`. A sub-account limited to the backup directory keeps the rest of the Storage Box out of reach.
 
 #### S3 and S3-compatible storage
 
-```
-kind = s3
-endpoint = https://fsn1.your-objectstorage.com
-region = fsn1
-bucket = my-backups
-prefix = server1
-access_key_id = …
-secret_access_key = …
+```json
+{
+  "type": "s3",
+  "endpoint": "https://fsn1.your-objectstorage.com",
+  "region": "fsn1",
+  "bucket": "my-backups",
+  "prefix": "server1",
+  "access_key_id": "…",
+  "secret_access_key": "…"
+}
 ```
 
 | Provider | `endpoint` | `region` |
@@ -148,9 +152,15 @@ secret_access_key = …
 | Amazon S3 | leave out | the bucket's region, e.g. `eu-central-1` |
 | Hetzner Object Storage | `https://fsn1.your-objectstorage.com` (or `nbg1`, `hel1`) | `fsn1` (or `nbg1`, `hel1`) |
 | Backblaze B2 | `https://s3.<region>.backblazeb2.com`, e.g. `https://s3.eu-central-003.backblazeb2.com` | `eu-central-003` |
-| MinIO | its address, with `path_style = true` | as set up, often `us-east-1` |
+| MinIO | its address, with `"path_style": true` | as set up, often `us-east-1` |
 
 Give the key only what it needs: reading, writing, listing and deleting in that bucket (or prefix). Prune deletes, so object lock or versioning rules that forbid deleting make prune fail; a lifecycle rule that deletes old objects on its own breaks backups.
+
+#### A local directory
+
+```json
+{"type": "local", "dir": "/mnt/backup/ownpanel"}
+```
 
 ### The recovery key
 
@@ -160,7 +170,7 @@ So that later runs can open the target without asking, the server keeps the key 
 
 ### Clean-up and checks
 
-`prune` keeps the newest backup of each of the last 7 days, 4 weeks and 6 months, and always the newest one; `-keep-last n`, `-keep-daily`, `-keep-weekly` and `-keep-monthly` change that, `-dry-run` only shows what would go. It then deletes every piece no remaining backup uses. `check` reads every backup and checks that all their pieces are on the target; `-read-data` also downloads and decrypts every piece (slow, it reads the whole target).
+`prune` keeps the newest backup of each of the last 7 days, 4 weeks and 6 months, and always the newest one; `-keep-last n`, `-keep-daily`, `-keep-weekly` and `-keep-monthly` change that, `-dry-run` only shows what would go. It then deletes every piece no remaining backup uses. `run` and `prune` also delete what uploads cut off by a crash left on a local or SFTP target more than a day ago. `check` reads every backup and checks that all their pieces are on the target; `-read-data` also downloads and decrypts every piece (slow, it reads the whole target).
 
 ### Who does what
 
@@ -168,7 +178,7 @@ Run as root, like `ownpaneld backup`: the database is copied by a process runnin
 
 | Flag | Default | |
 |---|---|---|
-| `-target` | `/etc/ownpanel/backup-target.conf` | the settings |
+| `-target` | `/etc/ownpanel/backup-target.json` | the settings |
 | `-key-file` | `/etc/ownpanel/backup-target.key` | the sealed recovery key |
 | `-data` | `./data` | data directory of the daemon |
 | `-mail-data`, `-caddy-storage`, `-no-mail` | as for `ownpaneld backup` | `run` only |

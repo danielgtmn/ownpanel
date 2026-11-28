@@ -104,8 +104,8 @@ func TestBackupTargetCommandLine(t *testing.T) {
 		})
 	}
 
-	conf := filepath.Join(etc, "backup-target.conf")
-	if err := os.WriteFile(conf, []byte("# test\nkind = local\npath = "+targetDir+"\n"), 0o600); err != nil {
+	conf := filepath.Join(etc, "backup-target.json")
+	if err := os.WriteFile(conf, []byte(`{"type": "local", "dir": "`+targetDir+`"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	keyFile := filepath.Join(etc, "backup-target.key")
@@ -208,7 +208,15 @@ func TestBackupTargetCommandLine(t *testing.T) {
 	}
 	c.must(cmd("prune", "-keep-last", "1", "-keep-daily", "0", "-keep-weekly", "0", "-keep-monthly", "0")...)
 	list, _ = c.must(cmd("list")...)
-	if strings.Contains(list, id1) || strings.Contains(list, id2) || !strings.Contains(list, strings.TrimSpace(out3)) {
+	// The runs may fall into one second, so which one is "newest" is not
+	// fixed here; exactly one of them is left.
+	left := 0
+	for _, id := range []string{id1, id2, strings.TrimSpace(out3)} {
+		if strings.Contains(list, id) {
+			left++
+		}
+	}
+	if left != 1 {
 		t.Errorf("list after prune:\n%s", list)
 	}
 	c.must(cmd("check", "-read-data")...)
@@ -233,7 +241,7 @@ func TestBackupTargetCommandLine(t *testing.T) {
 func TestBackupTargetChildStream(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	cfg := target.Config{Kind: target.Local, Path: dir}
+	cfg := target.Config{Kind: target.Local, Dir: dir}
 	key := backuprepo.NewRecoveryKey()
 	s, _ := local.New(dir)
 	if _, err := backuprepo.Init(ctx, s, key, backuprepo.Options{}); err != nil {

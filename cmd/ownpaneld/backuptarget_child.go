@@ -342,6 +342,14 @@ func serveTargetRequest(ctx context.Context, in io.Reader, progress io.Writer) (
 		return resp, err
 	}
 	resp.TargetID = r.ID()
+	if req.Op == "run" || req.Op == "prune" {
+		// Leftovers of uploads a crash cut off; only a matter of space.
+		if n, err := target.RemoveTemp(ctx, store); err != nil {
+			fmt.Fprintf(progress, "Warning: could not remove leftovers of interrupted uploads: %v\n", err)
+		} else if n > 0 {
+			fmt.Fprintf(progress, "Removed %d leftovers of interrupted uploads.\n", n)
+		}
+	}
 
 	switch req.Op {
 	case "init":

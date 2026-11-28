@@ -2,46 +2,32 @@
 // object storage, an SFTP server such as a Hetzner Storage Box, or a local
 // directory) and opens a depot.Store from them.
 //
-// The settings come from a file (Parse, Load) in a simple "key = value"
-// format, from environment variables (ApplyEnv), or are built by the panel.
-// Config carries secrets (keys, passwords): String and GoString leave them
-// out, so a Config may be logged; its JSON form keeps them and is meant
-// only for handing the settings to the process that uploads, or for sealing.
+// The settings come from a JSON file (Parse, Load), from environment
+// variables (ApplyEnv), or are built by the panel. Config carries secrets
+// (keys, passwords): String and GoString leave them out, so a Config may be
+// logged; its JSON form keeps them and is meant only for handing the
+// settings to the process that talks to the target, or for sealing.
 //
-// The file format:
+// The file is the JSON form of Config, except that an SFTP private key is
+// given as private_key_file (read by Load) instead of inline:
 //
-//	# comment
-//	kind = s3                 # s3, sftp or local
+//	{"type": "s3", "endpoint": "https://fsn1.your-objectstorage.com",
+//	 "region": "fsn1", "bucket": "my-backups", "prefix": "server1",
+//	 "access_key_id": "…", "secret_access_key": "…"}
 //
-//	# s3
-//	endpoint = https://fsn1.your-objectstorage.com   # empty: Amazon S3
-//	region = fsn1
-//	bucket = my-backups
-//	prefix = server1          # optional
-//	path_style = false        # true for MinIO
-//	access_key_id = …
-//	secret_access_key = …
+//	{"type": "sftp", "addr": "u12345.your-storagebox.de:23", "user": "u12345",
+//	 "password": "…", "host_keys": ["ssh-ed25519 AAAA…"], "root": "ownpanel"}
 //
-//	# sftp
-//	address = u12345.your-storagebox.de:23
-//	user = u12345
-//	password = …              # or private_key_file
-//	private_key_file = /etc/ownpanel/backup-target-ssh-key
-//	private_key_passphrase = …   # optional
-//	host_key = ssh-ed25519 AAAA…   # required; repeatable
-//	root = backups/server1    # optional; must exist
+//	{"type": "local", "dir": "/mnt/backup/ownpanel"}
 //
-//	# local
-//	path = /mnt/backup/ownpanel
-//
-// Keys are lower case; values run to the end of the line, surrounding
-// spaces removed. A key may appear once, except host_key.
+// Unknown fields are refused. A new kind (such as Azure Blob Storage) adds
+// its own fields.
 package target
 
 import (
-	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -52,6 +38,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/danielgtmn/depot"
 	"github.com/danielgtmn/depot/local"
@@ -70,10 +57,10 @@ const (
 )
 
 // DefaultFile is where the command line looks for the target settings.
-const DefaultFile = "/etc/ownpanel/backup-target.conf"
+const DefaultFile = "/etc/ownpanel/backup-target.json"
 
-// EnvPrefix starts the environment variables ApplyEnv reads: the key in
-// upper case after it, such as OWNPANEL_BACKUP_SECRET_ACCESS_KEY.
+// EnvPrefix starts the environment variables ApplyEnv reads: the field name
+// in upper case after it, such as OWNPANEL_BACKUP_SECRET_ACCESS_KEY.
 const EnvPrefix = "OWNPANEL_BACKUP_"
 
 // Limits on what Parse accepts.
@@ -86,7 +73,7 @@ const (
 // Config are the settings of a target. Only the fields of its Kind are
 // used. Fields marked secret never appear in String, GoString or errors.
 type Config struct {
-	Kind Kind `json:"kind"`
+	Kind Kind `json:"type"`
 
 	// S3: Endpoint is the service's base URL ("" means Amazon S3 in
 	// Region); https is required except on a loopback address.
@@ -98,94 +85,90 @@ type Config struct {
 	AccessKeyID     string `json:"access_key_id,omitempty"`
 	SecretAccessKey string `json:"secret_access_key,omitempty"` // secret
 
-	// SFTP: Address is host:port (port 22 if left out). HostKeys are the
+	// SFTP: Addr is host:port (port 22 if left out). HostKeys are the
 	// server's public keys in authorized_keys or known_hosts form; the
-	// server must present one of them.
-	Address              string   `json:"address,omitempty"`
+	// server must present one of them. PrivateKeyFile is only read from a
+	// settings file (Parse puts the key into PrivateKey).
+	Addr                 string   `json:"addr,omitempty"`
 	User                 string   `json:"user,omitempty"`
-	Password             string   `json:"password,omitempty"`               // secret
+	Password             string   `json:"password,omitempty"` // secret
+	PrivateKeyFile       string   `json:"private_key_file,omitempty"`
 	PrivateKey           string   `json:"private_key,omitempty"`            // secret
 	PrivateKeyPassphrase string   `json:"private_key_passphrase,omitempty"` // secret
 	HostKeys             []string `json:"host_keys,omitempty"`
 	Root                 string   `json:"root,omitempty"`
 
-	// Local: Path is an absolute directory that must exist.
-	Path string `json:"path,omitempty"`
+	// Local: Dir is an absolute directory that must exist.
+	Dir string `json:"dir,omitempty"`
 }
 
-// keys of the file format; the value is whether it may repeat.
-var keys = map[string]bool{
-	"kind": false, "endpoint": false, "region": false, "bucket": false, "prefix": false,
-	"path_style": false, "access_key_id": false, "secret_access_key": false,
-	"address": false, "user": false, "password": false, "private_key_file": false,
-	"private_key_passphrase": false, "host_key": true, "root": false, "path": false,
-}
-
-// envKeys are the keys ApplyEnv reads (private_key_file is read by Load,
-// host keys come only from the file).
+// envKeys are the fields ApplyEnv reads (host keys and the private key
+// come only from the file).
 var envKeys = []string{
-	"kind", "endpoint", "region", "bucket", "prefix", "path_style", "access_key_id",
-	"secret_access_key", "address", "user", "password", "private_key_passphrase", "root", "path",
+	"type", "endpoint", "region", "bucket", "prefix", "path_style", "access_key_id",
+	"secret_access_key", "addr", "user", "password", "private_key_passphrase", "root", "dir",
 }
 
-// Parse reads settings in the file format. private_key_file is read with
-// readFile (nil: not allowed). The result is not validated yet.
+// Parse reads a settings file. private_key_file is read with readFile
+// (nil: not allowed); a key inline in the file is refused. The result is
+// not validated yet. Errors never quote the file.
 func Parse(r io.Reader, readFile func(name string) ([]byte, error)) (Config, error) {
-	var c Config
-	seen := map[string]bool{}
-	sc := bufio.NewScanner(io.LimitReader(r, maxFileSize+1))
-	sc.Buffer(make([]byte, 0, 4096), maxFileSize+1)
-	n, total := 0, 0
-	for sc.Scan() {
-		n++
-		total += len(sc.Bytes()) + 1
-		if total > maxFileSize {
-			return Config{}, errors.New("backup target: the settings are too long")
-		}
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		k, v, ok := strings.Cut(line, "=")
-		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
-		if !ok || k == "" {
-			return Config{}, fmt.Errorf("backup target: line %d: expected key = value", n)
-		}
-		repeat, known := keys[k]
-		if !known {
-			return Config{}, fmt.Errorf("backup target: line %d: unknown setting (a typo?)", n)
-		}
-		if seen[k] && !repeat {
-			return Config{}, fmt.Errorf("backup target: line %d: %s is set twice", n, k)
-		}
-		seen[k] = true
-		if k == "private_key_file" {
-			if readFile == nil {
-				return Config{}, fmt.Errorf("backup target: line %d: private_key_file is not allowed here", n)
-			}
-			key, err := readFile(v)
-			if err != nil {
-				return Config{}, fmt.Errorf("backup target: private_key_file: %w", err)
-			}
-			c.PrivateKey = string(key)
-			continue
-		}
-		if err := c.set(k, v); err != nil {
-			return Config{}, fmt.Errorf("backup target: line %d: %w", n, err)
-		}
-	}
-	if err := sc.Err(); err != nil {
-		if errors.Is(err, bufio.ErrTooLong) {
-			return Config{}, errors.New("backup target: the settings are too long")
-		}
+	data, err := io.ReadAll(io.LimitReader(r, maxFileSize+1))
+	if err != nil {
 		return Config{}, fmt.Errorf("backup target: %w", err)
+	}
+	if len(data) > maxFileSize {
+		return Config{}, errors.New("backup target: the settings are too long")
+	}
+	var c Config
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return Config{}, fmt.Errorf("backup target: %s", jsonProblem(err))
+	}
+	if dec.More() {
+		return Config{}, errors.New("backup target: unexpected data after the settings")
+	}
+	if c.PrivateKey != "" {
+		return Config{}, errors.New("backup target: give the SSH key as private_key_file, not inline")
+	}
+	if len(c.HostKeys) > maxHostKeys {
+		return Config{}, errors.New("backup target: too many host_keys")
+	}
+	if c.PrivateKeyFile != "" {
+		if readFile == nil {
+			return Config{}, errors.New("backup target: private_key_file is not allowed here")
+		}
+		key, err := readFile(c.PrivateKeyFile)
+		if err != nil {
+			return Config{}, fmt.Errorf("backup target: private_key_file: %w", err)
+		}
+		c.PrivateKey, c.PrivateKeyFile = string(key), ""
 	}
 	return c, nil
 }
 
+// jsonProblem describes a decoding error without quoting the input (a
+// value pasted at the wrong place must not end up in a log).
+func jsonProblem(err error) string {
+	var syn *json.SyntaxError
+	var typ *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &syn):
+		return fmt.Sprintf("not valid JSON (at byte %d)", syn.Offset)
+	case errors.As(err, &typ):
+		return fmt.Sprintf("%s has the wrong type (want %s)", typ.Field, typ.Type)
+	case strings.HasPrefix(err.Error(), "json: unknown field"):
+		return "unknown setting (a typo?)"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "the settings are empty or cut off"
+	}
+	return "not valid settings"
+}
+
 func (c *Config) set(k, v string) error {
 	switch k {
-	case "kind":
+	case "type":
 		c.Kind = Kind(v)
 	case "endpoint":
 		c.Endpoint = v
@@ -205,23 +188,18 @@ func (c *Config) set(k, v string) error {
 		c.AccessKeyID = v
 	case "secret_access_key":
 		c.SecretAccessKey = v
-	case "address":
-		c.Address = v
+	case "addr":
+		c.Addr = v
 	case "user":
 		c.User = v
 	case "password":
 		c.Password = v
 	case "private_key_passphrase":
 		c.PrivateKeyPassphrase = v
-	case "host_key":
-		if len(c.HostKeys) >= maxHostKeys {
-			return errors.New("too many host keys")
-		}
-		c.HostKeys = append(c.HostKeys, v)
 	case "root":
 		c.Root = v
-	case "path":
-		c.Path = v
+	case "dir":
+		c.Dir = v
 	default:
 		return errors.New("unknown setting")
 	}
@@ -301,13 +279,13 @@ func (c Config) Validate() error {
 	case SFTP:
 		err = c.validateSFTP()
 	case Local:
-		if c.Path == "" || !filepath.IsAbs(c.Path) || filepath.Clean(c.Path) != c.Path {
-			err = errors.New("path must be an absolute, clean directory name")
+		if c.Dir == "" || !filepath.IsAbs(c.Dir) || filepath.Clean(c.Dir) != c.Dir {
+			err = errors.New("dir must be an absolute, clean directory name")
 		}
 	case "":
-		err = errors.New("kind is missing (s3, sftp or local)")
+		err = errors.New("type is missing (s3, sftp or local)")
 	default:
-		err = errors.New("unknown kind (use s3, sftp or local)")
+		err = errors.New("unknown type (use s3, sftp or local)")
 	}
 	if err != nil {
 		return fmt.Errorf("backup target: %w", err)
@@ -349,21 +327,21 @@ func (c Config) validateS3() error {
 
 func (c Config) validateSFTP() error {
 	switch {
-	case c.Address == "":
-		return errors.New("address is missing")
+	case c.Addr == "":
+		return errors.New("addr is missing")
 	case c.User == "":
 		return errors.New("user is missing")
 	case c.Password == "" && c.PrivateKey == "":
 		return errors.New("password or private_key_file is required")
 	case len(c.HostKeys) == 0:
-		return errors.New("host_key is required: the server's public key (see ssh-keyscan)")
+		return errors.New("host_keys is required: the server's public key (see ssh-keyscan)")
 	}
-	host := c.Address
-	if h, _, err := net.SplitHostPort(c.Address); err == nil {
+	host := c.Addr
+	if h, _, err := net.SplitHostPort(c.Addr); err == nil {
 		host = h
 	}
 	if host == "" || strings.ContainsAny(host, " /@") {
-		return errors.New("address must be host or host:port")
+		return errors.New("addr must be host or host:port")
 	}
 	if c.Root != "" {
 		if err := depot.ValidPrefix(strings.TrimPrefix(c.Root, "/")); err != nil {
@@ -381,7 +359,8 @@ func loopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// Store is an opened target. Close it when done.
+// Store is an opened target. Close it when done. Local and SFTP stores
+// also implement depot.TempCleaner (see RemoveTemp).
 type Store interface {
 	depot.Store
 	io.Closer
@@ -405,7 +384,7 @@ func (c Config) Open(ctx context.Context) (Store, error) {
 		return nopCloser{s}, nil
 	case SFTP:
 		s, err := sftp.New(ctx, sftp.Config{
-			Addr: c.Address, User: c.User, Password: c.Password,
+			Addr: c.Addr, User: c.User, Password: c.Password,
 			PrivateKey: []byte(c.PrivateKey), PrivateKeyPassphrase: c.PrivateKeyPassphrase,
 			HostKeys: slices.Clone(c.HostKeys), Root: c.Root,
 		})
@@ -414,12 +393,23 @@ func (c Config) Open(ctx context.Context) (Store, error) {
 		}
 		return s, nil
 	default:
-		s, err := local.New(c.Path)
+		s, err := local.New(c.Dir)
 		if err != nil {
 			return nil, fmt.Errorf("backup target: %w", err)
 		}
-		return nopCloser{s}, nil
+		return s, nil
 	}
+}
+
+// RemoveTemp deletes temporary files that uploads cut off by a crash left
+// on the target more than a day ago, if the store keeps such files (local,
+// SFTP); it returns how many it deleted. Call it before a backup or prune.
+func RemoveTemp(ctx context.Context, s depot.Store) (int, error) {
+	tc, ok := s.(depot.TempCleaner)
+	if !ok {
+		return 0, nil
+	}
+	return tc.RemoveTemp(ctx, 24*time.Hour)
 }
 
 type nopCloser struct{ depot.Store }
@@ -445,11 +435,11 @@ func (c Config) String() string {
 		if root == "" {
 			root = "~"
 		}
-		return fmt.Sprintf("sftp %s@%s in %s", c.User, c.Address, root)
+		return fmt.Sprintf("sftp %s@%s in %s", c.User, c.Addr, root)
 	case Local:
-		return "local directory " + c.Path
+		return "local directory " + c.Dir
 	}
-	return "backup target of unknown kind"
+	return "backup target of unknown type"
 }
 
 // GoString keeps secrets out of %#v.
