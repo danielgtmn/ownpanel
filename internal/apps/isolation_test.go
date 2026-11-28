@@ -133,15 +133,17 @@ func runMode(mode string) {
 				fmt.Println("READABLE", p)
 			}
 		}
-		filepath.WalkDir("/var/lib/ownpanel-apps", func(p string, d os.DirEntry, err error) error {
-			if err == nil && d.Type().IsRegular() {
-				if f, err := os.Open(p); err == nil {
-					f.Close()
-					fmt.Println("READABLE", p)
+		for _, root := range []string{"/var/lib/ownpanel-apps", "/run/ownpanel-apps"} {
+			filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+				if err == nil && d.Type().IsRegular() {
+					if f, err := os.Open(p); err == nil {
+						f.Close()
+						fmt.Println("READABLE", p)
+					}
 				}
-			}
-			return nil
-		})
+				return nil
+			})
+		}
 		fmt.Println("done")
 	case "dialunix":
 		c, err := net.DialTimeout("unix", os.Getenv("OWNPANEL_APPTEST_TARGET"), 3*time.Second)
@@ -1132,12 +1134,18 @@ func TestSecretsStayPrivate(t *testing.T) {
 	// Podman makes the folders above its storage traversable (0711) for the
 	// apps' id ranges; nothing in them can be listed or read by others.
 	var known []string
-	filepath.WalkDir("/var/lib/ownpanel-apps", func(p string, d os.DirEntry, err error) error {
-		if err == nil && d.Type().IsRegular() && len(known) < 400 {
-			known = append(known, p)
-		}
-		return nil
-	})
+	for _, root := range []string{"/var/lib/ownpanel-apps", "/run/ownpanel-apps"} {
+		filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+			// Not the files of the images themselves (anyone may read
+			// what an image holds once inside its 0700 folder, which no
+			// one else can enter), and the container's resolv.conf and
+			// hostname are meant for the app.
+			if err == nil && d.Type().IsRegular() && len(known) < 400 && !strings.Contains(p, "/diff") && !strings.Contains(p, "/merged") {
+				known = append(known, p)
+			}
+			return nil
+		})
+	}
 	for _, name := range []string{"nobody", "ownpanel", "ownpanel-build", "caddy"} {
 		uid, gid, ok := lookupUID(t, name)
 		if !ok {

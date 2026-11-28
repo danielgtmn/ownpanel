@@ -673,12 +673,15 @@ func (w *Worker) crashed(v *version, now time.Time, msg string) {
 	w.setState(v, state, msg)
 }
 
+// setState moves a version to state. msg, when not empty, becomes its
+// message; the last problem stays visible after it runs again, until the
+// version is stopped or run anew (resetLocked).
 func (w *Worker) setState(v *version, state, msg string) {
 	if v.state != state {
 		v.since = w.cfg.Now()
 	}
 	v.state = state
-	if msg != "" || state == apps.StateRunning || state == apps.StateStarting || state == apps.StateStopped {
+	if msg != "" || state == apps.StateStopped {
 		v.message = msg
 	}
 	w.notifyLocked()

@@ -91,7 +91,34 @@ func (p *Podman) Check(ctx context.Context, maxApps int) (RuntimeInfo, error) {
 	if need := int64(maxApps) * IDsPerApp; n < need {
 		return info, unavailable(apps.UnavailableRuntime, "the app user has %d subordinate user ids (/etc/subuid); %d apps need %d", n, maxApps, need)
 	}
+	p.tighten()
 	return info, nil
+}
+
+// tighten takes the bits for others off the files Podman leaves in the top
+// of its storage: its database of containers (with their variables) and
+// its lock files, which it makes 0644 whatever the umask. The folders above
+// them must stay traversable for the apps' id ranges (Podman makes them
+// 0711, so an app's root can reach its copy of the image), so these files
+// themselves must not be readable. The folders of each container and layer
+// are 0700 already.
+func (p *Podman) tighten() {
+	storage := p.base().Storage
+	for _, dir := range []string{storage, filepath.Join(storage, "overlay-containers"), filepath.Join(storage, "overlay-images"), filepath.Join(storage, "overlay-layers"), filepath.Join(storage, "libpod")} {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			info, err := e.Info()
+			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 == 0 {
+				continue
+			}
+			if err := os.Chmod(filepath.Join(dir, e.Name()), info.Mode().Perm()&0o700); err != nil {
+				p.Log.Warn("making a file of podman private", "file", e.Name(), "err", err)
+			}
+		}
+	}
 }
 
 // psEntry is what the service reads of `podman ps --format json`.
@@ -150,6 +177,7 @@ func (p *Podman) Start(ctx context.Context, s Start) error {
 		}
 		return err
 	}
+	p.tighten()
 	return nil
 }
 
@@ -293,5 +321,6 @@ func (p *Podman) LoadImage(ctx context.Context, file string) (string, error) {
 		return "", err
 	}
 	out, err := p.podman(ctx, 30*time.Minute, "load", "--quiet", "--input", file)
+	p.tighten()
 	return strings.TrimSpace(string(out)), err
 }

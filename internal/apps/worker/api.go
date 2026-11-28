@@ -212,7 +212,7 @@ func (w *Worker) RunVersion(ctx context.Context, app, ver string, spec apps.Spec
 
 func (w *Worker) resetLocked(v *version) {
 	v.retryAt, v.backoff, v.crashes = time.Time{}, 0, nil
-	v.exitCode, v.oom = 0, false
+	v.exitCode, v.oom, v.message = 0, false, ""
 	w.setState(v, apps.StateStarting, "")
 }
 
