@@ -378,6 +378,11 @@ func TestRefusedDockerfiles(t *testing.T) {
 		"bind":    "FROM docker.io/library/node:24-slim\nRUN --mount=type=bind,source=/,target=/host ls /host\n",
 		"cache":   "FROM docker.io/library/node:24-slim\nRUN --mount=type=cache,target=/c,source=../../.. ls /c\n",
 		"git":     "FROM docker.io/library/node:24-slim\nADD git@example.com:acme/x.git /x\n",
+		// The review of #176: what Buildah's parser reads differently.
+		"empty continuation":   "FROM docker.io/library/node:24-slim\nRUN \\\n\n--network=host true\n",
+		"comment continuation": "FROM docker.io/library/node:24-slim\nRUN \\\n# x\n--mount=type=bind,source=/,target=/h ls /h\n",
+		"bom escape":           "\xef\xbb\xbf# escape=`\nFROM docker.io/library/node:24-slim\nRUN `\n--network=host true\n",
+		"syntax":               "# syntax=docker/dockerfile:1\nFROM docker.io/library/node:24-slim\n",
 	} {
 		b, log := buildImage(t, bc, "iso-img-refused", map[string]string{"Dockerfile": df}, "", build.Limits{}, nil)
 		if b.State != build.StateFailed || b.Reason != build.ReasonImage {
