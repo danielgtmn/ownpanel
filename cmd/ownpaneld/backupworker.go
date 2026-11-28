@@ -228,9 +228,12 @@ func (w *backupWorker) run(ctx context.Context) error {
 func (w *backupWorker) backUp(ctx context.Context, key string, it workItem, st *workerState) worker.Result {
 	res := worker.Result{ID: it.id, Target: it.t.ID, Trigger: it.trigger, StartedAt: w.now().UTC()}
 	w.writeStatus(*st, &worker.Running{ID: it.id, Target: it.t.ID, Trigger: it.trigger, StartedAt: res.StartedAt})
+	// Errors are scrubbed of the target's secrets and the recovery key
+	// before they are logged or reported: a library may quote them.
+	scrub := func(text string) string { return worker.Scrub(text, it.t.Target, key) }
 	fail := func(err error) worker.Result {
 		res.Status, res.FinishedAt = worker.Failed, w.now().UTC()
-		res.Error, res.Code = truncate(clean(err.Error()), worker.MaxErrorLen), worker.CodeOf(err)
+		res.Error, res.Code = scrub(err.Error()), worker.CodeOf(err)
 		if ctx.Err() != nil {
 			res.Error, res.Code = "stopped before it was done (the service was stopped or ran out of time)", worker.CodeStopped
 		}
@@ -261,14 +264,19 @@ func (w *backupWorker) backUp(ctx context.Context, key string, it workItem, st *
 	res.Files, res.Bytes, res.NewBytes, res.Uploaded = s.Files, s.Bytes, s.NewBytes, s.Uploaded
 	res.Skipped, res.SkippedFirst = s.Skipped, worker.SkippedOf(s.SkippedFirst)
 	if resp.TargetID != it.t.RepositoryID {
+		// Not this target's backups: its retention rule is not applied
+		// to them, and the run counts as failed, so the admins hear of it.
+		res.Status = worker.Failed
 		res.Error = "the target holds other backups than when it was set up (were its settings changed?)"
 		res.Code = worker.CodeOtherBackups
+		res.FinishedAt = w.now().UTC()
+		return res
 	}
 
 	presp, err := w.runChild(ctx, targetRequest{Op: "prune", Target: it.t.Target, Key: key, Policy: it.t.Retention.Policy()}, nil)
 	switch {
 	case err != nil:
-		res.Error = truncate("the backup worked, but removing old backups failed: "+clean(err.Error()), worker.MaxErrorLen)
+		res.Error = scrub("the backup worked, but removing old backups failed: " + err.Error())
 		res.Code, res.Cause = worker.CodePruneFailed, worker.CodeOf(err)
 	case presp.Prune != nil:
 		res.Pruned = len(presp.Prune.Removed)
@@ -303,7 +311,13 @@ func (w *backupWorker) takeRequest() (id, target string, ok bool) {
 		slog.Error("could not take the backup request", "err", err)
 		return "", "", false
 	}
-	defer os.Remove(dst)
+	// RemoveAll does not follow links, also inside a folder put there in
+	// place of the request.
+	defer func() {
+		if err := os.RemoveAll(dst); err != nil {
+			slog.Error("could not remove a backup request that was taken", "path", dst, "err", err)
+		}
+	}()
 	fi, err := os.Lstat(dst)
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() > worker.MaxRequestSize {
 		slog.Warn("refused a backup request that is not valid")
@@ -359,14 +373,23 @@ func (w *backupWorker) readJob(ctx context.Context) (worker.Job, error) {
 	if err != nil {
 		return worker.Job{}, err
 	}
-	if !fi.Mode().IsRegular() || fi.Size() > worker.MaxJobSize {
-		return worker.Job{}, errors.New("the backup job is not a regular file of a sane size")
-	}
-	if uid, _, _ := ownerOf(fi); os.Geteuid() == 0 && uid != w.panelUID {
-		return worker.Job{}, errors.New("the backup job does not belong to the panel's user")
+	root := os.Geteuid() == 0
+	if err := checkJobFile(fi, root, w.panelUID); err != nil {
+		return worker.Job{}, err
 	}
 	var buf bytes.Buffer
-	if err := readAsOwner(ctx, &limitWriter{w: &buf, n: worker.MaxJobSize}, path, path, ""); err != nil {
+	out := &limitWriter{w: &buf, n: worker.MaxJobSize}
+	if root {
+		// Read by a child running as the panel's user, whoever owns the
+		// file by now: root never opens a file in the panel's directory.
+		run, err := asUser(ctx, w.panelUID, w.panelGID, "reading the backup job as the panel's user", backupReadCommand, "-path", path)
+		if err == nil {
+			err = run(out)
+		}
+		if err != nil {
+			return worker.Job{}, fmt.Errorf("read the backup job: %w", err)
+		}
+	} else if err := readPath(out, path, ""); err != nil {
 		return worker.Job{}, fmt.Errorf("read the backup job: %w", err)
 	}
 	box, err := panelBox(ctx, w.dataDir)
@@ -374,6 +397,27 @@ func (w *backupWorker) readJob(ctx context.Context) (worker.Job, error) {
 		return worker.Job{}, err
 	}
 	return worker.OpenJob(box, buf.Bytes())
+}
+
+// checkJobFile refuses a job that is not a regular file of a sane size
+// and, as root, one the panel's user does not own (root's own included).
+func checkJobFile(fi fs.FileInfo, root bool, panelUID uint32) error {
+	if !fi.Mode().IsRegular() || fi.Size() > worker.MaxJobSize {
+		return errors.New("the backup job is not a regular file of a sane size")
+	}
+	if !root {
+		return nil
+	}
+	uid, _, ok := ownerOf(fi)
+	switch {
+	case !ok:
+		return errors.New("the owner of the backup job is unknown")
+	case uid == 0:
+		return errors.New("the backup job belongs to root, not to the panel's user; refused")
+	case uid != panelUID:
+		return errors.New("the backup job does not belong to the panel's user")
+	}
+	return nil
 }
 
 func (w *backupWorker) statePath() string { return filepath.Join(w.state, "state.json") }

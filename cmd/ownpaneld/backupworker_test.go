@@ -1,12 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -225,6 +229,122 @@ func TestBackupWorkerRequests(t *testing.T) {
 	data, _ := os.ReadFile(e.w.statePath())
 	if err := json.Unmarshal(data, &ws); err != nil || len(ws.Runs) != 3 {
 		t.Fatalf("%v %d", err, len(ws.Runs))
+	}
+}
+
+// A target that holds another repository: no clean-up there, and the
+// run fails so the admins are told.
+func TestBackupWorkerOtherRepository(t *testing.T) {
+	e := newWorkerEnv(t)
+	e.writeJob(t)
+	e.repo = worker.NewRunID() // the child now reports another id
+	body, _ := worker.FormatRequest(worker.NewRunID(), "t1")
+	os.WriteFile(filepath.Join(e.panel, worker.RequestFile), body, 0o640)
+	if err := e.run(t); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range e.reqs {
+		if r.Op == "prune" {
+			t.Fatal("pruned another repository")
+		}
+	}
+	st := e.status(t)
+	if len(st.Runs) != 1 || st.Runs[0].Status != worker.Failed || st.Runs[0].Code != worker.CodeOtherBackups {
+		t.Fatalf("%+v", st.Runs)
+	}
+}
+
+// Errors are reported and logged without the target's secrets or the
+// recovery key.
+func TestBackupWorkerScrubsErrors(t *testing.T) {
+	e := newWorkerEnv(t)
+	e.writeJob(t)
+	e.fail = errors.New("PUT failed: signature very-secret-key; key " + e.key)
+	var logged bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	defer slog.SetDefault(old)
+	body, _ := worker.FormatRequest(worker.NewRunID(), "t1")
+	os.WriteFile(filepath.Join(e.panel, worker.RequestFile), body, 0o640)
+	e.run(t)
+	st := e.status(t)
+	if len(st.Runs) != 1 || !strings.Contains(st.Runs[0].Error, "PUT failed") {
+		t.Fatalf("%+v", st.Runs)
+	}
+	raw, _ := os.ReadFile(filepath.Join(e.panel, worker.StatusFile))
+	for _, out := range []string{string(raw), logged.String()} {
+		if strings.Contains(out, "very-secret-key") || strings.Contains(out, e.key) {
+			t.Fatalf("secret in %q", out)
+		}
+	}
+	if !strings.Contains(logged.String(), "[hidden]") {
+		t.Fatalf("log %q", logged.String())
+	}
+}
+
+// A folder (holding a link) in place of request.json is refused and
+// removed without following the link.
+func TestBackupWorkerRequestFolder(t *testing.T) {
+	e := newWorkerEnv(t)
+	e.writeJob(t)
+	secretDir := t.TempDir()
+	secret := filepath.Join(secretDir, "keep")
+	os.WriteFile(secret, []byte("x"), 0o600)
+	req := filepath.Join(e.panel, worker.RequestFile)
+	os.Mkdir(req, 0o750)
+	os.Symlink(secretDir, filepath.Join(req, "link"))
+	os.WriteFile(filepath.Join(req, "f"), []byte("y"), 0o600)
+	if err := e.run(t); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.reqs) != 0 {
+		t.Fatal("ran for a folder")
+	}
+	if _, err := os.Lstat(req); err == nil {
+		t.Fatal("folder left in the requests")
+	}
+	if _, err := os.Stat(secret); err != nil {
+		t.Fatal("followed the link")
+	}
+	left, _ := filepath.Glob(filepath.Join(e.w.state, "request.*"))
+	if len(left) != 0 {
+		t.Fatalf("left %v in the state", left)
+	}
+}
+
+type fakeFileInfo struct {
+	fs.FileInfo
+	mode fs.FileMode
+	size int64
+	uid  uint32
+}
+
+func (f fakeFileInfo) Mode() fs.FileMode { return f.mode }
+func (f fakeFileInfo) Size() int64       { return f.size }
+func (f fakeFileInfo) Sys() any          { return &syscall.Stat_t{Uid: f.uid} }
+
+func TestCheckJobFile(t *testing.T) {
+	for _, c := range []struct {
+		fi   fakeFileInfo
+		root bool
+		ok   bool
+	}{
+		{fakeFileInfo{size: 10, uid: 1000}, true, true},
+		{fakeFileInfo{size: 10, uid: 0}, true, false},    // root's own file is refused
+		{fakeFileInfo{size: 10, uid: 1001}, true, false}, // someone else's
+		{fakeFileInfo{size: 10, uid: 1001}, false, true}, // not root: the user's own files
+		{fakeFileInfo{mode: fs.ModeSymlink, uid: 1000}, true, false},
+		{fakeFileInfo{size: worker.MaxJobSize + 1, uid: 1000}, true, false},
+	} {
+		if err := checkJobFile(c.fi, c.root, 1000); (err == nil) != c.ok {
+			t.Errorf("%+v root=%v: %v", c.fi, c.root, err)
+		}
+	}
+}
+
+func TestAsUserRefusesRoot(t *testing.T) {
+	if _, err := asUser(context.Background(), 0, 0, "reading"); err == nil {
+		t.Fatal("ran a child as root")
 	}
 }
 

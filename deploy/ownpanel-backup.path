@@ -5,7 +5,9 @@ Description=Watch for "back up now" from the ownpanel web interface
 # ownpaneld (user ownpanel) writes the request; ownpanel-backup.service
 # (root) checks it, removes it and runs the backup. PathExists also picks up
 # a request that arrived while a backup was running or the machine was
-# shutting down.
+# shutting down. The timer's runs take a request up too; one that waits
+# longer than 15 minutes while no backup runs is shown as stuck in the
+# panel and replaced by the next "back up now".
 PathChanged=/var/lib/ownpanel-backup-worker/requests/request.json
 PathExists=/var/lib/ownpanel-backup-worker/requests/request.json
 Unit=ownpanel-backup.service

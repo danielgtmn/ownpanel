@@ -7,9 +7,11 @@ import (
 	"net"
 	"strings"
 	"syscall"
+	"unicode"
 
 	"github.com/danielgtmn/depot/s3"
 	backuprepo "github.com/danielgtmn/ownpanel/internal/backup/repo"
+	"github.com/danielgtmn/ownpanel/internal/backup/target"
 )
 
 // Codes of errors from the process that talks to a target and of failed
@@ -183,4 +185,25 @@ func CodeFor(err error) string {
 		return CodeDenied
 	}
 	return ""
+}
+
+// Scrub makes error text safe to log and keep: the secrets of c and the
+// recovery key are replaced, control characters become spaces, and it is
+// cut to MaxErrorLen.
+func Scrub(text string, c target.Config, key string) string {
+	for _, secret := range []string{c.SecretAccessKey, c.Password, c.PrivateKey, c.PrivateKeyPassphrase, key} {
+		if len(secret) >= 4 {
+			text = strings.ReplaceAll(text, secret, "[hidden]")
+		}
+	}
+	text = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, text)
+	if len(text) > MaxErrorLen {
+		text = strings.ToValidUTF8(text[:MaxErrorLen], "") + "…"
+	}
+	return strings.TrimSpace(text)
 }

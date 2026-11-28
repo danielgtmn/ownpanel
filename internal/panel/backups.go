@@ -512,21 +512,7 @@ func backupSchedule(in BackupSchedule) (BackupSchedule, error) {
 // scrubBackupError makes text from a target safe to keep and show: no
 // secrets of c or the recovery key, no control characters, not too long.
 func scrubBackupError(text string, c target.Config, key string) string {
-	for _, secret := range []string{c.SecretAccessKey, c.Password, c.PrivateKeyPassphrase, key} {
-		if len(secret) >= 4 {
-			text = strings.ReplaceAll(text, secret, "[hidden]")
-		}
-	}
-	text = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, text)
-	if len(text) > worker.MaxErrorLen {
-		text = strings.ToValidUTF8(text[:worker.MaxErrorLen], "") + "…"
-	}
-	return strings.TrimSpace(text)
+	return worker.Scrub(text, c, key)
 }
 
 // backupFailure turns an error of BackupTargets into one for people: a
