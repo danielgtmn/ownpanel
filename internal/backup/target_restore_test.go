@@ -428,6 +428,7 @@ func restoreStreams(t *testing.T, l Layout, parts []string, files ...tfile) (Tar
 // the backup: text that stays inside its part can still lead out of it.
 func TestRestoreTargetFollowsLinks(t *testing.T) {
 	site := []tfile{{name: "sites", dir: true}, {name: "sites/a", dir: true}, {name: "sites/a/y", link: "."}}
+	pdir, qdir := tfile{name: "sites/p", dir: true}, tfile{name: "sites/p/q", dir: true}
 	for _, c := range []struct {
 		name  string
 		files []tfile
@@ -437,6 +438,13 @@ func TestRestoreTargetFollowsLinks(t *testing.T) {
 		{"out of the data directory", []tfile{{name: "sites/a/out", link: "y/y/y/../../../outside"}}, "outside"},
 		{"through a link to the part", []tfile{{name: "sites/a/up", link: ".."}, {name: "sites/a/x", link: "up/../.."}}, "outside"},
 		{"loop", []tfile{{name: "sites/a/l1", link: "l2"}, {name: "sites/a/l2", link: "l1"}}, "too many links"},
+		// On a file system that ignores case or Unicode normalization, y is
+		// Y: the link to the part, and secret.key would be the data
+		// directory's. Refused everywhere.
+		{"through a name the backup does not have", []tfile{pdir, qdir, {name: "sites/p/q/Y", link: "../.."}, {name: "sites/p/q/x", link: "y/../secret.key"}}, "outside"},
+		{"through another normalization", []tfile{pdir, qdir, {name: "sites/p/q/e\u0301", link: "../.."}, {name: "sites/p/q/x", link: "\u00e9/../secret.key"}}, "outside"},
+		{"down from a name the backup does not have", []tfile{pdir, qdir, {name: "sites/p/q/Y", link: "../.."}, {name: "sites/p/q/x", link: "y/p/q"}}, ""},
+		{"dangling", []tfile{pdir, {name: "sites/p/x", link: "releases/r1"}}, ""},
 		{"inside", []tfile{{name: "sites/a/b", dir: true}, {name: "sites/a/b/f", body: "f"}, {name: "sites/a/x", link: "y/y/b/../b/f"}, {name: "sites/a/z", link: "x"}}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -521,10 +529,24 @@ func TestRestoreTargetKeepsJournalsOfOtherDatabase(t *testing.T) {
 		t.Errorf("-wal %q, removed %v", got, rep.Removed)
 	}
 	for _, j := range dbJournals {
+		for _, name := range []string{"mail.db" + j, strings.ToUpper("mail.db" + j)} {
+			_, err := restoreStreams(t, testLayout(t), []string{MailDir},
+				tfile{name: "mail", dir: true}, tfile{name: "mail/" + name, body: "x"})
+			if err == nil || !strings.Contains(err.Error(), "journal") {
+				t.Errorf("%s: err = %v", name, err)
+			}
+		}
+	}
+}
+
+// Names directly in a destination that one file system may take for the
+// same name are refused: the checks above compare names as they are.
+func TestRestoreTargetTopNamesThatMayBeSame(t *testing.T) {
+	for _, pair := range [][2]string{{"Messages", "messages"}, {"e\u0301", "\u00e9"}} {
 		_, err := restoreStreams(t, testLayout(t), []string{MailDir},
-			tfile{name: "mail", dir: true}, tfile{name: "mail/mail.db" + j, body: "x"})
-		if err == nil || !strings.Contains(err.Error(), "journal") {
-			t.Errorf("%s: err = %v", j, err)
+			tfile{name: "mail", dir: true}, tfile{name: "mail/" + pair[0], dir: true}, tfile{name: "mail/" + pair[1], body: "x"})
+		if err == nil || !strings.Contains(err.Error(), "same name") {
+			t.Errorf("%q: err = %v", pair, err)
 		}
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/danielgtmn/ownpanel/internal/backup/repo"
 )
@@ -427,8 +428,13 @@ func (d *destination) addTop(top string) error {
 		return nil
 	}
 	for _, j := range dbJournals {
-		if d.database != "" && top == d.database+j {
+		if d.database != "" && strings.EqualFold(top, d.database+j) {
 			return fmt.Errorf("restore: the backup holds the database journal %q", top)
+		}
+	}
+	for _, o := range d.top {
+		if mayBeSame(top, o) {
+			return fmt.Errorf("restore: %q and %q may be the same name on this file system", top, o)
 		}
 	}
 	if len(d.top) >= maxTop {
@@ -440,6 +446,23 @@ func (d *destination) addTop(top string) error {
 	d.topSet[top] = true
 	d.top = append(d.top, top)
 	return nil
+}
+
+// mayBeSame reports whether two different names may be one name on a file
+// system that ignores case (APFS, ext4 with casefold, ZFS) or Unicode
+// normalization (APFS). Without tables for either, a name with letters
+// outside ASCII counts as possibly the same as any other.
+func mayBeSame(a, b string) bool {
+	return strings.EqualFold(a, b) || !isASCII(a) || !isASCII(b)
+}
+
+func isASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
 
 // linkInside reports whether a link at p (a slash path in the snapshot)
@@ -579,7 +602,14 @@ func (t *tree) follow(link *node, name string, top map[string]bool, budget *int)
 				// Something already in the destination: unknown.
 				return outside
 			}
-			// A file of the backup, or nothing: the file system stops here.
+			// A file of the backup, or nothing: the file system stops here,
+			// unless it ignores case or Unicode normalization and finds a
+			// folder or link of the backup under this name. Going down from
+			// there stays inside (every link is checked from where it is),
+			// but going up does not: so nothing may be left to follow up.
+			if slices.Contains(stack, "..") {
+				return outside
+			}
 			return nil
 		case k.isLink:
 			if hops++; hops > maxLinkHops {
