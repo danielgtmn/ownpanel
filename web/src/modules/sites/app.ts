@@ -254,6 +254,12 @@ export function keepNewest(lines: AppLogLine[], max: number, maxChars = Infinity
   return start > 0 ? lines.slice(start) : lines
 }
 
+/** How much output is kept, as "64 KB" or "10 MB". */
+export function formatLogSize(bytes: number): string {
+  if (bytes < 1024 ** 2) return `${Math.max(1, Math.round(bytes / 1024))} KB`
+  return formatMemory(bytes)
+}
+
 /** Parses a "line" event of the live output; null for anything else. */
 export function parseLogEvent(data: string): AppLogLine | null {
   try {

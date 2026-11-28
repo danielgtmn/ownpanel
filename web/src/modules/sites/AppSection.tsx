@@ -6,6 +6,7 @@ import { errorMessage, isNotFound } from '../../shared/api/index.ts'
 import { Section, StatusBadge } from '../../shared/ui/index.ts'
 import {
   appStateText,
+  formatLogSize,
   getAppLog,
   getSiteApp,
   keepNewest,
@@ -249,8 +250,8 @@ function AppOutput({ site, version }: { site: string; version: AppVersion }) {
       ) : null}
       {note ? <p className="muted">{note}</p> : null}
       <p className="muted">
-        Values of secret variables are hidden. The output is kept up to{' '}
-        {Math.round(version.limits.log_bytes / 1024 ** 2)} MB; older output is dropped.
+        Values of secret variables are hidden. The output is kept up to {formatLogSize(version.limits.log_bytes)}; older
+        output is dropped.
       </p>
     </section>
   )

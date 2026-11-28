@@ -5,6 +5,7 @@ import {
   atText,
   formatCpu,
   formatMemory,
+  formatLogSize,
   keepNewest,
   lastProblemText,
   parseLogEvent,
@@ -126,6 +127,11 @@ describe('the output of an app', () => {
     // Also by size: long lines push out old ones before the line count does.
     const long = Array.from({ length: 5 }, (_, i) => ({ time: 't', text: String(i).repeat(100) }))
     expect(keepNewest(long, 10, 250).map((l) => l.text[0])).toEqual(['3', '4'])
+  })
+
+  it('says how much output is kept', () => {
+    expect(formatLogSize(64 * 1024)).toBe('64 KB')
+    expect(formatLogSize(10 * 1024 ** 2)).toBe('10 MB')
   })
 
   it('shows what the app printed as text, never as markup', () => {
