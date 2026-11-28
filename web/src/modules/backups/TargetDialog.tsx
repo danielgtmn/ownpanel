@@ -9,7 +9,8 @@ import { Textarea } from '@ui-sdk/react/textarea'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { CopyIcon, FormDialog, PasswordField, StatusBadge, copyText } from '../../shared/ui/index.ts'
-import { testSettings, testTarget, type BackupTarget, type TestResult } from './api.ts'
+import { testSettings, testTarget, type BackupPart, type BackupTarget, type TestResult } from './api.ts'
+import { PartsChoice } from './PartsChoice.tsx'
 import {
   draftFromTarget,
   emptyDraft,
@@ -19,6 +20,7 @@ import {
   settingsFromDraft,
   storageBoxHost,
   mayClose,
+  initialParts,
   validateDraft,
   type Draft,
   type DraftErrors,
@@ -345,10 +347,17 @@ type FieldsProps = {
   change: (patch: Partial<Draft>) => void
 }
 
-export type SaveRequest = { name: string; settings: ReturnType<typeof settingsFromDraft>; settingsChanged: boolean }
+export type SaveRequest = {
+  name: string
+  settings: ReturnType<typeof settingsFromDraft>
+  settingsChanged: boolean
+  parts: BackupPart[]
+}
 
 type FormProps = {
   target: BackupTarget | null
+  /** Opened to choose what is backed up: starts there. */
+  atParts: boolean
   onSubmit: (request: SaveRequest) => Promise<void>
   onSavingChange: (saving: boolean) => void
 }
@@ -357,11 +366,12 @@ function secretsEntered(draft: Draft): boolean {
   return draft.provider === 's3' ? draft.secretAccessKey !== '' : draft.password !== '' || draft.privateKey.trim() !== ''
 }
 
-function TargetForm({ target, onSubmit, onSavingChange }: FormProps) {
+function TargetForm({ target, atParts, onSubmit, onSavingChange }: FormProps) {
   const editing = target !== null
   const stored = target ? (target.credentials_set ?? []) : null
   const [initial] = useState(() => (target ? draftFromTarget(target) : emptyDraft()))
   const [draft, setDraft] = useState<Draft>(initial)
+  const [parts, setParts] = useState<BackupPart[]>(() => initialParts(target))
   const [errors, setErrors] = useState<DraftErrors>({})
   const [busy, setBusy] = useState<'test' | 'save' | null>(null)
   const [result, setResult] = useState<TestResult | null>(null)
@@ -421,7 +431,7 @@ function TargetForm({ target, onSubmit, onSavingChange }: FormProps) {
     setBusy('save')
     onSavingChange(true)
     try {
-      await onSubmit({ name: draft.name.trim(), settings: settingsFromDraft(draft), settingsChanged })
+      await onSubmit({ name: draft.name.trim(), settings: settingsFromDraft(draft), settingsChanged, parts })
     } catch (error) {
       setErrors({ form: errorMessage(error) })
       setBusy(null)
@@ -458,6 +468,7 @@ function TargetForm({ target, onSubmit, onSavingChange }: FormProps) {
         onChange={(name) => change({ name })}
       />
       {draft.provider === 's3' ? <CloudFields {...fieldsProps} /> : <ServerFields {...fieldsProps} />}
+      <PartsChoice value={parts} disabled={busy !== null} autoFocus={atParts} onChange={setParts} />
       {result ? <TestOutcome result={result} /> : null}
       {errors.form ? <FormError message={errors.form} /> : null}
       <div className="form-actions">
@@ -476,12 +487,13 @@ function TargetForm({ target, onSubmit, onSavingChange }: FormProps) {
 type TargetDialogProps = {
   open: boolean
   target: BackupTarget | null
+  atParts?: boolean
   first: boolean
   onOpenChange: (open: boolean) => void
   onSubmit: (request: SaveRequest) => Promise<void>
 }
 
-export function TargetDialog({ open, target, first, onOpenChange, onSubmit }: TargetDialogProps) {
+export function TargetDialog({ open, target, atParts = false, first, onOpenChange, onSubmit }: TargetDialogProps) {
   const [saving, setSaving] = useState(false)
   let description = 'Backups are encrypted on this server before they leave it. The storage only ever sees scrambled data.'
   if (target) description = 'Changes are tested before they are saved. They must lead to the same place, with the same backups.'
@@ -489,7 +501,7 @@ export function TargetDialog({ open, target, first, onOpenChange, onSubmit }: Ta
   return (
     <FormDialog open={open} onOpenChange={(next, details) => (mayClose(next, saving) ? onOpenChange(next) : details.cancel())}
       title={target ? `Change ${target.name}` : 'Where should backups go?'} description={description}>
-      <TargetForm target={target} onSubmit={onSubmit} onSavingChange={setSaving} />
+      <TargetForm target={target} atParts={atParts} onSubmit={onSubmit} onSavingChange={setSaving} />
     </FormDialog>
   )
 }

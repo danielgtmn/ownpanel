@@ -192,7 +192,7 @@ export function ScheduleDialog({ target, onClose, onSubmit }: ScheduleDialogProp
       onOpenChange={(open) => {
         if (!open) onClose()
       }}
-      title="When to back up"
+      title="Schedule and keeping"
       description={shown ? `When ${shown.name} gets a backup, and which ones stay there.` : ''}
     >
       {shown ? <ScheduleForm target={shown} onSubmit={onSubmit} /> : null}

@@ -19,6 +19,7 @@ import {
   type BackupTarget,
 } from './api.ts'
 import { explainError, isBusy, targetChange } from './rules.ts'
+import { LeaveOutHint } from './PartsChoice.tsx'
 import { ScheduleDialog, type ScheduleChange } from './ScheduleDialog.tsx'
 import { TargetCard } from './TargetCard.tsx'
 import { TargetDialog, type SaveRequest } from './TargetDialog.tsx'
@@ -27,7 +28,7 @@ const TITLE = 'Backups'
 const DESCRIPTION = 'Copies of your sites, e-mail and settings, kept somewhere other than this server.'
 const POLL_BUSY = 3000
 
-type Dialog = { kind: 'add' } | { kind: 'edit'; target: BackupTarget } | null
+type Dialog = { kind: 'add' } | { kind: 'edit'; target: BackupTarget; atParts?: boolean } | null
 
 export function Notices({ status }: { status: BackupStatus }) {
   return (
@@ -127,14 +128,14 @@ export function BackupsPage() {
 
   async function save(request: SaveRequest) {
     if (dialog?.kind === 'edit') {
-      const change = targetChange(dialog.target, request.name, request.settings, request.settingsChanged)
+      const change = targetChange(dialog.target, request.name, request.settings, request.settingsChanged, request.parts)
       if (change) await updateTarget(dialog.target.id, change)
       setDialogOpen(false)
       toast.success(`${request.name} was saved.`)
       await reload()
     } else {
       try {
-        const added = await addTarget({ name: request.name, settings: request.settings })
+        const added = await addTarget({ name: request.name, settings: request.settings, parts: request.parts })
         setDialogOpen(false)
         // Shown above the pages, so it survives this page being left meanwhile.
         if (added.recovery_key) showRecoveryKey(added.recovery_key)
@@ -242,11 +243,13 @@ export function BackupsPage() {
                   scheduled={status.scheduled}
                   onRun={run}
                   onEdit={(t) => openDialog({ kind: 'edit', target: t })}
+                  onChooseParts={(t) => openDialog({ kind: 'edit', target: t, atParts: true })}
                   onSchedule={setScheduleFor}
                   onTest={test}
                   onRemove={remove}
                 />
               ))}
+              <LeaveOutHint />
             </div>
           ) : (
             <EmptyState
@@ -266,6 +269,7 @@ export function BackupsPage() {
       <TargetDialog
         open={dialogOpen}
         target={dialog?.kind === 'edit' ? dialog.target : null}
+        atParts={dialog?.kind === 'edit' && dialog.atParts === true}
         first={!status?.recovery_key_set}
         onOpenChange={setDialogOpen}
         onSubmit={save}
