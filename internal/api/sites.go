@@ -19,6 +19,8 @@ func (s *Server) siteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/sites/{name}", s.deleteSite)
 	mux.HandleFunc("POST /api/sites/{name}/deployments", s.deploy)
 	mux.HandleFunc("POST /api/sites/{name}/rollback", s.rollback)
+	mux.HandleFunc("GET /api/sites/{name}/backup-versions", s.siteBackupVersions)
+	mux.HandleFunc("POST /api/sites/{name}/backup-versions/restore", s.restoreSiteVersion)
 	mux.HandleFunc("GET "+panel.PreviewPermissionPath, s.previewCertificateAllowed)
 }
 
@@ -156,4 +158,28 @@ func (s *Server) siteIcon(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Length", strconv.Itoa(len(icon.Data)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(icon.Data)
+}
+
+// siteBackupVersions lists the versions of a site that are in backups but
+// no longer on the server.
+func (s *Server) siteBackupVersions(w http.ResponseWriter, r *http.Request) {
+	timeouts.Extend(w) // it looks through every backup on every target
+	v, err := s.Panel.SiteBackupVersions(r.Context(), actorOf(r), r.PathValue("name"))
+	if err != nil {
+		writeFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+// restoreSiteVersion adds a version from a backup as a new version that is
+// not live; it answers like publishing one.
+func (s *Server) restoreSiteVersion(w http.ResponseWriter, r *http.Request) {
+	var body panel.RestoreSiteVersionInput
+	if !decodeJSON(w, r, &body, `{"target": "…", "backup": "…", "version": "…"}`) {
+		return
+	}
+	timeouts.Extend(w) // a large version comes over the network
+	p, err := s.Panel.RestoreSiteVersion(r.Context(), actorOf(r), r.PathValue("name"), body)
+	writePublication(w, p, err)
 }

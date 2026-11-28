@@ -142,6 +142,9 @@ type Service struct {
 	// syncMu serializes Sync so concurrent changes cannot load configs out
 	// of order.
 	syncMu sync.Mutex
+	// siteJobs are the scans of and restores from backups per site in
+	// flight (backupsites.go).
+	siteJobs siteJobs
 	// unhealthyRetry is how soon Run retries while the web server is out of
 	// sync. A field so tests can lower it.
 	unhealthyRetry time.Duration
@@ -361,6 +364,9 @@ type Site struct {
 	// PreviewAddresses: versions can be opened on their own address (an
 	// admin has set a domain for previews).
 	PreviewAddresses bool `json:"preview_addresses"`
+	// Backups: older versions can be looked for in backups (backup targets
+	// are set up). Only set when a single site is read (Site).
+	Backups bool `json:"backups,omitempty"`
 }
 
 // Version is one kept release of a site.
@@ -377,6 +383,9 @@ type Version struct {
 	// preview of (0 for none); it is removed when the pull request is
 	// closed, unless it was made live.
 	PullRequest int `json:"pull_request,omitempty"`
+	// RestoredFrom is the id of the version in a backup this one was
+	// restored from ("" if it was not restored).
+	RestoredFrom string `json:"restored_from,omitempty"`
 }
 
 func (s *Service) view(site store.Site) Site {
@@ -438,7 +447,11 @@ func (s *Service) Site(ctx context.Context, a Actor, name string) (Site, error) 
 	if err != nil {
 		return Site{}, err
 	}
-	return s.view(site), nil
+	v := s.view(site)
+	if ok, _ := backupVersionsOpen(a, site); ok && !a.ReadOnly {
+		v.Backups = s.siteBackupsAvailable(ctx)
+	}
+	return v, nil
 }
 
 // SaveSite creates a site (owned by the actor) or replaces its domains. If
@@ -545,6 +558,13 @@ func (s *Service) DeleteSite(ctx context.Context, a Actor, name string) error {
 	if a.Sites != nil {
 		return errorf(Forbidden, "this access token is limited to certain sites and cannot delete sites")
 	}
+	// A restore from a backup that is still running would otherwise add its
+	// version to a new site of the same name created meanwhile. Holding its
+	// slot also keeps a restore from starting while the site goes away.
+	if !s.siteJobs.start("restore " + name) {
+		return errorf(Conflict, "a version of this site is being restored from a backup; delete the site when that is done")
+	}
+	defer s.siteJobs.done("restore " + name)
 	if err := s.store.DeleteSite(ctx, name); err != nil {
 		return storeError(err)
 	}

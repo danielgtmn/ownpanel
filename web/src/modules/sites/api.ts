@@ -1,5 +1,5 @@
 import { request } from '../../shared/api/index.ts'
-import type { Publication, Site } from './types.ts'
+import type { BackupVersion, BackupVersions, Publication, Site } from './types.ts'
 
 const sitePath = (name: string) => `/sites/${encodeURIComponent(name)}`
 
@@ -26,4 +26,15 @@ export function publishArchive(name: string, file: Blob, live = true): Promise<P
 
 export function makeLive(name: string, release: string): Promise<Site> {
   return request<Site>(`${sitePath(name)}/rollback`, { method: 'POST', body: { release } })
+}
+
+export function getBackupVersions(name: string): Promise<BackupVersions> {
+  return request<BackupVersions>(`${sitePath(name)}/backup-versions`)
+}
+
+export function restoreBackupVersion(name: string, version: BackupVersion): Promise<Publication> {
+  return request<Publication>(`${sitePath(name)}/backup-versions/restore`, {
+    method: 'POST',
+    body: { target: version.target, backup: version.backup, version: version.id },
+  })
 }

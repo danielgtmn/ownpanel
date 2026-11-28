@@ -28,6 +28,7 @@ type fakeTargets struct {
 	calls  []string
 	keys   []string
 	snaps  []BackupSnapshot
+	sites  fakeSiteBackups
 	// For RestoreMailbox (mailrestore_test.go).
 	mailboxFail error
 	mailboxGate chan struct{}

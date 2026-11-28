@@ -8,6 +8,8 @@
 //	                                       ever having been made live
 //	<base>/<site>/tags/<release-id>        a tag (e.g. the preview of a pull
 //	                                       request), while it is not live
+//	<base>/<site>/restored/<release-id>    the id of the version in a backup
+//	                                       this release was restored from
 //
 // The web server serves "current". Switching releases is one atomic rename of
 // a symlink, so a deployment or rollback never exposes a half-written site
@@ -73,6 +75,9 @@ func (e *archiveError) Error() string        { return e.err.Error() }
 func (e *archiveError) Unwrap() error        { return e.err }
 func (e *archiveError) Is(target error) bool { return target == ErrBadArchive }
 
+// ErrEmptyArchive is the ErrBadArchive of an archive without any file.
+var ErrEmptyArchive = errors.New("archive contains no files")
+
 func badArchive(format string, args ...any) error {
 	return &archiveError{fmt.Errorf(format, args...)}
 }
@@ -116,6 +121,7 @@ func (m *Manager) siteDir(site string) string     { return filepath.Join(m.Base,
 func (m *Manager) releasesDir(site string) string { return filepath.Join(m.Base, site, "releases") }
 func (m *Manager) pendingDir(site string) string  { return filepath.Join(m.Base, site, "pending") }
 func (m *Manager) tagsDir(site string) string     { return filepath.Join(m.Base, site, "tags") }
+func (m *Manager) restoredDir(site string) string { return filepath.Join(m.Base, site, "restored") }
 
 // Root is the path the web server serves for a site.
 func (m *Manager) Root(site string) string { return filepath.Join(m.Base, site, "current") }
@@ -153,14 +159,14 @@ func (m *Manager) Releases(site string) []string {
 // Unpacking stops when ctx is done (reading the upload already fails when
 // the request goes away).
 func (m *Manager) Deploy(ctx context.Context, site string, archive io.Reader) (string, error) {
-	return m.add(ctx, site, archive, true, "")
+	return m.add(ctx, site, archive, addOptions{live: true})
 }
 
 // Add extracts an archive as a new release like Deploy, but leaves the live
 // release as it is. The new release is marked as pending until it is made
 // live with Rollback.
 func (m *Manager) Add(ctx context.Context, site string, archive io.Reader) (string, error) {
-	return m.add(ctx, site, archive, false, "")
+	return m.add(ctx, site, archive, addOptions{})
 }
 
 // AddTagged is Add for a release with a tag (ValidTag). Of the releases
@@ -171,7 +177,51 @@ func (m *Manager) AddTagged(ctx context.Context, site string, archive io.Reader,
 	if !ValidTag(tag) {
 		return "", fmt.Errorf("%q is not a valid tag", tag)
 	}
-	return m.add(ctx, site, archive, false, tag)
+	return m.add(ctx, site, archive, addOptions{tag: tag})
+}
+
+// AddRestored adds a version restored from a backup: tarStream is an
+// uncompressed tar stream of the release's files (no folder around them),
+// from is the id the version had in the backup. It is untrusted like an
+// upload and goes through the same unpacking (only files and folders, names
+// checked, limits, everything below the release), but it is taken as it
+// is: a single top-level folder is not unwrapped, it was a folder of the
+// site. Like Add, the new release is pending; RestoredFrom tells from.
+func (m *Manager) AddRestored(ctx context.Context, site string, tarStream io.Reader, from string) (string, error) {
+	if !ValidReleaseID(from) {
+		return "", fmt.Errorf("%q is not a valid version", from)
+	}
+	return m.add(ctx, site, tarStream, addOptions{restoredFrom: from})
+}
+
+var releaseIDRe = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,99}$`)
+
+// ValidReleaseID reports whether id can be the id of a release: letters,
+// digits, '.', '_' and '-', not starting with a dot, at most 100
+// characters (newReleaseID makes "20060102T150405.000Z-abcdef").
+func ValidReleaseID(id string) bool { return releaseIDRe.MatchString(id) }
+
+// ReleaseTime is when a release was made, from its id; zero if the id
+// does not tell.
+func ReleaseTime(id string) time.Time {
+	if len(id) < stampLen {
+		return time.Time{}
+	}
+	t, err := time.Parse("20060102T150405.000Z", id[:stampLen])
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
+// RestoredFrom returns the id the release had in the backup it was
+// restored from, "" if it was not restored.
+func (m *Manager) RestoredFrom(site, id string) string {
+	b, err := os.ReadFile(filepath.Join(m.restoredDir(site), id))
+	if err != nil || !ValidReleaseID(string(b)) {
+		return ""
+	}
+	return string(b)
 }
 
 var tagRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -246,7 +296,18 @@ func (m *Manager) RemoveTagged(site, tag string) ([]string, error) {
 	return removed, errors.Join(errs...)
 }
 
-func (m *Manager) add(ctx context.Context, site string, archive io.Reader, live bool, tag string) (string, error) {
+// addOptions say how add puts a release in place.
+type addOptions struct {
+	// live: make it live at once; otherwise it is pending.
+	live bool
+	// tag marks it (AddTagged).
+	tag string
+	// restoredFrom: a plain tar stream restored from a backup (AddRestored).
+	restoredFrom string
+}
+
+func (m *Manager) add(ctx context.Context, site string, archive io.Reader, o addOptions) (string, error) {
+	live, tag := o.live, o.tag
 	relDir := m.releasesDir(site)
 	if err := os.MkdirAll(relDir, 0o755); err != nil {
 		return "", err
@@ -259,7 +320,16 @@ func (m *Manager) add(ctx context.Context, site string, archive io.Reader, live 
 	}
 	defer os.Remove(spool.Name())
 	defer spool.Close()
-	if _, err := io.Copy(spool, archiveReader{archive}); err != nil {
+	src := io.Reader(archiveReader{archive})
+	if o.restoredFrom != "" {
+		// Uploads are bounded by the request; a restored stream by the
+		// most an unpacked release may hold.
+		src = &streamLimit{r: src, left: maxTarStream(), err: errTooLarge()}
+	}
+	if _, err := io.Copy(spool, src); err != nil {
+		if errors.Is(err, ErrBadArchive) && o.restoredFrom != "" {
+			return "", err
+		}
 		return "", fmt.Errorf("could not read the upload: %w", err)
 	}
 
@@ -273,7 +343,12 @@ func (m *Manager) add(ctx context.Context, site string, archive io.Reader, live 
 	}
 	defer os.RemoveAll(tmp) // no-op once renamed
 
-	if err := extract(ctx, tmp, spool); err != nil {
+	if o.restoredFrom != "" {
+		err = extractTar(ctx, tmp, spool)
+	} else {
+		err = extract(ctx, tmp, spool)
+	}
+	if err != nil {
 		return "", err
 	}
 	if !live {
@@ -289,9 +364,16 @@ func (m *Manager) add(ctx context.Context, site string, archive io.Reader, live 
 			}
 		}
 	}
+	if o.restoredFrom != "" {
+		if err := m.markRestored(site, id, o.restoredFrom); err != nil {
+			_ = os.Remove(filepath.Join(m.pendingDir(site), id))
+			return "", err
+		}
+	}
 	if err := os.Rename(tmp, filepath.Join(relDir, id)); err != nil {
 		_ = os.Remove(filepath.Join(m.pendingDir(site), id))
 		_ = os.Remove(filepath.Join(m.tagsDir(site), id))
+		_ = os.Remove(filepath.Join(m.restoredDir(site), id))
 		return "", err
 	}
 	if live {
@@ -312,6 +394,13 @@ func (m *Manager) markPending(site, id string) error {
 		return err
 	}
 	return f.Close()
+}
+
+func (m *Manager) markRestored(site, id, from string) error {
+	if err := os.MkdirAll(m.restoredDir(site), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(m.restoredDir(site), id), []byte(from), 0o644)
 }
 
 func (m *Manager) markTag(site, id, tag string) error {
@@ -427,10 +516,10 @@ func (m *Manager) prune(site string) {
 	m.removeStaleMarkers(site)
 }
 
-// removeStaleMarkers removes pending markers and tags of releases that no
-// longer exist.
+// removeStaleMarkers removes pending markers, tags and restore markers of
+// releases that no longer exist.
 func (m *Manager) removeStaleMarkers(site string) {
-	for _, dir := range []string{m.pendingDir(site), m.tagsDir(site)} {
+	for _, dir := range []string{m.pendingDir(site), m.tagsDir(site), m.restoredDir(site)} {
 		markers, _ := os.ReadDir(dir)
 		for _, e := range markers {
 			if _, err := os.Lstat(filepath.Join(m.releasesDir(site), e.Name())); errors.Is(err, fs.ErrNotExist) {
@@ -654,13 +743,41 @@ func (u *unpacker) untar(upload io.Reader) error {
 		return badArchive("archive is not a gzipped tar file: %w", err)
 	}
 	defer gz.Close()
+	return u.untarPlain(gz)
+}
 
-	// Entry contents are counted exactly below. This bounds the rest of the
-	// decompressed stream (headers, extended headers, padding), which the tar
-	// reader consumes on its own.
+// maxTarStream bounds a whole tar stream: the contents are counted exactly
+// by the unpacker, this covers the rest (headers, extended headers,
+// padding), which the tar reader consumes on its own.
+func maxTarStream() int64 {
+	return MaxUnpackedBytes + int64(MaxFiles)*tarEntryOverhead + tarTrailer
+}
+
+// extractTar unpacks an uncompressed tar stream into dir as it is (no
+// folder unwrapped).
+func extractTar(ctx context.Context, dir string, stream io.ReadSeeker) error {
+	if _, err := stream.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	u := &unpacker{ctx: ctx, root: root}
+	if err := u.untarPlain(ctxReader{ctx, stream}); err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		return err
+	}
+	return checkHasFile(dir)
+}
+
+func (u *unpacker) untarPlain(stream io.Reader) error {
 	limit := &streamLimit{
-		r:    gz,
-		left: MaxUnpackedBytes + int64(MaxFiles)*tarEntryOverhead + tarTrailer,
+		r:    stream,
+		left: maxTarStream(),
 		err:  errTooLarge(),
 	}
 	tr := tar.NewReader(limit)
@@ -888,8 +1005,13 @@ func finishRelease(dir string) error {
 		}
 	}
 
+	return checkHasFile(dir)
+}
+
+// checkHasFile rejects a release without any file.
+func checkHasFile(dir string) error {
 	hasFile := false
-	err = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -903,7 +1025,7 @@ func finishRelease(dir string) error {
 		return err
 	}
 	if !hasFile {
-		return badArchive("archive contains no files")
+		return &archiveError{ErrEmptyArchive}
 	}
 	return nil
 }

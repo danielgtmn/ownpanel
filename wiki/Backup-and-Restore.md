@@ -278,6 +278,12 @@ The panel runs without root and never backs up itself. Like updates, it leaves f
 
 Testing a target, setting it up and listing its backups happen in the panel itself, through the same process the worker uses, running as the panel's user.
 
+### Restoring a site version from the panel
+
+Whoever may publish to a site can get back a version of it that is no longer on the server but still in a backup (see [[Sites and Publishing|Sites-and-Publishing#getting-an-older-version-back-from-a-backup]]). It is added as a new version that is not live; nothing on the server is overwritten.
+
+It goes the way listing backups does, never through root: the panel starts the same process that talks to the target (`ownpaneld backup-target-child`), as its own user, with the target's settings and the recovery key on a pipe. To find versions it reads the lists of files of every backup (only the part `sites/<site>/releases/`); to restore one, it writes the version's files as a tar stream to a second pipe. The panel trusts nothing that comes back: ids are checked, and the stream is unpacked like an uploaded archive (only files and folders, names inside the version, the size and file limits of a release) before the version is put in place. A restore runs for at most an hour. It is recorded in the activity log (`site.restore-version`).
+
 ### Restore one mailbox
 
 On a mailbox's row (**Mail** → the domain → **Restore from backup**), choose a backup and a name for a new folder (default `Restored <today's date>`). The mail the mailbox had in that backup is put back below the new folder, with its folders (`Restored 2026-11-28/INBOX`, `Restored 2026-11-28/Projects/…`), read and other marks and received dates. Nothing in the mailbox is overwritten or deleted; restoring the same backup into the same folder again adds nothing. Messages that were marked as deleted in the backup are left out. The restore runs in the background with its progress on the mailbox's row, and ends with an entry in the activity log (`mail.mailbox.restored`, or `mail.mailbox.restore-failed`/`-cancelled`).
@@ -291,5 +297,3 @@ On a mailbox's row (**Mail** → the domain → **Restore from backup**), choose
 - The work stops as soon as the fetched mail passes 20 GB, and free space is checked while the index is fetched and while the file for the mail service is written, not only while messages are fetched. The backup's index is read only from plain tables, with each value at most 1 MB and for at most ten minutes; otherwise the messages go into one folder without marks.
 - The list of backups on the restore dialog is kept for 30 seconds per mailbox, and only one is made at a time, as making it reads every backup target.
 - A restore lives in the panel's memory: after a restart of the panel it is gone from the page, but an import that had started goes on and shows under the mailbox's imports.
-
-Not covered yet: restoring a site version from the panel (issue #165).
