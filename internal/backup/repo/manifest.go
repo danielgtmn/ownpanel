@@ -5,12 +5,14 @@ import (
 	"cmp"
 	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"iter"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -21,7 +23,10 @@ import (
 
 // Limits on manifests, pages and the names in them.
 const (
-	maxPathLen      = 4096
+	// maxPathLen bounds a whole path (64 KiB, far beyond what Linux lets a
+	// program name in one call, so deep trees still fit); maxSegmentLen one
+	// name in it, as on every common file system.
+	maxPathLen      = 64 << 10
 	maxSegmentLen   = 255
 	maxLinkLen      = 4096
 	maxParts        = 64
@@ -29,10 +34,39 @@ const (
 	maxHostLen      = 255
 	maxPagesPerPart = 1 << 22
 	maxPageEntries  = 1 << 20
-	// maxEntries bounds one part of one backup: Backup sorts a part's
-	// entries in memory.
+	// maxEntries bounds one part of one backup whose producer did not
+	// write it in tree order: Backup then sorts the part's entries in
+	// memory.
 	maxEntries = 50_000_000
+	// maxFileChunks bounds the chunks of one file, so that its entry (each
+	// id takes 67 bytes of JSON) stays below 15 MiB and fits in a page with
+	// up to pageMax bytes of other entries. With 8 MiB chunks that is
+	// 1 887 436 800 000 bytes (about 1.7 TiB); larger files are skipped and
+	// reported.
+	maxFileChunks = 225_000
+	// maxEntryJSON is how long the JSON of one entry may be.
+	maxEntryJSON = 15 << 20
 )
+
+// MTimes are nanoseconds since 1970 in an int64, so they cover
+// 1677-09-21T00:12:43.145224192Z to 2262-04-11T23:47:16.854775807Z. A time
+// outside is stored as the nearest end (see clampTime).
+var (
+	minTime = time.Unix(0, math.MinInt64)
+	maxTime = time.Unix(0, math.MaxInt64)
+)
+
+// clampTime returns t in nanoseconds since 1970, or the nearest end of
+// the range they cover.
+func clampTime(t time.Time) int64 {
+	switch {
+	case t.Before(minTime):
+		return math.MinInt64
+	case t.After(maxTime):
+		return math.MaxInt64
+	}
+	return t.UnixNano()
+}
 
 // How Backup cuts a part's entries into pages. Not part of the format (a
 // reader takes the pages as they are), but changing it makes the next
@@ -62,32 +96,129 @@ type partList struct {
 	Dirs  int64    `json:"dirs"`
 	Links int64    `json:"links"`
 	Bytes int64    `json:"bytes"`
-	Pages []string `json:"pages"`
+	Pages []string `json:"pages"` // [] for a part without entries
 }
 
-// page is the content of a page object: a stretch of a part's entries.
+// page is the content of a page object: a stretch of a part's entries,
+// {"entries":[…]}.
 type page struct {
-	Entries []entry `json:"entries"`
+	Entries []entryJSON `json:"entries"`
 }
 
-// entry is one file, folder or link. A part's entries are in tree order
-// (cmpPath) across its pages; paths are slash-separated and relative, and
-// lie at or below the part's name.
+// entryJSON is the stored form of an entry. Names are bytes, as Linux
+// keeps them: a path or link target that is valid UTF-8 is stored as it is
+// ("path", "link"), any other in standard base64 with padding ("path_b64",
+// "link_b64"); exactly one of each pair is set, and the base64 form is used
+// only for bytes that are not valid UTF-8. Chunk ids are lower-case hex.
+type entryJSON struct {
+	Path    string   `json:"path,omitempty"`
+	PathB64 string   `json:"path_b64,omitempty"`
+	Type    string   `json:"type"` // "file", "dir", "link"
+	Mode    uint32   `json:"mode"` // permission bits only
+	MTime   int64    `json:"mtime"`
+	Size    int64    `json:"size,omitempty"`
+	Link    string   `json:"link,omitempty"`
+	LinkB64 string   `json:"link_b64,omitempty"`
+	Chunks  []string `json:"chunks,omitempty"`
+}
+
+// entry is one file, folder or link as Backup and the readers hold it. A
+// part's entries are in tree order (cmpPath) across its pages; paths are
+// slash-separated and relative, and lie at or below the part's name. Path
+// and Link are raw bytes and need not be valid UTF-8.
 type entry struct {
-	Path   string   `json:"path"`
-	Type   string   `json:"type"` // typeFile, typeDir, typeLink
-	Mode   uint32   `json:"mode"` // permission bits only
-	MTime  int64    `json:"mtime"`
-	Size   int64    `json:"size,omitempty"`
-	Link   string   `json:"link,omitempty"`
-	Chunks []string `json:"chunks,omitempty"`
+	Path   string
+	Link   string
+	MTime  int64
+	Size   int64
+	Chunks []objKey
+	Mode   uint32
+	Type   uint8
 }
 
 const (
-	typeFile = "file"
-	typeDir  = "dir"
-	typeLink = "link"
+	typeFile uint8 = iota + 1
+	typeDir
+	typeLink
 )
+
+var typeNames = [...]string{typeFile: "file", typeDir: "dir", typeLink: "link"}
+
+// encodeName returns the stored form of a name: as it is, or in base64.
+func encodeName(s string) (plain, b64 string) {
+	if utf8.ValidString(s) {
+		return s, ""
+	}
+	return "", base64.StdEncoding.EncodeToString([]byte(s))
+}
+
+// decodeName reads the stored form of a name back, accepting only the one
+// form encodeName gives. An empty result means neither was set.
+func decodeName(plain, b64 string) (string, bool) {
+	switch {
+	case plain != "" && b64 != "":
+		return "", false
+	case b64 == "":
+		return plain, true
+	}
+	raw, err := base64.StdEncoding.Strict().DecodeString(b64)
+	if err != nil || len(raw) == 0 || utf8.Valid(raw) {
+		return "", false
+	}
+	return string(raw), true
+}
+
+func (e *entry) marshal() ([]byte, error) {
+	j := entryJSON{Mode: e.Mode, MTime: e.MTime, Size: e.Size}
+	if int(e.Type) < len(typeNames) {
+		j.Type = typeNames[e.Type]
+	}
+	j.Path, j.PathB64 = encodeName(e.Path)
+	if e.Link != "" {
+		j.Link, j.LinkB64 = encodeName(e.Link)
+	}
+	if len(e.Chunks) > 0 {
+		j.Chunks = make([]string, len(e.Chunks))
+		for i, c := range e.Chunks {
+			j.Chunks[i] = c.id()
+		}
+	}
+	return json.Marshal(&j)
+}
+
+// entry converts a stored entry; what it holds is checked by
+// entryCheck.
+func (j *entryJSON) entry() (entry, error) {
+	var e entry
+	var ok bool
+	if e.Path, ok = decodeName(j.Path, j.PathB64); !ok {
+		return e, errors.New("bad path")
+	}
+	if e.Link, ok = decodeName(j.Link, j.LinkB64); !ok {
+		return e, fmt.Errorf("bad link %q", e.Path)
+	}
+	switch j.Type {
+	case "file":
+		e.Type = typeFile
+	case "dir":
+		e.Type = typeDir
+	case "link":
+		e.Type = typeLink
+	default:
+		return e, fmt.Errorf("bad type of %q", e.Path)
+	}
+	e.Mode, e.MTime, e.Size = j.Mode, j.MTime, j.Size
+	if len(j.Chunks) > 0 {
+		e.Chunks = make([]objKey, len(j.Chunks))
+		for i, c := range j.Chunks {
+			if !isHex(c, 64) {
+				return e, fmt.Errorf("bad file %q", e.Path)
+			}
+			e.Chunks[i] = keyOf(c)
+		}
+	}
+	return e, nil
+}
 
 // SnapshotInfo is what the name of a snapshot tells, without reading it.
 type SnapshotInfo struct {
@@ -112,6 +243,8 @@ type Snapshot struct {
 
 // Entry describes one entry of a snapshot.
 type Entry struct {
+	// Path and Link are the bytes the file system gave; they need not be
+	// valid UTF-8 (print them with %q).
 	Path    string
 	Mode    fs.FileMode // permission bits plus fs.ModeDir or fs.ModeSymlink
 	ModTime time.Time
@@ -157,15 +290,15 @@ func (s *Snapshot) walk(ctx context.Context, fn func(e *entry) error) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			pg, err := s.r.readPage(ctx, id)
+			es, err := s.r.readPage(ctx, id)
 			if err != nil {
 				return fmt.Errorf("backup: snapshot %s: %w", s.ID, err)
 			}
-			for i := range pg.Entries {
-				if err := c.check(&pg.Entries[i]); err != nil {
+			for i := range es {
+				if err := c.check(&es[i]); err != nil {
 					return fmt.Errorf("%w: snapshot %s: %v", ErrFormat, s.ID, err)
 				}
-				if err := fn(&pg.Entries[i]); err != nil {
+				if err := fn(&es[i]); err != nil {
 					return err
 				}
 			}
@@ -178,18 +311,34 @@ func (s *Snapshot) walk(ctx context.Context, fn func(e *entry) error) error {
 }
 
 // readPage reads one page object. Its entries are checked by the caller.
-func (r *Repo) readPage(ctx context.Context, id string) (*page, error) {
+func (r *Repo) readPage(ctx context.Context, id string) ([]entry, error) {
 	data, err := r.readObject(ctx, id)
 	if err != nil {
 		return nil, err
 	}
+	es, err := decodePage(data)
+	if err != nil {
+		return nil, fmt.Errorf("%w: page %s: %v", ErrFormat, id, err)
+	}
+	return es, nil
+}
+
+func decodePage(data []byte) ([]entry, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	var pg page
 	if err := dec.Decode(&pg); err != nil || dec.More() || len(pg.Entries) == 0 || len(pg.Entries) > maxPageEntries {
-		return nil, fmt.Errorf("%w: page %s", ErrFormat, id)
+		return nil, errors.New("not a page")
 	}
-	return &pg, nil
+	es := make([]entry, len(pg.Entries))
+	for i := range pg.Entries {
+		e, err := pg.Entries[i].entry()
+		if err != nil {
+			return nil, err
+		}
+		es[i] = e
+	}
+	return es, nil
 }
 
 func snapshotName(id string) string { return snapshotsPrefix + id }
@@ -383,21 +532,15 @@ func (c *entryCheck) check(e *entry) error {
 	}
 	switch e.Type {
 	case typeFile:
-		if e.Size < 0 || e.Link != "" || int64(len(e.Chunks)) != chunkCount(e.Size, c.chunkSize) {
+		if e.Size < 0 || e.Link != "" || int64(len(e.Chunks)) != chunkCount(e.Size, c.chunkSize) || len(e.Chunks) > maxFileChunks {
 			return fmt.Errorf("bad file %q", e.Path)
-		}
-		for _, id := range e.Chunks {
-			if !isHex(id, 64) {
-				return fmt.Errorf("bad file %q", e.Path)
-			}
 		}
 	case typeDir:
 		if e.Size != 0 || e.Link != "" || len(e.Chunks) != 0 {
 			return fmt.Errorf("bad folder %q", e.Path)
 		}
 	case typeLink:
-		if e.Size != 0 || len(e.Chunks) != 0 || e.Link == "" || len(e.Link) > maxLinkLen ||
-			strings.ContainsRune(e.Link, 0) || !utf8.ValidString(e.Link) {
+		if e.Size != 0 || len(e.Chunks) != 0 || !validLink(e.Link) {
 			return fmt.Errorf("bad link %q", e.Path)
 		}
 	default:
@@ -460,9 +603,9 @@ func chunkLen(size int64, chunk, i int) int {
 }
 
 // validPath reports whether p is a clean relative slash path whose segments
-// are neither empty, "." nor "..".
+// are neither empty, "." nor "..". p is bytes; it need not be UTF-8.
 func validPath(p string) bool {
-	if p == "" || len(p) > maxPathLen || !utf8.ValidString(p) || strings.ContainsRune(p, 0) {
+	if p == "" || len(p) > maxPathLen || strings.IndexByte(p, 0) >= 0 {
 		return false
 	}
 	for seg := range strings.SplitSeq(p, "/") {
@@ -471,6 +614,12 @@ func validPath(p string) bool {
 		}
 	}
 	return true
+}
+
+// validLink reports whether t may be the target of a link: bytes without a
+// 0, not empty, at most maxLinkLen long.
+func validLink(t string) bool {
+	return t != "" && len(t) <= maxLinkLen && strings.IndexByte(t, 0) < 0
 }
 
 // validPartName reports whether name may name a part: one path segment of

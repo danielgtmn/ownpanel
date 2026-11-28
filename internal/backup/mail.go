@@ -9,8 +9,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/backup/repo"
@@ -35,13 +35,16 @@ const (
 	maxMailName    = 512
 )
 
-// WriteMail writes the mail data in dir to w as a tar stream: the index
-// first (a consistent copy), then the restore marker, then every other file
-// except the live index and the scratch folders. Every message the copied
-// index lists therefore has its file in the archive; files of messages that
-// arrive meanwhile are indexed again on restore. Links and other special
-// files are skipped. Every file carries its change time and inode
-// (repo.IdentityRecords) for the backup cache. Call it as the owner of dir.
+// WriteMail writes the mail data in dir to w as a tar stream in tree order:
+// every file except the live index and the scratch folders, a consistent
+// copy of the index, and the restore marker. The index is copied before
+// anything else is read, so every message it lists has its file in the
+// archive; files of messages that arrive meanwhile are indexed again on
+// restore. Links and other special files are left out, and they, files
+// that cannot be read and files that disappear meanwhile (an expunged
+// message) are reported in the stream (repo.PAXSkipped). Every file
+// carries its change time and inode (repo.IdentityRecords) for the backup
+// cache. Call it as the owner of dir.
 func WriteMail(w io.Writer, dir string) error {
 	fi, err := os.Lstat(dir)
 	if err != nil {
@@ -55,107 +58,104 @@ func WriteMail(w io.Writer, dir string) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	tw := tar.NewWriter(w)
-	if err := writeDir(tw, MailDir, fi); err != nil {
-		return err
-	}
+	indexCopy := ""
 	if _, err := os.Lstat(filepath.Join(dir, mailDB)); err == nil {
-		indexCopy := filepath.Join(tmp, mailDB)
+		indexCopy = filepath.Join(tmp, mailDB)
 		if err := store.VacuumInto(filepath.Join(dir, mailDB), indexCopy); err != nil {
 			return fmt.Errorf("copy mail index: %w", err)
-		}
-		if err := writeFile(tw, indexCopy, MailDir+"/"+mailDB); err != nil {
-			return err
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	// Unpacked, the marker makes the mail service give every folder a new
-	// UIDVALIDITY, so mail programs drop what they cached from newer mail.
-	if err := tw.WriteHeader(&tar.Header{Name: MailDir + "/" + RestoredMarker, Mode: 0o600, Typeflag: tar.TypeReg, ModTime: time.Now()}); err != nil {
-		return err
-	}
-	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			// A message expunged while we walk is simply not in the backup.
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
-		rel, err := filepath.Rel(dir, p)
-		if err != nil || rel == "." {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		switch {
-		case rel == mailDB || strings.HasPrefix(rel, mailDB+"-") || rel == RestoredMarker:
-			return nil
-		case strings.HasPrefix(rel, mailDB+".pre-ablage-"):
-			// The copy the service kept of an index before its conversion
-			// (internal/mail/storage): the archive has the index itself.
-			return nil
-		case rel == "tmp" || rel == "trash":
-			return fs.SkipDir
-		}
-		info, err := d.Info()
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		switch {
-		case info.IsDir():
-			return writeDir(tw, MailDir+"/"+rel, info)
-		case info.Mode().IsRegular():
-			err := writeFile(tw, p, MailDir+"/"+rel)
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
-		return nil // links, sockets and the like
-	})
+	top, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
+	// The top level, in tree order with the index copy and the marker
+	// among the rest.
+	var names []string
+	for _, d := range top {
+		n := d.Name()
+		switch {
+		case n == mailDB || strings.HasPrefix(n, mailDB+"-") || n == RestoredMarker:
+		case strings.HasPrefix(n, mailDB+".pre-ablage-"):
+			// The copy the service kept of an index before its conversion
+			// (internal/mail/storage): the archive has the index itself.
+		case n == "tmp" || n == "trash":
+		default:
+			names = append(names, n)
+		}
+	}
+	if indexCopy != "" {
+		names = append(names, mailDB)
+	}
+	names = append(names, RestoredMarker)
+	slices.Sort(names)
+
+	tw := tar.NewWriter(w)
+	if err := writeDir(tw, MailDir, fi); err != nil {
+		return err
+	}
+	for _, n := range names {
+		var err error
+		switch {
+		case n == mailDB && indexCopy != "":
+			err = writeFile(tw, indexCopy, MailDir+"/"+mailDB)
+		case n == RestoredMarker:
+			// Unpacked, the marker makes the mail service give every folder
+			// a new UIDVALIDITY, so mail programs drop what they cached from
+			// newer mail.
+			err = tw.WriteHeader(&tar.Header{Name: MailDir + "/" + RestoredMarker, Mode: 0o600, Typeflag: tar.TypeReg, ModTime: time.Now()})
+		default:
+			err = writeMailTree(tw, dir, filepath.Join(dir, n))
+		}
+		if err != nil {
+			return err
+		}
+	}
 	return tw.Close()
+}
+
+// writeMailTree writes root, a file or folder in the mail directory dir,
+// and everything below it.
+func writeMailTree(tw *tar.Writer, dir, root string) error {
+	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		rel, rerr := filepath.Rel(dir, p)
+		if rerr != nil {
+			return rerr
+		}
+		name := MailDir + "/" + filepath.ToSlash(rel)
+		if err != nil {
+			// A message expunged while we walk is simply not in the
+			// backup; it is reported like a folder that cannot be read.
+			return writeSkipped(tw, name, skipReason(err))
+		}
+		info, err := d.Info()
+		if err != nil {
+			return writeSkipped(tw, name, skipReason(err))
+		}
+		switch {
+		case info.IsDir():
+			return writeDir(tw, name, info)
+		case info.Mode().IsRegular():
+			return writeFile(tw, p, name)
+		}
+		return writeSkipped(tw, name, skipSpecial) // links, sockets and the like
+	})
 }
 
 func writeDir(tw *tar.Writer, name string, fi fs.FileInfo) error {
 	return tw.WriteHeader(&tar.Header{Name: name + "/", Typeflag: tar.TypeDir, Mode: int64(fi.Mode().Perm()), ModTime: fi.ModTime()})
 }
 
-// writeFile copies one regular file. It is opened without following a link
-// and checked again after opening, so a file swapped for something else
-// meanwhile is not read.
+// writeFile copies one regular file (see writeRegular).
 func writeFile(tw *tar.Writer, p, name string) error {
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		if errors.Is(err, syscall.ELOOP) {
-			return nil
-		}
-		return err
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	if !fi.Mode().IsRegular() {
-		return nil
-	}
-	hdr := &tar.Header{
-		Name: name, Typeflag: tar.TypeReg, Mode: int64(fi.Mode().Perm()), Size: fi.Size(), ModTime: fi.ModTime(),
-		PAXRecords: repo.IdentityRecords(fi), Format: tar.FormatPAX,
-	}
-	if err := tw.WriteHeader(hdr); err != nil {
-		return err
-	}
-	// A file that grows while it is copied: the header promised fi.Size().
-	_, err = io.Copy(tw, io.LimitReader(f, fi.Size()))
-	return err
+	return writeRegular(tw, p, name, true, func(fi fs.FileInfo) (*tar.Header, error) {
+		return &tar.Header{
+			Name: name, Typeflag: tar.TypeReg, Mode: int64(fi.Mode().Perm()), Size: fi.Size(), ModTime: fi.ModTime(),
+			PAXRecords: repo.IdentityRecords(fi), Format: tar.FormatPAX,
+		}, nil
+	})
 }
 
 // embedMail runs mail and copies its stream into tw, keeping only plain
@@ -191,6 +191,11 @@ func copyMail(tw *tar.Writer, r io.Reader) error {
 		}
 		if n >= maxMailEntries {
 			return errors.New("too many entries")
+		}
+		if _, ok := hdr.PAXRecords[repo.PAXSkipped]; ok {
+			// A report of something WriteMail left out, not an entry. (A
+			// file it withdrew is in the archive as copied.)
+			continue
 		}
 		name, ok := mailName(hdr.Name)
 		if !ok {

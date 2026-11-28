@@ -25,9 +25,12 @@ import (
 // storage's own times: the blob's ModTime against the ModTime of the lock
 // just written, so the clocks of two servers are never compared. It is
 // stale at once when it was written by this installation (the random id in
-// the cache folder) during this boot (Linux' boot id) and its process no
-// longer runs; another machine with the same host name, a copy of this
-// server, or a process in another PID namespace waits the full period.
+// the cache folder) during this boot (Linux' boot id), in this PID
+// namespace and under this host name, and its process no longer runs.
+// Containers share the host's boot id, and a process in another PID
+// namespace cannot be seen from here, so all four must match; another
+// machine with the same host name, a copy of this server, or a container
+// waits the full period.
 // Stale locks are removed.
 //
 // A holder that could not renew its lock for nearly lockStale (by the wall
@@ -75,28 +78,33 @@ type lockRecord struct {
 	PID  int    `json:"pid"`
 	Op   string `json:"op"`
 	Time string `json:"time"`
-	// Install and Boot are the installation id and boot id of the holder,
-	// or "" when it has none of them (no cache folder, not Linux).
+	// Install, Boot and PIDNS are the installation id, boot id and PID
+	// namespace of the holder, or "" when it lacks one of them (no cache
+	// folder, not Linux).
 	Install string `json:"install,omitempty"`
 	Boot    string `json:"boot,omitempty"`
+	PIDNS   string `json:"pidns,omitempty"`
 }
 
 // identity is what a lock tells about the process that holds it, besides
-// its PID.
-type identity struct{ install, boot string }
+// its host name and PID.
+type identity struct{ install, boot, pidNS string }
 
-// identity returns this process's installation and boot id, or neither.
+// identity returns this process's installation id, boot id and PID
+// namespace, or none of them.
 func (r *Repo) identity() identity {
-	boot := r.bootID()
-	if boot == "" {
+	boot, ns := r.bootID(), r.pidNS()
+	if boot == "" || ns == "" {
 		return identity{}
 	}
 	install := r.installationID()
 	if install == "" {
 		return identity{}
 	}
-	return identity{install: install, boot: boot}
+	return identity{install: install, boot: boot, pidNS: ns}
 }
+
+func (id identity) complete() bool { return id.install != "" && id.boot != "" && id.pidNS != "" }
 
 func lockName(id string) string { return locksPrefix + id }
 
@@ -297,7 +305,7 @@ func (r *Repo) sealLock(id, op string, ident identity) ([]byte, time.Time) {
 	now := r.now()
 	rec := lockRecord{
 		Host: r.host, PID: os.Getpid(), Op: op, Time: now.UTC().Format(time.RFC3339Nano),
-		Install: ident.install, Boot: ident.boot,
+		Install: ident.install, Boot: ident.boot, PIDNS: ident.pidNS,
 	}
 	data, _ := json.Marshal(rec)
 	return r.box.Seal(data, lockName(id)), now
@@ -365,8 +373,9 @@ func (r *Repo) readLock(ctx context.Context, id string, modTime, ref time.Time, 
 		return li, nil
 	}
 	li.Host, li.PID, li.Op, li.Time = rec.Host, rec.PID, rec.Op, t
-	sameBoot := ident.install != "" && ident.boot != "" && rec.Install == ident.install && rec.Boot == ident.boot
-	if sameBoot && !r.pidAlive(rec.PID) {
+	same := ident.complete() && rec.Install == ident.install && rec.Boot == ident.boot &&
+		rec.PIDNS == ident.pidNS && rec.Host == r.host
+	if same && !r.pidAlive(rec.PID) {
 		li.Stale = true
 	}
 	return li, nil

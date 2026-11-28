@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -187,24 +188,29 @@ func TestStaleLocks(t *testing.T) {
 }
 
 // A lock whose process is gone is taken over at once only by the same
-// installation in the same boot; a server with the same host name (a
-// restored copy, another PID namespace) waits for the lock to go stale.
+// installation in the same boot, PID namespace and host name; a server with
+// the same host name (a restored copy), a container on the same kernel
+// (same boot id, other PID namespace) or a renamed host waits for the lock
+// to go stale.
 func TestDeadProcessLocks(t *testing.T) {
 	store, _ := newStore(t)
 	cacheA, cacheB := t.TempDir(), t.TempDir()
 	r, _ := testRepo(t, store, Options{Host: "srv1", CacheDir: cacheA})
 	r.bootID = func() string { return "boot-1" }
+	r.pidNS = func() string { return "pid:[4026531836]" }
 	_, held, err := r.lock(ctx, "backup")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer held.unlock()
-	on := func(o *Repo, boot string, alive bool) *Repo {
+	on := func(o *Repo, boot, ns string, alive bool) *Repo {
 		o.bootID = func() string { return boot }
+		o.pidNS = func() string { return ns }
 		o.pidAlive = func(int) bool { return alive }
 		return o
 	}
-	dead := func(o *Repo, boot string) *Repo { return on(o, boot, false) }
+	const ns = "pid:[4026531836]"
+	dead := func(o *Repo, boot string) *Repo { return on(o, boot, ns, false) }
 	cases := []struct {
 		name     string
 		o        *Repo
@@ -214,8 +220,11 @@ func TestDeadProcessLocks(t *testing.T) {
 		{"same installation, other boot", dead(openWith(t, r, Options{Host: "srv1", CacheDir: cacheA}), "boot-2"), false},
 		{"same name, no cache folder", dead(openWith(t, r, Options{Host: "srv1"}), "boot-1"), false},
 		{"no boot id", dead(openWith(t, r, Options{Host: "srv1", CacheDir: cacheA}), ""), false},
-		{"same installation, process alive", on(openWith(t, r, Options{Host: "srv1", CacheDir: cacheA}), "boot-1", true), false},
-		{"same installation and boot", dead(openWith(t, r, Options{Host: "other-name", CacheDir: cacheA}), "boot-1"), true},
+		{"same installation, process alive", on(openWith(t, r, Options{Host: "srv1", CacheDir: cacheA}), "boot-1", ns, true), false},
+		{"other PID namespace", on(openWith(t, r, Options{Host: "srv1", CacheDir: cacheA}), "boot-1", "pid:[4026532001]", false), false},
+		{"no PID namespace", on(openWith(t, r, Options{Host: "srv1", CacheDir: cacheA}), "boot-1", "", false), false},
+		{"other host name", dead(openWith(t, r, Options{Host: "other-name", CacheDir: cacheA}), "boot-1"), false},
+		{"same installation, boot, namespace and name", dead(openWith(t, r, Options{Host: "srv1", CacheDir: cacheA}), "boot-1"), true},
 	}
 	for _, c := range cases {
 		_, l, err := c.o.lock(ctx, "prune")
@@ -398,5 +407,21 @@ func TestBackupChecksObjectsBeforeSnapshot(t *testing.T) {
 	}
 	if _, err := r.Check(ctx, CheckOptions{ReadData: true}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// On Linux, a lock carries the real boot id and PID namespace.
+func TestLinuxIdentity(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux only")
+	}
+	ns := readPIDNamespace()
+	if !strings.HasPrefix(ns, "pid:[") || !strings.HasSuffix(ns, "]") || readBootID() == "" {
+		t.Fatalf("pid namespace %q, boot id %q", ns, readBootID())
+	}
+	store, _ := newStore(t)
+	r, _ := testRepo(t, store, Options{CacheDir: t.TempDir()})
+	if id := r.identity(); !id.complete() || id.pidNS != ns {
+		t.Fatalf("%+v", id)
 	}
 }

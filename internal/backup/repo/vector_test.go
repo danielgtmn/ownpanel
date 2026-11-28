@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,43 +25,42 @@ import (
 )
 
 // testdata/v1 is a target written once by format version 1, with the
-// recovery key 00 01 … 1f, chunks of 256 bytes, short pages and
-// vectorParts, plus one lock. It must always open and restore to exactly the
+// recovery key 00 01 … 1f, vectorTune and vectorParts, plus one lock. It must always open and restore to exactly the
 // same content: if this test fails, backups that exist can no longer be
 // restored. Never regenerate it.
 const (
 	vectorKey      = "AAAQE-AYEAU-DAOCA-JBIFQ-YDIOB-4IBCE-QTCQK-RMFYY-DENBW-HA5DY-PWGDI"
-	vectorSnapshot = "20261128T030000Z-4c930cc522443207"
+	vectorSnapshot = "20261128T030000Z-9c13ba4dfedc1793"
 	vectorLock     = "0f0e0d0c0b0a09080706050403020100"
 )
 
 var vectorObjects = []string{
-	"objects/04/04637c624a7b81a0c12e62eb370fd3b129b7163810b2054ad9ea0d338db69262",
-	"objects/1e/1e5192a075517c7c9f5acb83d944da28834a64719fcb5ebea2a1435342b24d82",
-	"objects/49/49b906b41b5d8258afe961ee45ff38cbd15bb0032787d2af745caeb27e560f2e",
-	"objects/82/82027038b1278da6c2d29b3dda78240a56afb0a005d1d05dd3e860ecbc8b333c",
-	"objects/8e/8e9998e530ce7e84ad63f492e5aa509023cf09fef7fa453d563b8b75b192fdaa",
-	"objects/91/9116297eea6188bd4ceaad08cd0e72e8404c5b0589cc07450b423df5cd006154",
-	"objects/a1/a1903bd82b225548c506e55c84f91aa81597f3a807601afb63d1fe798f9bd89b",
-	"objects/a5/a54c2df01bb5b3ddebc5485000a44c385a5bc69b91f117a6e55d0a318ac9036b",
-	"objects/b0/b0b1d83a5bf0673e88625746c6ac1949078b10f05f08674a742519e57cb5e8cf",
-	"objects/b6/b65ef8339a263d3b9ad345f11687f9408ef6216b091347e1929815961afb031b",
-	"objects/b9/b9f1f25a6711da456a6259be54907122b07e9be395c399d44dbeb57f986dff62",
-	"objects/bf/bf5832c1f5e030acc04e1cf429530f2c66384bb7b28b7e7506ba73d25f5574bc",
-	"objects/d0/d07bff7ff94c1c28a362513596ed882e345ca23bf6703612e8d3b831e35bd837",
-	"objects/f3/f32caefb00a56ad52d58b8a68429868182860f67fd0d94e56a2c126757e8f391",
+	"objects/03/0332f762ed31c2e1230c14505a69c54ca012fb1aba8960205fc4c2b7f0b22b00",
+	"objects/30/309ac807ee770e431128dca64cf6f1267f8fe98d5ae38c9dcabfbb4e9da3fb2f",
+	"objects/32/32cc54cf54c8fd4e20480e96736cc440b002dda450413ec364bb89d86f8fcc9f",
+	"objects/46/46eeb9726e270479d20d0d82146baa53d467284e98a4219ed79aadfbd8b6d0f1",
+	"objects/4a/4a1ccd67b7b3004d0b92e619eb8468483e3f7b1af98bbec36af637cd6ce4cc51",
+	"objects/80/80f9aca70a522f208076f1d3f87c2af84e38b6b6bfa4ae1f4c931090357733a2",
+	"objects/a0/a0bbe15a7b783dbaa879514c61799c9b153f885900d016cb7abc7d924d2323cf",
+	"objects/a4/a4b638d2272da5419b4016ed5931e2508683837bb5967ba9b32ead4566225a4e",
+	"objects/ae/ae3df9e245383305b6923d5d6dfb58edef8b3dcf862a1fe8aec003acd33447cc",
+	"objects/ba/ba093cb8192866aedd7accb75aaec01f764a26a9fe5a80550a25e6a21995f70c",
+	"objects/ba/bad3c2b7b3ecf7c4bd5fc8a6728445f1c43ca7c3979efb1badd761d07c7210d9",
+	"objects/d2/d287a44d2aafc08d3afff3d8eda1ef3bca7f0b89ef8cfce217be97146f5ee7c1",
+	"objects/ee/ee80b0bb80256e6d6cce6ed770bda68fa12b9ab286bd3c479244172116debb60",
+	"objects/ef/ef7aa51cb28a10a58b3d50e8175de0b4586e75059c88d669b1ea536cb3f4d7ef",
 }
 
 // vectorPages are the pages of each part, in order.
 var vectorPages = map[string][]string{
-	"ownpanel.db": {"04637c624a7b81a0c12e62eb370fd3b129b7163810b2054ad9ea0d338db69262"},
+	"ownpanel.db": {"bad3c2b7b3ecf7c4bd5fc8a6728445f1c43ca7c3979efb1badd761d07c7210d9"},
 	"sites": {
-		"b65ef8339a263d3b9ad345f11687f9408ef6216b091347e1929815961afb031b",
-		"a1903bd82b225548c506e55c84f91aa81597f3a807601afb63d1fe798f9bd89b",
-		"f32caefb00a56ad52d58b8a68429868182860f67fd0d94e56a2c126757e8f391",
-		"49b906b41b5d8258afe961ee45ff38cbd15bb0032787d2af745caeb27e560f2e",
+		"d287a44d2aafc08d3afff3d8eda1ef3bca7f0b89ef8cfce217be97146f5ee7c1",
+		"32cc54cf54c8fd4e20480e96736cc440b002dda450413ec364bb89d86f8fcc9f",
+		"0332f762ed31c2e1230c14505a69c54ca012fb1aba8960205fc4c2b7f0b22b00",
 	},
-	"mail": {"b9f1f25a6711da456a6259be54907122b07e9be395c399d44dbeb57f986dff62"},
+	"mail":     {"46eeb9726e270479d20d0d82146baa53d467284e98a4219ed79aadfbd8b6d0f1"},
+	"mail-tls": {},
 }
 
 func TestKnownVector(t *testing.T) {
@@ -68,9 +68,9 @@ func TestKnownVector(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, b := range key.k {
+	for i, b := range key.bytes() {
 		if b != byte(i) {
-			t.Fatalf("recovery key decodes to %x", key.k)
+			t.Fatalf("recovery key decodes to %x", key.bytes())
 		}
 	}
 	if key.Reveal() != vectorKey {
@@ -97,8 +97,8 @@ func TestKnownVector(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap.Host != "vector" || snap.Time.Nanosecond() != 123456789 || !slices.Equal(snap.Parts, []string{"ownpanel.db", "sites", "mail"}) ||
-		snap.Files != 7 || snap.Dirs != 2 || snap.Links != 1 || snap.Bytes != 38+600+300+256+600+30 {
+	if snap.Host != "vector" || !snap.Time.Equal(vectorTime) || !slices.Equal(snap.Parts, []string{"ownpanel.db", "sites", "mail", "mail-tls"}) ||
+		snap.Files != 8 || snap.Dirs != 2 || snap.Links != 1 || snap.Bytes != 38+4+256+600+300+600+30 {
 		t.Fatalf("snapshot %+v", snap)
 	}
 	for _, p := range snap.m.Parts {
@@ -118,6 +118,7 @@ func TestKnownVector(t *testing.T) {
 		"sites drwxr-xr-x 0 2026-01-02T03:04:05.000Z ",
 		"sites/blog/current Lrw-r--r-- 0 2026-01-02T03:04:05.000Z releases/r2",
 		"sites/blog/releases/r1 drwxr-xr-x 0 2026-01-02T03:04:05.000Z ",
+		"sites/blog/releases/r1/B\x81cher.pdf -rw-r--r-- 4 2026-01-02T03:04:05.000Z ",
 		"sites/blog/releases/r1/empty -rw-r--r-- 0 2026-01-02T03:04:05.000Z ",
 		"sites/blog/releases/r1/exact.bin -rw-r--r-- 256 2026-01-02T03:04:05.000Z ",
 		"sites/blog/releases/r1/index.html -rw-r--r-- 600 2026-01-02T03:04:05.000Z ",
@@ -150,6 +151,7 @@ func TestKnownVector(t *testing.T) {
 	want["sites/"] = "<dir>"
 	want["sites/blog/current"] = "-> releases/r2"
 	want["sites/blog/releases/r1/"] = "<dir>"
+	want["sites/blog/releases/r1/B\x81cher.pdf"] = "%PDF"
 	want["sites/blog/releases/r1/empty"] = ""
 	want["sites/blog/releases/r1/exact.bin"] = big("exact", 256)
 	want["sites/blog/releases/r1/index.html"] = page
@@ -193,7 +195,8 @@ func TestKnownVector(t *testing.T) {
 		t.Fatal(err)
 	}
 	var rec lockRecord
-	if err := json.Unmarshal(plain, &rec); err != nil || rec.Install != "00112233445566778899aabbccddeeff" || rec.Boot != "6a3f0f8e-1c2d-4b5a-9e8f-7d6c5b4a3921" {
+	if err := json.Unmarshal(plain, &rec); err != nil || rec.Install != "00112233445566778899aabbccddeeff" || rec.Boot != "6a3f0f8e-1c2d-4b5a-9e8f-7d6c5b4a3921" ||
+		rec.PIDNS != "pid:[4026531836]" {
 		t.Fatalf("lock record %s %v", plain, err)
 	}
 }
@@ -247,6 +250,14 @@ func TestKnownVectorDerivation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	mjson, err := io.ReadAll(gz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A part without entries lists no pages as [].
+	if !bytes.Contains(mjson, []byte(`{"name":"mail-tls","files":0,"dirs":0,"links":0,"bytes":0,"pages":[]}`)) {
+		t.Fatalf("manifest %s", mjson)
+	}
 	var man struct {
 		Version   int    `json:"version"`
 		ID        string `json:"id"`
@@ -257,8 +268,8 @@ func TestKnownVectorDerivation(t *testing.T) {
 			Pages []string `json:"pages"`
 		} `json:"parts"`
 	}
-	if err := json.NewDecoder(gz).Decode(&man); err != nil || man.Version != 1 || man.ID != vectorSnapshot || man.ChunkSize != 256 ||
-		len(man.Parts) != 3 || man.Parts[1].Name != "sites" || man.Parts[1].Files != 5 {
+	if err := json.Unmarshal(mjson, &man); err != nil || man.Version != 1 || man.ID != vectorSnapshot || man.ChunkSize != 256 ||
+		len(man.Parts) != 4 || man.Parts[1].Name != "sites" || man.Parts[1].Files != 6 {
 		t.Fatalf("manifest %+v %v", man, err)
 	}
 	pid := man.Parts[1].Pages[0]
@@ -287,5 +298,79 @@ func TestKnownVectorDerivation(t *testing.T) {
 	pm.Write(body)
 	if hex.EncodeToString(pm.Sum(nil)) != pid {
 		t.Fatal("page id is not the keyed hash of its content")
+	}
+
+	// The name that is not UTF-8 is stored in base64, as path_b64.
+	var pages []byte
+	for _, pid := range man.Parts[1].Pages {
+		pname := "objects/" + pid[:2] + "/" + pid
+		psealed, _ := os.ReadFile(filepath.Join("testdata/v1", pname))
+		pplain, err := box.Open(psealed, pname)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := pplain[1:]
+		if pplain[0] == 1 {
+			body, _ = io.ReadAll(flate.NewReader(bytes.NewReader(body)))
+		}
+		pages = append(pages, body...)
+	}
+	b64 := base64.StdEncoding.EncodeToString([]byte("sites/blog/releases/r1/B\x81cher.pdf"))
+	if !bytes.Contains(pages, []byte(`{"path_b64":"`+b64+`","type":"file","mode":420,"mtime":1767323045000000000,"size":4,"chunks":["`)) {
+		t.Fatalf("pages %s", pages)
+	}
+}
+
+// The writer is pinned too: backing up the vector's parts again with the
+// same settings gives the same pages and chunks, so nothing is new. This
+// fails if how pages are cut or entries are encoded changes.
+func TestKnownVectorWriter(t *testing.T) {
+	dir := t.TempDir()
+	err := filepath.WalkDir("testdata/v1", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel("testdata/v1", p)
+		if d.IsDir() {
+			return os.MkdirAll(filepath.Join(dir, rel), 0o755)
+		}
+		if strings.HasPrefix(rel, "locks"+string(filepath.Separator)) {
+			return nil // the vector's lock would block the backup
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dir, rel), data, 0o644)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := local.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	key, _ := ParseRecoveryKey(vectorKey)
+	r, err := Open(ctx, store, key, Options{Host: "vector"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vectorTune(r)
+	sum, err := r.Backup(ctx, vectorParts(), BackupOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.NewObjects != 0 || !slices.Equal(blobs(t, store, "objects/"), vectorObjects) {
+		t.Fatalf("%+v", sum)
+	}
+	snap, err := r.Snapshot(ctx, sum.SnapshotID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range snap.m.Parts {
+		if !slices.Equal(p.Pages, vectorPages[p.Name]) {
+			t.Fatalf("pages of %s: %v", p.Name, p.Pages)
+		}
 	}
 }

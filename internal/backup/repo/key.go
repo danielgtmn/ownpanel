@@ -15,10 +15,20 @@ import (
 // RecoveryKey opens a backup target. It is random (not a password), shown to
 // the admin once when the target is set up and needed to restore anywhere
 // else. It never appears in logs or errors: every fmt verb and slog print
-// a placeholder, only Reveal gives the printable form.
+// a placeholder, only Reveal gives the printable form. Compare keys by
+// their Reveal, not with ==.
 type RecoveryKey struct {
-	k [32]byte
+	// k returns the bytes. Where fmt cannot call the methods below (the
+	// key as an unexported field of another struct) it prints what the
+	// field holds: an array, a slice or a struct, also behind a pointer
+	// (%s of a pointer prints what it points to), would show the key; a
+	// func is always printed as an address.
+	k func() *[32]byte
 }
+
+func keyOfBytes(b *[32]byte) RecoveryKey { return RecoveryKey{k: func() *[32]byte { return b }} }
+
+func (k RecoveryKey) bytes() []byte { return k.k()[:] }
 
 // ErrRecoveryKeyFormat means a recovery key was mistyped: wrong length,
 // characters that are not part of the encoding, or a wrong check sum.
@@ -33,9 +43,9 @@ const recoveryGroup = 5
 
 // NewRecoveryKey returns a new random recovery key.
 func NewRecoveryKey() RecoveryKey {
-	var k RecoveryKey
-	rand.Read(k.k[:])
-	return k
+	b := new([32]byte)
+	rand.Read(b[:])
+	return keyOfBytes(b)
 }
 
 // ParseRecoveryKey reads the printed form of a key. Case, spaces and dashes
@@ -60,20 +70,23 @@ func ParseRecoveryKey(s string) (RecoveryKey, error) {
 	if err != nil || len(raw) != 34 {
 		return RecoveryKey{}, ErrRecoveryKeyFormat
 	}
-	var k RecoveryKey
-	copy(k.k[:], raw[:32])
-	sum := sha256.Sum256(k.k[:])
+	kb := new([32]byte)
+	copy(kb[:], raw[:32])
+	sum := sha256.Sum256(kb[:])
 	if subtle.ConstantTimeCompare(sum[:2], raw[32:]) != 1 {
 		return RecoveryKey{}, ErrRecoveryKeyFormat
 	}
-	return k, nil
+	return keyOfBytes(kb), nil
 }
 
 // Reveal returns the printable form of the key, for showing it to the admin
 // once. Never log it.
 func (k RecoveryKey) Reveal() string {
-	sum := sha256.Sum256(k.k[:])
-	enc := recoveryEncoding.EncodeToString(append(k.k[:], sum[:2]...))
+	if k.isZero() {
+		return ""
+	}
+	sum := sha256.Sum256(k.bytes())
+	enc := recoveryEncoding.EncodeToString(append(k.bytes(), sum[:2]...))
 	var b strings.Builder
 	for i := 0; i < len(enc); i += recoveryGroup {
 		if i > 0 {
@@ -105,4 +118,4 @@ func (k RecoveryKey) Format(f fmt.State, verb rune) {
 // LogValue keeps the key out of slog.
 func (RecoveryKey) LogValue() slog.Value { return slog.StringValue(redactedKey) }
 
-func (k RecoveryKey) isZero() bool { return k.k == [32]byte{} }
+func (k RecoveryKey) isZero() bool { return k.k == nil || *k.k() == [32]byte{} }

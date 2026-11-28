@@ -17,9 +17,17 @@ import (
 
 // objectID is the HMAC-SHA256 of content under the naming key, in hex.
 func (r *Repo) objectID(content []byte) string {
+	k := r.objectKey(content)
+	return k.id()
+}
+
+// objectKey is the HMAC-SHA256 of content under the naming key.
+func (r *Repo) objectKey(content []byte) objKey {
 	m := hmac.New(sha256.New, r.nameKey)
 	m.Write(content)
-	return hex.EncodeToString(m.Sum(nil))
+	var k objKey
+	m.Sum(k[:0])
+	return k
 }
 
 func objectName(id string) string { return objectsPrefix + id[:2] + "/" + id }

@@ -20,7 +20,8 @@ type RestoreOptions struct {
 	Filter func(path string) bool
 	// Strip, if set, is a folder in the snapshot ("mail" or
 	// "sites/blog/releases"): only entries below it are restored, with it
-	// removed from their paths.
+	// removed from their paths. If Strip or Filter select nothing, the
+	// restore fails with ErrNothingSelected.
 	Strip string
 	// Progress, if set, is called after every file.
 	Progress func(RestoreProgress)
@@ -36,6 +37,11 @@ type RestoreProgress struct {
 type RestoreSummary struct {
 	Files, Dirs, Links, Bytes int64
 }
+
+// ErrNothingSelected means a restore with Strip or Filter found nothing to
+// restore: the path is not in the snapshot, or Strip names a file or a
+// link instead of a folder.
+var ErrNothingSelected = errors.New("backup: nothing in the snapshot matches what was chosen to restore")
 
 // Under returns a filter that selects the given paths and everything below
 // them, such as "mail/messages/<storage id>" or "sites/<site>/releases/<id>".
@@ -75,6 +81,35 @@ func (o *RestoreOptions) strip() (string, error) {
 	return strip, nil
 }
 
+// selection counts what a restore picked, to tell when it picked nothing.
+type selection struct {
+	strip      string
+	n          int64
+	notAFolder bool // Strip names a file or a link
+}
+
+func (o *RestoreOptions) pickCounted(sel *selection, e *entry) (string, bool) {
+	if sel.strip != "" && e.Path == sel.strip && e.Type != typeDir {
+		sel.notAFolder = true
+	}
+	name, ok := o.pick(sel.strip, e.Path)
+	if ok {
+		sel.n++
+	}
+	return name, ok
+}
+
+// done returns ErrNothingSelected if Strip or Filter chose nothing.
+func (o *RestoreOptions) done(sel *selection) error {
+	if sel.n > 0 || (sel.strip == "" && o.Filter == nil) {
+		return nil
+	}
+	if sel.notAFolder {
+		return fmt.Errorf("%w (%q is not a folder)", ErrNothingSelected, sel.strip)
+	}
+	return ErrNothingSelected
+}
+
 // RestoreTar writes the selected entries of a snapshot to w as a tar
 // stream, with the names they have in the snapshot (as in the archive of
 // `ownpaneld backup`), in tree order. Nothing in it lies below a link.
@@ -89,8 +124,9 @@ func (r *Repo) RestoreTar(ctx context.Context, id string, w io.Writer, opts Rest
 		return sum, err
 	}
 	tw := tar.NewWriter(w)
+	sel := &selection{strip: strip}
 	err = s.walk(ctx, func(e *entry) error {
-		name, ok := opts.pick(strip, e.Path)
+		name, ok := opts.pickCounted(sel, e)
 		if !ok {
 			return nil
 		}
@@ -120,6 +156,9 @@ func (r *Repo) RestoreTar(ctx context.Context, id string, w io.Writer, opts Rest
 		}
 		return nil
 	})
+	if err == nil {
+		err = opts.done(sel)
+	}
 	if err != nil {
 		return sum, err
 	}
@@ -153,8 +192,9 @@ func (r *Repo) RestoreFiles(ctx context.Context, id string, root *os.Root, opts 
 	type link struct{ name, target string }
 	var dirs []dirMeta
 	var links []link
+	sel := &selection{strip: strip}
 	err = s.walk(ctx, func(e *entry) error {
-		name, ok := opts.pick(strip, e.Path)
+		name, ok := opts.pickCounted(sel, e)
 		if !ok {
 			return nil
 		}
@@ -193,6 +233,9 @@ func (r *Repo) RestoreFiles(ctx context.Context, id string, root *os.Root, opts 
 		}
 		return nil
 	})
+	if err == nil {
+		err = opts.done(sel)
+	}
 	if err != nil {
 		return sum, err
 	}
@@ -241,7 +284,8 @@ func (r *Repo) restoreFile(ctx context.Context, root *os.Root, name string, e *e
 // writeContent writes a file's chunks, each checked against its id and the
 // length the manifest promises.
 func (r *Repo) writeContent(ctx context.Context, w io.Writer, e *entry, chunkSize int) error {
-	for i, id := range e.Chunks {
+	for i, k := range e.Chunks {
+		id := k.id()
 		data, err := r.readObject(ctx, id)
 		if err != nil {
 			return err

@@ -77,6 +77,20 @@ func readBootID() string {
 	return id
 }
 
+// readPIDNamespace returns the PID namespace of this process ("pid:[…]"),
+// or "" where there is none (anything but Linux). Two processes see each
+// other's PIDs only within one namespace.
+func readPIDNamespace() string {
+	if runtime.GOOS != "linux" {
+		return ""
+	}
+	ns, err := os.Readlink("/proc/self/ns/pid")
+	if err != nil || len(ns) > 64 || !printable(ns) {
+		return ""
+	}
+	return ns
+}
+
 const installationFile = "installation-id"
 
 // installationID returns the random id of this installation, kept in the

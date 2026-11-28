@@ -4,7 +4,6 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
-	"encoding/json"
 	"hash/fnv"
 	"io"
 	"os"
@@ -23,7 +22,7 @@ import (
 const testChunk = 1024
 
 // testKey is a fixed recovery key for tests.
-var testKey = RecoveryKey{k: [32]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32}}
+var testKey = keyOfBytes(&[32]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32})
 
 type fakeClock struct {
 	mu sync.Mutex
@@ -233,7 +232,10 @@ func writeFile(t *testing.T, path string, data []byte) {
 	}
 }
 
-func objectPath(dir, id string) string { return filepath.Join(dir, "objects", id[:2], id) }
+func objectPath(dir string, k objKey) string {
+	id := k.id()
+	return filepath.Join(dir, "objects", id[:2], id)
+}
 
 // entriesOf walks a snapshot and returns its entries (copies).
 func entriesOf(t *testing.T, r *Repo, id string) []entry {
@@ -260,6 +262,12 @@ type hookStore struct {
 	putNew func(name string)
 	list   func(prefix string)
 	del    func(name string)
+	get    func(name string)
+}
+
+func (h *hookStore) Get(ctx context.Context, name string) (io.ReadCloser, error) {
+	h.hook(&h.get, name)
+	return h.Store.Get(ctx, name)
 }
 
 func (h *hookStore) hook(f *func(string), name string) {
@@ -333,10 +341,7 @@ func writeRaw(t *testing.T, r *Repo, part string, es []entry, perPage int) strin
 	t.Helper()
 	pl := partList{Name: part}
 	for i := 0; i < len(es); i += perPage {
-		data, err := json.Marshal(page{Entries: es[i:min(i+perPage, len(es))]})
-		if err != nil {
-			t.Fatal(err)
-		}
+		data := pageOf(t, es[i:min(i+perPage, len(es))])
 		id := r.objectID(data)
 		if _, err := r.putObject(context.Background(), id, data); err != nil {
 			t.Fatal(err)
@@ -377,7 +382,24 @@ func fileEntry(t *testing.T, r *Repo, p, body string) entry {
 		if _, err := r.putObject(context.Background(), id, c); err != nil {
 			t.Fatal(err)
 		}
-		e.Chunks = append(e.Chunks, id)
+		e.Chunks = append(e.Chunks, keyOf(id))
 	}
 	return e
+}
+
+// pageOf is the stored form of a page holding es.
+func pageOf(t *testing.T, es []entry) []byte {
+	t.Helper()
+	data := []byte(pageStart)
+	for i := range es {
+		ej, err := es[i].marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i > 0 {
+			data = append(data, ',')
+		}
+		data = append(data, ej...)
+	}
+	return append(data, pageEnd...)
 }

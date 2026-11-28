@@ -29,13 +29,24 @@
 // long, an empty file has none.
 //
 // A snapshot's manifest is gzip-compressed JSON naming its parts; each part
-// lists the ids of its pages. A page is an object holding JSON
-// {"entries":[…]}: the part's files, folders and links in tree order (see
-// cmpPath), continued across the part's pages. Pages are cut where a keyed
-// hash of an entry's path ends a page (see backupRun.paginate), so the
+// lists the ids of its pages ([] for a part without entries). A page is an
+// object holding JSON {"entries":[…]}: the part's files, folders and links
+// in tree order (see cmpPath), continued across the part's pages. An entry
+// is {"path"|"path_b64", "type": "file"|"dir"|"link", "mode", "mtime",
+// "size", "link"|"link_b64", "chunks"} (see entryJSON): names are the bytes
+// the file system gave, stored as they are when they are valid UTF-8 and
+// in base64 (with padding) only when they are not; exactly one of each pair
+// is set. mtime is nanoseconds since 1970 in an int64 (1677 to 2262; times
+// outside are stored as the nearest end). Pages are cut where a keyed
+// hash of an entry's path ends a page (see backupRun.addToPage), so the
 // unchanged stretches of a part give the same pages, which are stored once
 // like any other object. Readers take pages as they are and never need the
 // whole list of entries in memory.
+//
+// Limits: a path is at most 64 KiB and each of its names at most 255 bytes,
+// a link target at most 4096 bytes, none holds a 0 byte; a file has at
+// most 225 000 chunks (about 1.7 TiB with 8 MiB chunks), so its entry fits
+// in one page. Backup skips and reports entries beyond them.
 //
 // Snapshot names carry the UTC time ("20060102T150405Z") and a random id.
 // Snapshots are written last, after checking that every object they use is
@@ -143,9 +154,11 @@ type Repo struct {
 	now         func() time.Time
 	pidAlive    func(pid int) bool
 	bootID      func() string
+	pidNS       func() string
 	lockStale   time.Duration
 	lockRefresh time.Duration
 	pruneBatch  int
+	fileChunks  int
 }
 
 type config struct {
@@ -163,7 +176,7 @@ func Init(ctx context.Context, store depot.Store, key RecoveryKey, opts Options)
 	}
 	id := randomHex(16)
 	dataKey := panzerschrank.GenerateKey()
-	rbox, err := panzerschrank.New(key.k[:])
+	rbox, err := panzerschrank.New(key.bytes())
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +225,7 @@ func Open(ctx context.Context, store depot.Store, key RecoveryKey, opts Options)
 	if err != nil {
 		return nil, fmt.Errorf("%w: config", ErrFormat)
 	}
-	rbox, err := panzerschrank.New(key.k[:])
+	rbox, err := panzerschrank.New(key.bytes())
 	if err != nil {
 		return nil, err
 	}
@@ -261,9 +274,11 @@ func newRepo(store depot.Store, id string, dataKey []byte, opts Options) (*Repo,
 		now:         time.Now,
 		pidAlive:    pidAlive,
 		bootID:      readBootID,
+		pidNS:       readPIDNamespace,
 		lockStale:   30 * time.Minute,
 		lockRefresh: 5 * time.Minute,
 		pruneBatch:  1000,
+		fileChunks:  maxFileChunks,
 	}, nil
 }
 

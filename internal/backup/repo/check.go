@@ -83,11 +83,11 @@ func (r *Repo) Check(ctx context.Context, opts CheckOptions) (CheckResult, error
 			}
 			err = snap.walk(ctx, func(e *entry) error {
 				for i, c := range e.Chunks {
-					k, n := keyOf(c), chunkLen(e.Size, snap.m.ChunkSize, i)
-					if old, ok := want[k]; ok && old != n {
-						res.problem("object %s is used with different lengths", c)
+					n := chunkLen(e.Size, snap.m.ChunkSize, i)
+					if old, ok := want[c]; ok && old != n {
+						res.problem("object %s is used with different lengths", c.id())
 					}
-					want[k] = n
+					want[c] = n
 				}
 				return nil
 			})

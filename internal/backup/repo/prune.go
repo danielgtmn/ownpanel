@@ -100,7 +100,10 @@ func (r *Repo) Prune(ctx context.Context, policy Policy, opts PruneOptions) (Pru
 	pagesRead := make(map[objKey]struct{})
 	for _, s := range sum.Kept {
 		if err := r.markUsed(ctx, s.ID, used, pagesRead); err != nil {
-			return sum, fmt.Errorf("backup: prune stopped, nothing deleted: %w", err)
+			if ctx.Err() != nil {
+				return sum, err
+			}
+			return sum, fmt.Errorf("backup: prune stopped, nothing deleted: snapshot %s cannot be read (if it is damaged for good, forget it to let the clean-up go on): %w", s.ID, err)
 		}
 	}
 	objs, err := r.listObjects(ctx)
@@ -130,25 +133,65 @@ func (r *Repo) Prune(ctx context.Context, policy Policy, opts PruneOptions) (Pru
 	for _, k := range unused {
 		names = append(names, objectName(k.id()))
 	}
-	batch := r.pruneBatch
-	if _, ok := r.store.(depot.BatchDeleter); !ok {
-		batch = min(batch, 100)
-	}
+	return sum, r.deleteAll(ctx, lk, names)
+}
+
+// deleteAll deletes the names in batches (one by one where the storage
+// deletes only one at a time). Right before every delete it makes sure,
+// by this process's own clock, that the lock cannot have been called stale
+// meanwhile, and every lockCheckEvery that it is still on the target. The
+// check and the delete are not one step; the gap is one call, against a
+// lock that others call stale only after lockStale.
+func (r *Repo) deleteAll(ctx context.Context, lk *heldLock, names []string) error {
+	_, batched := r.store.(depot.BatchDeleter)
 	checked := r.now()
 	for len(names) > 0 {
 		if elapsed(checked, r.now()) >= lockCheckEvery {
 			if err := lk.check(ctx); err != nil {
-				return sum, err
+				return err
 			}
 			checked = r.now()
 		}
-		n := min(batch, len(names))
+		if lk.expired() {
+			return errLockLost
+		}
+		if !batched {
+			if err := r.store.Delete(ctx, names[0]); err != nil && !errors.Is(err, depot.ErrNotFound) {
+				return fmt.Errorf("backup: delete: %w", err)
+			}
+			names = names[1:]
+			continue
+		}
+		n := min(r.pruneBatch, len(names))
 		if err := depot.DeleteMany(ctx, r.store, names[:n]); err != nil {
-			return sum, fmt.Errorf("backup: delete: %w", err)
+			return fmt.Errorf("backup: delete: %w", err)
 		}
 		names = names[n:]
 	}
-	return sum, nil
+	return nil
+}
+
+// Forget removes one snapshot, for one that cannot be read any more and
+// keeps Prune from going on. Its objects are deleted by the next Prune
+// unless another snapshot uses them. It takes the lock like Prune.
+func (r *Repo) Forget(ctx context.Context, id string) error {
+	if _, ok := parseSnapshotID(id); !ok {
+		return ErrSnapshotNotFound
+	}
+	ctx, lk, err := r.lock(ctx, lockOpPrune)
+	if err != nil {
+		return err
+	}
+	defer lk.unlock()
+	if _, err := r.store.Stat(ctx, snapshotName(id)); errors.Is(err, depot.ErrNotFound) {
+		return ErrSnapshotNotFound
+	} else if err != nil {
+		return fmt.Errorf("backup: forget: %w", err)
+	}
+	if err := lk.check(ctx); err != nil {
+		return err
+	}
+	return r.deleteAll(ctx, lk, []string{snapshotName(id)})
 }
 
 // markUsed adds the pages of a snapshot and the chunks they name to used.
@@ -164,16 +207,13 @@ func (r *Repo) markUsed(ctx context.Context, id string, used, pagesRead map[objK
 			if _, ok := pagesRead[k]; ok {
 				continue
 			}
-			pg, err := r.readPage(ctx, pid)
+			es, err := r.readPage(ctx, pid)
 			if err != nil {
 				return fmt.Errorf("snapshot %s: %w", id, err)
 			}
-			for _, e := range pg.Entries {
+			for _, e := range es {
 				for _, c := range e.Chunks {
-					if !isHex(c, 64) {
-						return fmt.Errorf("%w: snapshot %s: page %s", ErrFormat, id, pid)
-					}
-					used[keyOf(c)] = struct{}{}
+					used[c] = struct{}{}
 				}
 			}
 			used[k] = struct{}{}
