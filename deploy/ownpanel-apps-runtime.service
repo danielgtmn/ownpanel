@@ -43,6 +43,14 @@ TimeoutStopSec=60
 OOMScoreAdjust=200
 TasksMax=65536
 LimitNOFILE=1048576
+# Every app together: each version has limits of its own (and its helpers
+# with it, see agent.go), and all of them never take more than this of
+# the server, and give way to the panel, the web server and mail when the
+# processors or the disk are busy.
+MemoryHigh=85%
+MemoryMax=90%
+CPUWeight=50
+IOWeight=50
 
 # Hardening (as for the build service): rootless Podman needs the
 # set-user-ID helpers newuidmap/newgidmap and user namespaces, so

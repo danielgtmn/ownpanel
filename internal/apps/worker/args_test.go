@@ -68,7 +68,7 @@ func TestRunArgs(t *testing.T) {
 		"--ipc", "private", "--pid", "private", "--uts", "private", "--cgroupns", "private",
 		"--cgroups", "enabled", "--cgroup-parent", "/system.slice/ownpanel-apps-runtime.service/apps/ownpanel-app-shop_20261128T120000.000Z-abc123",
 		"--memory", "536870912", "--memory-swap", "536870912",
-		"--cpus", "1.500", "--pids-limit", "256", "--ulimit", "core=0:0",
+		"--cpus", "1.500", "--pids-limit", "256", "--ulimit", "core=0:0", "--ulimit", "nofile=65536:65536",
 		"--systemd", "false", "--restart", "no", "--stop-timeout", "10",
 		"--log-driver", "k8s-file",
 		"--log-opt", "path=/w/apps/shop/logs/20261128T120000.000Z-abc123.log",

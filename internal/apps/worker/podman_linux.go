@@ -189,6 +189,12 @@ func (p *Podman) Start(ctx context.Context, s Start) error {
 		}
 		return err
 	}
+	// Its helpers below its limits, or it does not run.
+	if err := p.client.post(ctx, "/cgroup", cgroupRequest{Op: "place", Name: s.Name, Limits: s.Limits}, nil); err != nil {
+		p.remove(s.Name)
+		_ = p.cgroup(context.Background(), "kill", s.Name, nil)
+		return err
+	}
 	p.tighten()
 	return nil
 }

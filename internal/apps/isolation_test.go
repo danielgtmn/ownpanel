@@ -296,6 +296,13 @@ func hostile() {
 	}
 	host, _ := os.Hostname()
 	probe("hostname", host)
+	if data, err := os.ReadFile("/proc/self/limits"); err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.HasPrefix(line, "Max open files") {
+				probe("nofile", strings.Fields(line)[3])
+			}
+		}
+	}
 	probe("pid", strconv.Itoa(os.Getpid()))
 	if err := syscall.Mknod("/tmp/mem", syscall.S_IFCHR|0o600, int(1<<8|1)); err != nil {
 		probe("mknod", "refused")
@@ -479,13 +486,58 @@ func run(t *testing.T, name string, args ...string) string {
 
 // image packs the test binary into an image, loads it as the app user and
 // returns its ID.
+//
+// The service removes an image once no version uses it any more, so it is
+// loaded again whenever it is gone.
 func image(t *testing.T) string {
 	t.Helper()
 	imageOnce.Do(func() { imageID, imageErr = makeImage() })
 	if imageErr != nil {
 		t.Fatal(imageErr)
 	}
+	imgs, err := socketClient().Images(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(imgs, func(i apps.Image) bool { return i.ID == imageID }) {
+		if err := loadArchive(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return imageID
+}
+
+func socketClient() *apps.Client {
+	sock := os.Getenv("OWNPANEL_APPS_SOCKET")
+	if sock == "" {
+		sock = apps.DefaultSocket
+	}
+	return apps.NewClient(sock)
+}
+
+// imageArchive is the test image as `podman save` would write it.
+var imageArchive []byte
+
+// loadArchive loads the test image as the app user.
+func loadArchive() error {
+	file := filepath.Join(appsHome, "apptest-image.tar")
+	if err := os.WriteFile(file, imageArchive, 0o600); err != nil {
+		return err
+	}
+	defer os.Remove(file)
+	u, err := user.Lookup(appsUser)
+	if err != nil {
+		return err
+	}
+	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
+	os.Chown(file, uid, gid)
+	cmd := exec.Command("runuser", "-u", appsUser, "--", "env", "HOME="+appsHome, "/usr/local/bin/ownpaneld", "app-service", "-load-image", file)
+	cmd.Dir = "/"
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("loading the test image: %v\n%s", err, out)
+	}
+	return nil
 }
 
 func makeImage() (string, error) {
@@ -540,22 +592,9 @@ func makeImage() (string, error) {
 		aw.Write(data)
 	}
 	aw.Close()
-	file := filepath.Join(appsHome, "apptest-image.tar")
-	if err := os.WriteFile(file, archive.Bytes(), 0o600); err != nil {
+	imageArchive = archive.Bytes()
+	if err := loadArchive(); err != nil {
 		return "", err
-	}
-	defer os.Remove(file)
-	u, err := user.Lookup(appsUser)
-	if err != nil {
-		return "", err
-	}
-	uid, _ := strconv.Atoi(u.Uid)
-	gid, _ := strconv.Atoi(u.Gid)
-	os.Chown(file, uid, gid)
-	cmd := exec.Command("runuser", "-u", appsUser, "--", "env", "HOME="+appsHome, "/usr/local/bin/ownpaneld", "app-service", "-load-image", file)
-	cmd.Dir = "/"
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("loading the test image: %v\n%s", err, out)
 	}
 	return "sha256:" + hex.EncodeToString(id[:]), nil
 }
@@ -1012,7 +1051,7 @@ func TestHostileApp(t *testing.T) {
 		"status:CapInh": "0000000000000000", "status:CapPrm": "0000000000000000", "status:CapEff": "0000000000000000",
 		"status:CapBnd": "0000000000000000", "status:CapAmb": "0000000000000000", "status:NoNewPrivs": "1", "status:Seccomp": "2",
 		"mknod": "refused", "mount": "refused", "bindmount": "refused", "chroot": "refused", "rootfs": "read-only",
-		"hostname": "app", "pid": "1", "volume": "tmpfs",
+		"hostname": "app", "pid": "1", "volume": "tmpfs", "nofile": "65536",
 		"unshare-user": "refused", "unshare-net": "refused", "clone-newuser": "refused", "clone3": "function not implemented",
 		"write:/var/fill": "refused", "write:/etc/fill": "refused", "write:/home/fill": "refused",
 	} {
@@ -1533,5 +1572,45 @@ func TestPortSquatting(t *testing.T) {
 	sq.Wait()
 	if !strings.Contains(string(rest), "ACCEPTED 0") {
 		t.Errorf("the squatter received connections: %s", rest)
+	}
+}
+
+// The processes Podman runs for a version besides its container (conmon,
+// its user-space network, its port forwarder) are below the version's own
+// limits, not in a group every app shares (security review L2).
+func TestHelpersBelowVersionLimits(t *testing.T) {
+	c := client(t)
+	v := start(t, c, "iso-helpers", "serve", nil, apps.Limits{CPUMillis: 200, MemoryBytes: 256 << 20, Processes: 100})
+	appsUID, _, _ := lookupUID(t, appsUser)
+	group := "/apps/" + "ownpanel-app-" + v.app + "_" + v.ver + "/helpers"
+	var helpers []string
+	entries, _ := os.ReadDir("/proc")
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || hostUID(pid) != appsUID {
+			continue
+		}
+		comm, _ := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
+		cg, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
+		name := strings.TrimSpace(string(comm))
+		if strings.Contains(string(cg), group) {
+			helpers = append(helpers, name)
+		}
+	}
+	slices.Sort(helpers)
+	t.Logf("helpers of the version: %v", helpers)
+	for _, want := range []string{"conmon", "slirp4netns", "rootlessport"} {
+		if !slices.Contains(helpers, want) {
+			t.Errorf("%s is not below the version's limits (%v)", want, helpers)
+		}
+	}
+	base := "/sys/fs/cgroup/system.slice/ownpanel-apps-runtime.service/apps/ownpanel-app-" + v.app + "_" + v.ver
+	for file, want := range map[string]string{"cpu.max": "20000 100000", "pids.max": "164", "memory.max": strconv.Itoa(256<<20 + 128<<20)} {
+		if data, err := os.ReadFile(base + "/" + file); err != nil || strings.TrimSpace(string(data)) != want {
+			t.Errorf("%s of the version: %q %v, want %q", file, data, err, want)
+		}
+	}
+	if body, err := httpGetAsCaddy(t, v.in.Upstream, "/"); err != nil || !strings.Contains(body, "hello") {
+		t.Errorf("the app does not answer with its helpers moved: %q %v", body, err)
 	}
 }

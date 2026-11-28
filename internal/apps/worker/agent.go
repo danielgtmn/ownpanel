@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -73,13 +74,24 @@ type agentRequest struct {
 // cgroupRequest is an operation on the control group of one version
 // (Sub/Name, Name a container name of the service).
 type cgroupRequest struct {
-	Op   string `json:"op"` // "kill" or "oom"
+	Op   string `json:"op"` // "kill", "oom" or "place"
 	Name string `json:"name"`
+	// Limits of the version, for "place".
+	Limits apps.Limits `json:"limits"`
 }
 
 type cgroupAnswer struct {
 	OOMKills int `json:"oom_kills"`
+	// Moved is how many helper processes "place" moved.
+	Moved int `json:"moved"`
 }
+
+// Headroom of a version's control group over the limits of its
+// container: what conmon, slirp4netns and the port forwarder may use.
+const (
+	helperMemory    = 128 << 20
+	helperProcesses = 64
+)
 
 // resolvRequest gives a running container new name servers.
 type resolvRequest struct {
@@ -107,13 +119,16 @@ type Agent struct {
 	Cgroups       *sandbox.Cgroups
 	Problem       string
 	ProblemReason string
+	// Seccomp is the system call filter of containers, root's (written by
+	// ownpanel-apps-setup).
+	Seccomp string
 }
 
 // Handler is the agent's side of its socket.
 func (a *Agent) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /info", func(rw http.ResponseWriter, r *http.Request) {
-		info := AgentInfo{Protocol: AgentProtocol, RunRoot: a.Podman.RunRoot(), Seccomp: a.SeccompPath(), Problem: a.Problem, ProblemReason: a.ProblemReason}
+		info := AgentInfo{Protocol: AgentProtocol, RunRoot: a.Podman.RunRoot(), Seccomp: a.Seccomp, Problem: a.Problem, ProblemReason: a.ProblemReason}
 		if a.Cgroups != nil {
 			info.CgroupBase, info.CgroupSub, info.CgroupParent = a.Cgroups.Base, a.Cgroups.Sub, a.Cgroups.Parent
 		}
@@ -169,6 +184,13 @@ func (a *Agent) Handler() http.Handler {
 			a.Cgroups.KillTree(req.Name)
 		case "oom":
 			ans.OOMKills = a.Cgroups.OOMKills(req.Name)
+		case "place":
+			n, err := a.place(r.Context(), req.Name, req.Limits)
+			if err != nil {
+				writeError(rw, errorf(statusUnavailable, "the helpers of the app could not be put below its limits: %v", err))
+				return
+			}
+			ans.Moved = n
 		default:
 			writeError(rw, errorf(statusBadRequest, "unknown operation"))
 			return
@@ -228,6 +250,141 @@ func (a *Agent) setResolvers(ctx context.Context, name string, addrs []netip.Add
 	return f.Close()
 }
 
+// place puts the processes Podman started for a version besides its
+// container (conmon, its user-space network slirp4netns, its port
+// forwarder) into the version's control group, and limits that group to
+// the version's processor time and its memory and processes plus a little
+// headroom: so the network a version uses counts against its own limits,
+// not against everybody's.
+func (a *Agent) place(ctx context.Context, name string, l apps.Limits) (int, error) {
+	out, err := a.Podman.Run(ctx, time.Minute, "inspect", "--type", "container", "--format", "{{.State.Running}} {{.State.Pid}} {{.State.ConmonPid}} {{.NetworkSettings.SandboxKey}}", "--", name)
+	if err != nil {
+		return 0, err
+	}
+	f := strings.Fields(string(out))
+	if len(f) < 3 {
+		return 0, errors.New("podman did not name the container's processes")
+	}
+	if f[0] != "true" {
+		// It ended already (the app service sees it as a crash); its
+		// helpers end with it.
+		return 0, nil
+	}
+	f = f[1:]
+	pid, err1 := strconv.Atoi(f[0])
+	conmon, err2 := strconv.Atoi(f[1])
+	if err1 != nil || err2 != nil || pid <= 0 {
+		return 0, nil
+	}
+	sandboxKey := ""
+	if len(f) > 2 {
+		sandboxKey = f[2]
+	}
+	group := filepath.Join(a.Cgroups.Base, a.Cgroups.Sub, name)
+	if _, err := os.Stat(group); err != nil {
+		return 0, err
+	}
+	limits := map[string]string{
+		"cpu.max":         fmt.Sprintf("%d 100000", l.CPUMillis*100),
+		"memory.max":      strconv.FormatInt(l.MemoryBytes+helperMemory, 10),
+		"memory.swap.max": "0",
+		"pids.max":        strconv.Itoa(l.Processes + helperProcesses),
+	}
+	for file, value := range limits {
+		if err := os.WriteFile(filepath.Join(group, file), []byte(value), 0); err != nil {
+			return 0, err
+		}
+	}
+	helpers := filepath.Join(group, "helpers")
+	if err := os.MkdirAll(helpers, 0o755); err != nil {
+		return 0, err
+	}
+	pids := findHelpers(os.Getuid(), pid, conmon, sandboxKey)
+	moved := 0
+	for _, p := range pids {
+		if err := os.WriteFile(filepath.Join(helpers, "cgroup.procs"), []byte(strconv.Itoa(p)), 0); err == nil {
+			moved++
+		}
+	}
+	if moved == 0 {
+		if _, err := os.Stat(fmt.Sprintf("/proc/%d", pid)); err != nil {
+			return 0, nil // it ended meanwhile
+		}
+		return 0, errors.New("no helper process found")
+	}
+	return moved, nil
+}
+
+// findHelpers lists the processes of uid that Podman runs for the
+// container whose first process is pid: conmon, slirp4netns (named by the
+// container's network namespace or pid) and the port forwarder (the
+// parent of the process it runs inside that namespace).
+func findHelpers(uid, pid, conmon int, sandboxKey string) []int {
+	netns := func(p int) uint64 {
+		var st syscall.Stat_t
+		if err := syscall.Stat(fmt.Sprintf("/proc/%d/ns/net", p), &st); err != nil {
+			return 0
+		}
+		return st.Ino
+	}
+	want := netns(pid)
+	found := map[int]bool{}
+	if conmon > 0 {
+		found[conmon] = true
+	}
+	entries, _ := os.ReadDir("/proc")
+	for _, e := range entries {
+		p, err := strconv.Atoi(e.Name())
+		if err != nil || p == pid {
+			continue
+		}
+		var st syscall.Stat_t
+		if syscall.Stat(fmt.Sprintf("/proc/%d", p), &st) != nil || int(st.Uid) != uid {
+			continue
+		}
+		comm, _ := os.ReadFile(fmt.Sprintf("/proc/%d/comm", p))
+		cmdline, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", p))
+		args := strings.Split(strings.TrimRight(string(cmdline), "\x00"), "\x00")
+		switch {
+		case strings.TrimSpace(string(comm)) == "slirp4netns" &&
+			(sandboxKey != "" && slices.Contains(args, sandboxKey) || slices.Contains(args, strconv.Itoa(pid))):
+			found[p] = true
+		case want != 0 && netns(p) == want:
+			// A helper inside the container's network (the port
+			// forwarder's child) and its parent, the forwarder.
+			found[p] = true
+			if pp := parentPid(p); pp > 1 {
+				found[pp] = true
+			}
+		}
+	}
+	out := make([]int, 0, len(found))
+	for p := range found {
+		out = append(out, p)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func parentPid(p int) int {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", p))
+	if err != nil {
+		return 0
+	}
+	// pid (comm) state ppid ...; comm may hold spaces and parentheses.
+	s := string(data)
+	i := strings.LastIndexByte(s, ')')
+	if i < 0 {
+		return 0
+	}
+	f := strings.Fields(s[i+1:])
+	if len(f) < 2 {
+		return 0
+	}
+	n, _ := strconv.Atoi(f[1])
+	return n
+}
+
 // validContainerName: a name the service gives containers.
 func validContainerName(name string) bool {
 	app, ver, ok := strings.Cut(strings.TrimPrefix(name, "ownpanel-app-"), "_")
@@ -258,9 +415,6 @@ func (a *Agent) WatchFilter(ctx context.Context, every time.Duration, guard func
 		}
 	}
 }
-
-// SeccompPath is where the agent keeps the containers' system call filter.
-func (a *Agent) SeccompPath() string { return filepath.Join(a.Podman.ConfDir(), "seccomp.json") }
 
 // ServeAgent answers on ln until ctx ends. Stopping the agent stops
 // nothing by itself: systemd kills the unit's control group, and with it

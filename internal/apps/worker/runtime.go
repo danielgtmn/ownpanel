@@ -187,6 +187,8 @@ func runArgs(s Start, cgroupParent, seccomp string) []string {
 		"--cpus", strconv.FormatFloat(float64(l.CPUMillis)/1000, 'f', 3, 64),
 		"--pids-limit", strconv.Itoa(l.Processes),
 		"--ulimit", "core=0:0",
+		// Not the runtime unit's limit (high, for the port forwarders).
+		"--ulimit", "nofile=65536:65536",
 		"--systemd", "false",
 		"--restart", "no",
 		"--stop-timeout", "10",
