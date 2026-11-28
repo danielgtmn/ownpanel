@@ -13,7 +13,8 @@ func TestSeccompProfile(t *testing.T) {
 	def := filepath.Join(dir, "seccomp.json")
 	os.WriteFile(def, []byte(`{"defaultAction":"SCMP_ACT_ERRNO","defaultErrnoRet":1,"archMap":[{"architecture":"SCMP_ARCH_X86_64"}],
 	 "syscalls":[
-	  {"names":["read","unshare","clone","write"],"action":"SCMP_ACT_ALLOW","args":[],"comment":""},
+	  {"names":["read","unshare","clone","write","io_uring_setup","io_uring_enter","io_uring_register","keyctl"],"action":"SCMP_ACT_ALLOW","args":[],"comment":""},
+	  {"names":["add_key","request_key"],"action":"SCMP_ACT_ALLOW"},
 	  {"names":["clone3"],"action":"SCMP_ACT_ALLOW"},
 	  {"names":["setns","mount"],"action":"SCMP_ACT_ALLOW","includes":{"caps":["CAP_SYS_ADMIN"]}}]}`), 0o644)
 	data, err := SeccompProfile([]string{filepath.Join(dir, "missing.json"), def})
@@ -57,8 +58,14 @@ func TestSeccompProfile(t *testing.T) {
 		if slices.Contains(r.Names, "unshare") && (r.Action != "SCMP_ACT_ERRNO" || r.ErrnoRet != 1 || !slices.Contains(r.Names, "setns")) {
 			t.Errorf("unshare rule: %+v", r)
 		}
+		if slices.Contains(r.Names, "io_uring_setup") && (r.Action != "SCMP_ACT_ERRNO" || r.ErrnoRet != 38 || !slices.Contains(r.Names, "io_uring_enter") || !slices.Contains(r.Names, "io_uring_register")) {
+			t.Errorf("io_uring rule: %+v", r)
+		}
+		if slices.Contains(r.Names, "keyctl") && (r.Action != "SCMP_ACT_ERRNO" || r.ErrnoRet != 1 || !slices.Contains(r.Names, "add_key") || !slices.Contains(r.Names, "request_key")) {
+			t.Errorf("key ring rule: %+v", r)
+		}
 	}
-	for _, n := range []string{"unshare", "setns", "clone", "clone3"} {
+	for _, n := range []string{"unshare", "setns", "clone", "clone3", "io_uring_setup", "io_uring_enter", "io_uring_register", "add_key", "keyctl", "request_key"} {
 		if len(seen[n]) != 1 {
 			t.Errorf("%s has %d rules: %v", n, len(seen[n]), seen[n])
 		}

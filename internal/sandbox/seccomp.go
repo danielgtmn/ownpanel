@@ -23,7 +23,14 @@ import (
 //   - unshare and setns are refused (EPERM);
 //   - clone is allowed only without any CLONE_NEW* flag;
 //   - clone3 answers ENOSYS, so the C library falls back to clone (its
-//     flags are in memory, where a filter cannot look).
+//     flags are in memory, where a filter cannot look);
+//   - io_uring (io_uring_setup, _enter, _register) answers ENOSYS: a large
+//     part of the kernel reachable through one call, the source of many
+//     ways out of containers, which Node.js (libuv) and others only use
+//     when it is there and do without otherwise;
+//   - the kernel's key rings (add_key, keyctl, request_key) are refused
+//     (EPERM), whatever the installed default says: they are not
+//     separated between containers.
 
 // SeccompDefaults are where Podman's default filter is installed.
 var SeccompDefaults = []string{"/usr/share/containers/seccomp.json", "/etc/containers/seccomp.json"}
@@ -61,7 +68,7 @@ func SeccompProfile(defaults []string) ([]byte, error) {
 	if err := json.Unmarshal(profile["defaultAction"], &defaultAction); err != nil || defaultAction == "SCMP_ACT_ALLOW" {
 		return nil, errors.New("Podman's default system call filter allows what it does not name")
 	}
-	ours := []string{"unshare", "setns", "clone", "clone3"}
+	ours := []string{"unshare", "setns", "clone", "clone3", "io_uring_setup", "io_uring_enter", "io_uring_register", "add_key", "keyctl", "request_key"}
 	var out []map[string]json.RawMessage
 	for _, rule := range syscalls {
 		var names []string
@@ -89,6 +96,10 @@ func SeccompProfile(defaults []string) ([]byte, error) {
 		"comment": "ownpanel: clone without CLONE_NEW* flags"})
 	add(map[string]any{"names": []string{"clone3"}, "action": "SCMP_ACT_ERRNO", "errnoRet": errnoENOSYS,
 		"comment": "ownpanel: clone3 cannot be filtered; the C library falls back to clone"})
+	add(map[string]any{"names": []string{"io_uring_setup", "io_uring_enter", "io_uring_register"}, "action": "SCMP_ACT_ERRNO", "errnoRet": errnoENOSYS,
+		"comment": "ownpanel: no io_uring; programs fall back to ordinary system calls"})
+	add(map[string]any{"names": []string{"add_key", "keyctl", "request_key"}, "action": "SCMP_ACT_ERRNO", "errnoRet": errnoEPERM,
+		"comment": "ownpanel: no kernel key rings"})
 	profile["syscalls"], _ = json.Marshal(out)
 	return json.MarshalIndent(profile, "", "\t")
 }

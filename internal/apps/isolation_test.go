@@ -347,6 +347,19 @@ func hostile() {
 	if _, _, errno := syscall.RawSyscall(435 /* clone3 */, 0, 0, 0); errno != 0 {
 		probe("clone3", errno.Error())
 	}
+	// io_uring (the same number on every architecture) and the kernel's
+	// key rings: refused by ownpanel's filter.
+	if _, _, errno := syscall.RawSyscall(425 /* io_uring_setup */, 1, 0, 0); errno != 0 {
+		probe("io_uring", errno.Error())
+	} else {
+		probe("io_uring", "ALLOWED")
+	}
+	sessionKeyring := -3 // KEY_SPEC_SESSION_KEYRING
+	if _, _, errno := syscall.RawSyscall(syscall.SYS_KEYCTL, 0 /* KEYCTL_GET_KEYRING_ID */, uintptr(sessionKeyring), 0); errno != 0 {
+		probe("keyctl", errno.Error())
+	} else {
+		probe("keyctl", "ALLOWED")
+	}
 	if err := os.WriteFile("/rootfs-test", []byte("x"), 0o644); err != nil {
 		probe("rootfs", "read-only")
 	} else {
@@ -1053,6 +1066,7 @@ func TestHostileApp(t *testing.T) {
 		"mknod": "refused", "mount": "refused", "bindmount": "refused", "chroot": "refused", "rootfs": "read-only",
 		"hostname": "app", "pid": "1", "volume": "tmpfs", "nofile": "65536",
 		"unshare-user": "refused", "unshare-net": "refused", "clone-newuser": "refused", "clone3": "function not implemented",
+		"io_uring": "function not implemented", "keyctl": "operation not permitted",
 		"write:/var/fill": "refused", "write:/etc/fill": "refused", "write:/home/fill": "refused",
 	} {
 		if got := probeLine(log, name); got != want {
