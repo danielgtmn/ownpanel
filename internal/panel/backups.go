@@ -41,7 +41,8 @@ import (
 // behind BackupTargets.
 //
 // The recovery key opens every backup. It is made when the first target
-// is set up, handed out exactly once (by AddBackupTarget), and otherwise
+// is set up and handed out (by AddBackupTarget, and by RecoveryKey) until
+// an admin confirms it is kept safe (ConfirmRecoveryKey); otherwise it is
 // kept only sealed: in the database and inside the sealed job.
 
 // Purposes of sealed values; part of the stored format, never change them.
@@ -262,14 +263,19 @@ type BackupStatus struct {
 	Scheduled bool `json:"scheduled"`
 	// CanConnect: targets can be added and tested here.
 	CanConnect bool `json:"can_connect"`
-	// RecoveryKeySet: a recovery key was made.
-	RecoveryKeySet bool           `json:"recovery_key_set"`
-	Targets        []BackupTarget `json:"targets"`
+	// RecoveryKeySet: a recovery key is in use (a target was set up with
+	// it, or it was confirmed). One made by a first try that failed does
+	// not count.
+	RecoveryKeySet bool `json:"recovery_key_set"`
+	// RecoveryKeyUnconfirmed: targets use the recovery key, but no admin
+	// confirmed yet that it is kept safe; RecoveryKey still hands it out.
+	RecoveryKeyUnconfirmed bool           `json:"recovery_key_unconfirmed"`
+	Targets                []BackupTarget `json:"targets"`
 }
 
-// BackupTargetAdded is a new target. RecoveryKey is set exactly once: when
-// the first target was set up with a new recovery key. Keep it somewhere
-// other than the server; it is never shown again.
+// BackupTargetAdded is a new target. RecoveryKey is set while no admin
+// confirmed the recovery key (ConfirmRecoveryKey): keep it somewhere other
+// than the server, then confirm; after that it is never shown again.
 type BackupTargetAdded struct {
 	Target      BackupTarget `json:"target"`
 	RecoveryKey string       `json:"recovery_key,omitempty"`
@@ -723,14 +729,15 @@ func (s *Service) BackupStatus(ctx context.Context, a Actor) (BackupStatus, erro
 	if err != nil {
 		return BackupStatus{}, storeError(err)
 	}
-	_, _, kerr := s.store.BackupKey(ctx)
+	_, confirmed, kerr := s.store.BackupKey(ctx)
 	if kerr != nil && !errors.Is(kerr, store.ErrNotFound) {
 		return BackupStatus{}, storeError(kerr)
 	}
 	now := s.now()
 	ws := s.backups.readState(now)
+	inUse := kerr == nil && (confirmed || len(list) > 0)
 	out := BackupStatus{Scheduled: s.backups.supported(), CanConnect: s.backups.cfg.Targets != nil,
-		RecoveryKeySet: kerr == nil, Targets: []BackupTarget{}}
+		RecoveryKeySet: inUse, RecoveryKeyUnconfirmed: inUse && !confirmed, Targets: []BackupTarget{}}
 	for _, t := range list {
 		out.Targets = append(out.Targets, s.backupTargetView(t, last[t.ID], lastOK[t.ID], ws, now))
 	}
@@ -827,7 +834,9 @@ func (s *Service) TestBackupTarget(ctx context.Context, a Actor, id string) (Bac
 }
 
 // AddBackupTarget sets an empty target up and adds it. The first target
-// makes the recovery key, which comes back in the result exactly once. A
+// makes the recovery key, which comes back in the result until an admin
+// confirms it is kept safe (ConfirmRecoveryKey). Once the target is added,
+// it answers no error, so the key is never lost in a failed answer. A
 // target that holds backups made with this server's recovery key (one that
 // was removed and is added again) is taken as it is.
 func (s *Service) AddBackupTarget(ctx context.Context, a Actor, in BackupTargetInput) (BackupTargetAdded, error) {
@@ -903,9 +912,6 @@ func (s *Service) AddBackupTarget(ctx context.Context, a Actor, in BackupTargetI
 	}
 	out := BackupTargetAdded{}
 	if !shown {
-		if err := s.store.MarkBackupKeyShown(ctx); err != nil {
-			return BackupTargetAdded{}, storeError(err)
-		}
 		out.RecoveryKey = key
 	}
 	detail := c.String()
@@ -913,14 +919,71 @@ func (s *Service) AddBackupTarget(ctx context.Context, a Actor, in BackupTargetI
 		detail += ", with the backups already there"
 	}
 	if out.RecoveryKey != "" {
-		detail += "; the recovery key was made and shown"
+		detail += "; the recovery key was handed out and waits to be confirmed as kept safe"
 	}
 	s.record(ctx, a, "backup.target_add", name, detail)
 	s.writeBackupJobLocked(ctx)
 	if out.Target, err = s.oneBackupTargetView(ctx, t); err != nil {
-		return BackupTargetAdded{}, err
+		// The target is added and the key may be in the answer: show it
+		// without its last runs rather than fail.
+		slog.Warn("could not read the new backup target's runs", "target", t.ID, "err", err)
+		now := s.now()
+		out.Target = s.backupTargetView(t, nil, nil, s.backups.readState(now), now)
 	}
 	return out, nil
+}
+
+// RecoveryKey hands out the recovery key while no admin confirmed that it
+// is kept safe; after that, or for anyone but an admin, it is not found.
+func (s *Service) RecoveryKey(ctx context.Context, a Actor) (string, error) {
+	if err := s.needRecoveryKey(a); err != nil {
+		return "", err
+	}
+	k, confirmed, err := s.backupRecoveryKey(ctx, false)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return "", errorf(NotFound, "no recovery key was made yet")
+	case err != nil:
+		return "", newError(Internal, err)
+	case confirmed:
+		return "", errorf(NotFound, "the recovery key was confirmed as kept safe and is not shown again")
+	}
+	return k.Reveal(), nil
+}
+
+// ConfirmRecoveryKey records that an admin keeps the recovery key safe;
+// from then on it is never handed out again. Confirming again changes
+// nothing.
+func (s *Service) ConfirmRecoveryKey(ctx context.Context, a Actor) error {
+	if err := s.needRecoveryKey(a); err != nil {
+		return err
+	}
+	b := s.backups
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_, confirmed, err := s.store.BackupKey(ctx)
+	if err != nil {
+		return storeError(err)
+	}
+	if confirmed {
+		return nil
+	}
+	if err := s.store.MarkBackupKeyShown(ctx); err != nil {
+		return storeError(err)
+	}
+	s.record(ctx, a, "backup.recovery_key_confirmed", "recovery key", "confirmed as kept safe; it is not shown again")
+	return nil
+}
+
+// needRecoveryKey: the recovery key is for admins only; anyone else is
+// told there is none.
+func (s *Service) needRecoveryKey(a Actor) error {
+	err := s.needBackups(a)
+	var e *Error
+	if errors.As(err, &e) && e.Kind == Forbidden {
+		return errorf(NotFound, "no recovery key to show")
+	}
+	return err
 }
 
 // UpdateBackupTarget renames a target or changes its settings (new

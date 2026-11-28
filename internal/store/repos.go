@@ -486,8 +486,8 @@ type backupRunRow struct {
 }
 
 // backupKeyRow is the recovery key of this server's backup targets (one
-// row, id backupKeyID), sealed by the panel. Shown is set once the key was
-// handed out (it is shown exactly once).
+// row, id backupKeyID), sealed by the panel. Shown is set once an admin
+// confirmed that the key is kept safe; until then the panel hands it out.
 type backupKeyRow struct {
 	ID        string
 	Sealed    []byte

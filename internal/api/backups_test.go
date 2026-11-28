@@ -113,7 +113,20 @@ func TestBackupEndpoints(t *testing.T) {
 			t.Errorf("answer lacks %s: %s", key, rec.Body)
 		}
 	}
-	// Only once.
+	// Until it is confirmed, the key can be fetched again; then never.
+	if rec := e.as("GET", "/api/backups", ""); !strings.Contains(rec.Body.String(), `"recovery_key_unconfirmed":true`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	rec = e.as("GET", "/api/backups/recovery-key", "")
+	if rec.Code != 200 || decode[map[string]string](t, rec)["recovery_key"] != added.RecoveryKey {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if rec := e.as("POST", "/api/backups/recovery-key/confirm", ""); rec.Code != 204 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if rec := e.as("GET", "/api/backups/recovery-key", ""); rec.Code != 404 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
 	rec = e.as("POST", "/api/backups/targets", strings.Replace(strings.Replace(s3Target, `"S3"`, `"S3 two"`, 1), `"b"`, `"c"`, 1))
 	if rec.Code != 201 || strings.Contains(rec.Body.String(), "recovery_key") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)

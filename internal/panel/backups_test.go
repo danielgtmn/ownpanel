@@ -188,7 +188,8 @@ func TestBackupAddRecoveryKeyOnce(t *testing.T) {
 		t.Fatalf("%+v %v", st, err)
 	}
 
-	// A failed set-up keeps the key it made, unshown, for the next try.
+	// A failed set-up keeps the key it made, unshown, for the next try;
+	// it is not in use yet.
 	w.targets.fail = errors.New("dial tcp: connection refused, key very-secret-key")
 	_, err = w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "S3", Settings: s3Settings("b1")})
 	wantKind(t, err, Unavailable)
@@ -196,6 +197,9 @@ func TestBackupAddRecoveryKeyOnce(t *testing.T) {
 		t.Fatalf("secret in error: %v", err)
 	}
 	w.targets.fail = nil
+	if st, _ = w.svc.BackupStatus(ctx, admin); st.RecoveryKeySet || st.RecoveryKeyUnconfirmed {
+		t.Fatalf("a failed first try counts as a key in use: %+v", st)
+	}
 
 	first, err := w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: " S3 ", Settings: s3Settings("b1")})
 	if err != nil {
@@ -223,8 +227,9 @@ func TestBackupAddRecoveryKeyOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.RecoveryKey != "" {
-		t.Fatal("the recovery key must be shown only once")
+	// Not confirmed yet: the key is in every answer.
+	if second.RecoveryKey != first.RecoveryKey {
+		t.Fatal("the recovery key must be handed out until it is confirmed")
 	}
 	if strings.Join(second.Target.Schedule.Times, ",") != "04:30,16:00" || second.Target.Retention.Last != 3 {
 		t.Fatalf("%+v", second.Target)
@@ -235,7 +240,7 @@ func TestBackupAddRecoveryKeyOnce(t *testing.T) {
 
 	// Stored only sealed.
 	sealed, shown, err := w.svc.store.BackupKey(ctx)
-	if err != nil || !shown || strings.Contains(string(sealed), first.RecoveryKey) {
+	if err != nil || shown || strings.Contains(string(sealed), first.RecoveryKey) {
 		t.Fatalf("stored key: shown %v err %v", shown, err)
 	}
 	targets, _ := w.svc.store.BackupTargets(ctx)
@@ -261,7 +266,7 @@ func TestBackupAddRecoveryKeyOnce(t *testing.T) {
 	}
 
 	st, _ = w.svc.BackupStatus(ctx, admin)
-	if !st.RecoveryKeySet || len(st.Targets) != 2 || st.Targets[0].Name != "Box" {
+	if !st.RecoveryKeySet || !st.RecoveryKeyUnconfirmed || len(st.Targets) != 2 || st.Targets[0].Name != "Box" {
 		t.Fatalf("%+v", st)
 	}
 	if len(w.activity(t, "backup.target_add")) != 2 {
@@ -279,6 +284,65 @@ func TestBackupAddRecoveryKeyOnce(t *testing.T) {
 	wantKind(t, err, Invalid)
 }
 
+// The answer with the recovery key may get lost: the key stays there to
+// fetch until an admin confirms it is kept safe.
+func TestBackupRecoveryKeyConfirm(t *testing.T) {
+	w := newBackupWorld(t)
+	ctx := context.Background()
+	_, err := w.svc.RecoveryKey(ctx, admin)
+	wantKind(t, err, NotFound)
+	wantKind(t, w.svc.ConfirmRecoveryKey(ctx, admin), NotFound)
+
+	added, err := w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "S3", Settings: s3Settings("b1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The answer was dropped; after a reload the page sees the key is not
+	// confirmed and fetches it.
+	st, _ := w.svc.BackupStatus(ctx, admin)
+	if !st.RecoveryKeyUnconfirmed {
+		t.Fatalf("%+v", st)
+	}
+	key, err := w.svc.RecoveryKey(ctx, admin)
+	if err != nil || key != added.RecoveryKey {
+		t.Fatalf("%q %v", key, err)
+	}
+	// Only admins, and others are told there is none.
+	for _, a := range []Actor{bob, bobRead, rootRead, rootLimited} {
+		_, err := w.svc.RecoveryKey(ctx, a)
+		wantKind(t, err, NotFound)
+		wantKind(t, w.svc.ConfirmRecoveryKey(ctx, a), NotFound)
+	}
+	_, err = w.svc.RecoveryKey(ctx, nobody)
+	wantKind(t, err, Unauthenticated)
+
+	if err := w.svc.ConfirmRecoveryKey(ctx, admin); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.svc.ConfirmRecoveryKey(ctx, admin); err != nil {
+		t.Fatal("confirming again:", err)
+	}
+	_, err = w.svc.RecoveryKey(ctx, admin)
+	wantKind(t, err, NotFound)
+	st, _ = w.svc.BackupStatus(ctx, admin)
+	if !st.RecoveryKeySet || st.RecoveryKeyUnconfirmed {
+		t.Fatalf("%+v", st)
+	}
+	next, err := w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "S3 b", Settings: s3Settings("b2")})
+	if err != nil || next.RecoveryKey != "" {
+		t.Fatalf("key handed out after it was confirmed: %+v %v", next, err)
+	}
+	got := w.activity(t, "backup.recovery_key_confirmed")
+	if len(got) != 1 || strings.Contains(got[0].Detail, key) {
+		t.Fatalf("%+v", got)
+	}
+	for _, a := range w.activity(t, "backup.target_add") {
+		if strings.Contains(a.Detail, key) {
+			t.Fatal("key in the activity log")
+		}
+	}
+}
+
 func TestBackupAddExistingPlace(t *testing.T) {
 	w := newBackupWorld(t)
 	ctx := context.Background()
@@ -294,7 +358,7 @@ func TestBackupAddExistingPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.Target.RepositoryID != first.Target.RepositoryID || again.RecoveryKey != "" {
+	if again.Target.RepositoryID != first.Target.RepositoryID || again.RecoveryKey != first.RecoveryKey {
 		t.Fatalf("%+v", again)
 	}
 	// A place set up with another key is refused.

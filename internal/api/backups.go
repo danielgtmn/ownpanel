@@ -21,6 +21,27 @@ func (s *Server) backupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/backups/targets/{id}/run", s.runBackupNow)
 	mux.HandleFunc("GET /api/backups/targets/{id}/runs", s.getBackupRuns)
 	mux.HandleFunc("GET /api/backups/targets/{id}/snapshots", s.getBackupSnapshots)
+	mux.HandleFunc("GET /api/backups/recovery-key", s.getRecoveryKey)
+	mux.HandleFunc("POST /api/backups/recovery-key/confirm", s.confirmRecoveryKey)
+}
+
+// getRecoveryKey answers the recovery key while no admin confirmed it is
+// kept safe; 404 after that.
+func (s *Server) getRecoveryKey(w http.ResponseWriter, r *http.Request) {
+	key, err := s.Panel.RecoveryKey(r.Context(), actorOf(r))
+	if err != nil {
+		writeFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"recovery_key": key})
+}
+
+func (s *Server) confirmRecoveryKey(w http.ResponseWriter, r *http.Request) {
+	if err := s.Panel.ConfirmRecoveryKey(r.Context(), actorOf(r)); err != nil {
+		writeFailure(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) getBackups(w http.ResponseWriter, r *http.Request) {
@@ -49,8 +70,8 @@ func (s *Server) testBackupSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, v)
 }
 
-// addBackupTarget answers 201 with the target and, for the first one, the
-// recovery key (only this once).
+// addBackupTarget answers 201 with the target and, while no admin
+// confirmed it, the recovery key.
 func (s *Server) addBackupTarget(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name      string                     `json:"name"`

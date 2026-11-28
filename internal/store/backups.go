@@ -246,7 +246,8 @@ func (s *Store) LastBackupRuns(ctx context.Context, targetIDs []string) (last, l
 	return last, lastOK, nil
 }
 
-// BackupKey returns the sealed recovery key and whether it was shown;
+// BackupKey returns the sealed recovery key and whether an admin confirmed
+// that it is kept safe (Shown);
 // ErrNotFound if there is none yet.
 func (s *Store) BackupKey(ctx context.Context) (sealed []byte, shown bool, err error) {
 	row, err := s.r.backupKeys.Get(ctx, backupKeyID)
@@ -263,7 +264,8 @@ func (s *Store) PutBackupKey(ctx context.Context, sealed []byte) error {
 	return dup(s.r.backupKeys.Create(ctx, &row), conflictf("there is a recovery key already"))
 }
 
-// MarkBackupKeyShown remembers that the recovery key was handed out.
+// MarkBackupKeyShown remembers that an admin confirmed the recovery key is
+// kept safe: it is not handed out again.
 func (s *Store) MarkBackupKeyShown(ctx context.Context) error {
 	return missing(s.r.backupKeys.Patch(ctx, backupKeyID, ablage.Row{"shown": true}), notFoundf("no recovery key yet"))
 }
