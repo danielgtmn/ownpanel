@@ -244,7 +244,7 @@ Scheduled backups to S3 or SFTP ([[Backup and Restore|Backup-and-Restore#schedul
 | `PUT` | `/api/backups/targets/{id}/retention` | Retention | Backup target |
 | `POST` | `/api/backups/targets/{id}/run` | | `202` Backup target with `requested: true`. `409` while another "back up now" waits or a backup to this target runs. A request that waited more than 15 minutes while no backup ran (`request_stuck`) is replaced |
 | `GET` | `/api/backups/targets/{id}/runs?limit=20` | `limit` 1 to 100 | `{"runs": [Backup run, …]}`, newest first |
-| `GET` | `/api/backups/recovery-key` | | `{"recovery_key"}` while nobody confirmed it is kept safe; `404` before the first target and after it was confirmed (and for anyone but an admin) |
+| `GET` | `/api/backups/recovery-key` | | `{"recovery_key"}` while nobody confirmed it is kept safe; `404` before the first target and after it was confirmed (and for anyone but an admin). Only for a password sign-in: an access token gets `403`, like managing access tokens. Every time the key is handed out, the activity log gets an entry `backup.recovery_key_shown` (without the key) |
 | `POST` | `/api/backups/recovery-key/confirm` | | `204`. An admin keeps the key safe: it is not handed out again. Confirming again changes nothing; `404` before there is a key |
 | `GET` | `/api/backups/targets/{id}/snapshots` | | `{"snapshots": [{"id", "time", "host", "parts", "files", "bytes", "error"}, …]}`, newest first; connects to the target. `409` while a clean-up holds it |
 
