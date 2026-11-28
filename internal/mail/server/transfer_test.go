@@ -93,11 +93,15 @@ func TestImportUploadAndExport(t *testing.T) {
 	if err != nil || len(js) != 1 || js[0].Failures != nil {
 		t.Fatalf("list %+v %v", js, err)
 	}
-	ev, _ := c.Events(ctx, 0)
+	// The job is saved as done just before its event is recorded.
+	var ev []config.Event
 	found := false
-	for _, e := range ev {
-		if e.Kind == config.EventImportFinished && e.StorageID == idAlice && strings.Contains(e.Detail, "Inbox.mbox") {
-			found = true
+	for deadline := time.Now().Add(5 * time.Second); !found && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		ev, _ = c.Events(ctx, 0)
+		for _, e := range ev {
+			if e.Kind == config.EventImportFinished && e.StorageID == idAlice && strings.Contains(e.Detail, "Inbox.mbox") {
+				found = true
+			}
 		}
 	}
 	if !found {
