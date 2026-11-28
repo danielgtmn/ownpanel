@@ -36,6 +36,7 @@ import (
 	"github.com/danielgtmn/ownpanel/internal/appimage"
 	"github.com/danielgtmn/ownpanel/internal/apps"
 	"github.com/danielgtmn/ownpanel/internal/build"
+	"github.com/danielgtmn/ownpanel/internal/build/worker"
 )
 
 const modeEnv = "OWNPANEL_APPIMAGE_TEST_MODE"
@@ -468,6 +469,87 @@ func TestImageVolumeAndHealthcheck(t *testing.T) {
 		}
 		time.Sleep(time.Second)
 	}
+}
+
+// TestIsolatedPodman: the Podman commands of an image build see only
+// their own slot, also for what the check of the Dockerfile would refuse
+// anyway. The test runs, as the build user, exactly the command line the
+// build service uses (worker.IsolateArgs) with a Dockerfile that names a
+// file of another slot through a transport, below the check: without the
+// isolation Podman reads it (even with --pull=never), with it the file is
+// not there.
+func TestIsolatedPodman(t *testing.T) {
+	bc, _ := clients(t)
+	st, _ := bc.Status(context.Background())
+	const work = "/var/lib/ownpanel-build/work"
+	own := fmt.Sprintf("%s/slots/%d", work, st.Slots+3)
+	other := fmt.Sprintf("%s/slots/%d", work, st.Slots+4)
+	plant := work + "/results/iso-plant-image.tar"
+	for _, d := range []string{own, other} {
+		os.RemoveAll(d)
+		if err := os.MkdirAll(d+"/ctx", 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() {
+		for _, d := range []string{own, other} {
+			exec.Command("runuser", "-u", "ownpanel-build", "--", "env", "XDG_RUNTIME_DIR="+d+"/xdg", "HOME="+d, "podman", "unshare", "rm", "-rf", d).Run()
+			os.RemoveAll(d)
+		}
+		os.Remove(plant)
+	}()
+	exec.Command("chown", "-R", "ownpanel-build:ownpanel-build", own, other).Run()
+	as := func(slot string, argv ...string) (string, error) {
+		cmd := exec.Command("runuser", append([]string{"-u", "ownpanel-build", "--", "env", "XDG_RUNTIME_DIR=" + slot + "/xdg", "HOME=" + slot, "TMPDIR=" + slot}, argv...)...)
+		cmd.Dir = "/"
+		os.MkdirAll(slot+"/xdg", 0o700)
+		exec.Command("chown", "ownpanel-build:ownpanel-build", slot+"/xdg").Run()
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	global := func(slot string) []string {
+		return []string{"/usr/bin/podman", "--root", slot + "/storage", "--runroot", slot + "/run", "--cgroup-manager", "cgroupfs", "--events-backend", "none"}
+	}
+	// Another slot's image, as a finished build leaves it in the results.
+	if out, err := as(other, append(global(other), "pull", "--quiet", "docker.io/library/busybox:latest")...); err != nil {
+		t.Fatalf("pull: %v %s", err, out)
+	}
+	if out, err := as(other, append(global(other), "save", "--quiet", "--format", "oci-archive", "--output", plant, "docker.io/library/busybox:latest")...); err != nil {
+		t.Fatalf("save: %v %s", err, out)
+	}
+	os.WriteFile(own+"/ctx/Dockerfile", []byte("FROM oci-archive:"+plant+"\nRUN echo READ-THE-PLANT\n"), 0o644)
+	exec.Command("chown", "-R", "ownpanel-build:ownpanel-build", own).Run()
+	build := append(global(own), "build", "--isolation", "rootless", "--pull=never", own+"/ctx")
+
+	// The control: without the isolation, Podman reads it.
+	out, _ := as(own, build...)
+	if !strings.Contains(out, "READ-THE-PLANT") {
+		t.Fatalf("the control did not read the planted image, so the test proves nothing:\n%s", out)
+	}
+	// Isolated, as the build service runs it.
+	outer := append(global(own), "unshare", "--")
+	out, err := as(own, append(outer, worker.IsolateArgs("/usr/local/bin/ownpaneld", work, own, []string{"/run/ownpanel-build", "/var/lib/ownpanel-build/home"}, build)...)...)
+	if strings.Contains(out, "READ-THE-PLANT") || err == nil {
+		t.Errorf("an isolated build read another slot's image:\n%s", out)
+	}
+	if !strings.Contains(out, "no such file") {
+		t.Errorf("the isolated build failed otherwise:\n%s", out)
+	}
+	// What the isolated view shows of the build disk and the service's
+	// folders.
+	ls, err := as(own, append(outer, worker.IsolateArgs("/usr/local/bin/ownpaneld", work, own, []string{"/run/ownpanel-build", "/var/lib/ownpanel-build/home"}, []string{"/bin/sh", "-c", "find " + work + " -maxdepth 2; ls -A /run/ownpanel-build /var/lib/ownpanel-build/home"})...)...)
+	if err != nil {
+		t.Fatalf("ls: %v %s", err, ls)
+	}
+	for _, line := range strings.Fields(ls) {
+		if strings.HasPrefix(line, work) && line != work && line != work+"/slots" && line != own {
+			t.Errorf("visible in the isolated view: %s", line)
+		}
+	}
+	if strings.Contains(ls, "worker.sock") {
+		t.Errorf("the service's runtime folder is visible:\n%s", ls)
+	}
+	t.Logf("the isolated view:\n%s", ls)
 }
 
 // TestOnBuildBase: a base image with ONBUILD triggers (here the old

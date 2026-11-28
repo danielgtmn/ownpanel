@@ -19,6 +19,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/danielgtmn/ownpanel/internal/build/worker"
 	"log/slog"
 	"net"
 	"net/http"
@@ -91,6 +92,9 @@ func main() {
 		err = runMail(args)
 	case "build-worker":
 		err = runBuildWorker(args)
+	case worker.IsolateCommand:
+		// Run by the build service inside podman unshare (image builds).
+		err = worker.Isolate(args)
 	case "app-service":
 		err = runAppService(args)
 	case "seccomp-profile":

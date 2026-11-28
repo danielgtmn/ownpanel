@@ -3,6 +3,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -48,8 +49,10 @@ var imageNoNewPrivs = [2]int{4, 9}
 func imageGroup(id uint64) string { return fmt.Sprintf("image-%d", id) }
 
 func (p *Podman) imageStore(r ImageRun) *sandbox.Podman {
+	// Everything of Podman's for this build is in the slot, its runtime
+	// folder and home included: the isolated view shows nothing else.
 	return &sandbox.Podman{
-		Bin: p.Bin, Home: p.Home, RunDir: p.RunDir,
+		Bin: p.Bin, Home: filepath.Join(r.Store, "home"), RunDir: filepath.Join(r.Store, "xdg"),
 		Storage: filepath.Join(r.Store, "storage"), TmpDir: filepath.Join(r.Store, "tmp"),
 		Conf: filepath.Join(r.Store, "conf"), RunRootDir: filepath.Join(r.Store, "run"),
 		Service: "build service (image build)", LogDriver: "none", DockerHub: true, Slirp: true,
@@ -109,7 +112,15 @@ func (p *Podman) BuildImage(ctx context.Context, r ImageRun) (ImageResult, error
 		}
 	}
 	store := p.imageStore(r)
-	for _, d := range []string{store.Storage, store.TmpDir, store.RunRootDir} {
+	self, err := os.Executable()
+	if err != nil || !filepath.IsAbs(self) || p.inWork(self) {
+		return ImageResult{}, fmt.Errorf("the build service's own program is not known (%v)", err)
+	}
+	slot := filepath.Dir(r.Store)
+	if filepath.Dir(slot) != filepath.Join(p.Work, dirSlots) {
+		return ImageResult{}, fmt.Errorf("%s is not in a slot", r.Store)
+	}
+	for _, d := range []string{store.Storage, store.TmpDir, store.RunRootDir, store.RunDir, store.Home} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return ImageResult{}, err
 		}
@@ -123,6 +134,15 @@ func (p *Podman) BuildImage(ctx context.Context, r ImageRun) (ImageResult, error
 			p.Log.Warn("ending an image build", "build", r.ID, "err", err)
 		}
 	}()
+	// Every Podman command of the build sees only its slot (isolate.go):
+	// podman unshare makes it root of the build user's namespace, and
+	// ownpaneld build-isolate empties the rest of the build disk, the build
+	// service's runtime folder and its home before Podman runs.
+	isolated := func(args ...string) []string {
+		inner := append(append([]string{store.Binary()}, store.Global()...), args...)
+		outer := append(append([]string{store.Binary()}, store.Global()...), "unshare", "--")
+		return append(outer, IsolateArgs(self, p.Work, slot, []string{filepath.Dir(p.RunDir), p.Home}, inner)...)
+	}
 	procs, err := p.imageCgroup(group, r.Limits)
 	if err != nil {
 		return ImageResult{}, fmt.Errorf("the control group of the build: %w", err)
@@ -136,15 +156,14 @@ func (p *Podman) BuildImage(ctx context.Context, r ImageRun) (ImageResult, error
 	// runs without fetching anything (--pull=never).
 	for _, ref := range r.Bases {
 		fmt.Fprintf(r.Output, "ownpanel: fetching %s\n", ref)
-		pull := exec.Command(store.Binary(), append(store.Global(), "pull", "--quiet", "--", ref)...)
-		pres, err := p.runInGroup(ctx, pull, store, procs, r)
+		pres, err := p.runInGroup(ctx, isolated("pull", "--quiet", "--", ref), store, procs, r.Output)
 		if err != nil || pres.Killed || pres.ExitCode != 0 {
 			if pres.ExitCode == 0 && !pres.Killed {
 				pres.ExitCode = 1
 			}
 			return pres, err
 		}
-		out, err := store.Run(ctx, time.Minute, "image", "inspect", "--format", "{{.ID}}", "--", ref)
+		out, err := p.outputInGroup(ctx, isolated("image", "inspect", "--format", "{{.ID}}", "--", ref), store, procs)
 		if err != nil {
 			return ImageResult{}, err
 		}
@@ -155,8 +174,7 @@ func (p *Podman) BuildImage(ctx context.Context, r ImageRun) (ImageResult, error
 
 	// The steps.
 	iid := filepath.Join(r.Control, "image-id")
-	cmd := exec.Command(store.Binary(), append(store.Global(), p.imageBuildArgs(r, parent, iid)...)...)
-	res, err := p.runInGroup(ctx, cmd, store, procs, r)
+	res, err := p.runInGroup(ctx, isolated(p.imageBuildArgs(r, parent, iid)...), store, procs, r.Output)
 	if err == nil && !res.Killed && p.cgroups.OOMKills(group) > 0 {
 		res.OutOfMemory = true
 		return res, nil
@@ -174,7 +192,7 @@ func (p *Podman) BuildImage(ctx context.Context, r ImageRun) (ImageResult, error
 	}
 
 	// Its size, then the archive.
-	out, err := store.Run(ctx, time.Minute, "image", "inspect", "--format", "{{.Size}}", res.ImageID)
+	out, err := p.outputInGroup(ctx, isolated("image", "inspect", "--format", "{{.Size}}", res.ImageID), store, procs)
 	if err != nil {
 		return res, err
 	}
@@ -191,8 +209,7 @@ func (p *Podman) BuildImage(ctx context.Context, r ImageRun) (ImageResult, error
 	// slot; the archive for the app service gets them uncompressed
 	// (appimage.Uncompress), so its size is the image's.
 	podmanArchive := filepath.Join(r.Store, "podman-archive.tar")
-	save := exec.Command(store.Binary(), append(store.Global(), "save", "--quiet", "--format", "oci-archive", "--output", podmanArchive, res.ImageID)...)
-	sres, err := p.runInGroup(ctx, save, store, procs, r)
+	sres, err := p.runInGroup(ctx, isolated("save", "--quiet", "--format", "oci-archive", "--output", podmanArchive, res.ImageID), store, procs, r.Output)
 	if err != nil {
 		return res, err
 	}
@@ -276,11 +293,16 @@ func (p *Podman) imageCgroup(group string, l build.Limits) (*os.File, error) {
 // runInGroup runs a podman command whose processes start in the build's
 // control group, with the store's environment, and kills the whole group
 // when ctx ends.
-func (p *Podman) runInGroup(ctx context.Context, cmd *exec.Cmd, store *sandbox.Podman, procs *os.File, r ImageRun) (ImageResult, error) {
+func (p *Podman) runInGroup(ctx context.Context, argv []string, store *sandbox.Podman, procs *os.File, output io.Writer) (ImageResult, error) {
+	return p.runInGroup2(ctx, argv, store, procs, output, output)
+}
+
+func (p *Podman) runInGroup2(ctx context.Context, argv []string, store *sandbox.Podman, procs *os.File, stdout, stderr io.Writer) (ImageResult, error) {
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = store.Env()
-	cmd.Dir = p.RunDir
-	cmd.Stdout = r.Output
-	cmd.Stderr = r.Output
+	cmd.Dir = store.RunDir
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 	cmd.WaitDelay = 10 * time.Second
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(procs.Fd()), Setpgid: true}
 	if err := cmd.Start(); err != nil {
@@ -311,6 +333,23 @@ func (p *Podman) runInGroup(ctx context.Context, cmd *exec.Cmd, store *sandbox.P
 		return res, err
 	}
 	return res, nil
+}
+
+// outputInGroup runs a quick podman command like runInGroup and returns
+// what it printed (at most 64 KB); errors carry its first line.
+func (p *Podman) outputInGroup(ctx context.Context, argv []string, store *sandbox.Podman, procs *os.File) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	var out, errOut bytes.Buffer
+	res, err := p.runInGroup2(ctx, argv, store, procs, &sandbox.LimitedBuffer{B: &out, N: 64 << 10}, &sandbox.LimitedBuffer{B: &errOut, N: 4 << 10})
+	if err == nil && (res.Killed || res.ExitCode != 0) {
+		first, _, _ := strings.Cut(strings.TrimSpace(errOut.String()), "\n")
+		err = fmt.Errorf("podman image inspect: %s", first)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
 }
 
 // imageConfig reads an image's configuration as its registry sent it, from
