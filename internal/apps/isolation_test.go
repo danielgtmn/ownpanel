@@ -1471,10 +1471,14 @@ func TestChangedFilterMakesNewContainer(t *testing.T) {
 	if err := os.Rename(filter+".new", filter); err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
+	// Before the version is removed (cleanups run last first): the setup
+	// writes the filter again, and the app service must be available again
+	// for the removal.
+	t.Cleanup(func() {
 		exec.Command("systemctl", "restart", "ownpanel-apps-setup").Run()
 		exec.Command("systemctl", "restart", "ownpanel-apps").Run()
-	}()
+		client(t)
+	})
 	run(t, "systemctl", "restart", "ownpanel-apps")
 	c = client(t)
 	waitFor(t, "the app in a new container", 2*time.Minute, func() bool {
