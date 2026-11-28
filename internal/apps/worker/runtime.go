@@ -131,8 +131,9 @@ func containerName(app, version string) string { return "ownpanel-app-" + app + 
 // runArgs is the complete command line (after podman's global options) of
 // a version: fixed options, the limits as numbers, validated names and the
 // service's own paths; cgroupParent is the version's own control group
-// below the service's. The order is fixed; tests compare it.
-func runArgs(s Start, cgroupParent string) []string {
+// below the service's; seccomp the runtime's system call filter. The order
+// is fixed; tests compare it.
+func runArgs(s Start, cgroupParent, seccomp string) []string {
 	l := s.Limits
 	ids := fmt.Sprintf("0:%d:%d", s.IDBase, IDsPerApp)
 	args := []string{
@@ -165,6 +166,8 @@ func runArgs(s Start, cgroupParent string) []string {
 		"--gidmap", ids,
 		"--cap-drop", "all",
 		"--security-opt", "no-new-privileges",
+		// Podman's filter without new namespaces (sandbox.SeccompProfile).
+		"--security-opt", "seccomp="+seccomp,
 		"--read-only",
 		"--read-only-tmpfs=false",
 		// A VOLUME of the image becomes memory (counted against the

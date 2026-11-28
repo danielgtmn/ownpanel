@@ -151,6 +151,10 @@ func runAppRuntime(ctx context.Context, socket, work, runDir string) error {
 	if err := a.Podman.WriteConfig(); err != nil {
 		return err
 	}
+	if err := sandbox.WriteSeccompProfile(a.SeccompPath(), sandbox.SeccompDefaults); err != nil {
+		a.Problem, a.ProblemReason = err.Error(), apps.UnavailableRuntime
+		slog.Error("apps cannot run without their system call filter", "err", err)
+	}
 	ln, err := worker.ListenAgent(socket)
 	if err != nil {
 		return err

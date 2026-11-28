@@ -55,8 +55,10 @@ type AgentInfo struct {
 	CgroupBase   string `json:"cgroup_base"`
 	CgroupSub    string `json:"cgroup_sub"`
 	CgroupParent string `json:"cgroup_parent"`
-	// RunRoot is Podman's state of running containers.
+	// RunRoot is Podman's state of running containers; Seccomp the
+	// system call filter of containers.
 	RunRoot string `json:"run_root"`
+	Seccomp string `json:"seccomp"`
 	// Problem says why the agent cannot run containers (e.g. the control
 	// group is not delegated); empty when it can.
 	Problem       string `json:"problem,omitempty"`
@@ -111,7 +113,7 @@ type Agent struct {
 func (a *Agent) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /info", func(rw http.ResponseWriter, r *http.Request) {
-		info := AgentInfo{Protocol: AgentProtocol, RunRoot: a.Podman.RunRoot(), Problem: a.Problem, ProblemReason: a.ProblemReason}
+		info := AgentInfo{Protocol: AgentProtocol, RunRoot: a.Podman.RunRoot(), Seccomp: a.SeccompPath(), Problem: a.Problem, ProblemReason: a.ProblemReason}
 		if a.Cgroups != nil {
 			info.CgroupBase, info.CgroupSub, info.CgroupParent = a.Cgroups.Base, a.Cgroups.Sub, a.Cgroups.Parent
 		}
@@ -231,6 +233,9 @@ func validContainerName(name string) bool {
 	app, ver, ok := strings.Cut(strings.TrimPrefix(name, "ownpanel-app-"), "_")
 	return ok && strings.HasPrefix(name, "ownpanel-app-") && apps.ValidApp(app) && apps.ValidVersion(ver)
 }
+
+// SeccompPath is where the agent keeps the containers' system call filter.
+func (a *Agent) SeccompPath() string { return filepath.Join(a.Podman.ConfDir(), "seccomp.json") }
 
 // ServeAgent answers on ln until ctx ends. Stopping the agent stops
 // nothing by itself: systemd kills the unit's control group, and with it

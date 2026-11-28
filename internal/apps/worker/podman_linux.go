@@ -33,8 +33,9 @@ type Podman struct {
 	Work string
 	Log  *slog.Logger
 
-	client *agentClient
-	parent string // the control group below which containers run
+	client  *agentClient
+	parent  string // the control group below which containers run
+	seccomp string // the system call filter of containers
 }
 
 func (p *Podman) storage() string { return filepath.Join(p.Work, dirImages, "storage") }
@@ -67,6 +68,10 @@ func (p *Podman) Check(ctx context.Context, maxApps int) (RuntimeInfo, error) {
 		return info, unavailable(reason, "%s", ai.Problem)
 	}
 	p.parent = ai.CgroupParent
+	p.seccomp = ai.Seccomp
+	if !sandbox.InDir("/run", p.seccomp) {
+		return info, unavailable(apps.UnavailableRuntime, "the app runtime names no system call filter for containers")
+	}
 	out, err := p.podman(ctx, 30*time.Second, "version", "--format", "{{.Client.Version}}")
 	if err != nil {
 		return info, unavailable(apps.UnavailableRuntime, "%v", err)
@@ -176,7 +181,7 @@ func (p *Podman) Start(ctx context.Context, s Start) error {
 	if err := p.cgroup(ctx, "kill", s.Name, nil); err != nil {
 		return err
 	}
-	if _, err := p.podman(ctx, 2*time.Minute, runArgs(s, p.parent+"/"+s.Name)...); err != nil {
+	if _, err := p.podman(ctx, 2*time.Minute, runArgs(s, p.parent+"/"+s.Name, p.seccomp)...); err != nil {
 		p.remove(s.Name)
 		var pe *sandbox.PodmanError
 		if errors.As(err, &pe) {

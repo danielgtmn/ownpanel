@@ -308,6 +308,9 @@ echo "netdevs: $(ls /sys/class/net | tr '\n' ' ')"
 echo "devices: $(ls /dev | tr '\n' ' ')"
 mknod /tmp/mem c 1 1 2>/dev/null && echo "MKNOD-OK" || echo "mknod refused"
 mount -t tmpfs none /mnt 2>/dev/null && echo "MOUNT-OK" || echo "mount refused"
+unshare -Ur true 2>/dev/null && echo "UNSHARE-OK" || echo "user namespace refused"
+unshare -Urn true 2>/dev/null && echo "UNSHARE-NET-OK" || echo "network namespace refused"
+node -e "try{require('child_process').execFileSync('unshare',['-Urm','sh','-c','mount -t tmpfs none /mnt && echo NESTED-MOUNT-OK'],{stdio:'inherit'})}catch(e){console.log('nested mount refused')}"
 cp /bin/sh /tmp/suid 2>/dev/null; chmod u+s /tmp/suid 2>/dev/null
 touch /usr/bin/x 2>/dev/null && echo "ROOTFS-WRITABLE" || echo "root file system read-only"
 echo ` + marker + ` >/dev/null; sleep 8
@@ -329,6 +332,7 @@ echo ` + marker + ` >/dev/null; sleep 8
 		"CapInh:\t0000000000000000", "CapPrm:\t0000000000000000", "CapEff:\t0000000000000000",
 		"CapBnd:\t0000000000000000", "CapAmb:\t0000000000000000", "NoNewPrivs:\t1", "Seccomp:\t2",
 		"mknod refused", "mount refused", "root file system read-only", "hostname: build",
+		"user namespace refused", "network namespace refused", "nested mount refused",
 	} {
 		if !strings.Contains(r.log, want) {
 			t.Errorf("log lacks %q", want)
@@ -716,6 +720,30 @@ func TestBuildCacheIsolation(t *testing.T) {
 }
 
 // Only images of the list, named by their name.
+// The system call filter without new namespaces does not get in the way of
+// common build tools: npm, pnpm through Corepack, esbuild and sharp (native
+// code that starts threads and helper processes).
+func TestBuildToolsUnderFilter(t *testing.T) {
+	c := client(t)
+	script := `
+npm init -y >/dev/null
+npm install --no-audit --no-fund --loglevel=error esbuild sharp
+node -e "require('esbuild').transformSync('let a = 1'); console.log('ESBUILD OK')"
+node -e "require('sharp')({create:{width:4,height:4,channels:3,background:'red'}}).png().toBuffer().then(b => console.log('SHARP OK', b.length))"
+npx --yes esbuild --version >/dev/null && echo "ESBUILD BINARY OK"
+COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm --version && echo "PNPM OK"
+`
+	r := runBuild(t, c, build.Spec{Site: "iso-tools", Command: script, Limits: build.Limits{Seconds: 600}}, nil, nil)
+	if r.b.State != build.StateSucceeded {
+		t.Fatalf("the build failed: %s\n%s", r.b.Message, r.log)
+	}
+	for _, want := range []string{"ESBUILD OK", "SHARP OK", "ESBUILD BINARY OK", "PNPM OK"} {
+		if !strings.Contains(r.log, want) {
+			t.Errorf("log lacks %q:\n%s", want, r.log)
+		}
+	}
+}
+
 func TestBuildImages(t *testing.T) {
 	c := client(t)
 	for _, img := range []string{"docker.io/library/alpine:latest", "alpine", "node-99", "../node-22"} {

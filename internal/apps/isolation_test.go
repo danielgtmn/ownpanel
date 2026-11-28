@@ -293,6 +293,29 @@ func hostile() {
 	} else {
 		probe("chroot", "ALLOWED")
 	}
+	// New namespaces: a user namespace of its own would make it root
+	// there, with nf_tables and mounting in reach.
+	if err := syscall.Unshare(syscall.CLONE_NEWUSER); err != nil {
+		probe("unshare-user", "refused")
+	} else {
+		probe("unshare-user", "ALLOWED")
+	}
+	if err := syscall.Unshare(syscall.CLONE_NEWNET | syscall.CLONE_NEWNS); err != nil {
+		probe("unshare-net", "refused")
+	} else {
+		probe("unshare-net", "ALLOWED")
+	}
+	nested := exec.Command("/probe")
+	nested.Env = []string{modeEnv + "=crash"}
+	nested.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWUSER | syscall.CLONE_NEWNET}
+	if err := nested.Run(); err != nil && !strings.Contains(err.Error(), "exit status") {
+		probe("clone-newuser", "refused")
+	} else {
+		probe("clone-newuser", "ALLOWED")
+	}
+	if _, _, errno := syscall.RawSyscall(435 /* clone3 */, 0, 0, 0); errno != 0 {
+		probe("clone3", errno.Error())
+	}
 	if err := os.WriteFile("/rootfs-test", []byte("x"), 0o644); err != nil {
 		probe("rootfs", "read-only")
 	} else {
@@ -966,6 +989,7 @@ func TestHostileApp(t *testing.T) {
 		"status:CapBnd": "0000000000000000", "status:CapAmb": "0000000000000000", "status:NoNewPrivs": "1", "status:Seccomp": "2",
 		"mknod": "refused", "mount": "refused", "bindmount": "refused", "chroot": "refused", "rootfs": "read-only",
 		"hostname": "app", "pid": "1", "volume": "tmpfs",
+		"unshare-user": "refused", "unshare-net": "refused", "clone-newuser": "refused", "clone3": "function not implemented",
 		"write:/var/fill": "refused", "write:/etc/fill": "refused", "write:/home/fill": "refused",
 	} {
 		if got := probeLine(log, name); got != want {

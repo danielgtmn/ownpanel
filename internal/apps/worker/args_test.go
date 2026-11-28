@@ -49,7 +49,7 @@ func TestRunArgs(t *testing.T) {
 		LogPath:   "/w/apps/shop/logs/20261128T120000.000Z-abc123.log", EnvFile: "/w/state/env/shop_v.env",
 		Spec: strings.Repeat("ab", 32),
 	}
-	got := runArgs(s, "/system.slice/ownpanel-apps-runtime.service/apps/ownpanel-app-shop_20261128T120000.000Z-abc123")
+	got := runArgs(s, "/system.slice/ownpanel-apps-runtime.service/apps/ownpanel-app-shop_20261128T120000.000Z-abc123", "/run/ownpanel-apps-runtime/podman/conf/seccomp.json")
 	want := []string{
 		"run", "--detach",
 		"--name", "ownpanel-app-shop_20261128T120000.000Z-abc123",
@@ -62,6 +62,7 @@ func TestRunArgs(t *testing.T) {
 		"--no-hosts", "--hostname", "app", "--http-proxy=false",
 		"--uidmap", "0:131073:65536", "--gidmap", "0:131073:65536",
 		"--cap-drop", "all", "--security-opt", "no-new-privileges",
+		"--security-opt", "seccomp=/run/ownpanel-apps-runtime/podman/conf/seccomp.json",
 		"--read-only", "--read-only-tmpfs=false", "--image-volume", "tmpfs",
 		"--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777,size=536870912",
 		"--ipc", "private", "--pid", "private", "--uts", "private", "--cgroupns", "private",

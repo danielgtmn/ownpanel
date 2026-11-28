@@ -47,6 +47,8 @@ func (p *Podman) base() *sandbox.Podman {
 
 func (p *Podman) bin() string { return p.base().Binary() }
 
+func (p *Podman) seccompPath() string { return filepath.Join(p.base().ConfDir(), "seccomp.json") }
+
 // env is the whole environment of every podman process: nothing of the
 // worker's own is passed on.
 func (p *Podman) env() []string { return p.base().Env() }
@@ -76,6 +78,9 @@ func (p *Podman) Check(ctx context.Context) (RuntimeInfo, error) {
 	p.cgroups, p.parent = cg, cg.Parent
 	if err := p.base().WriteConfig(); err != nil {
 		return info, unavailable(build.UnavailableRuntime, "writing podman's configuration: %v", err)
+	}
+	if err := sandbox.WriteSeccompProfile(p.seccompPath(), sandbox.SeccompDefaults); err != nil {
+		return info, unavailable(build.UnavailableRuntime, "%v", err)
 	}
 	version, err := p.base().Version(ctx)
 	if err != nil {
@@ -205,6 +210,8 @@ func (p *Podman) runArgs(r Run) []string {
 		"--http-proxy=false",
 		"--cap-drop", "all",
 		"--security-opt", "no-new-privileges",
+		// Podman's filter without new namespaces (sandbox.SeccompProfile).
+		"--security-opt", "seccomp="+p.seccompPath(),
 		"--read-only",
 		"--read-only-tmpfs",
 		"--ipc", "private",
