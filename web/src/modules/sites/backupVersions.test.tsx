@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { BackupVersionList } from './BackupVersionsSection.tsx'
-import { backupVersionLabel, formatSize, versionContents } from './releases.ts'
+import { backupVersionLabel, backupVersionPhrase, capitalized, formatSize, releasePhrase, versionContents } from './releases.ts'
 import type { BackupVersion } from './types.ts'
 
 const version: BackupVersion = {
@@ -30,6 +30,16 @@ describe('versions in backups', () => {
   it('names a version by when it was published', () => {
     expect(backupVersionLabel(version)).not.toBe('Unknown date')
     expect(backupVersionLabel({ ...version, published_at: undefined })).toBe('Unknown date')
+  })
+
+  it('words a version without a date as such in sentences', () => {
+    expect(backupVersionPhrase(version)).toMatch(/^the version from /)
+    expect(capitalized(backupVersionPhrase({ ...version, published_at: undefined }))).toBe('A version without a known date')
+    expect(releasePhrase('20261001T120000.000Z-abcdef')).toMatch(/^the version from /)
+    expect(releasePhrase('handmade')).toBe('a version without a known date')
+    const html = renderToStaticMarkup(<BackupVersionList data={{ versions: [{ ...version, published_at: undefined }], problems: [] }} onRestore={restore} />)
+    expect(html).toContain('(a version without a known date)')
+    expect(html).not.toContain('from Unknown date')
   })
 
   it('lists each version with where it is and a way to restore it', () => {

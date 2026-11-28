@@ -51,3 +51,21 @@ export function versionContents(files: number, bytes: number): string {
 export function backupVersionLabel(version: BackupVersion): string {
   return version.published_at ? formatDateTime(version.published_at) : 'Unknown date'
 }
+
+/**
+ * A version in a sentence: "the version from 1 Oct 2026, 12:00", or
+ * "a version without a known date" when its id does not tell.
+ */
+export function releasePhrase(id: string): string {
+  return parseReleaseDate(id) ? `the version from ${formatReleaseDate(id)}` : 'a version without a known date'
+}
+
+/** A version in a backup in a sentence, like releasePhrase. */
+export function backupVersionPhrase(version: BackupVersion): string {
+  return version.published_at ? `the version from ${formatDateTime(version.published_at)}` : 'a version without a known date'
+}
+
+/** The phrase at the start of a sentence. */
+export function capitalized(phrase: string): string {
+  return phrase.charAt(0).toUpperCase() + phrase.slice(1)
+}

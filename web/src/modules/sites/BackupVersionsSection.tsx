@@ -6,7 +6,7 @@ import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
 import { formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
 import { LoadingState, Section } from '../../shared/ui/index.ts'
 import { getBackupVersions, restoreBackupVersion } from './api.ts'
-import { backupVersionLabel, versionContents } from './releases.ts'
+import { backupVersionLabel, backupVersionPhrase, capitalized, versionContents } from './releases.ts'
 import type { BackupVersion, BackupVersions } from './types.ts'
 
 type BackupVersionsSectionProps = {
@@ -38,17 +38,17 @@ export function BackupVersionsSection({ site, onRestored }: BackupVersionsSectio
   }
 
   async function restore(version: BackupVersion) {
-    const label = backupVersionLabel(version)
+    const phrase = backupVersionPhrase(version)
     const yes = await confirm({
       title: 'Restore this version?',
-      description: `The version published on ${label} is added to the versions of this site. Visitors keep seeing the live version until you make it live.`,
+      description: `${capitalized(phrase)} is added to the versions of this site. Visitors keep seeing the live version until you make it live.`,
       confirmLabel: 'Restore',
       cancelLabel: 'Cancel',
     })
     if (!yes) return
     try {
       await restoreBackupVersion(site, version)
-      toast.success(`The version from ${label} is back. It is not live yet.`)
+      toast.success(`${capitalized(phrase)} is back. It is not live yet.`)
     } catch (error) {
       if (isSavedButNotApplied(error)) toast.warning(errorMessage(error))
       else {
@@ -121,7 +121,7 @@ export function BackupVersionList({ data, onRestore }: { data: BackupVersions; o
                 </div>
                 <div className="version-actions">
                   <Button pendingAnnouncement="Restoring version" onClick={() => onRestore(version)}>
-                    Restore<span className="visually-hidden"> (version from {label})</span>
+                    Restore<span className="visually-hidden"> ({backupVersionPhrase(version)})</span>
                   </Button>
                 </div>
               </li>
