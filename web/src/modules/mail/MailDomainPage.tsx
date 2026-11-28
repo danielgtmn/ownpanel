@@ -177,6 +177,7 @@ function MailboxRow({
   onChooseFolders,
   onImportsSettled,
   onRestore,
+  onRestoreSettled,
   onDownload,
   onUnblock,
   onDelete,
@@ -197,6 +198,7 @@ function MailboxRow({
   onChooseFolders: (mailbox: Mailbox, job: MailImport) => void
   onImportsSettled: () => void
   onRestore: (mailbox: Mailbox) => void
+  onRestoreSettled: () => void
   onDownload: (mailbox: Mailbox) => Promise<void>
   onUnblock: (mailbox: Mailbox) => Promise<void>
   onDelete: (mailbox: Mailbox) => Promise<void>
@@ -357,7 +359,7 @@ function MailboxRow({
         onChoose={(job) => onChooseFolders(mailbox, job)}
         onSettled={onImportsSettled}
       />
-      <MailboxRestore target={mailbox} refreshKey={restoreVersion} onSettled={onImportsSettled} />
+      <MailboxRestore target={mailbox} refreshKey={restoreVersion} onSettled={onRestoreSettled} />
     </li>
   )
 }
@@ -533,6 +535,10 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
               onChooseFolders={openImport}
               onImportsSettled={() => void mailboxes.reload()}
               onRestore={setRestoreFor}
+              onRestoreSettled={() => {
+                setImportsVersion((n) => n + 1)
+                void mailboxes.reload()
+              }}
               onDownload={download}
               onUnblock={unblock}
               onDelete={remove}

@@ -57,45 +57,47 @@ export function MailboxRestore({ target, refreshKey, onSettled }: { target: Targ
   return (
     <div className="import-jobs">
       <h4>Restore from backup</h4>
-      <div className="import-job">
-        <div className="import-job-head">
-          <span className="import-job-source">Backup of {formatDateTime(current.snapshot_time)}</span>
-          <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
-        </div>
-        {share !== null && active ? (
-          <Meter value={share} aria-label={`Progress of the restore of ${target.address}`}>
-            <MeterTrack>
-              <MeterIndicator />
-            </MeterTrack>
-          </Meter>
-        ) : null}
-        <p className="muted import-job-counts">
-          {restoreSentence(current)}
-          {current.finished_at
-            ? ` Ended ${formatDateTime(current.finished_at)}.`
-            : ` Started ${formatDateTime(current.started_at)}.`}
-        </p>
-        {current.left_out > 0 ? (
-          <p className="muted">
-            {current.left_out.toLocaleString('en')} {current.left_out === 1 ? 'message was' : 'messages were'} left out: marked as
-            deleted, or too large.
-          </p>
-        ) : null}
-        {current.no_index ? (
-          <p className="notice">
-            The backup’s list of folders couldn’t be read, so the mail went into one folder without read marks.
-          </p>
-        ) : null}
-        {current.error && current.state === 'failed' ? <p className="notice import-job-error">{current.error}</p> : null}
-        {active ? (
-          <div className="record-actions">
-            <Button data-variant="destructive" onClick={cancel}>
-              Stop restoring
-              <span className="visually-hidden"> {target.address}</span>
-            </Button>
+      <ul aria-label={`Restore of ${target.address}`}>
+        <li className="import-job">
+          <div className="import-job-head">
+            <span className="import-job-source">Backup of {formatDateTime(current.snapshot_time)}</span>
+            <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
           </div>
-        ) : null}
-      </div>
+          {share !== null && active ? (
+            <Meter value={share} aria-label={`Progress of the restore of ${target.address}`}>
+              <MeterTrack>
+                <MeterIndicator />
+              </MeterTrack>
+            </Meter>
+          ) : null}
+          <p className="muted import-job-counts">
+            {restoreSentence(current)}
+            {current.finished_at
+              ? ` Ended ${formatDateTime(current.finished_at)}.`
+              : ` Started ${formatDateTime(current.started_at)}.`}
+          </p>
+          {current.left_out > 0 ? (
+            <p className="muted">
+              {current.left_out.toLocaleString('en')} {current.left_out === 1 ? 'message was' : 'messages were'} left out: marked
+              as deleted, or too large.
+            </p>
+          ) : null}
+          {current.no_index ? (
+            <p className="notice">
+              The backup’s list of folders couldn’t be read, so the mail went into one folder without read marks.
+            </p>
+          ) : null}
+          {current.error && current.state === 'failed' ? <p className="notice import-job-error">{current.error}</p> : null}
+          {active ? (
+            <div className="record-actions">
+              <Button data-variant="destructive" onClick={cancel}>
+                Stop restoring
+                <span className="visually-hidden"> {target.address}</span>
+              </Button>
+            </div>
+          ) : null}
+        </li>
+      </ul>
     </div>
   )
 }
