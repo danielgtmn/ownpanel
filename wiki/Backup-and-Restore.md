@@ -67,7 +67,7 @@ Notes:
 
 ## Backup targets
 
-`ownpaneld backup-target` backs the server up to a place off the server: S3 or S3-compatible object storage (AWS, Hetzner Object Storage, Backblaze B2, MinIO), an SFTP server such as a Hetzner Storage Box, or a local directory (a mounted disk). Backups there are encrypted and incremental: after the first run, only new and changed files are sent. Restoring from a target with the command line and scheduled backups in the panel are being built (issue #158).
+`ownpaneld backup-target` backs the server up to a place off the server: S3 or S3-compatible object storage (AWS, Hetzner Object Storage, Backblaze B2, MinIO), an SFTP server such as a Hetzner Storage Box, or a local directory (a mounted disk). Backups there are encrypted and incremental: after the first run, only new and changed files are sent. Restoring from a target with the command line is being built (issue #158). To back up on a schedule, set the target up in the panel instead (see [Scheduled backups in the panel](#scheduled-backups-in-the-panel)).
 
 ```sh
 sudo ownpaneld backup-target init  -data /var/lib/ownpanel   # once: set up the target, shows the recovery key
@@ -211,3 +211,32 @@ A backup target holds only encrypted data:
 - **Safe to interrupt.** The list of files is written last, after checking that every piece it needs is on the target. A backup that stops leaves no snapshot, only pieces nobody uses; the next clean-up removes them.
 - **Clean-up.** Old snapshots are removed by a retention rule (for example 7 daily, 4 weekly, 6 monthly), then every piece that no remaining snapshot uses. Only one backup or clean-up writes at a time. A lock left by a crashed run is taken over after it was not renewed for 30 minutes, judged by the storage's own clock. It is taken over at once only by the same installation of ownpanel, in the same boot of the server, under the same host name and in the same process namespace, when its process is gone; another server that happens to have the same name, or a second installation in a container on the same machine, waits the full 30 minutes. A snapshot that can no longer be read stops the clean-up (nothing is deleted then); once you know it is damaged for good, you can forget that one snapshot and the clean-up goes on.
 - **Restore** can take a whole snapshot or only a part, such as one mailbox or one site version, and never overwrites existing files; folders that exist keep their permissions. A restore of a part that is not in the snapshot fails instead of restoring nothing. A snapshot that would place a file below a link is refused, so a restore never writes outside the part you chose.
+
+## Scheduled backups in the panel
+
+Administrators set backup targets up in the panel (the API and the web page; agents can see the state, list backups and start one). The server then backs up to each target on its own, at the times set for it, and removes old backups by its retention rule. The backups are the same as those of `ownpaneld backup-target`: encrypted, incremental, in the format described above.
+
+- **Targets:** S3 or S3-compatible storage and SFTP servers, with the settings of the table above (a private key is pasted in, not given as a file). A local directory can only be used from the command line. Before a target is added the panel tests it: it writes, reads back and deletes a small object, which also checks the credentials and, for SFTP, the server's host key.
+- **The recovery key** is made when the first target is set up and shown **once**, in the answer to adding it. Write it down and keep it somewhere other than the server: without it nobody can read the backups. Every later target uses the same key and shows none. The panel keeps it only sealed with the server's `secret.key`.
+- A target that already holds backups made with this server's recovery key (one that was removed from the panel and is added again) is taken as it is. One with backups made with another key is refused: choose another bucket, prefix or directory.
+- **Schedule:** daily times in the server's time zone (default `03:00`; several are allowed, none means only when asked). A new target waits for its first time. A backup starts within about five minutes after its time.
+- **Retention:** after each backup, old ones are removed: by default the newest of each of the last 7 days, 4 weeks and 6 months; also the newest *n* (`last`).
+- **Back up now** starts a backup at once (the root-side worker picks it up within seconds).
+- **Results:** every run is in the activity log (`backup.run`) and in the target's history (the newest 100). When a backup fails, the administrators get a mail (at most one per target every 12 hours); when no backup worked for longer than the set number of days (default 3, 0 turns it off), they get one too, and again after as many days if it stays so. Mails go to every administrator with an e-mail address, from `no-reply@` the panel's domain (or a parent domain of it) when that is an active mail domain of this server, like password reset mails. When no mail can be sent, the activity log says so (`backup.alert_failed`, or in the `backup.overdue` entry).
+- Removing a target from the panel keeps the backups on it.
+
+### How the panel hands the work over
+
+The panel runs without root and never backs up itself. Like updates, it leaves files for a root-side worker, `ownpanel-backup.service`, in `/var/lib/ownpanel-backup-worker/requests` (root:ownpanel, mode 1770):
+
+| File | Written by | What |
+|---|---|---|
+| `job` | the panel, mode 0600 | the targets with their settings and credentials, the schedules, the retention rules and the recovery key, **sealed** with the panel's `secret.key`; written again on every change and when the panel starts |
+| `request.json` | the panel | "back up now": exactly `{"id":"<32 hex>","target":"<id>"}` |
+| `status.json` | the worker, mode 0640 | the backup under way and the results of the last 50 runs, which the panel takes into its database |
+
+`ownpanel-backup.timer` starts the worker every five minutes and `ownpanel-backup.path` when a request appears. The worker (`ownpaneld backup-worker`) first renames `request.json` into its own directory (so it cannot be swapped afterwards) and accepts only a small regular file of the panel's user in exactly that form. It reads `job` and `secret.key` through a process running as the panel's user, so root never opens a file in a place the panel controls, and only uses the job after it opened with the key (it was written by the panel, unchanged) and every value passed the same checks as the settings file (unknown fields are refused). Credentials and the recovery key are never on disk in the clear and never in a file anyone else can read. Then it works like `ownpaneld backup-target run` and `prune`: the parts are read by processes running as their owners, and only a process running as `ownpanel-backup` talks to the target. Its own state (when each target was last due, the results) is in `/var/lib/ownpanel-backup-worker/state` (root, 0700).
+
+Testing a target, setting it up and listing its backups happen in the panel itself, through the same process the worker uses, running as the panel's user.
+
+Not covered yet: restoring from the panel (one mailbox or one site version, issues #164 and #165) and from the command line (#161).

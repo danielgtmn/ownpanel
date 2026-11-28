@@ -225,6 +225,35 @@ Domains whose DNS is managed elsewhere: kept in your panel as domains of their o
 | `PUT` | `/api/redirects/{id}` | write; owner, admin, or (path redirects) whoever may change the site | same as `POST` | Redirect |
 | `DELETE` | `/api/redirects/{id}` | same | | `204` |
 
+### Backups
+
+Scheduled backups to S3 or SFTP ([[Backup and Restore|Backup-and-Restore#scheduled-backups-in-the-panel]]). Admins only (a password sign-in or an unrestricted `write` token); members and other tokens get `403`.
+
+| Method | Path | Request | Response |
+|---|---|---|---|
+| `GET` | `/api/backups` | | `{"scheduled", "can_connect", "recovery_key_set", "targets": [Backup target, …]}`. `scheduled` is false when the server was not installed with `install.sh`: then nothing runs on a schedule and "back up now" answers `409` |
+| `POST` | `/api/backups/test` | Target settings | `{"ok", "state", "error"}`: writes, reads and deletes a small object. `state` is `empty` (nothing set up there), `ours` (backups this server's recovery key opens) or `other` (backups made with another key). A failed connection is `200` with `ok: false` and `error` |
+| `POST` | `/api/backups/targets` | `{"name", "settings": Target settings, "schedule": Schedule (optional), "retention": Retention (optional)}` | `201` `{"target": Backup target, "recovery_key"}`. Sets the target up. `recovery_key` is only there for the first target, **once**; it is never shown again. `409` for a name in use or a place with backups made with another key, `503` when the target cannot be reached |
+| `GET` | `/api/backups/targets/{id}` | | Backup target |
+| `PATCH` | `/api/backups/targets/{id}` | `{"name"}` and/or `{"settings": Target settings}` | Backup target. Secret settings left empty keep the stored ones (as long as the type stays). New settings are tested and must lead to the same backups (`409` otherwise) |
+| `DELETE` | `/api/backups/targets/{id}` | | `204`. The backups on the target stay |
+| `POST` | `/api/backups/targets/{id}/test` | | `{"ok", "state", "error"}` as above; `ok` only when the target's own backups are there. The result is kept in `checked_at`, `check_error` |
+| `PUT` | `/api/backups/targets/{id}/schedule` | Schedule | Backup target |
+| `PUT` | `/api/backups/targets/{id}/retention` | Retention | Backup target |
+| `POST` | `/api/backups/targets/{id}/run` | | `202` Backup target with `requested: true`. `409` while another "back up now" waits or a backup to this target runs |
+| `GET` | `/api/backups/targets/{id}/runs?limit=20` | `limit` 1 to 100 | `{"runs": [Backup run, …]}`, newest first |
+| `GET` | `/api/backups/targets/{id}/snapshots` | | `{"snapshots": [{"id", "time", "host", "parts", "files", "bytes", "error"}, …]}`, newest first; connects to the target. `409` while a clean-up holds it |
+
+**Target settings:** `{"type": "s3" or "sftp", …}` with the fields of the settings file ([[Backup and Restore|Backup-and-Restore#settings]]), except that an SFTP key is given as `private_key` (its text) instead of `private_key_file`. `secret_access_key`, `password`, `private_key` and `private_key_passphrase` are only ever written, never returned.
+
+**Schedule:** `{"times": ["03:00", "15:30"], "alert_after_days": 3}`: daily times in the server's time zone (empty: only when asked); mail the admins when no backup worked for that many days (0: never). Default for a new target: `03:00`, 3 days.
+
+**Retention:** `{"last": 0, "daily": 7, "weekly": 4, "monthly": 6}` (the default): keep the newest `last`, and the newest of each of the last `daily` days, `weekly` weeks and `monthly` months. At least one must be above 0.
+
+**Backup target:** `{"id", "name", "type", "description", "settings", "credentials_set", "repository_id", "schedule", "retention", "next_run", "last_run", "last_success", "overdue", "running", "requested", "checked_at", "check_error", "created_by", "created_at", "updated_at"}`. `settings` has no secrets; `credentials_set` names the stored ones (`["secret_access_key"]`). `running` is `{"trigger", "started_at"}` or `null`; `requested` means "back up now" waits for the worker.
+
+**Backup run:** `{"id", "trigger", "status", "started_at", "finished_at", "snapshot_id", "files", "bytes", "new_bytes", "uploaded", "pruned", "error"}`. `trigger` is `schedule` or `manual`, `status` `succeeded` or `failed`; `error` on a run that succeeded says what went wrong after the backup (removing old ones).
+
 ### GitHub
 
 Connecting an account is a browser flow with a stop at GitHub ([[GitHub|GitHub]]). "Admin, signed in" means an administrator with a password sign-in; those steps are bound to that very sign-in. "Admin" also allows an unrestricted `write` token; "admin read" also a read-only token. Members get `403`.

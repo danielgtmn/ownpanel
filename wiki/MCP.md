@@ -78,6 +78,16 @@ Version ids come from `get_site`; a version id starts with a UTC timestamp. Othe
 | `set_redirect` | `id` (optional), `source_domain`, `source_path` (optional), `target`, `code` (optional, default 301), `keep_path`, `keep_query` (optional) | Creates a redirect, or replaces the one with `id`. Without `source_path` the whole domain redirects; with it, one path (`/old`) or a prefix (`/blog/*`) on a domain of one of your sites. Returns the redirect. |
 | `delete_redirect` | `id`, `confirm_source` | Deletes a redirect. `confirm_source` must equal its `source_domain` followed by its `source_path` (like `www.example.com` or `example.com/old`), otherwise nothing happens. |
 
+### Backups
+
+Administrators only. Targets, credentials, schedules and the recovery key are managed in the panel; no tool restores anything or shows a secret.
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `backup_status` | none | Whether this server runs scheduled backups (`scheduled`) and each target with `id`, `name`, `type`, `description` (where, without credentials), `times`, `retention`, `next_run`, `last_run` and `last_success` (each with `status`, times, `snapshot_id`, `files`, `bytes`, `new_bytes`, `uploaded`, `pruned`, `error`), `overdue`, `running` and `requested`. Read-only. See [[Backup and Restore\|Backup-and-Restore#scheduled-backups-in-the-panel]]. |
+| `list_backup_snapshots` | `target` | The backups stored on the target, newest first: `id`, `time`, `host`, `parts`, `files`, `bytes`. Connects to the target. Read-only. |
+| `run_backup_now` | `target` | Starts a backup of the whole server to the target; it runs in the background, `backup_status` shows it and then its result. Refused while another one waits or one to the target runs. |
+
 ### Mail service and mail domains
 
 | Tool | Arguments | What it does |
