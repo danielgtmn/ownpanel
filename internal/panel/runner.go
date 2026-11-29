@@ -370,7 +370,7 @@ func (s *Service) StartSiteBuild(ctx context.Context, a Actor, site string) (Run
 	}
 	if _, ok, err := s.siteBuildSettings(ctx, st.Name); err != nil {
 		return Run{}, err
-	} else if !ok {
+	} else if !ok && st.Kind != store.SiteKindApp {
 		return Run{}, errorf(Conflict, "%s", runNoSettings)
 	}
 	if cur, err := s.store.SiteSource(ctx, st.Name); err == nil && cur.Kind == store.SourceGit {

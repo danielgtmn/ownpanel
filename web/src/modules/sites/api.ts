@@ -1,5 +1,5 @@
 import { request } from '../../shared/api/index.ts'
-import type { BackupVersion, BackupVersions, Publication, Site } from './types.ts'
+import type { AppSettings, BackupVersion, BackupVersions, Publication, Site } from './types.ts'
 
 const sitePath = (name: string) => `/sites/${encodeURIComponent(name)}`
 
@@ -13,6 +13,21 @@ export function getSite(name: string): Promise<Site> {
 
 export function saveSite(name: string, domains: string[]): Promise<Site> {
   return request<Site>(sitePath(name), { method: 'PUT', body: { domains } })
+}
+
+/** Creates a site that runs as an app. */
+export function createAppSite(name: string, domains: string[], app: AppSettings): Promise<Site> {
+  return request<Site>(sitePath(name), { method: 'PUT', body: { domains, kind: 'app', app } })
+}
+
+export function saveAppSettings(name: string, app: AppSettings): Promise<Site> {
+  return request<Site>(`${sitePath(name)}/app/settings`, { method: 'PUT', body: app })
+}
+
+/** Whether sites that run as an app can be created on this server. */
+export async function appsOffered(): Promise<boolean> {
+  const answer = await request<{ offered: boolean }>('/apps/offered')
+  return answer.offered
 }
 
 export function deleteSite(name: string): Promise<void> {

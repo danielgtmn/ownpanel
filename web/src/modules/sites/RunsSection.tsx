@@ -357,11 +357,13 @@ function useRefresh(reload: () => Promise<void>, active: boolean, every: number)
 /** "Build now" and the build settings, above the list. */
 function BuildControls({
   site,
+  app,
   settings,
   onChanged,
   onStarted,
 }: {
   site: string
+  app: boolean
   settings: BuildSettings
   onChanged: () => Promise<void>
   onStarted: (run: Run) => Promise<void>
@@ -375,6 +377,20 @@ function BuildControls({
     } catch (error) {
       toast.error(errorMessage(error))
     }
+  }
+  if (app) {
+    return (
+      <>
+        <p className="build-summary">
+          Built from the recipe in your source, or as the kind of app chosen under “Starting new versions”.
+        </p>
+        <div className="build-controls">
+          <Button data-variant="solid" pendingAnnouncement="Starting the build" onClick={buildNow}>
+            Build now
+          </Button>
+        </div>
+      </>
+    )
   }
   return (
     <>
@@ -404,7 +420,7 @@ function BuildControls({
   )
 }
 
-export function RunsSection({ site }: { site: string }) {
+export function RunsSection({ site, app = false }: { site: string; app?: boolean }) {
   const runs = useResource(() => getSiteRuns(site), `runs:${site}`)
   const settings = useResource(() => getBuildSettings(site), `build-settings:${site}`)
   const query = useQuery()
@@ -458,6 +474,7 @@ export function RunsSection({ site }: { site: string }) {
       {publishingAvailable && settings.status === 'ready' ? (
         <BuildControls
           site={site}
+          app={app}
           settings={settings.data}
           onChanged={settings.reload}
           onStarted={async (run) => {

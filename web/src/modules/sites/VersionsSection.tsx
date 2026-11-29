@@ -5,7 +5,7 @@ import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { Section, StatusBadge } from '../../shared/ui/index.ts'
 import { makeLive } from './api.ts'
-import { formatReleaseDate, releasePhrase, releaseTimestamp, siteVersions, versionState } from './releases.ts'
+import { formatReleaseDate, isApp, releasePhrase, releaseTimestamp, siteVersions, versionState } from './releases.ts'
 import type { Site } from './types.ts'
 
 type VersionsSectionProps = {
@@ -30,12 +30,16 @@ function NoPreviewAddresses() {
 
 export function VersionsSection({ site, onChanged }: VersionsSectionProps) {
   const versions = siteVersions(site)
+  const app = isApp(site)
+  const wait = site.app?.health_timeout_seconds ?? 60
 
   async function switchTo(release: string) {
     const label = formatReleaseDate(release)
     const yes = await confirm({
       title: 'Make this version live?',
-      description: `Visitors will see the version published on ${label}.`,
+      description: app
+        ? `The version from ${label} starts first. Visitors are moved to it once it answers, which can take up to ${wait} seconds. If it doesn't answer, the live version stays.`
+        : `Visitors will see the version published on ${label}.`,
       confirmLabel: 'Make live',
       cancelLabel: 'Cancel',
     })
@@ -53,10 +57,18 @@ export function VersionsSection({ site, onChanged }: VersionsSectionProps) {
   return (
     <Section
       title="Versions"
-      description="Every time you publish, the previous files are kept so you can go back. A version you publish without making it live waits here until you make it live."
+      description={
+        app
+          ? 'Every build of your app becomes a version, and earlier ones are kept so you can go back. A version that is not live starts when someone opens its preview and stops again after a while without visits.'
+          : 'Every time you publish, the previous files are kept so you can go back. A version you publish without making it live waits here until you make it live.'
+      }
     >
       {versions.length === 0 ? (
-        <p className="muted">Nothing published yet. Upload your files above to create the first version.</p>
+        <p className="muted">
+          {app
+            ? 'Nothing built yet. Connect the source of your app below; every change you push becomes a version.'
+            : 'Nothing published yet. Upload your files above to create the first version.'}
+        </p>
       ) : (
         <>
           <ul className="version-list" aria-label="Versions">
@@ -68,18 +80,24 @@ export function VersionsSection({ site, onChanged }: VersionsSectionProps) {
                   <div className="version-main">
                     <time dateTime={releaseTimestamp(version.id)}>{label}</time>
                     <StatusBadge tone={state.tone}>{state.text}</StatusBadge>
+                    {version.app?.state === 'failed' && version.app.message ? (
+                      <span className="muted">{version.app.message}</span>
+                    ) : null}
+                    {version.app?.image_gone ? (
+                      <span className="muted">Removed to make room for newer versions. Build it again to make it live.</span>
+                    ) : null}
                     {version.restored_from ? (
                       <span className="muted">Restored from a backup: {releasePhrase(version.restored_from)}</span>
                     ) : null}
                   </div>
                   <div className="version-actions">
-                    {version.preview_url ? (
+                    {version.preview_url && !version.app?.image_gone ? (
                       <a className="inline-link" href={version.preview_url} target="_blank" rel="noreferrer noopener">
                         Open preview
                         <span className="visually-hidden"> of the version from {label} (opens in a new tab)</span>
                       </a>
                     ) : null}
-                    {version.live ? null : (
+                    {version.live || version.app?.image_gone ? null : (
                       <Button pendingAnnouncement="Switching version" onClick={() => switchTo(version.id)}>
                         Make live<span className="visually-hidden"> (version from {label})</span>
                       </Button>

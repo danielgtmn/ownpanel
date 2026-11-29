@@ -1,6 +1,30 @@
+/** How a site that runs as an app is checked and built. */
+export type AppSettings = {
+  /** Asked for to see whether a new version answers, e.g. "/". */
+  health_path: string
+  /** How long a new version may take to answer before going live is given up. */
+  health_timeout_seconds: number
+  /** How a source without its own recipe is built: "", "astro" or "nextjs". */
+  preset: string
+}
+
+/** The state of a version of an app. */
+export type AppVersionState = {
+  /** ready, switching (being made live) or failed (making it live failed). */
+  state: 'ready' | 'switching' | 'failed'
+  message?: string
+  /** Removed to make room for newer versions: needs a new build to go live. */
+  image_gone?: boolean
+  recipe?: string
+}
+
 export type Site = {
   name: string
   owner: string
+  /** "static" (files) or "app" (keeps running). Older panels don't send it. */
+  kind?: 'static' | 'app'
+  /** Settings of an app site. */
+  app?: AppSettings
   domains: string[]
   current_release: string
   releases: string[]
@@ -35,6 +59,8 @@ export type Version = {
   pull_request?: number
   /** The id of the version in a backup this one was restored from. */
   restored_from?: string
+  /** State of a version of an app site. */
+  app?: AppVersionState
 }
 
 /** A version that a backup holds and the server does not. */

@@ -6,9 +6,9 @@ import { usePageTitle, useResource } from '../../shared/hooks/index.ts'
 import { clearQuery, hrefFor, navigate, prefilledDomain, useQuery } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge } from '../../shared/ui/index.ts'
-import { listSites, saveSite } from './api.ts'
-import { formatReleaseDate, hasContent, releaseTimestamp } from './releases.ts'
-import { SiteFormDialog } from './SiteFormDialog.tsx'
+import { appsOffered, createAppSite, listSites, saveSite } from './api.ts'
+import { DEFAULT_APP_SETTINGS, formatReleaseDate, hasContent, isApp, releaseTimestamp } from './releases.ts'
+import { SiteFormDialog, type SiteKind } from './SiteFormDialog.tsx'
 import type { Site } from './types.ts'
 
 function SiteRow({ site, showOwner }: { site: Site; showOwner: boolean }) {
@@ -19,6 +19,7 @@ function SiteRow({ site, showOwner }: { site: Site; showOwner: boolean }) {
         <a className="site-row-name" href={hrefFor('sites', site.name)}>
           {site.name}
         </a>
+        {isApp(site) ? <span className="muted">App</span> : null}
         {showOwner ? <span className="muted">Owner: {site.owner}</span> : null}
         {site.domains.length > 0 ? (
           <ul className="chip-list" aria-label={`Domains of ${site.name}`}>
@@ -44,6 +45,7 @@ function SiteRow({ site, showOwner }: { site: Site; showOwner: boolean }) {
 
 export function SitesList() {
   const sites = useResource(listSites, 'sites')
+  const offer = useResource(() => appsOffered().catch(() => false), 'apps-offered')
   const { isAdmin } = useSession()
   const [creating, setCreating] = useState(false)
   const query = useQuery()
@@ -57,9 +59,10 @@ export function SitesList() {
     </Button>
   )
 
-  async function create(name: string, domains: string[]) {
+  async function create(name: string, domains: string[], kind: SiteKind) {
     try {
-      await saveSite(name, domains)
+      if (kind === 'app') await createAppSite(name, domains, DEFAULT_APP_SETTINGS)
+      else await saveSite(name, domains)
     } catch (error) {
       if (!isSavedButNotApplied(error)) throw error
       toast.warning(errorMessage(error))
@@ -102,6 +105,7 @@ export function SitesList() {
         mode="create"
         initialDomains={wantsNew && domain ? [domain] : undefined}
         takenNames={sites.status === 'ready' ? sites.data.map((site) => site.name) : []}
+        offerApps={offer.status === 'ready' && offer.data}
         onSubmit={create}
       />
     </>

@@ -2,6 +2,7 @@ import { Button } from '@ui-sdk/react/button'
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@ui-sdk/react/dialog'
 import { Field, FieldDescription, FieldError, FieldLabel } from '@ui-sdk/react/field'
 import { Input } from '@ui-sdk/react/input'
+import { Radio, RadioGroup, RadioIndicator } from '@ui-sdk/react/radio'
 import { Textarea } from '@ui-sdk/react/textarea'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
@@ -14,8 +15,12 @@ type SiteFormDialogProps = {
   initialName?: string
   initialDomains?: string[]
   takenNames?: string[]
-  onSubmit: (name: string, domains: string[]) => Promise<void>
+  /** When creating: the site can also be an app (the server can run apps). */
+  offerApps?: boolean
+  onSubmit: (name: string, domains: string[], kind: SiteKind) => Promise<void>
 }
+
+export type SiteKind = 'static' | 'app'
 
 type FormErrors = { name?: string; domains?: string; form?: string }
 
@@ -31,9 +36,11 @@ function SiteForm({
   initialName = '',
   initialDomains = [],
   takenNames = [],
+  offerApps = false,
   onSubmit,
 }: Omit<SiteFormDialogProps, 'open' | 'onOpenChange'>) {
   const [name, setName] = useState(initialName)
+  const [kind, setKind] = useState<SiteKind>('static')
   const [domainText, setDomainText] = useState(domainsToText(initialDomains))
   const [errors, setErrors] = useState<FormErrors>({})
   const [busy, setBusy] = useState(false)
@@ -57,7 +64,7 @@ function SiteForm({
     setErrors({})
     setBusy(true)
     try {
-      await onSubmit(name.trim(), domains)
+      await onSubmit(name.trim(), domains, creating && offerApps ? kind : 'static')
     } catch (error) {
       setErrors(routeServerError(errorMessage(error)))
       setBusy(false)
@@ -83,6 +90,35 @@ function SiteForm({
           />
           <FieldDescription>Lowercase letters, numbers and hyphens. You can't change it later.</FieldDescription>
           {errors.name ? <FieldError match>{errors.name}</FieldError> : null}
+        </Field>
+      ) : null}
+      {creating && offerApps ? (
+        <Field>
+          <FieldLabel>What does it serve?</FieldLabel>
+          <RadioGroup value={kind} onValueChange={(value) => value && setKind(value as SiteKind)}>
+            <Field>
+              <Radio value="static">
+                <RadioIndicator />
+              </Radio>
+              <div className="choice-text">
+                <FieldLabel>Pages and files</FieldLabel>
+                <FieldDescription>Files you upload or build are sent to visitors as they are.</FieldDescription>
+              </div>
+            </Field>
+            <Field>
+              <Radio value="app">
+                <RadioIndicator />
+              </Radio>
+              <div className="choice-text">
+                <FieldLabel>An app</FieldLabel>
+                <FieldDescription>
+                  A program built from your source that keeps running and answers every visit. New versions go
+                  live only once they answer.
+                </FieldDescription>
+              </div>
+            </Field>
+          </RadioGroup>
+          <FieldDescription>You can't change this later.</FieldDescription>
         </Field>
       ) : null}
       <Field name="domains" invalid={errors.domains ? true : undefined}>
