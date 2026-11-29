@@ -413,6 +413,23 @@ export function scheduleText(s: Schedule): string {
   return `Every day at ${listWords([...s.times].sort())}`
 }
 
+// The toast after the schedule dialog: what changed, for which place. Null when nothing did.
+export function scheduleSavedText(
+  place: string,
+  change: { schedule: Schedule | null; retention: Retention | null },
+): string | null {
+  const when = change.schedule
+    ? change.schedule.times.length === 0
+      ? `${place} is backed up only when you start it`
+      : `${place} is backed up every day at ${listWords([...change.schedule.times].sort())}`
+    : null
+  const keeps = change.retention ? retentionText(change.retention).replace(/^Keeps/, 'keeps').replace(/\.$/, '') : null
+  if (when && keeps) return `${when}, and ${keeps}.`
+  if (when) return `${when}.`
+  if (keeps) return `${place} now ${keeps}.`
+  return null
+}
+
 export function retentionProblem(r: Retention): string | null {
   const values = [r.last, r.daily, r.weekly, r.monthly]
   if (values.some((v) => !Number.isInteger(v) || v < 0 || v > MAX_KEEP)) return `Use whole numbers from 0 to ${MAX_KEEP}.`

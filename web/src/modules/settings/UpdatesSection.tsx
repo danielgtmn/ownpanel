@@ -334,9 +334,9 @@ function Loaded({ info }: { info: UpdateInfo }) {
     const next = await checking
     setInfo(next)
     const result = checkResult(next)
-    if (result.kind === 'failed') toast.error("Couldn't check for new versions right now. Try again in a few minutes.")
-    else if (result.kind === 'current') toast.success('ownpanel is up to date')
-    else if (!next.update_available) toast.info(`${result.version} is available`)
+    // A failed check is said once, by the notice on the page (check_failed) with its "Check again".
+    if (result.kind === 'current') toast.success('ownpanel is up to date')
+    else if (result.kind !== 'failed' && !next.update_available) toast.info(`${result.version} is available`)
     // Otherwise the "Update to …" button shows up.
   }
 

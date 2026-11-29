@@ -146,7 +146,7 @@ function SiteForm({
       <div className="form-actions">
         <DialogClose disabled={busy}>Cancel</DialogClose>
         <Button type="submit" data-variant="solid" disabled={busy}>
-          {busy ? 'Saving…' : creating ? 'Create site' : 'Save domains'}
+          {busy ? 'Saving…' : creating ? 'Add site' : 'Save domains'}
         </Button>
       </div>
     </form>
@@ -167,7 +167,7 @@ export function SiteFormDialog({ open, onOpenChange, ...formProps }: SiteFormDia
       <DialogBackdrop />
       <DialogContent>
         <div className="dialog-head">
-          <DialogTitle>{creating ? 'New site' : 'Edit domains'}</DialogTitle>
+          <DialogTitle>{creating ? 'Add site' : 'Change domains'}</DialogTitle>
           <DialogDescription>
             {creating
               ? 'Give your site a name and the domains visitors will use to reach it.'

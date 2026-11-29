@@ -2,6 +2,7 @@ import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { dnsConnectionsKey, dnsZonesKey, ownConnections, type Connection, type Zone } from '../../shared/dns/index.ts'
+import { ADD, AREA } from '../../shared/areas/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
 import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { clearQuery, navigate, prefilledDomain, settingsHref, useSearchParams } from '../../shared/routing/index.ts'
@@ -10,7 +11,7 @@ import { PageHeader } from '../../shared/ui/index.ts'
 import type { ModuleProps } from '../types.ts'
 import { AddDomainDialog } from './AddDomainDialog.tsx'
 import { addDomain, adoptZone, createZone, listConnections, listZones } from './api.ts'
-import { parseConnectionId } from './zones.ts'
+import { describeZones, parseConnectionId } from './zones.ts'
 import { ZonePage } from './ZonePage.tsx'
 import { ZonesSection } from './ZonesSection.tsx'
 
@@ -26,10 +27,13 @@ function Overview() {
     mutationFn: ({ connection, name }: { connection: Connection; name: string }) => createZone(connection.id, name),
   })
   const addElsewhere = useMutation({ mutationFn: addDomain })
-  usePageTitle('DNS')
+  usePageTitle(AREA.dns)
 
   const accounts = connections.status === 'success' ? ownConnections(connections.data, user) : null
   const open = adding || query.has('add')
+  // Like every list: the header offers adding once the list has loaded, unless the empty state does.
+  const view = zones.status === 'success' ? describeZones(zones.data) : null
+  const hasDomains = view !== null && (view.rows.length > 0 || view.notices.length > 0)
 
   function close() {
     setAdding(false)
@@ -59,12 +63,14 @@ function Overview() {
   return (
     <>
       <PageHeader
-        title="DNS"
+        title={AREA.dns}
         description="Manage the DNS records of your domains, so visitors reach your sites and your email keeps working."
         actions={
-          <Button data-variant="solid" onClick={() => setAdding(true)}>
-            Add domain
-          </Button>
+          hasDomains ? (
+            <Button data-variant="solid" onClick={() => setAdding(true)}>
+              {ADD.domain}
+            </Button>
+          ) : null
         }
       />
       <ZonesSection zones={zones} hasAccounts={accounts === null || accounts.length > 0} onAdd={() => setAdding(true)} />

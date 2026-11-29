@@ -180,7 +180,7 @@ export function passwordChangedNotice(
   return {
     kind: 'success',
     text: revokeAppPasswords
-      ? 'Your password was changed and all app passwords were revoked.'
+      ? 'Your password was changed and all app passwords were deleted.'
       : 'Your password was changed.',
   }
 }

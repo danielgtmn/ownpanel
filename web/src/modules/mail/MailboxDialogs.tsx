@@ -233,7 +233,7 @@ function CreateMailboxForm({ domain, onSubmit }: { domain: string; onSubmit: (ma
       <div className="form-actions">
         <DialogClose disabled={busy}>Cancel</DialogClose>
         <Button type="submit" data-variant="solid" disabled={busy}>
-          {busy ? 'Creating…' : 'Create mailbox'}
+          {busy ? 'Adding…' : 'Add mailbox'}
         </Button>
       </div>
     </form>
@@ -275,7 +275,7 @@ export function CreateMailboxDialog({
     <FormDialog
       open={open}
       onOpenChange={onOpenChange}
-      title="Create mailbox"
+      title="Add mailbox"
       description={`A mailbox stores the mail for one address on ${domain} and can send from it.`}
     >
       <CreateMailboxForm domain={domain} onSubmit={onSubmit} />
@@ -657,7 +657,7 @@ function AppPasswordForm({ onSubmit }: { onSubmit: (name: string) => Promise<voi
       <div className="form-actions">
         <DialogClose disabled={busy}>Cancel</DialogClose>
         <Button type="submit" data-variant="solid" disabled={busy}>
-          {busy ? 'Creating…' : 'Create app password'}
+          {busy ? 'Adding…' : 'Add app password'}
         </Button>
       </div>
     </form>
@@ -681,8 +681,8 @@ export function CreateAppPasswordDialog({
       onOpenChange={(open) => {
         if (!open) onClose()
       }}
-      title="Create app password"
-      description={`A password of its own for one device or mail program, used with the address ${shown?.address ?? ''}. If the device is lost, revoke just this one.`}
+      title="Add app password"
+      description={`A password of its own for one device or mail program, used with the address ${shown?.address ?? ''}. If the device is lost, delete just this one.`}
     >
       <AppPasswordForm onSubmit={onSubmit} />
     </FormDialog>
@@ -717,7 +717,7 @@ export function NewAppPasswordDialog({
           <DialogTitle>Your new app password</DialogTitle>
           <DialogDescription>
             Enter it in “{shown?.name}” as the password for {shown?.address}. Copy it now: it will not be shown again. If
-            you lose it, revoke it and create a new one.
+            you lose it, delete it and add a new one.
           </DialogDescription>
         </div>
         <div className="form">

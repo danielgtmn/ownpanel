@@ -29,13 +29,13 @@ export function AIAccessSection({ mail }: { mail: MailDomain }) {
   }
 
   return (
-    <Section title="AI programs">
+    <Section title="Connected programs">
       <Field className="mail-apps-switch mail-ai-switch">
         <Switch checked={allowed} disabled={busy} onCheckedChange={(next) => void change(next === true)}>
           <SwitchThumb />
         </Switch>
         <div className="choice-text">
-          <FieldLabel>Mailboxes of this domain may be used from AI programs</FieldLabel>
+          <FieldLabel>Mailboxes of this domain may be used by connected programs</FieldLabel>
           <FieldDescription>
             Programs such as AI assistants can read and organise the mail of these mailboxes with an app password.
             When off, no mailbox of this domain can be used that way; when on, each mailbox can still be turned off

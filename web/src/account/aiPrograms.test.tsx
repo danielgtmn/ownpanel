@@ -102,7 +102,7 @@ describe('AI programs set up by hand', () => {
     const client = createTestQueryClient()
     client.setQueryData(connectedProgramsKey, connected)
     const html = renderToStaticMarkup(withQuery(<AIProgramsSection ai={{ allowed: true, url }} />, client))
-    expect(html).toContain('AI programs')
+    expect(html).toContain('Connected programs')
     expect(html).toContain(url)
     expect(html).toContain('claude mcp add')
     expect(html).toContain('Connected programs')

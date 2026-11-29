@@ -413,7 +413,7 @@ function MailboxesSection({ domain, active, aiAllowed }: { domain: string; activ
       title: `Download all mail of ${mailbox.address}?`,
       description:
         'You get one .zip file with every folder of the mailbox. It can be imported here again or opened with mail programs that read .mbox files. The download is noted in the activity log.',
-      confirmLabel: 'Download',
+      confirmLabel: 'Download all mail',
       cancelLabel: 'Cancel',
     })
     if (yes) startDownload(exportHref(mailbox.domain, mailbox.local_part))
@@ -515,7 +515,7 @@ function MailboxesSection({ domain, active, aiAllowed }: { domain: string; activ
   const addButton = (
     // While the domain waits for its records, setting them up is the page's primary action.
     <Button data-variant={active ? 'solid' : undefined} onClick={() => setCreating(true)}>
-      Create mailbox
+      Add mailbox
     </Button>
   )
   const list = mailboxes.status === 'success' ? mailboxes.data : []

@@ -1,5 +1,6 @@
 import { Button } from '@ui-sdk/react/button'
 import { errorMessage } from '../../shared/api/index.ts'
+import { ADD } from '../../shared/areas/index.ts'
 import { UsedBy } from '../../shared/dns/index.ts'
 import type { UseQueryResult } from '../../shared/query/index.ts'
 import { connectAccountHref, hrefFor } from '../../shared/routing/index.ts'
@@ -34,13 +35,18 @@ export function ZonesSection({ zones, hasAccounts, onAdd }: Props) {
           description={
             hasAccounts
               ? 'Add a domain from your connected accounts, or create a new one.'
-              : 'Connect the account at the company that manages your domains first.'
+              : 'Connect the account at the company that manages your domains, or add one that stays managed elsewhere.'
           }
           action={
             hasAccounts ? (
-              <Button onClick={onAdd}>Add domain</Button>
+              <Button onClick={onAdd}>{ADD.domain}</Button>
             ) : (
-              <Button onClick={() => (window.location.hash = connectAccountHref())}>Connect an account</Button>
+              <div className="empty-state-actions">
+                <Button data-variant="solid" onClick={() => (window.location.hash = connectAccountHref())}>
+                  Connect an account
+                </Button>
+                <Button onClick={onAdd}>{ADD.domain}</Button>
+              </div>
             )
           }
         />

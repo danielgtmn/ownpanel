@@ -1,6 +1,7 @@
 import { Button } from '@ui-sdk/react/button'
 import { DialogClose } from '@ui-sdk/react/dialog'
 import { useState } from 'react'
+import { connectAccountHref } from '../routing/index.ts'
 import { FormDialog } from '../ui/index.ts'
 import { ServerAddresses } from './ServerAddresses.tsx'
 
@@ -18,9 +19,16 @@ export function PointHelp({ domains }: { domains: string[] }) {
         open={open}
         onOpenChange={setOpen}
         title={one ? `Point ${one} here` : 'Point your domains here'}
-        description={`${one ?? domains.join(', ')} ${one ? "isn't" : "aren't"} managed from here. Connect the company that manages ${one ? 'it' : 'them'} under DNS, or set an A or AAAA record to these addresses yourself.`}
+        description={`${one ?? domains.join(', ')} ${one ? "isn't" : "aren't"} managed from here.`}
       >
         <div className="form">
+          <p>
+            <a href={connectAccountHref()} onClick={() => setOpen(false)}>
+              Connect the account
+            </a>{' '}
+            at the company that manages {one ? 'it' : 'them'} to let the panel point {one ? 'it' : 'them'} here. Or
+            point {one ? 'it' : 'them'} to these addresses yourself, at that company:
+          </p>
           <ServerAddresses />
           <div className="form-actions">
             <DialogClose>Close</DialogClose>

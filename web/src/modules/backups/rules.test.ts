@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  scheduleSavedText,
   draftFromTarget,
   emptyDraft,
   explainError,
@@ -324,5 +325,21 @@ describe('history', () => {
   it('gives the size of a part', () => {
     expect(runPartText({ name: 'sites', files: 1200, bytes: 45_000_000, new_bytes: 0 })).toBe('1,200 files, 45 MB, nothing new')
     expect(runPartText({ name: 'mail', files: 1, bytes: 2000, new_bytes: 2000 })).toBe('1 file, 2.0 KB, 2.0 KB new')
+  })
+})
+
+describe('scheduleSavedText', () => {
+  const daily = { times: ['18:00', '03:00'], alert_after_days: 3 }
+  const keep = { last: 0, daily: 7, weekly: 0, monthly: 0 }
+  it('says what was saved for which place', () => {
+    expect(scheduleSavedText('Box', { schedule: daily, retention: null })).toBe('Box is backed up every day at 03:00 and 18:00.')
+    expect(scheduleSavedText('Box', { schedule: { times: [], alert_after_days: 0 }, retention: null })).toBe(
+      'Box is backed up only when you start it.',
+    )
+    expect(scheduleSavedText('Box', { schedule: null, retention: keep })).toBe('Box now keeps one a day for 7 days.')
+    expect(scheduleSavedText('Box', { schedule: daily, retention: keep })).toBe(
+      'Box is backed up every day at 03:00 and 18:00, and keeps one a day for 7 days.',
+    )
+    expect(scheduleSavedText('Box', { schedule: null, retention: null })).toBeNull()
   })
 })

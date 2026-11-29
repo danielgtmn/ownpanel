@@ -69,7 +69,7 @@ describe('whether AI programs may use a mailbox', () => {
 
   it('shows the mailbox switch on, off, and off for the whole domain', () => {
     let html = renderToStaticMarkup(withQuery(<MailboxAISwitch mailbox={mailbox} domainAllowed />))
-    expect(html).toContain('<span class="visually-hidden">info@example.com </span>May be used from AI programs')
+    expect(html).toContain('<span class="visually-hidden">info@example.com </span>May be used by connected programs')
     expect(html).toContain('aria-checked="true"')
     expect(html).not.toContain('Turned off for every mailbox')
     html = renderToStaticMarkup(
@@ -84,7 +84,7 @@ describe('whether AI programs may use a mailbox', () => {
 
   it('shows the domain switch', () => {
     let html = renderToStaticMarkup(withQuery(<AIAccessSection mail={domain} />))
-    expect(html).toContain('Mailboxes of this domain may be used from AI programs')
+    expect(html).toContain('Mailboxes of this domain may be used by connected programs')
     expect(html).toContain('aria-checked="true"')
     html = renderToStaticMarkup(withQuery(<AIAccessSection mail={{ ...domain, may_use_ai: false }} />))
     expect(html).toContain('aria-checked="false"')
@@ -121,9 +121,9 @@ describe('switching AI programs on and off', () => {
   it('saves and says so', async () => {
     expect(await changeAIAccess('info@example.com', false, save)).toBe(true)
     expect(ui.request).toHaveBeenCalledWith('/mail/mailboxes/7/may-use-ai', { method: 'PUT', body: { allowed: false } })
-    expect(ui.toast.success).toHaveBeenCalledWith('AI programs can no longer use info@example.com.')
+    expect(ui.toast.success).toHaveBeenCalledWith('Connected programs can no longer use info@example.com.')
     await changeAIAccess('info@example.com', true, save)
-    expect(ui.toast.success).toHaveBeenLastCalledWith('AI programs may use info@example.com again.')
+    expect(ui.toast.success).toHaveBeenLastCalledWith('Connected programs may use info@example.com again.')
   })
 
   it('says what went wrong, once', async () => {

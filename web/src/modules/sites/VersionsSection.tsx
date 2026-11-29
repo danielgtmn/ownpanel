@@ -18,14 +18,14 @@ function NoPreviewAddresses() {
   const { isAdmin } = useSession()
   return isAdmin ? (
     <p className="muted">
-      To open a version before it goes live, set a domain for previews in{' '}
+      To open a version before it goes live, set a domain for preview addresses in{' '}
       <a className="inline-link" href={settingsHref('sites')}>
         Settings
       </a>
       .
     </p>
   ) : (
-    <p className="muted">To open a version before it goes live, an administrator has to set a domain for previews.</p>
+    <p className="muted">To open a version before it goes live, an administrator has to set a domain for preview addresses.</p>
   )
 }
 

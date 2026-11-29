@@ -22,7 +22,7 @@ export function checklist({ sources, families, dnsAccounts }: ChecklistInput): C
       href: connectAccountHref(),
     },
     { id: 'domain', label: 'Add a domain', done: families.length > 0, href: addDomainHref() },
-    { id: 'site', label: 'Create your first site', done: sources.sites.length > 0, href: newSiteHref(firstDomain) },
+    { id: 'site', label: 'Add your first site', done: sources.sites.length > 0, href: newSiteHref(firstDomain) },
   ]
   if (sources.mailDomains) {
     items.push({

@@ -64,7 +64,7 @@ describe('route to selection', () => {
   it('marks the row of the current page', () => {
     const example = families.find((family) => family.domain === 'example.com')!
     const rows = rowsOf(example)
-    expect(rows.map((row) => row.label)).toEqual(['Overview', 'blog', 'shop', 'DNS records', 'Redirects'])
+    expect(rows.map((row) => row.label)).toEqual(['Overview', 'blog', 'shop', 'DNS', 'Redirects'])
     expect(currentRow(rows, parseRoute('#/sites/blog'))).toBe('site:blog')
     expect(currentRow(rows, parseRoute('#/d/example.com'))).toBe('family-overview')
     expect(currentRow(rows, parseRoute('#/redirects?family=example.com'))).toBe('redirects')
@@ -85,7 +85,7 @@ describe('route to selection', () => {
   it('counts the overview rows', () => {
     expect(overview.map((row) => [row.label, row.detail])).toEqual([
       ['Sites', '3'],
-      ['DNS', '1'],
+      ['Domains & DNS', '1'],
       ['Redirects', '1'],
       ['E-mail', '0'],
     ])
@@ -95,7 +95,7 @@ describe('route to selection', () => {
 describe('rail entries', () => {
   it('shows administrators every entry', () => {
     expect(railEntries(visibleModules(modules, admin), null, null).map((entry) => entry.label)).toEqual([
-      'DNS domains',
+      'Domains & DNS',
       'Settings',
       'People',
       'Backups',
@@ -106,7 +106,7 @@ describe('rail entries', () => {
 
   it('hides administrator-only entries from members', () => {
     expect(railEntries(visibleModules(modules, member), null, null).map((entry) => entry.label)).toEqual([
-      'DNS domains',
+      'Domains & DNS',
       'Settings',
       'Access tokens',
     ])

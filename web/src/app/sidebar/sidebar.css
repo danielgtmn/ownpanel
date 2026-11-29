@@ -405,6 +405,7 @@
 }
 
 .column-title {
+  margin: 0;
   overflow: hidden;
   color: var(--side-text);
   font-size: 1rem;
@@ -582,8 +583,9 @@
   white-space: nowrap;
 }
 
+/* A strip of the page stays visible next to the drawer, to tap it closed. */
 .nav-drawer[data-slot='drawer-content'] {
-  width: min(30rem, 96vw);
+  width: min(30rem, calc(100vw - 2.5rem));
   max-width: none;
   height: 100dvh;
   max-height: none;
@@ -612,6 +614,18 @@
   line-height: 1.2;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/* On a narrow phone, names next to the tiles would leave the column too little room: the rail keeps
+   to its icons, and the column's title names the domain a tile opened. */
+@media (max-width: 32rem) {
+  .nav-drawer .rail[data-expanded] {
+    width: 4.25rem;
+  }
+
+  .nav-drawer .rail[data-expanded] .tile-label {
+    display: none;
+  }
 }
 
 .nav-drawer-backdrop {

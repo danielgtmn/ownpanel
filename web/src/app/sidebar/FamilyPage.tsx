@@ -163,10 +163,10 @@ function FamilyContent({ family, sources, states, allHref }: ContentProps) {
         }
       />
       <AddressesSection family={family} sources={sources} />
-      <Section title="Websites" description={`Sites on ${family.domain} and its subdomains.`}>
+      <Section title="Sites" description={`Sites on ${family.domain} and its subdomains.`}>
         {family.sites.length === 0 ? (
           <p className="muted">
-            No site uses this domain yet. <a href={newSiteHref(family.domain)}>Create a site</a> or{' '}
+            No site uses this domain yet. <a href={newSiteHref(family.domain)}>Add a site</a> or{' '}
             <a href={newRedirectHref(family.domain)}>redirect it to another address</a>
           </p>
         ) : (

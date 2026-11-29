@@ -10,7 +10,7 @@ import {
   type Family,
   type FamilyRow,
 } from '../shared/families/index.ts'
-import { useMediaQuery } from '../shared/hooks/index.ts'
+import { useCurrentPageTitle, useMediaQuery, usePageTitle } from '../shared/hooks/index.ts'
 import { hrefFor, useRoute } from '../shared/routing/index.ts'
 import { useSession } from '../shared/session/index.ts'
 import { EmptyState, MenuIcon } from '../shared/ui/index.ts'
@@ -43,6 +43,37 @@ const StartPage = lazyPage<{ data: DomainData; rows: FamilyRow[] }>(() =>
   import('./start/StartPage.tsx').then((page) => page.StartPage),
 )
 
+// After a page is opened, focus goes to its heading, so a screen reader starts there. A page whose
+// code or data still loads has none yet (or still shows the previous page's for a moment): the main
+// area holds focus until the heading appears, and focus follows when the heading is replaced, until
+// the person moves it themselves.
+function focusHeading(main: HTMLElement): () => void {
+  const place = () => {
+    const active = document.activeElement
+    if (active !== main && active !== document.body && active !== null) return
+    const heading = main.querySelector<HTMLElement>('h1')
+    if (heading && !heading.hasAttribute('tabindex')) heading.tabIndex = -1
+    if (heading) heading.focus({ preventScroll: true })
+    else main.focus({ preventScroll: true })
+  }
+  main.focus({ preventScroll: true })
+  place()
+  const observer = new MutationObserver(place)
+  observer.observe(main, { childList: true, subtree: true })
+  const timer = window.setTimeout(() => observer.disconnect(), 5000)
+  return () => {
+    observer.disconnect()
+    window.clearTimeout(timer)
+  }
+}
+
+function NotFound({ allHref }: { allHref: string }) {
+  usePageTitle('Page not found')
+  return (
+    <EmptyState title="Page not found" description="This page doesn't exist." action={<a href={allHref}>Go to the start page</a>} />
+  )
+}
+
 export function Shell() {
   const route = useRoute()
   const { segments } = route
@@ -50,6 +81,7 @@ export function Shell() {
   const available = useMemo(() => visibleModules(modules, user), [user])
   const data = useDomainData()
   const phone = useMediaQuery('(max-width: 760px)')
+  const published = useCurrentPageTitle()
   const [menuOpen, setMenuOpen] = useState(false)
   const [changingPassword, setChangingPassword] = useState(false)
   const [changingEmail, setChangingEmail] = useState(false)
@@ -62,6 +94,7 @@ export function Shell() {
   const match = familyDomain ? null : moduleFor(available, segments)
   const routeKey = segments.join('/') + '?' + route.query.toString()
   const allHref = hrefFor()
+  const pageTitle = published && published.area === (segments[0] ?? '') ? published.title : null
 
   const families = useMemo(() => (data.status === 'ready' ? data.families : []), [data])
   const sources = data.status === 'ready' ? data.sources : null
@@ -92,9 +125,11 @@ export function Shell() {
     }
     // A change of the address within a page (a tab, a query used up) leaves
     // focus where it is: the control that changed it is still there.
+    const main = mainRef.current
+    if (!main) return
     const active = document.activeElement
-    if (active && active !== mainRef.current && mainRef.current?.contains(active)) return
-    mainRef.current?.focus()
+    if (active && active !== main && main.contains(active)) return
+    return focusHeading(main)
   }, [routeKey])
 
   const rows = tile === ALL ? overview : selected ? rowsOf(selected) : []
@@ -139,11 +174,7 @@ export function Shell() {
       <StartPage data={data} rows={overview} />
     </PageFrame>
   ) : (
-    <EmptyState
-      title="Page not found"
-      description="This page doesn't exist."
-      action={<a href={allHref}>Go to the start page</a>}
-    />
+    <NotFound allHref={allHref} />
   )
 
   return (
@@ -163,14 +194,14 @@ export function Shell() {
           <a className="brand" href={allHref}>
             ownpanel
           </a>
-          <span className="topbar-context">{sidebar.column.title}</span>
+          <span className="topbar-context">{pageTitle ?? sidebar.column.title}</span>
         </header>
       ) : (
         <div className="shell-side">
           <Sidebar {...sidebar} />
         </div>
       )}
-      <main className="shell-main" ref={mainRef} tabIndex={-1}>
+      <main className="shell-main" ref={mainRef} tabIndex={-1} aria-label={pageTitle ?? undefined}>
         <div className="shell-content">{content}</div>
       </main>
       <ChangePasswordDialog open={changingPassword} onOpenChange={setChangingPassword} />

@@ -3,6 +3,7 @@ import { startsWith, type Family, type FamilyRow } from '../../shared/families/i
 import { hrefFor } from '../../shared/routing/index.ts'
 import { MailIcon } from '../../shared/ui/index.ts'
 import { sidebarStatus } from './rules.ts'
+import { AREA } from '../../shared/areas/index.ts'
 import type { PanelModule } from '../types.ts'
 
 export function mailRows(family: Family): FamilyRow[] {
@@ -10,7 +11,7 @@ export function mailRows(family: Family): FamilyRow[] {
     const { status, text } = sidebarStatus(mail.active)
     return {
       key: `mail:${mail.domain}`,
-      label: 'E-mail',
+      label: AREA.mail,
       hint: family.mailDomains.length > 1 || mail.domain !== family.domain ? mail.domain : undefined,
       href: hrefFor('mail', mail.domain),
       icon: MailIcon,
@@ -23,7 +24,7 @@ export function mailRows(family: Family): FamilyRow[] {
 
 export const mailModule: PanelModule = {
   id: 'mail',
-  label: 'E-mail',
+  label: AREA.mail,
   basePath: '/mail',
   page: () => import('./MailPage.tsx').then((page) => page.MailPage),
   overviewRow: { icon: MailIcon, count: (sources) => sources.mailDomains?.length ?? 0 },

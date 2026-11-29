@@ -36,7 +36,7 @@ export function MailboxAISwitch({ mailbox, domainAllowed }: { mailbox: Mailbox; 
       </Switch>
       <div className="choice-text">
         <FieldLabel>
-          <span className="visually-hidden">{mailbox.address} </span>May be used from AI programs
+          <span className="visually-hidden">{mailbox.address} </span>May be used by connected programs
         </FieldLabel>
         <FieldDescription>{mailboxAIText(mailbox, domainAllowed)}</FieldDescription>
       </div>

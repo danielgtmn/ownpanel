@@ -22,6 +22,6 @@ export async function changeAIAccess(
   save: (allowed: boolean) => Promise<unknown>,
 ): Promise<boolean> {
   if (!(await wentThrough(save(allowed)))) return false
-  toast.success(allowed ? `AI programs may use ${name} again.` : `AI programs can no longer use ${name}.`)
+  toast.success(allowed ? `Connected programs may use ${name} again.` : `Connected programs can no longer use ${name}.`)
   return true
 }

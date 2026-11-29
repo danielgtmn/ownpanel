@@ -38,15 +38,15 @@ export function MailboxAppPasswords({ mailbox, onCreate }: { mailbox: Mailbox; o
   async function revoke(app: AppPassword) {
     const last = mailbox.app_passwords_only && list.length === 1
     const yes = await confirm({
-      title: `Revoke the app password “${app.name}”?`,
+      title: `Delete the app password “${app.name}”?`,
       description: `Mail programs using it will be signed out of ${mailbox.address} at once and can't sign in with it again.${
         last ? ' It is the last one: until you create a new one, no mail program can sign in to this mailbox.' : ''
       }`,
-      confirmLabel: 'Revoke',
+      confirmLabel: 'Delete app password',
       cancelLabel: 'Keep it',
     })
     if (!yes) return
-    await saved(revokeApp.mutateAsync({ id: mailbox.id, appId: app.id }), `The app password “${app.name}” was revoked.`)
+    await saved(revokeApp.mutateAsync({ id: mailbox.id, appId: app.id }), `The app password “${app.name}” was deleted.`)
   }
 
   async function setOnly(next: boolean) {
@@ -110,8 +110,8 @@ export function MailboxAppPasswords({ mailbox, onCreate }: { mailbox: Mailbox; o
                   <li>{appPasswordUse(app, formatDateTime)}</li>
                 </ul>
               </div>
-              <Button data-variant="destructive" pendingAnnouncement="Revoking" onClick={() => revoke(app)}>
-                Revoke<span className="visually-hidden"> {app.name}</span>
+              <Button data-variant="destructive" pendingAnnouncement="Deleting" onClick={() => revoke(app)}>
+                Delete<span className="visually-hidden"> {app.name}</span>
               </Button>
             </li>
           ))}
@@ -119,7 +119,7 @@ export function MailboxAppPasswords({ mailbox, onCreate }: { mailbox: Mailbox; o
       ) : null}
       <div className="record-actions">
         <Button onClick={() => onCreate(mailbox)}>
-          Create app password<span className="visually-hidden"> for {mailbox.address}</span>
+          Add app password<span className="visually-hidden"> for {mailbox.address}</span>
         </Button>
       </div>
     </div>

@@ -44,11 +44,11 @@ function PreviewDomainForm({ settings, onSaved, onDone }: FormProps & { onDone: 
     }
     if (settings.preview_domain) {
       const yes = await confirm({
-        title: domain ? `Move previews to ${domain}?` : 'Turn preview addresses off?',
+        title: domain ? `Move preview addresses to ${domain}?` : 'Turn preview addresses off?',
         description: domain
           ? 'Preview links that were shared so far stop working; every version gets a new link.'
           : 'Preview links stop working. Versions can still be published without making them live.',
-        confirmLabel: domain ? 'Move previews' : 'Turn off',
+        confirmLabel: domain ? 'Move preview addresses' : 'Turn off preview addresses',
         cancelLabel: 'Cancel',
       })
       if (!yes) return
@@ -66,7 +66,7 @@ function PreviewDomainForm({ settings, onSaved, onDone }: FormProps & { onDone: 
   return (
     <form className="form" onSubmit={(event: FormEvent) => event.preventDefault()} noValidate>
       <Field invalid={error ? true : undefined}>
-        <FieldLabel>Domain for previews</FieldLabel>
+        <FieldLabel>Domain for preview addresses</FieldLabel>
         <Input
           value={draft}
           placeholder={suggestion || 'preview.example.com'}
@@ -160,17 +160,17 @@ export function PreviewsSection({ settings, onSaved }: FormProps) {
   const [open, setOpen] = useState(false)
   return (
     <Section
-      title="Previews"
+      title="Preview addresses"
       description="Every version of a site can be opened on an address of its own, also before it is made live. Anyone with such a link can open that version."
       actions={
         <Button onClick={() => setOpen(true)}>
-          Change<span className="visually-hidden"> the domain for previews</span>
+          Change<span className="visually-hidden"> the domain for preview addresses</span>
         </Button>
       }
     >
       <div className="settings-stack">
         <div className="setting-current">
-          <span className="visually-hidden">Domain for previews: </span>
+          <span className="visually-hidden">Domain for preview addresses: </span>
           {settings.preview_domain ? (
             <p className="setting-value">
               <code>{settings.preview_domain}</code>
@@ -178,7 +178,7 @@ export function PreviewsSection({ settings, onSaved }: FormProps) {
           ) : (
             <p className="muted">
               Off. Versions can still be published without making them live, but they have no address to open them
-              before. Set a domain to turn previews on.
+              before. Set a domain to turn preview addresses on.
             </p>
           )}
         </div>
@@ -187,7 +187,7 @@ export function PreviewsSection({ settings, onSaved }: FormProps) {
       <FormDialog
         open={open}
         onOpenChange={setOpen}
-        title="Domain for previews"
+        title="Domain for preview addresses"
         description="Choose a domain whose names all point to this server. Each version of a site opens on a name below it."
       >
         <PreviewDomainForm settings={settings} onSaved={onSaved} onDone={() => setOpen(false)} />

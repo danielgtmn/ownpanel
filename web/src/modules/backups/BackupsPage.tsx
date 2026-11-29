@@ -4,6 +4,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, errorMessage } from '../../shared/api/index.ts'
 import { fetchRecoveryKey, showRecoveryKey, usePendingRecoveryKey } from '../../shared/backups/index.ts'
+import { AREA } from '../../shared/areas/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
 import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import { EmptyState, ErrorState, LoadingState, PageHeader } from '../../shared/ui/index.ts'
@@ -19,13 +20,13 @@ import {
   type BackupStatus,
   type BackupTarget,
 } from './api.ts'
-import { explainError, isBusy, targetChange, type TargetChange } from './rules.ts'
-import { LeaveOutHint } from './PartsChoice.tsx'
+import { explainError, isBusy, scheduleSavedText, targetChange, type TargetChange } from './rules.ts'
+import { LeaveOutHint, RestoreHint } from './PartsChoice.tsx'
 import { ScheduleDialog, type ScheduleChange } from './ScheduleDialog.tsx'
 import { TargetCard } from './TargetCard.tsx'
 import { TargetDialog, type SaveRequest } from './TargetDialog.tsx'
 
-const TITLE = 'Backups'
+const TITLE = AREA.backups
 const DESCRIPTION = 'Copies of your sites, e-mail and settings, kept somewhere other than this server.'
 const POLL_BUSY = 3000
 
@@ -191,7 +192,7 @@ export function BackupsPage() {
       title: `Remove ${target.name}?`,
       description:
         'No more backups go there. The backups already stored there stay at the provider: delete them there if you no longer need them. Adding the same place again later picks them up again.',
-      confirmLabel: 'Remove',
+      confirmLabel: 'Remove place',
       cancelLabel: 'Cancel',
     })
     if (!yes) return
@@ -200,10 +201,12 @@ export function BackupsPage() {
 
   async function saveSchedule(change: ScheduleChange) {
     if (!scheduleFor) return
+    const name = scheduleFor.name
     // Even if only part of it was saved, the page shows what is stored now (the refresh after every change).
     await saveTimes.mutateAsync({ id: scheduleFor.id, change })
     setScheduleFor(null)
-    if (change.schedule || change.retention) toast.success('Saved.')
+    const saved = scheduleSavedText(name, change)
+    if (saved) toast.success(saved)
   }
 
   const canAdd = status?.can_connect ?? false
@@ -215,7 +218,7 @@ export function BackupsPage() {
         description={DESCRIPTION}
         actions={
           hasTargets && canAdd ? (
-            <Button onClick={() => openDialog({ kind: 'add' })}>Add another place</Button>
+            <Button onClick={() => openDialog({ kind: 'add' })}>Add place</Button>
           ) : null
         }
       />
@@ -255,6 +258,7 @@ export function BackupsPage() {
                 />
               ))}
               <LeaveOutHint />
+              <RestoreHint />
             </div>
           ) : (
             <EmptyState

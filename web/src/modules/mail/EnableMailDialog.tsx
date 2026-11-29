@@ -126,7 +126,7 @@ function NoDomains() {
     <div className="form">
       <p>None of your domains can have e-mail yet. E-mail works for the domain of a site or redirect, or one in a connected DNS account.</p>
       <p className="mail-enable-links">
-        <a href={newSiteHref()}>Create a site</a>
+        <a href={newSiteHref()}>Add a site</a>
         <a href={newRedirectHref()}>Add a redirect</a>
         <a href={connectAccountHref()}>Connect a DNS account</a>
       </p>

@@ -102,7 +102,7 @@ export function SourceSection({ site, app = false }: { site: string; app?: boole
 
   function previewsSaved() {
     setPreviews(false)
-    toast.success(`Saved which pull requests are built as previews of ${site}.`)
+    toast.success(`Saved which pull requests are built as versions of ${site}.`)
   }
 
   function linked(next: SiteSourceState) {
@@ -117,7 +117,7 @@ export function SourceSection({ site, app = false }: { site: string; app?: boole
     const yes = await confirm({
       title: `Unlink ${site} from ${source.repository}?`,
       description: 'The site and its published files stay as they are. Pushes to the repository no longer concern it.',
-      confirmLabel: 'Unlink',
+      confirmLabel: 'Unlink repository',
       cancelLabel: 'Cancel',
     })
     if (!yes) return
@@ -152,7 +152,7 @@ export function SourceSection({ site, app = false }: { site: string; app?: boole
       </Button>
       {source?.kind === 'github' ? (
         <Button onClick={() => setPreviews(true)}>
-          Pull requests<span className="visually-hidden">: choose which get previews</span>
+          Pull requests<span className="visually-hidden">: choose which are built</span>
         </Button>
       ) : null}
       {source ? (
