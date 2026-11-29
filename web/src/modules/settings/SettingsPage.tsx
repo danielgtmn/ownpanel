@@ -8,7 +8,7 @@ import {
 } from '@ui-sdk/react/navigation-menu'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
-import { usePageTitle } from '../../shared/hooks/index.ts'
+import { useMediaQuery, usePageTitle } from '../../shared/hooks/index.ts'
 import {
   clearQuery,
   navigateTo,
@@ -332,20 +332,21 @@ function ServerSettings({ segments }: { segments: string[] }) {
   useEffect(() => {
     if (redirect) replaceHash(settingsHref(page, Object.fromEntries(query)))
   }, [redirect, page, query])
-  // On narrow screens the list is a row that scrolls sideways: keep the current page in view.
+  // On narrow screens the list is a row that scrolls sideways (arrow keys follow): keep the current page in view.
+  const narrow = useMediaQuery('(max-width: 760px)')
   const nav = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const row = nav.current
     const current = row?.querySelector<HTMLElement>('[aria-current="page"]')
     if (!row || !current || row.scrollWidth <= row.clientWidth) return
     row.scrollLeft = current.offsetLeft - (row.clientWidth - current.offsetWidth) / 2
-  }, [page])
+  }, [page, narrow])
 
   return (
     <>
       <PageHeader title="Settings" description="How this server is reached, and the services, mail and sites on it." />
       <div className="settings-layout">
-        <NavigationMenu ref={nav} aria-label="Settings" orientation="vertical" className="settings-nav">
+        <NavigationMenu ref={nav} aria-label="Settings" orientation={narrow ? 'horizontal' : 'vertical'} className="settings-nav">
           <NavigationMenuList>
             {settingsPages.map((p) => (
               <NavigationMenuItem key={p.id}>

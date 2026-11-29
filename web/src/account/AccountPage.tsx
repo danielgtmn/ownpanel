@@ -62,7 +62,7 @@ function Group({ id, title, children }: { id: string; title: string; children: R
   const titleId = `${id}-title`
   return (
     <section id={id} className="account-group" aria-labelledby={titleId}>
-      <h2 id={titleId} className="account-group-title">
+      <h2 id={titleId} className="account-group-title" tabIndex={-1}>
         {title}
       </h2>
       <SectionLevel level={3}>{children}</SectionLevel>
@@ -274,6 +274,8 @@ export function AccountPage({
               onClick={(event) => {
                 event.preventDefault()
                 scrollToSection(group.id)
+                // Keyboard and screen reader users continue from the group, not from the link.
+                document.getElementById(`${group.id}-title`)?.focus({ preventScroll: true })
               }}
             >
               {group.label}

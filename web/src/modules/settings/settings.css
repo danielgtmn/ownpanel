@@ -38,7 +38,7 @@
     scrollbar-width: thin;
   }
 
-  .settings-nav [data-slot='navigation-menu-list'][data-orientation='vertical'] {
+  .settings-nav [data-slot='navigation-menu-list'] {
     flex-direction: row;
     flex-wrap: nowrap;
   }
