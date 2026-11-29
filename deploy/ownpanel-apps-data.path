@@ -1,0 +1,17 @@
+[Unit]
+Description=Watch the limits the ownpanel app service asks for the apps' data
+Documentation=https://github.com/danielgtmn/ownpanel/wiki/Security#apps
+# The app disk must be mounted first (the setup mounts it and restarts
+# this unit afterwards, so it watches the mounted disk).
+After=ownpanel-apps-setup.service
+
+[Path]
+# The app service writes the limits it wants for each app's data here (a
+# new file renamed into place); only root can set quotas, so
+# ownpanel-apps-data.service has ownpanel-apps-setup check and set them.
+# The app service starts no version before its data's limit is in place.
+PathChanged=/var/lib/ownpanel-apps/work/state/data-quotas
+Unit=ownpanel-apps-data.service
+
+[Install]
+WantedBy=paths.target

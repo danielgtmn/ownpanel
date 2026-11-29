@@ -1,0 +1,13 @@
+[Unit]
+Description=Set the size limits of the ownpanel apps' data
+Documentation=https://github.com/danielgtmn/ownpanel/wiki/Security#apps
+ConditionPathExists=/etc/ownpanel/apps.env
+
+# Started by ownpanel-apps-data.path. ownpanel-apps-setup reads the limits
+# the app service asks for (ownpaneld apps-data-quotas checks them: never
+# more than OWNPANEL_APPS_DATA_SIZE together) and sets them as the quotas
+# of the apps' projects on the app disk. Invalid limits change nothing.
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/ownpanel/ownpanel-apps-setup data-quotas
+UMask=0077
