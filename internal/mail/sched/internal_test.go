@@ -68,7 +68,7 @@ func TestPlanInternal(t *testing.T) {
 	cur := parse(t, event(attBob+attOut+"ATTENDEE:mailto:info@example.org\nATTENDEE:mailto:dave@other.test\n"))
 	plan := PlanOrganizer(nil, cur, now)
 	ip := PlanInternal(dir, alice, nil, cur, plan, now)
-	if got := ip.Recipients(); !slices.Equal(got, []string{"bob@example.org"}) || !ip.Request[0].Create {
+	if got := ip.Recipients(); !slices.Equal(got, []string{"bob@example.org"}) || !ip.Request[0].Create || !ip.Request[0].Announce {
 		t.Fatalf("internal %+v", ip)
 	}
 	// Mail goes to the outside and the other organisation only.
@@ -79,8 +79,14 @@ func TestPlanInternal(t *testing.T) {
 	// A silent change: no new copies.
 	next := parse(t, event(attBob+attOut+"DESCRIPTION:more\n"))
 	ip = PlanInternal(dir, alice, cur, next, PlanOrganizer(cur, next, now), now)
-	if len(ip.Request) != 1 || ip.Request[0].Create {
+	if len(ip.Request) != 1 || ip.Request[0].Create || ip.Request[0].Announce {
 		t.Fatalf("silent %+v", ip)
+	}
+	// Cancelled: announced, no new copies.
+	off := parse(t, event(attBob+attOut+"DESCRIPTION:more\nSTATUS:CANCELLED\n"))
+	ip = PlanInternal(dir, alice, next, off, PlanOrganizer(next, off, now), now)
+	if len(ip.Request) != 1 || ip.Request[0].Create || !ip.Request[0].Announce {
+		t.Fatalf("cancelled %+v", ip)
 	}
 	// Nothing the copies show changed: nothing.
 	same := parse(t, strings.Replace(event(attBob+attOut+"DESCRIPTION:more\n"), "DTSTAMP:20261101T000000Z", "DTSTAMP:20261102T000000Z", 1))
@@ -90,7 +96,7 @@ func TestPlanInternal(t *testing.T) {
 	// Bob removed: his copy is cancelled.
 	gone := parse(t, event(attOut))
 	ip = PlanInternal(dir, alice, cur, gone, PlanOrganizer(cur, gone, now), now)
-	if len(ip.Cancel) != 1 || ip.Cancel[0].Address != "bob@example.org" {
+	if len(ip.Cancel) != 1 || ip.Cancel[0].Address != "bob@example.org" || !ip.Cancel[0].Announce {
 		t.Fatalf("removed %+v", ip)
 	}
 	jobs, err := ip.Jobs(alice.StorageID, alice.StorageID, "ev1@example.org", gone)
