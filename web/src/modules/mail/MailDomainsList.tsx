@@ -2,6 +2,7 @@ import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
+import { ADD, AREA } from '../../shared/areas/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
 import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { clearQuery, hrefFor, navigate, prefilledDomain, useSearchParams } from '../../shared/routing/index.ts'
@@ -22,7 +23,7 @@ export function MailDomainsList() {
   const query = useSearchParams()
   const wantsNew = query.has('new')
   const prefilled = wantsNew ? prefilledDomain(query) : undefined
-  usePageTitle('E-mail')
+  usePageTitle(AREA.mail)
 
   async function enable(domain: string) {
     try {
@@ -39,7 +40,7 @@ export function MailDomainsList() {
 
   const addButton = (
     <Button data-variant="solid" onClick={() => setOpen(true)}>
-      Turn on e-mail
+      {ADD.mail}
     </Button>
   )
   const list = domains.status === 'success' ? domains.data : []
@@ -47,7 +48,7 @@ export function MailDomainsList() {
   return (
     <>
       <PageHeader
-        title="E-mail"
+        title={AREA.mail}
         description="Mailboxes and forwarding addresses on your domains."
         actions={list.length > 0 ? addButton : null}
       />

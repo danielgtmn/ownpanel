@@ -82,9 +82,9 @@ function PairChooser({ site, pair, redirects, pathRedirects, result, onResult, o
     }
     if (lost > 0) {
       const yes = await confirm({
-        title: lost === 1 ? 'Remove 1 path redirect?' : `Remove ${lost} path redirects?`,
-        description: `Path redirects on a domain that's taken off ${site.name} are removed with it.`,
-        confirmLabel: 'Continue',
+        title: lost === 1 ? 'Delete 1 path redirect?' : `Delete ${lost} path redirects?`,
+        description: `Path redirects on a domain that's taken off ${site.name} are deleted with it.`,
+        confirmLabel: lost === 1 ? 'Delete redirect' : 'Delete redirects',
         cancelLabel: 'Cancel',
       })
       if (!yes) return

@@ -263,9 +263,9 @@ export function FiltersSection({ data, locked, save }: { data: Filters; locked: 
 
   async function remove(entry: KeyedRule, index: number) {
     const yes = await confirm({
-      title: `Remove “${ruleTitle(entry.rule, index)}”?`,
+      title: `Delete “${ruleTitle(entry.rule, index)}”?`,
       description: 'Mail is no longer sorted by this rule once you save your filters.',
-      confirmLabel: 'Remove',
+      confirmLabel: 'Delete rule',
       cancelLabel: 'Keep it',
     })
     if (yes) update(removeRule(list, entry.key))
@@ -335,7 +335,7 @@ export function FiltersSection({ data, locked, save }: { data: Filters; locked: 
                       Change<span className="visually-hidden"> {title}</span>
                     </Button>
                     <Button data-variant="destructive" disabled={locked || busy} onClick={() => remove(entry, index)}>
-                      Remove<span className="visually-hidden"> {title}</span>
+                      Delete<span className="visually-hidden"> {title}</span>
                     </Button>
                   </div>
                 </li>

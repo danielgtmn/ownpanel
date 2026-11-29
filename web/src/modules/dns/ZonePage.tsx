@@ -77,7 +77,7 @@ function RecordRow({ set, zone, zoneReadOnly, provider, onEdit, onDelete }: RowP
             <li key={`${index}:${value}`}>{value}</li>
           ))}
         </ul>
-        <p className="muted record-ttl">TTL: {ttlLabel(set.ttl)}</p>
+        <p className="muted record-ttl">Cache time: {ttlLabel(set.ttl)}</p>
         {set.locked ? (
           <p className="notice">Locked. This record is protected and can't be changed here.</p>
         ) : null}
@@ -157,7 +157,7 @@ function Loaded({ connectionId, zoneInfo, records }: LoadedProps) {
     const yes = await confirm({
       title: `Stop managing ${zone} here?`,
       description: `${zone} and its records stay at ${zoneInfo.connection_name} unchanged. You can add it here again at any time.`,
-      confirmLabel: 'Stop managing',
+      confirmLabel: `Stop managing ${zone}`,
       cancelLabel: 'Cancel',
     })
     if (!yes) return

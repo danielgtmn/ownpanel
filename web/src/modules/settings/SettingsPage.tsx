@@ -8,6 +8,7 @@ import {
 } from '@ui-sdk/react/navigation-menu'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
+import { AREA } from '../../shared/areas/index.ts'
 import { useMediaQuery, usePageTitle } from '../../shared/hooks/index.ts'
 import {
   clearQuery,
@@ -326,8 +327,8 @@ function ServerSettings({ segments }: { segments: string[] }) {
   const requested = selectedSettingsPage(segments[0])
   const fromQuery = segments.length === 0 ? pageForQuery(query) : undefined
   const page = fromQuery ?? requested ?? 'server'
-  const label = settingsPages.find((p) => p.id === page)?.label ?? 'Settings'
-  usePageTitle(page === 'server' ? 'Settings' : `${label} · Settings`)
+  const label = settingsPages.find((p) => p.id === page)?.label ?? AREA.settings
+  usePageTitle(page === 'server' ? AREA.settings : `${label} · ${AREA.settings}`)
   const redirect = fromQuery !== undefined || requested === undefined || segments.length > 1
   useEffect(() => {
     if (redirect) replaceHash(settingsHref(page, Object.fromEntries(query)))
@@ -344,7 +345,7 @@ function ServerSettings({ segments }: { segments: string[] }) {
 
   return (
     <>
-      <PageHeader title="Settings" description="How this server is reached, and the services, mail and sites on it." />
+      <PageHeader title={AREA.settings} description="How this server is reached, and the services, mail and sites on it." />
       <div className="settings-layout">
         <NavigationMenu ref={nav} aria-label="Settings" orientation={narrow ? 'horizontal' : 'vertical'} className="settings-nav">
           <NavigationMenuList>
@@ -364,10 +365,10 @@ function ServerSettings({ segments }: { segments: string[] }) {
 }
 
 function MemberSettings() {
-  usePageTitle('Settings')
+  usePageTitle(AREA.settings)
   return (
     <>
-      <PageHeader title="Settings" description="The accounts this panel may use for you." />
+      <PageHeader title={AREA.settings} description="The accounts this panel may use for you." />
       <ConnectedAccountsSection />
     </>
   )

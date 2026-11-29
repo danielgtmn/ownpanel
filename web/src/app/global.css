@@ -38,7 +38,8 @@ a {
   text-decoration-color: color-mix(in oklab, currentColor 40%, transparent);
 }
 
-.shell-main {
+.shell-main,
+.shell-main h1[tabindex='-1'] {
   min-width: 0;
   outline: none;
 }

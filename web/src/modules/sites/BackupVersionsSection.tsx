@@ -50,7 +50,7 @@ export function BackupVersionsSection({ site, excluded }: BackupVersionsSectionP
     const yes = await confirm({
       title: 'Restore this version?',
       description: `${capitalized(phrase)} is added to the versions of this site. Visitors keep seeing the live version until you make it live.`,
-      confirmLabel: 'Restore',
+      confirmLabel: 'Restore version',
       cancelLabel: 'Cancel',
     })
     if (!yes) return

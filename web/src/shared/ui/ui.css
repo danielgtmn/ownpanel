@@ -115,8 +115,7 @@
   text-align: center;
 }
 
-.empty-state h2,
-.empty-state h3 {
+.empty-state :is(h2, h3, h4) {
   margin: 0;
   font-size: 1.125rem;
   font-weight: 650;
@@ -128,8 +127,15 @@
   background: transparent;
 }
 
-.empty-state[data-in-section] h3 {
+.empty-state[data-in-section] :is(h3, h4) {
   font-size: 1rem;
+}
+
+.empty-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
 }
 
 .empty-state p {
@@ -137,7 +143,7 @@
   max-width: 46ch;
 }
 
-.empty-state[data-tone='danger'] h2 {
+.empty-state[data-tone='danger'] :is(h2, h3, h4) {
   color: var(--ui-destructive);
 }
 

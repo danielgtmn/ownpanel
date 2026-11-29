@@ -1,4 +1,5 @@
-import { createContext, useContext, useId, type ReactNode } from 'react'
+import { useContext, useId, type ReactNode } from 'react'
+import { Around, Level } from './sectionLevel.ts'
 
 type SectionProps = {
   // Lets a button scroll to the section (scrollToSection).
@@ -10,8 +11,6 @@ type SectionProps = {
   children: ReactNode
 }
 
-const Level = createContext<2 | 3>(2)
-
 // Sections inside a group with its own heading (like the groups of the mailbox page) get the next heading level.
 export function SectionLevel({ level, children }: { level: 2 | 3; children: ReactNode }) {
   return <Level.Provider value={level}>{children}</Level.Provider>
@@ -19,7 +18,8 @@ export function SectionLevel({ level, children }: { level: 2 | 3; children: Reac
 
 export function Section({ id, title, description, actions, tone = 'default', children }: SectionProps) {
   const titleId = useId()
-  const Heading = useContext(Level) === 3 ? 'h3' : 'h2'
+  const level = useContext(Level)
+  const Heading = level === 3 ? 'h3' : 'h2'
   return (
     <section id={id} className="section" data-tone={tone} aria-labelledby={titleId}>
       <div className="section-head">
@@ -29,7 +29,9 @@ export function Section({ id, title, description, actions, tone = 'default', chi
         </div>
         {actions ? <div className="section-actions">{actions}</div> : null}
       </div>
-      <div className="section-body">{children}</div>
+      <div className="section-body">
+        <Around.Provider value={level}>{children}</Around.Provider>
+      </div>
     </section>
   )
 }

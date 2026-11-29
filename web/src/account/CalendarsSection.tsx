@@ -148,7 +148,7 @@ export function CalendarsSection({
     const yes = await confirm({
       title: `Remove ${item.display_name} from your list?`,
       description: `The ${what} disappears from your programs. It stays with ${item.owner_address}, who can share it with you again.`,
-      confirmLabel: 'Remove',
+      confirmLabel: 'Remove from list',
       cancelLabel: 'Cancel',
     })
     if (!yes) return

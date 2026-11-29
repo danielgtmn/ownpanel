@@ -4,10 +4,11 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDate, isoTimestamp } from '../../shared/format/index.ts'
+import { ADD, AREA } from '../../shared/areas/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
 import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import { loadSession, ROLE_LABEL, useSession, type Role, type User } from '../../shared/session/index.ts'
-import { ErrorState, LoadingState, PageHeader, RowActions } from '../../shared/ui/index.ts'
+import { ErrorState, LoadingState, PageHeader, RowActions, Section } from '../../shared/ui/index.ts'
 import { createUser, deleteUser, listUsers, resetTwoFactor, updateUser } from './api.ts'
 import { AddPersonDialog } from './AddPersonDialog.tsx'
 import { NewPasswordDialog } from './NewPasswordDialog.tsx'
@@ -28,10 +29,10 @@ function PersonRow({ person, self, onChangeRole, onNewPassword, onEmail, onReset
   return (
     <li className="record-row">
       <div className="record-main">
-        <h2 className="record-title">
+        <h3 className="record-title">
           {person.name}
           {self ? <span className="muted"> (you)</span> : null}
-        </h2>
+        </h3>
         <ul className="record-facts">
           <li>{ROLE_LABEL[person.role]}</li>
           <li>{person.email ? <span className="record-email">{person.email}</span> : <span className="muted">No e-mail address</span>}</li>
@@ -70,7 +71,7 @@ export function UsersPage() {
   })
   const turnOffPersonTwoFactor = useMutation({ mutationFn: resetTwoFactor, meta: { errorToast: true } })
   const removePerson = useMutation({ mutationFn: deleteUser, meta: { errorToast: true } })
-  usePageTitle('People')
+  usePageTitle(AREA.people)
 
   async function add(person: { name: string; email: string; password: string; role: Role }) {
     await addPerson.mutateAsync(person)
@@ -109,7 +110,7 @@ export function UsersPage() {
     const yes = await confirm({
       title: `Turn off two-factor sign-in for ${person.name}?`,
       description: `${person.name} then signs in with the password alone and can set up an app again. Do this only when you're sure it's really them asking, for example because they lost their phone and their backup codes.`,
-      confirmLabel: 'Turn off',
+      confirmLabel: 'Turn off two-factor sign-in',
       cancelLabel: 'Cancel',
     })
     if (!yes) return
@@ -132,11 +133,11 @@ export function UsersPage() {
   return (
     <>
       <PageHeader
-        title="People"
+        title={AREA.people}
         description="Everyone who can sign in to this panel."
         actions={
           <Button data-variant="solid" onClick={() => setAdding(true)}>
-            Add person
+            {ADD.person}
           </Button>
         }
       />
@@ -145,6 +146,7 @@ export function UsersPage() {
         <ErrorState title="Couldn't load the people" message={errorMessage(people.error)} onRetry={() => people.refetch()} />
       ) : null}
       {people.status === 'success' ? (
+        <Section title="Who can sign in">
         <ul className="record-list" aria-label="People">
           {people.data.map((person) => (
             <PersonRow
@@ -159,6 +161,7 @@ export function UsersPage() {
             />
           ))}
         </ul>
+        </Section>
       ) : null}
       <AddPersonDialog open={adding} onOpenChange={setAdding} onSubmit={add} />
       <PersonEmailDialog person={emailFor} onClose={() => setEmailFor(null)} onSubmit={setEmail} />

@@ -2,6 +2,7 @@ import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
+import { ADD, AREA } from '../../shared/areas/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
 import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { clearQuery, hrefFor, navigate, prefilledDomain, useSearchParams } from '../../shared/routing/index.ts'
@@ -68,7 +69,7 @@ export function SitesList() {
   const query = useSearchParams()
   const wantsNew = query.has('new')
   const domain = prefilledDomain(query)
-  usePageTitle('Sites')
+  usePageTitle(AREA.sites)
   const createSite = useMutation({
     mutationFn: ({ name, domains, kind }: { name: string; domains: string[]; kind: SiteKind }) =>
       kind === 'app' ? createAppSite(name, domains, DEFAULT_APP_SETTINGS) : saveSite(name, domains),
@@ -76,7 +77,7 @@ export function SitesList() {
 
   const newSiteButton = (
     <Button data-variant="solid" onClick={() => setCreating(true)}>
-      New site
+      {ADD.site}
     </Button>
   )
 
@@ -94,7 +95,7 @@ export function SitesList() {
   return (
     <>
       <PageHeader
-        title="Sites"
+        title={AREA.sites}
         description={isAdmin ? 'Every site on this server.' : 'Everything you publish on this server.'}
         actions={sites.status === 'success' && sites.data.length > 0 ? newSiteButton : null}
       />
@@ -105,7 +106,7 @@ export function SitesList() {
       {sites.status === 'success' && sites.data.length === 0 ? (
         <EmptyState
           title="No sites yet"
-          description="Create your first site, then upload its files to put it online."
+          description="Add your first site, then upload its files to put it online."
           action={newSiteButton}
         />
       ) : null}

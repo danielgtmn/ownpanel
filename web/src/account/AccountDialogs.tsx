@@ -279,7 +279,7 @@ function AppPasswordForm({ onSubmit }: { onSubmit: (name: string) => Promise<voi
       <div className="form-actions">
         <DialogClose disabled={busy}>Cancel</DialogClose>
         <Button type="submit" data-variant="solid" disabled={busy}>
-          {busy ? 'Creating…' : 'Create app password'}
+          {busy ? 'Adding…' : 'Add app password'}
         </Button>
       </div>
     </form>
@@ -299,8 +299,8 @@ export function CreateAppPasswordDialog({
     <FormDialog
       open={open}
       onOpenChange={onOpenChange}
-      title="Create app password"
-      description="A password of its own for one phone or mail program. If the device is lost, revoke just this one."
+      title="Add app password"
+      description="A password of its own for one phone or mail program. If the device is lost, delete just this one."
     >
       <AppPasswordForm onSubmit={onSubmit} />
     </FormDialog>
@@ -329,7 +329,7 @@ export function NewAppPasswordDialog({ created, onClose }: { created: CreatedApp
           <DialogTitle>Your new app password</DialogTitle>
           <DialogDescription>
             Enter it in “{created?.name}” as the password for {created?.address}. Copy it now: it won't be shown again.
-            If you lose it, revoke it and create a new one.
+            If you lose it, delete it and add a new one.
           </DialogDescription>
         </div>
         <div className="form">

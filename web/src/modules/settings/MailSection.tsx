@@ -77,7 +77,7 @@ function MailHostForm({ settings, onSaved, onDone }: DialogFormProps) {
         description: host
           ? 'Mail programs and the mail records of your domains have to use the new name. Mail for domains whose records still name the old one may not arrive.'
           : 'Without a name, no domain starts receiving mail here.',
-        confirmLabel: host ? 'Rename' : 'Remove name',
+        confirmLabel: host ? 'Rename mail server' : 'Remove name',
         cancelLabel: 'Cancel',
       })
       if (!yes) return

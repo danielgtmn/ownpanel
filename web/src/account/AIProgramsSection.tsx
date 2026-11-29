@@ -34,7 +34,7 @@ export function AIProgramsSection({
 
   if (!ai.allowed) {
     return (
-      <Section title="AI programs" description="Programs such as AI assistants that read and organise your mail.">
+      <Section title="Connected programs" description="Programs such as AI assistants that read and organise your mail.">
         <p className="muted account-empty">
           The people who manage your mail turned this off for your mailbox. Ask them if you need it.
         </p>
@@ -46,7 +46,7 @@ export function AIProgramsSection({
     const yes = await confirm({
       title: `Remove ${program.name}?`,
       description: "It can't use your mailbox any more, at once. To use it again, connect it again from the program.",
-      confirmLabel: 'Remove',
+      confirmLabel: 'Remove program',
       cancelLabel: 'Keep it',
     })
     if (!yes) return
@@ -60,11 +60,11 @@ export function AIProgramsSection({
   ]
   return (
     <Section
-      title="AI programs"
+      title="Connected programs"
       description="An AI assistant can search and read your mail, and that of mailboxes you have access to. What else it may do, you decide when you connect it."
     >
       <div className="account-apps">
-        <h4 className="account-collection-title">Connected programs</h4>
+        <h4 className="account-collection-title">Connected now</h4>
         {listError ? (
           <p className="form-error" role="alert">
             {listError}
@@ -85,7 +85,7 @@ export function AIProgramsSection({
           <dd>
             <code>{ai.url}</code>
             <Button className="copy-button" onClick={() => copyText(ai.url)}>
-              Copy<span className="visually-hidden"> address for AI programs</span>
+              Copy<span className="visually-hidden"> address for programs</span>
             </Button>
           </dd>
         </div>
@@ -93,12 +93,12 @@ export function AIProgramsSection({
           <dt>Set up by hand</dt>
           <dd className="account-by-hand">
             <span>
-              Programs you set up yourself use an app password of their own; revoke it to cut the program off. They may
+              Programs you set up yourself use an app password of their own; delete it to cut the program off. They may
               do everything, including sending mail.
             </span>
             {onCreateAppPassword ? (
               <Button onClick={onCreateAppPassword}>
-                Create app password<span className="visually-hidden"> for a program</span>
+                Add app password<span className="visually-hidden"> for a program</span>
               </Button>
             ) : null}
           </dd>

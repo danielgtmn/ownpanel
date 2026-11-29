@@ -142,7 +142,7 @@ function RecordForm({
       </Field>
 
       <Field invalid={errors.ttl ? true : undefined}>
-        <FieldLabel>TTL (seconds)</FieldLabel>
+        <FieldLabel>Cache time (seconds)</FieldLabel>
         <NumberInput
           name="ttl"
           value={ttl}
@@ -156,9 +156,9 @@ function RecordForm({
           }}
         >
           <NumberInputGroup>
-            <NumberInputDecrement aria-label="Decrease TTL" />
+            <NumberInputDecrement aria-label="Decrease cache time" />
             <NumberInputControl placeholder="Default" />
-            <NumberInputIncrement aria-label="Increase TTL" />
+            <NumberInputIncrement aria-label="Increase cache time" />
           </NumberInputGroup>
         </NumberInput>
         <FieldDescription>

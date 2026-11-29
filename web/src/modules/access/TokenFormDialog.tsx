@@ -187,7 +187,7 @@ function TokenForm({ onSubmit }: { onSubmit: (token: NewToken) => Promise<void> 
       <div className="form-actions">
         <DialogClose disabled={busy}>Cancel</DialogClose>
         <Button type="submit" data-variant="solid" disabled={busy}>
-          {busy ? 'Creating…' : 'Create token'}
+          {busy ? 'Adding…' : 'Add token'}
         </Button>
       </div>
     </form>
@@ -205,7 +205,7 @@ export function TokenFormDialog({ open, onOpenChange, onSubmit }: TokenFormDialo
     <FormDialog
       open={open}
       onOpenChange={onOpenChange}
-      title="New access token"
+      title="Add access token"
       description="Create a token for a program or script. You'll see it once, right after you create it."
     >
       <TokenForm onSubmit={onSubmit} />

@@ -18,7 +18,7 @@ The action packs the folder `path` as a `.tar.gz` archive, uploads it to the sit
 ## Before the first run
 
 1. **Create the site** in the panel and give it its domain(s) (see [[Sites and Publishing|Sites-and-Publishing]]).
-2. **Create an access token for this one site:** in the panel, open **Access tokens**, choose **New token**, then **Read and change** and **Only specific sites**, and tick just this site. Copy the token: it is shown only once.
+2. **Create an access token for this one site:** in the panel, open **Access tokens**, choose **Add token**, then **Read and change** and **Only specific sites**, and tick just this site. Copy the token: it is shown only once.
    A token limited to one site can publish new versions and switch versions of that site, but cannot see your other sites, create or delete sites, or manage DNS. If it leaks, only that site is at risk; delete the token in the panel and create a new one. See [[Users and Access|Users-and-Access]].
 3. **Store the token as a secret** in the GitHub repository: **Settings → Secrets and variables → Actions → New repository secret**, name `OWNPANEL_TOKEN`. Never write the token into the workflow file.
 4. The panel must be reachable from GitHub's runners over HTTPS (its panel domain, see [[Configuration|Configuration]]).

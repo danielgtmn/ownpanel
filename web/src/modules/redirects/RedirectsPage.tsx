@@ -14,6 +14,7 @@ import {
 } from '../../shared/api/index.ts'
 import { DomainCheck } from '../../shared/domains/index.ts'
 import { registrableDomain } from '../../shared/families/index.ts'
+import { ADD, AREA } from '../../shared/areas/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
 import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import { domainRedirects, RedirectDialog, RedirectSummary, sortRedirects } from '../../shared/redirects/index.ts'
@@ -56,7 +57,7 @@ export function RedirectsPage() {
   const family = query.get('family')
   const wantsNew = query.has('new')
   const prefilled = wantsNew ? prefilledDomain(query) : undefined
-  usePageTitle(family ? `Redirects of ${family}` : 'Redirects')
+  usePageTitle(family ? `${AREA.redirects} of ${family}` : AREA.redirects)
   const saveRedirect = useMutation({
     mutationFn: ({ id, input }: { id: string | null; input: RedirectInput }) =>
       id ? updateRedirect(id, input) : createRedirect(input),
@@ -89,7 +90,7 @@ export function RedirectsPage() {
 
   const addButton = (
     <Button data-variant="solid" onClick={() => setDialog({ open: true, existing: null })}>
-      Add redirect
+      {ADD.redirect}
     </Button>
   )
   const all = redirects.status === 'success' ? sortRedirects(domainRedirects(redirects.data)) : []
@@ -98,7 +99,7 @@ export function RedirectsPage() {
   return (
     <>
       <PageHeader
-        title="Redirects"
+        title={AREA.redirects}
         description="Send everyone who opens a domain to another address."
         actions={all.length > 0 ? addButton : null}
       />

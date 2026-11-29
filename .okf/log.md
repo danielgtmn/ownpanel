@@ -1,6 +1,8 @@
 # Update Log
 
 ## 2026-11-29
+* **Update**: one table of area names, Add/Delete/Remove rules, headings of lists and states, focus on the page heading, the phone's top bar and drawer, links to the guide where the panel stops, activity entries linked (#218) — [UI patterns](/conventions/ui-patterns.md).
+* **Update**: flaky `TestAppSettingsWithUnreadableVariables` (#226) — a drain goroutine from the setup let an old copy go while the test counted calls; habit for tests that count calls to fakes — [Testing](/conventions/testing.md).
 * **Update**: app images of monorepos — the Dockerfile in the site's folder is used before the one at the root, or the one chosen in the app settings from the Dockerfiles the build settings proposal finds; the build context stays the whole repository — [Build isolation](/subsystems/build-isolation.md), [Apps runtime](/subsystems/apps-runtime.md).
 * **Update**: groupware G4b, G5a, G5b and G7 — calendar sharing, scheduling (iMIP outside, `sched_jobs` inside, scheduling inbox, notification mail), rooms (`resource` kind, `NoSignIn()`), MCP per mailbox with its own OAuth server — [Mail service](/subsystems/mail-service.md).
 * **Update**: a site's kind can change between files and app (#216) — `ChangeSiteKind` in `internal/panel/sitekind.go`; app versions are releases holding only the marker (`deploy.IsApp`), files stay served until the first app version is healthy, app → files deletes the app and its data — [Apps runtime](/subsystems/apps-runtime.md), [Sites, versions and previews](/concepts/sites-and-versions.md).

@@ -1,4 +1,5 @@
 import { Button } from '@ui-sdk/react/button'
+import { useStateHeading } from './sectionLevel.ts'
 
 type ErrorStateProps = {
   title?: string
@@ -6,6 +7,8 @@ type ErrorStateProps = {
   // Return a promise (for example a query's `refetch()`) to keep the button busy until it settles.
   onRetry?: () => void | Promise<unknown>
   retryLabel?: string
+  /** Inside a section: no frame of its own, and a heading below the section's. Implied inside `Section`. */
+  inSection?: boolean
 }
 
 export function ErrorState({
@@ -13,10 +16,12 @@ export function ErrorState({
   message,
   onRetry,
   retryLabel = 'Try again',
+  inSection,
 }: ErrorStateProps) {
+  const { Heading, framed } = useStateHeading(inSection)
   return (
-    <div className="empty-state" data-tone="danger">
-      <h2>{title}</h2>
+    <div className="empty-state" data-tone="danger" data-in-section={framed ? undefined : ''}>
+      <Heading>{title}</Heading>
       <p className="muted">{message}</p>
       {onRetry ? (
         <Button onClick={() => onRetry()} pendingAnnouncement="Loading">

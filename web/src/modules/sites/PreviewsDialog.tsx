@@ -42,10 +42,10 @@ function PreviewsForm({ site, source, onSaved }: Omit<Props, 'open' | 'onOpenCha
           <SwitchThumb />
         </Switch>
         <div className="choice-text">
-          <FieldLabel>Previews of pull requests</FieldLabel>
+          <FieldLabel>Build pull requests</FieldLabel>
           <FieldDescription>
             Every pull request against {source.branch} is built as a version that is not live, with its own preview
-            address. The address is posted on the pull request and updated with every push; the preview is removed
+            address. The address is posted on the pull request and updated with every push; the version is removed
             when the pull request is closed.
           </FieldDescription>
         </div>
@@ -81,14 +81,14 @@ function PreviewsForm({ site, source, onSaved }: Omit<Props, 'open' | 'onOpenCha
   )
 }
 
-/** Which pull requests are built as previews. */
+/** Which pull requests are built as versions (each with a preview address). */
 export function PreviewsDialog({ open, onOpenChange, site, source, onSaved }: Props) {
   return (
     <FormDialog
       open={open}
       onOpenChange={onOpenChange}
-      title="Previews of pull requests"
-      description={`Which pull requests to ${source.repository} are built as previews of ${site}.`}
+      title="Versions of pull requests"
+      description={`Which pull requests to ${source.repository} are built as versions of ${site}.`}
     >
       <PreviewsForm site={site} source={source} onSaved={onSaved} />
     </FormDialog>

@@ -3,7 +3,7 @@ type: Convention
 title: UI patterns
 description: Pages show state and dialogs change it; UI text describes the effect for the person, never the technology.
 tags: [web, ui, copy]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T21:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T23:30:00Z }
 sources:
   - id: commit-settings-dialogs
     resource: https://github.com/danielgtmn/ownpanel/commit/c62ee85
@@ -53,6 +53,12 @@ sources:
   - id: used-by
     resource: https://github.com/danielgtmn/ownpanel/blob/main/web/src/shared/dns/uses.ts
     title: web/src/shared/dns/uses.ts (what uses a domain, as links)
+  - id: issue-218
+    resource: https://github.com/danielgtmn/ownpanel/issues/218
+    title: "Issue #218: Consistent names, actions, headings and small dead ends across the web interface"
+  - id: areas
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/web/src/shared/areas/index.ts
+    title: web/src/shared/areas/index.ts (the names of the areas and what adding says)
   - id: agents
     resource: https://github.com/danielgtmn/ownpanel/blob/main/AGENTS.md
     title: AGENTS.md
@@ -126,7 +132,9 @@ text.[^issue-214] [^used-by]
 
 Changing the address inside a page leaves focus where it is (the shell only
 moves focus to the page when the focused element went away), so keyboard
-users stay on the tab they chose.
+users stay on the tab they chose. Opening another page moves focus to its
+`h1` (waiting for it while the page loads) and names `<main>` with the page
+title, which the phone's top bar shows too.[^issue-218]
 
 # First run and start page
 
@@ -151,7 +159,21 @@ done. "All domains" and "Go to the start page" lead there.[^start-page]
 
 UI text describes the effect for the person, never the technology: no
 library, protocol or implementation names in labels, titles, hints or
-messages.[^web-agents] [^agents]
+messages ("Cache time", not "TTL").[^web-agents] [^agents]
+
+An area has one name everywhere: the rail, the rows of "All domains", the
+Add menu, its page title and links in text all read it from one table
+(`AREA`, e.g. "Domains & DNS"), and modules can't give the rail or the
+overview row a name of their own. Program access is one pair: Access tokens
+and Connected programs. "Add …" creates something (never "New" or
+"Create"); e-mail is turned on. A list's add button is in the header once
+the list has entries, in the empty state while it has none. "Delete"
+destroys, "Remove" only takes off the panel or a list; confirm buttons name
+the thing. Lists sit in a `Section` with `h3` row titles; empty and error
+states take the level below their section by themselves. Where the panel
+can't finish something itself (restoring a whole server, using a new token)
+it links to the guide. Activity entries link what they name when the action
+and target say where it lives.[^issue-218] [^areas] [^web-agents]
 
 # Navigation
 
@@ -160,6 +182,8 @@ families and a fixed bottom (modules, account).[^commit-sidebar] A domain's page
 lists every address with what it serves; an unused address is set up through
 one dialog.[^commit-address-dialog]
 
+[^issue-218]: Issue #218: Consistent names, actions, headings and small dead ends across the web interface
+[^areas]: web/src/shared/areas/index.ts (the names of the areas and what adding says)
 [^commit-settings-dialogs]: Commit c62ee85: feat(web): change settings in dialogs
 [^commit-mail-dialogs]: Commit 249d357: feat(web): change the mail server settings in dialogs
 [^commit-dns-shown]: Commit dbf8ecf: fix(web): show DNS record changes right away
