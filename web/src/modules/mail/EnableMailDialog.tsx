@@ -20,10 +20,12 @@ type FormProps = {
   choices: string[]
   // Any domain may be typed in, not only one of the choices.
   freeText: boolean
+  // Says which other domains may be typed in.
+  otherHint?: string
   onSubmit: (domain: string) => Promise<void>
 }
 
-function EnableMailForm({ initial, choices, freeText, onSubmit }: FormProps) {
+function EnableMailForm({ initial, choices, freeText, otherHint, onSubmit }: FormProps) {
   const list = initial && !choices.includes(initial) && !freeText ? [initial, ...choices] : choices
   const [choice, setChoice] = useState(() => {
     if (initial) return list.includes(initial) ? initial : OTHER
@@ -103,7 +105,9 @@ function EnableMailForm({ initial, choices, freeText, onSubmit }: FormProps) {
               setError(null)
             }}
           />
-          <FieldDescription>Addresses end in @ this domain, for example {example}.</FieldDescription>
+          <FieldDescription>
+            Addresses end in @ this domain, for example {example}.{otherHint ? ` ${otherHint}` : ''}
+          </FieldDescription>
           {error ? <FieldError match>{error}</FieldError> : null}
         </Field>
       ) : null}
@@ -138,9 +142,18 @@ export function EnableMailContent({ initial, isAdmin, onSubmit }: { initial: str
   if (sources.status === 'pending') return <LoadingState label="Loading your domains…" />
   // Without the list, any domain can be typed in; the server says whether it may be used.
   const choices = sources.status === 'success' ? mailDomainChoices(sources.data) : []
-  const freeText = isAdmin || sources.status === 'error'
+  // A member with a DNS connection may also use a name below one of its domains, like lists.example.org.
+  const freeText = isAdmin || sources.status === 'error' || (sources.status === 'success' && sources.data.connected)
   if (choices.length === 0 && !freeText && !initial) return <NoDomains />
-  return <EnableMailForm initial={initial} choices={choices} freeText={freeText} onSubmit={onSubmit} />
+  return (
+    <EnableMailForm
+      initial={initial}
+      choices={choices}
+      freeText={freeText}
+      otherHint={isAdmin ? undefined : 'It has to be one of your domains or a name below one, like lists.example.org.'}
+      onSubmit={onSubmit}
+    />
+  )
 }
 
 

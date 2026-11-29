@@ -216,14 +216,15 @@ export function MailboxRow({
   const more: MoreAction[] = [
     { id: 'display-name', label: 'Display name', onSelect: () => onDisplayName(mailbox) },
     { id: 'limits', label: 'Limits', onSelect: () => onLimits(mailbox) },
-    ...(hasAccess && !shared ? [{ id: 'sharing', label: accessOpen ? 'Hide sharing' : 'Sharing', onSelect: toggleAccess }] : []),
+    ...(hasAccess && !shared ? [{ id: 'sharing', label: accessOpen ? 'Hide sharing' : 'Sharing', onSelect: toggleAccess, opens: accessOpen ? undefined : accessId }] : []),
     ...(shared
       ? []
-      : [{ id: 'apps', label: appsOpen ? 'Hide app passwords' : 'App passwords', onSelect: () => setAppsOpen((open) => !open) }]),
+      : [{ id: 'apps', label: appsOpen ? 'Hide app passwords' : 'App passwords', onSelect: () => setAppsOpen((open) => !open), opens: appsOpen ? undefined : appsId }]),
     {
       id: 'rules',
       label: rulesOpen ? 'Hide out-of-office and forwarding' : 'Out-of-office and forwarding',
       onSelect: () => setRulesOpen((open) => !open),
+      opens: rulesOpen ? undefined : rulesId,
     },
     { id: 'import', label: 'Import mail', onSelect: () => onImport(mailbox) },
     { id: 'restore', label: 'Restore from backup', onSelect: () => onRestore(mailbox) },
@@ -308,7 +309,7 @@ export function MailboxRow({
         )}
       </RowActions>
       {accessOpen && hasAccess ? (
-        <div id={accessId} className="mail-apps-panel">
+        <div id={accessId} className="mail-apps-panel" tabIndex={-1}>
           <h4>{shared ? 'People with access' : 'Sharing'}</h4>
           {shared ? (
             <SharedAccessPanel mailbox={mailbox} />
@@ -318,13 +319,13 @@ export function MailboxRow({
         </div>
       ) : null}
       {appsOpen && !shared ? (
-        <div id={appsId} className="mail-apps-panel">
+        <div id={appsId} className="mail-apps-panel" tabIndex={-1}>
           <h4>App passwords</h4>
           <MailboxAppPasswords mailbox={mailbox} onCreate={onCreateAppPassword} />
         </div>
       ) : null}
       {rulesOpen ? (
-        <div id={rulesId} className="mail-apps-panel">
+        <div id={rulesId} className="mail-apps-panel" tabIndex={-1}>
           <h4>Out-of-office and forwarding</h4>
           <MailboxRulesPanel mailbox={mailbox} />
         </div>

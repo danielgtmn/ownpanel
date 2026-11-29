@@ -74,7 +74,8 @@ outgoing encryption policies (MTA-STS, DANE). See [[Roadmap|Roadmap]].
 2. **Turn on e-mail for a domain:** from the domain in the sidebar, or from
    the add menu. The dialog offers the domains you can use: those of your
    sites and redirects and the zones of your DNS connections.
-   Administrators can also enter any other domain.
+   With a DNS connection you can also enter a name below one of its domains,
+   like `lists.example.org`; administrators can enter any domain.
 3. **DNS records:** the domain's e-mail page lists the records mail needs;
    while the domain waits for them, they come right after its status.
    If the domain's DNS is in one of your DNS connections, **Set up records**

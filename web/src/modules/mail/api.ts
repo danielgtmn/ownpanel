@@ -43,19 +43,26 @@ async function optionalList<T>(load: Promise<T[] | null>): Promise<T[]> {
   }
 }
 
-// The domains of the person's sites, whole-domain redirects and DNS zones, and those with e-mail already.
-export async function listDomainSources(): Promise<DomainSourceLists> {
-  const [sites, redirects, zones, taken] = await Promise.all([
+const zoneNames = (path: string) =>
+  optionalList(request<{ zones?: { name: string }[] | null }>(path).then((list) => list.zones ?? []))
+
+// The domains of the person's sites, whole-domain redirects and DNS zones (managed in the panel or only in a
+// connected account), those with e-mail already, and whether the person has a DNS connection of their own.
+export async function listDomainSources(): Promise<DomainSourceLists & { connected: boolean }> {
+  const [sites, redirects, zones, available, connections, taken] = await Promise.all([
     optionalList(request<{ domains: string[] | null }[] | null>('/sites')),
     optionalList(request<{ source_domain: string; source_path: string }[] | null>('/redirects')),
-    optionalList(request<{ zones?: { name: string }[] | null }>('/dns/zones').then((list) => list.zones ?? [])),
+    zoneNames('/dns/zones'),
+    zoneNames('/dns/zones/available'),
+    optionalList(request<{ id: string }[] | null>('/dns/connections')),
     listMailDomains(),
   ])
   return {
     sites: sites.flatMap((site) => site.domains ?? []),
     redirects: redirects.filter((redirect) => !redirect.source_path).map((redirect) => redirect.source_domain),
-    zones: zones.map((zone) => zone.name),
+    zones: [...zones, ...available].map((zone) => zone.name),
     taken: taken.map((mail) => mail.domain),
+    connected: connections.length > 0,
   }
 }
 

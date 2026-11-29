@@ -118,7 +118,7 @@ describe('connecting a device', () => {
   })
 })
 
-function enable(sources: DomainSourceLists, isAdmin: boolean, initial = '') {
+function enable(sources: Sources, isAdmin: boolean, initial = '') {
   const client = createTestQueryClient()
   client.setQueryData(mailKeys.domainSources, sources)
   return renderToStaticMarkup(withQuery(
@@ -129,7 +129,8 @@ function enable(sources: DomainSourceLists, isAdmin: boolean, initial = '') {
     ))
 }
 
-const none: DomainSourceLists = { sites: [], redirects: [], zones: [], taken: [] }
+type Sources = DomainSourceLists & { connected: boolean }
+const none: Sources = { sites: [], redirects: [], zones: [], taken: [], connected: false }
 
 describe('turning on e-mail', () => {
   it('offers the domains a member may use, without a free text field', () => {
@@ -143,6 +144,12 @@ describe('turning on e-mail', () => {
     const html = enable(none, false)
     expect(html).toContain('None of your domains can have e-mail yet.')
     expect(html).toContain('#/settings?connect=1')
+  })
+
+  it('lets a member with a DNS connection type a name in one of its domains', () => {
+    const html = enable({ ...none, connected: true }, false)
+    expect(html).toContain('placeholder="example.com"')
+    expect(html).toContain('like lists.example.org')
   })
 
   it('lets an administrator type any domain', () => {

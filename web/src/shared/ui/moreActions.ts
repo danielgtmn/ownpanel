@@ -6,6 +6,8 @@ export type MoreAction = {
   href?: string
   download?: boolean
   destructive?: boolean
+  // The id of what the action opens (a panel below the row): focus moves there when the menu closes.
+  opens?: string
 }
 
 // Destructive actions go last, after a separator.
