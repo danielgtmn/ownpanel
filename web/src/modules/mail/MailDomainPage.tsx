@@ -23,6 +23,7 @@ import {
   Section,
   StatusBadge,
 } from '../../shared/ui/index.ts'
+import { AIAccessSection } from './AIAccessSection.tsx'
 import { AliasDialog } from './AliasDialog.tsx'
 import {
   activateMailDomain,
@@ -48,6 +49,8 @@ import {
 } from './api.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { MailboxAppPasswords } from './MailboxAppPasswords.tsx'
+import { mayUseAI } from './aiAccess.ts'
+import { MailboxAISwitch } from './MailboxAISwitch.tsx'
 import { MailboxBackupSwitch } from './MailboxBackupSwitch.tsx'
 import {
   CreateAppPasswordDialog,
@@ -173,6 +176,7 @@ function StatusSection({
 function MailboxRow({
   mailbox,
   isAdmin,
+  aiAllowed,
   onPassword,
   onDisplayName,
   onLimits,
@@ -191,6 +195,7 @@ function MailboxRow({
 }: {
   mailbox: Mailbox
   isAdmin: boolean
+  aiAllowed: boolean
   onPassword: (mailbox: Mailbox) => void
   onDisplayName: (mailbox: Mailbox) => void
   onLimits: (mailbox: Mailbox) => void
@@ -270,6 +275,7 @@ function MailboxRow({
         {showsBackupSwitch(mailbox) ? (
           <MailboxBackupSwitch mailbox={mailbox} onChanged={onMailboxChanged} />
         ) : null}
+        <MailboxAISwitch mailbox={mailbox} domainAllowed={aiAllowed} onChanged={onMailboxChanged} />
       </div>
       <div className="record-actions">
         {shared ? null : (
@@ -377,7 +383,15 @@ function startDownload(href: string) {
   link.remove()
 }
 
-function MailboxesSection({ domain, onChange }: { domain: string; onChange: () => void }) {
+function MailboxesSection({
+  domain,
+  aiAllowed,
+  onChange,
+}: {
+  domain: string
+  aiAllowed: boolean
+  onChange: () => void
+}) {
   const mailboxes = useQuery({ queryKey: mailKeys.mailboxes(domain), queryFn: () => listMailboxes(domain) })
   const queryClient = useQueryClient()
   const { isAdmin } = useSession()
@@ -562,6 +576,7 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
               key={mailbox.id}
               mailbox={mailbox}
               isAdmin={isAdmin}
+              aiAllowed={aiAllowed}
               onPassword={setPasswordFor}
               onDisplayName={setNameFor}
               onLimits={setLimitsFor}
@@ -909,8 +924,9 @@ export function MailDomainPage({ domain }: { domain: string }) {
           else setChecked(next)
         }}
       />
-      <MailboxesSection domain={mail.domain} onChange={reload} />
+      <MailboxesSection domain={mail.domain} aiAllowed={mayUseAI(mail)} onChange={reload} />
       <AliasesSection domain={mail.domain} onChange={reload} />
+      <AIAccessSection mail={mail} onChange={reload} />
       <OrganisationSection mail={mail} onChange={reload} />
       {serverNamed ? <RecordsSection domain={mail.domain} onApplied={reload} /> : null}
       {status.status === 'success' ? <ClientSection data={status.data} /> : null}
