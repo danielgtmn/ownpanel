@@ -162,9 +162,18 @@ Marked `draft` because the epic is still in progress.[^issue-32]
   swap run as `ownpaneld app-data` inside `podman unshare`, started by the
   runtime agent, never as root, opening everything without following
   links.[^worker-data-go] [^wiki-security]
-* Specs carry `DataKey` = the id of the site's `site_apps` row, so a new site
-  with an old name never gets old data; the reconcile loop removes data of
-  gone sites and stale keys.[^issue-147]
+* Specs carry `DataKey` = the id of the site's `site_apps` row (and
+  `DataSince`, the site's creation time), so a new site with an old name
+  never gets old data; the reconcile loop removes data of gone sites,
+  stale keys and keyless data older than the site. Backups name the key
+  (`key-<key>` in format 1) and the panel lists and restores only backups
+  with the site's key made after it was created.[^issue-147]
+* Pack never fails on what the app placed: sparse files, further names of
+  hard links, crowded folders, entries and bytes beyond the budget (limit
+  + a quarter) are left out and reported; a copy that breaks off is marked
+  (owners reported as left out) and the backup goes on with the other
+  apps. A restore swaps folders and removes the old data in the
+  background.[^worker-data-go]
 * Adoption (`Verify`) expects exactly that one mount, also in the kernel's
   mountinfo (path on the app disk, its device, options).[^wiki-security]
 

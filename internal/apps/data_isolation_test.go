@@ -98,6 +98,16 @@ func dataHostile() {
 		os.Symlink(target, d+"/"+name)
 	}
 	syscall.Mkfifo(d+"/fifo", 0o600)
+	// Things that would make a copy huge: a sparse file of 1 TB and a
+	// thousand names of one file.
+	if f, err := os.Create(d + "/sparse"); err == nil {
+		probe("data:sparse", errText(f.Truncate(1<<40)))
+		f.Close()
+	}
+	os.WriteFile(d+"/one", bytes.Repeat([]byte("x"), 1<<20), 0o644)
+	for i := range 1000 {
+		os.Link(d+"/one", d+"/one-"+strconv.Itoa(i))
+	}
 	if ln, err := netListenUnix(d + "/sock"); err == nil {
 		defer ln.Close()
 	}
@@ -218,6 +228,14 @@ func TestHostileAppData(t *testing.T) {
 	if len(shadow) > 16 && bytes.Contains(copy.Bytes(), shadow[:16]) {
 		t.Fatal("the copy holds the server's /etc/shadow")
 	}
+	// The sparse file and the further names of the hard-linked file are
+	// left out: the copy stays small (#147 review H1).
+	if copy.Len() > 8<<20 {
+		t.Errorf("the copy is %d bytes", copy.Len())
+	}
+	if !strings.Contains(copy.String(), "sparse file") || !strings.Contains(copy.String(), "another name of a file already copied") {
+		t.Error("what was left out is not reported")
+	}
 	links := map[string]string{}
 	tr := tar.NewReader(bytes.NewReader(copy.Bytes()))
 	for {
@@ -229,7 +247,7 @@ func TestHostileAppData(t *testing.T) {
 			t.Fatal(err)
 		}
 		if h.Typeflag == tar.TypeSymlink {
-			links[strings.TrimPrefix(h.Name, "app-data/iso-data-hostile/")] = h.Linkname
+			links[strings.TrimPrefix(h.Name, "app-data/iso-data-hostile/files/")] = h.Linkname
 		}
 		if strings.HasSuffix(h.Name, "/fifo") && h.PAXRecords["OWNPANEL.skipped"] == "" {
 			t.Error("the pipe was read")
@@ -253,11 +271,13 @@ func TestHostileAppData(t *testing.T) {
 	// stays as it was.
 	var bad bytes.Buffer
 	tw := tar.NewWriter(&bad)
-	tw.WriteHeader(&tar.Header{Name: "app-data/iso-data-hostile/", Typeflag: tar.TypeDir, Mode: 0o777})
-	tw.WriteHeader(&tar.Header{Name: "app-data/iso-data-hostile/l", Typeflag: tar.TypeSymlink, Linkname: "/etc"})
-	tw.WriteHeader(&tar.Header{Name: "app-data/iso-data-hostile/l/ownpanel-evil", Typeflag: tar.TypeReg, Mode: 0o644, Size: 1})
+	tw.WriteHeader(&tar.Header{Name: "app-data/iso-data-hostile/", Typeflag: tar.TypeDir, Mode: 0o700})
+	tw.WriteHeader(&tar.Header{Name: "app-data/iso-data-hostile/files/", Typeflag: tar.TypeDir, Mode: 0o777})
+	tw.WriteHeader(&tar.Header{Name: "app-data/iso-data-hostile/files/l", Typeflag: tar.TypeSymlink, Linkname: "/etc"})
+	tw.WriteHeader(&tar.Header{Name: "app-data/iso-data-hostile/files/l/ownpanel-evil", Typeflag: tar.TypeReg, Mode: 0o644, Size: 1})
 	tw.Write([]byte("x"))
-	tw.WriteHeader(&tar.Header{Name: "app-data/iso-data-hostile.owners", Typeflag: tar.TypeReg, Mode: 0o600})
+	tw.WriteHeader(&tar.Header{Name: "app-data/iso-data-hostile/format-1", Typeflag: tar.TypeReg, Mode: 0o600})
+	tw.WriteHeader(&tar.Header{Name: "app-data/iso-data-hostile/owners", Typeflag: tar.TypeReg, Mode: 0o600})
 	tw.Close()
 	if _, err := c.RestoreData(context.Background(), "iso-data-hostile", &bad); err == nil {
 		t.Error("a file below a link was restored")
