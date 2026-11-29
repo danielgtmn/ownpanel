@@ -4,8 +4,9 @@ import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
 import { Input } from '@ui-sdk/react/input'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
+import { UsedBy, usesFromMessage } from '../../shared/dns/index.ts'
 import { FormDialog } from '../../shared/ui/index.ts'
-import { canConfirmDelete, usesFromMessage } from './zones.ts'
+import { canConfirmDelete } from './zones.ts'
 
 export function DeleteDomainForm({ zone, onDelete }: { zone: string; onDelete: (confirm: string) => Promise<void> }) {
   const [typed, setTyped] = useState('')
@@ -49,11 +50,7 @@ export function DeleteDomainForm({ zone, onDelete }: { zone: string; onDelete: (
           {uses.length > 0 ? (
             <>
               <p>{zone} is still used by:</p>
-              <ul className="domain-uses">
-                {uses.map((use) => (
-                  <li key={use}>{use}</li>
-                ))}
-              </ul>
+              <UsedBy uses={uses} label={`What uses ${zone}`} />
               <p>Remove those first, then try again.</p>
             </>
           ) : (

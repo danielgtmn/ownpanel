@@ -1,8 +1,8 @@
-import { errorMessage } from '../../shared/api/index.ts'
-import type { UseQueryResult } from '../../shared/query/index.ts'
-import { hrefFor } from '../../shared/routing/index.ts'
 import { Button } from '@ui-sdk/react/button'
-import { connectAccountHref } from '../../shared/routing/index.ts'
+import { errorMessage } from '../../shared/api/index.ts'
+import { UsedBy } from '../../shared/dns/index.ts'
+import type { UseQueryResult } from '../../shared/query/index.ts'
+import { connectAccountHref, hrefFor } from '../../shared/routing/index.ts'
 import { EmptyState, ErrorState, LoadingState, Section } from '../../shared/ui/index.ts'
 import type { ZoneList } from './types.ts'
 import { describeZones } from './zones.ts'
@@ -56,7 +56,11 @@ export function ZonesSection({ zones, hasAccounts, onAdd }: Props) {
                 <ul className="record-facts">
                   <li>{row.connectionName}</li>
                   {row.readOnly ? <li>Read only</li> : null}
-                  {row.usedBy.length > 0 ? <li>In use</li> : null}
+                  {row.usedBy.length > 0 ? (
+                    <li>
+                      Used by <UsedBy uses={row.usedBy} variant="inline" />
+                    </li>
+                  ) : null}
                 </ul>
               </div>
             </li>

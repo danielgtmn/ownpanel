@@ -6,14 +6,15 @@ import { AddDomainForm } from './AddDomainDialog.tsx'
 import { DeleteDomainForm } from './DeleteDomainDialog.tsx'
 import { Nameservers } from './Nameservers.tsx'
 import type { ZoneList } from './types.ts'
+import { usesFromMessage } from '../../shared/dns/index.ts'
 import {
   canConfirmDelete,
+  deleteBlocked,
   describeZones,
   findZone,
   nameserverList,
   parseConnectionId,
   problemMessage,
-  usesFromMessage,
   validateZoneName,
 } from './zones.ts'
 
@@ -129,18 +130,6 @@ describe('adding and deleting domains', () => {
     expect(html).toMatch(/<button[^>]*disabled[^>]*>Delete domain<\/button>/)
   })
 
-  it('lists what still uses a domain', () => {
-    const message =
-      'The domain example.com is still in use by the site blog (example.com, www.example.com), the redirect of go.example.com, a site of another person (shop.example.com), the panel itself (panel.example.com); remove those first'
-    expect(usesFromMessage(message)).toEqual([
-      'The site blog (example.com, www.example.com)',
-      'The redirect of go.example.com',
-      'A site of another person (shop.example.com)',
-      'The panel itself (panel.example.com)',
-    ])
-    expect(usesFromMessage('Not deleted: type the domain name example.com exactly to confirm')).toEqual([])
-  })
-
   it('shows nameservers without trailing dots or repeats', () => {
     expect(nameserverList(['hydrogen.ns.hetzner.com.', 'oxygen.ns.hetzner.com', 'Hydrogen.ns.hetzner.com', ' '])).toEqual([
       'hydrogen.ns.hetzner.com',
@@ -191,7 +180,17 @@ describe('adding and deleting domains', () => {
       vi.fn(async () => new Response(JSON.stringify({ error: 'The domain example.com is still in use by the site blog (example.com); remove those first' }), { status: 409 })),
     )
     const error = await deleteZone('4', 'example.com', 'example.com').catch((caught: unknown) => caught)
-    expect(usesFromMessage((error as Error).message)).toEqual(['The site blog (example.com)'])
+    expect(usesFromMessage((error as Error).message)).toEqual(['the site blog (example.com)'])
+  })
+
+  it('says why a domain can not be deleted', () => {
+    const account = { name: 'Main', provider: 'Hetzner', canWrite: true }
+    expect(deleteBlocked({ read_only: false, used_by: [] }, account)).toBeNull()
+    expect(deleteBlocked({ read_only: true, used_by: [] }, account)).toBe("It is read only at Hetzner, so it can't be deleted here.")
+    expect(deleteBlocked({ read_only: false, used_by: [] }, { ...account, canWrite: false })).toContain('may only read')
+    expect(deleteBlocked({ read_only: false, used_by: ['e-mail for example.com'] }, account)).toContain('Remove what uses it first')
+    // Not checked yet: the server decides.
+    expect(deleteBlocked({ read_only: false, used_by: [] }, { ...account, canWrite: null })).toBeNull()
   })
 })
 

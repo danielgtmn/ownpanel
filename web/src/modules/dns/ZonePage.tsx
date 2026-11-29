@@ -7,7 +7,14 @@ import { usePageTitle } from '../../shared/hooks/index.ts'
 import { useMutation, useQuery, useQueryClient, wentThrough } from '../../shared/query/index.ts'
 import { hrefFor, navigate } from '../../shared/routing/index.ts'
 import { ArrowLeftIcon, EmptyState, ErrorState, LoadingState, PageHeader, Section } from '../../shared/ui/index.ts'
-import { dnsAvailableZonesKey, staysBecause, zonesNamed, providerLabel } from '../../shared/dns/index.ts'
+import {
+  dnsAvailableZonesKey,
+  dnsConnectionsKey,
+  listConnections,
+  providerLabel,
+  UsedBy,
+  zonesNamed,
+} from '../../shared/dns/index.ts'
 import { adoptZone, deleteRecord, deleteZone, listAvailableZones, listRecords, listZones, releaseZone, saveRecord } from './api.ts'
 import { DeleteDomainDialog } from './DeleteDomainDialog.tsx'
 import { Nameservers } from './Nameservers.tsx'
@@ -26,7 +33,7 @@ import {
 } from './records.ts'
 import { summarize } from './templates.ts'
 import type { RecordBody, RecordSet, TemplateResult, Zone } from './types.ts'
-import { findZone } from './zones.ts'
+import { deleteBlocked, findZone } from './zones.ts'
 
 const backLink = (
   <a className="inline-link" href={hrefFor('dns')}>
@@ -49,11 +56,12 @@ type RowProps = {
   set: RecordSet
   zone: string
   zoneReadOnly: boolean
+  provider: string
   onEdit: (set: RecordSet) => void
   onDelete: (set: RecordSet) => Promise<void>
 }
 
-function RecordRow({ set, zone, zoneReadOnly, onEdit, onDelete }: RowProps) {
+function RecordRow({ set, zone, zoneReadOnly, provider, onEdit, onDelete }: RowProps) {
   const editable = isEditableRecordSet(set, zoneReadOnly)
   const managed = isProviderManaged(set)
   const label = `${set.type} record for ${fullName(set.name, zone)}`
@@ -84,7 +92,7 @@ function RecordRow({ set, zone, zoneReadOnly, onEdit, onDelete }: RowProps) {
           </Button>
         </div>
       ) : managed ? (
-        <p className="muted record-managed">Managed by {providerLabel('hetzner')}</p>
+        <p className="muted record-managed">Managed by {provider}</p>
       ) : null}
     </li>
   )
@@ -104,6 +112,15 @@ function Loaded({ connectionId, zoneInfo, records }: LoadedProps) {
   const [changes, setChanges] = useState<ConfirmedChanges>(new Map())
   const editable = !zoneInfo.read_only
   const queryClient = useQueryClient()
+  const connections = useQuery({ queryKey: dnsConnectionsKey, queryFn: listConnections })
+  const connection = connections.data?.find((c) => c.id === connectionId)
+  // The provider's name where it is known; the account's own name otherwise.
+  const provider = connection ? providerLabel(connection.provider) : zoneInfo.connection_name
+  const blocked = deleteBlocked(zoneInfo, {
+    name: zoneInfo.connection_name,
+    provider,
+    canWrite: connection?.can_write ?? null,
+  })
   // Both leave the page as soon as the domain is gone here, before the refresh after the change would
   // load it again and find nothing.
   const stopManagingZone = useMutation({
@@ -176,7 +193,7 @@ function Loaded({ connectionId, zoneInfo, records }: LoadedProps) {
     const target = fullName(set.name, zone)
     const yes = await confirm({
       title: `Delete the ${set.type} record for ${target}?`,
-      description: "It's removed at Hetzner right away. This can't be undone.",
+      description: `It's removed at ${provider} right away. This can't be undone.`,
       confirmLabel: 'Delete record',
       cancelLabel: 'Cancel',
     })
@@ -208,8 +225,13 @@ function Loaded({ connectionId, zoneInfo, records }: LoadedProps) {
       />
       {zoneInfo.read_only ? (
         <p className="notice notice-spaced">
-          This domain is read only at Hetzner, so its records can't be changed here.
+          This domain is read only at {provider}, so its records can't be changed here.
         </p>
+      ) : null}
+      {zoneInfo.used_by.length > 0 ? (
+        <Section title="Used by" description={`What of yours has an address in ${zone}.`}>
+          <UsedBy uses={zoneInfo.used_by} label={`What uses ${zone}`} />
+        </Section>
       ) : null}
       <Section title="Records" description="These records tell the internet where your domain's sites and email live.">
         {sorted.length === 0 ? (
@@ -222,6 +244,7 @@ function Loaded({ connectionId, zoneInfo, records }: LoadedProps) {
                 set={set}
                 zone={zone}
                 zoneReadOnly={zoneInfo.read_only}
+                provider={provider}
                 onEdit={(existing) => setDialog({ open: true, existing })}
                 onDelete={remove}
               />
@@ -238,21 +261,34 @@ function Loaded({ connectionId, zoneInfo, records }: LoadedProps) {
       <Section
         title="Manage here"
         description={
-          staysBecause(zoneInfo) ??
-          `Takes ${zone} out of the panel. It stays at ${zoneInfo.connection_name} with all its records.`
+          zoneInfo.used_by.length > 0
+            ? `${zone} stays here while something uses it (see Used by).`
+            : `Takes ${zone} out of the panel. It stays at ${zoneInfo.connection_name} with all its records.`
         }
-        actions={staysBecause(zoneInfo) ? null : <Button onClick={stopManaging}>Stop managing here</Button>}
+        actions={zoneInfo.used_by.length > 0 ? null : <Button onClick={stopManaging}>Stop managing here</Button>}
       >
         {null}
       </Section>
       <Section
         title="Delete domain"
-        description="Removes the domain and all its records from the DNS provider."
+        description={`Removes the domain and all its records at ${provider}.`}
         tone="danger"
+        actions={
+          <Button
+            data-variant="destructive"
+            disabled={blocked !== null}
+            aria-describedby={blocked ? 'zone-delete-blocked' : undefined}
+            onClick={() => setDeleting(true)}
+          >
+            Delete domain
+          </Button>
+        }
       >
-        <Button data-variant="destructive" onClick={() => setDeleting(true)}>
-          Delete domain
-        </Button>
+        {blocked ? (
+          <p className="muted" id="zone-delete-blocked">
+            {blocked}
+          </p>
+        ) : null}
       </Section>
       <DeleteDomainDialog
         open={deleting}

@@ -26,3 +26,5 @@ export {
 export type { AddedDomain, Connection, NewConnection, RemovedDomain, Zone, ZoneList, ZoneProblem } from './types.ts'
 export { groupByAccount, staysBecause, zoneKey, zonesNamed, type AccountGroup } from './zones.ts'
 export { dnsAvailableZonesKey, dnsConnectionsKey, dnsZonesKey } from './queries.ts'
+export { UsedBy } from './UsedBy.tsx'
+export { parseUse, usesFromMessage, type DomainUse } from './uses.ts'

@@ -1,4 +1,5 @@
 import type { Zone } from './types.ts'
+import { parseUse } from './uses.ts'
 
 export type AccountGroup = { connectionId: string; connectionName: string; zones: Zone[] }
 
@@ -29,6 +30,9 @@ export function zonesNamed(zones: Zone[], domain: string): Zone[] {
 // Why a domain can't be taken out of the panel, or null when it can.
 export function staysBecause(zone: Pick<Zone, 'name' | 'used_by'>): string | null {
   if (zone.used_by.length === 0) return null
-  const uses = zone.used_by.join(', ')
-  return `${zone.name} stays here while it is used by ${uses}.`
+  const uses = zone.used_by
+    .map(parseUse)
+    .map((use) => (use.detail ? `${use.label} (${use.detail})` : use.label))
+    .join(', ')
+  return `${zone.name} stays here while it is used by: ${uses}.`
 }

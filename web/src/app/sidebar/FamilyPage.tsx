@@ -20,6 +20,7 @@ import {
   ownConnections,
   removeAddedDomain,
   staysBecause,
+  UsedBy,
   zonesNamed,
   type Zone,
 } from '../../shared/dns/index.ts'
@@ -225,6 +226,11 @@ function FamilyContent({ family, sources, states, allHref }: ContentProps) {
                   </a>
                   <span className="muted">{zone.connectionName}</span>
                 </div>
+                {zone.usedBy && zone.usedBy.length > 0 ? (
+                  <p className="muted">
+                    Used by <UsedBy uses={zone.usedBy} variant="inline" />
+                  </p>
+                ) : null}
               </li>
             ))}
           </ul>

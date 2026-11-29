@@ -88,7 +88,7 @@ describe('choosing domains', () => {
   it('says why a used domain stays', () => {
     expect(staysBecause(zone('1', 'A', 'example.com'))).toBeNull()
     expect(staysBecause(zone('1', 'A', 'example.com', { used_by: ['the site blog (blog.example.com)', 'e-mail for example.com'] }))).toBe(
-      'example.com stays here while it is used by the site blog (blog.example.com), e-mail for example.com.',
+      'example.com stays here while it is used by: Site blog (blog.example.com), E-mail for example.com.',
     )
   })
 })
@@ -143,7 +143,7 @@ describe('domain requests', () => {
       used_by: [],
     })
     const removed = await removeAddedDomain('example.com')
-    expect(staysBecause(removed)).toBe('example.com stays here while it is used by the site blog (blog.example.com).')
+    expect(staysBecause(removed)).toBe('example.com stays here while it is used by: Site blog (blog.example.com).')
     expect(fetchMock.mock.calls.map(([url, init]) => `${init?.method ?? 'GET'} ${url}`)).toEqual([
       'GET /api/domains',
       'POST /api/domains',
