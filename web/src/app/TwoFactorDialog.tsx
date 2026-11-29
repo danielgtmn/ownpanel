@@ -5,6 +5,7 @@ import { Input } from '@ui-sdk/react/input'
 import { toast } from '@ui-sdk/react/toast'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { errorMessage, holdReload } from '../shared/api/index.ts'
+import { useMutation } from '../shared/query/index.ts'
 import {
   codeErrorMessage,
   disableTwoFactor,
@@ -62,6 +63,9 @@ function TwoFactorSteps({ onShowingCodes, onDone }: { onShowingCodes: (showing: 
   const [step, setStep] = useState<Step>({ kind: 'loading' })
   // Ends the hold on reloading for a newer panel version that keeps backup codes on screen.
   const releaseReload = useRef<(() => void) | null>(null)
+  // Backup codes are shown once from the step, never kept with the mutations.
+  const turnOn = useMutation({ mutationFn: enableTwoFactor, gcTime: 0 })
+  const makeNewCodes = useMutation({ mutationFn: newBackupCodes, gcTime: 0 })
 
   useEffect(() => {
     let current = true
@@ -118,12 +122,12 @@ function TwoFactorSteps({ onShowingCodes, onDone }: { onShowingCodes: (showing: 
       )
     case 'status':
       return step.status.enabled ? (
-        <EnabledForm status={step.status} onNewCodes={(code) => showNewCodes(() => newBackupCodes(code), false)} onOff={onDone} />
+        <EnabledForm status={step.status} onNewCodes={(code) => showNewCodes(() => makeNewCodes.mutateAsync(code), false)} onOff={onDone} />
       ) : (
         <StartForm onStarted={(setup) => setStep({ kind: 'setup', setup })} />
       )
     case 'setup':
-      return <ConfirmForm onEnable={(code) => showNewCodes(() => enableTwoFactor(code), true)} setup={step.setup} />
+      return <ConfirmForm onEnable={(code) => showNewCodes(() => turnOn.mutateAsync(code), true)} setup={step.setup} />
     case 'codes':
       return <BackupCodes codes={step.codes} first={step.first} onDone={finish} />
   }
@@ -132,12 +136,14 @@ function TwoFactorSteps({ onShowingCodes, onDone }: { onShowingCodes: (showing: 
 function StartForm({ onStarted }: { onStarted: (setup: TwoFactorSetup) => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The new secret is shown from the step, never kept with the mutation.
+  const startSetup = useMutation({ mutationFn: startTwoFactor, gcTime: 0 })
 
   async function start() {
     setBusy(true)
     setError(null)
     try {
-      onStarted(await startTwoFactor())
+      onStarted(await startSetup.mutateAsync())
     } catch (caught) {
       setError(errorMessage(caught))
       setBusy(false)
@@ -255,6 +261,7 @@ function EnabledForm({ status, onNewCodes, onOff }: EnabledFormProps) {
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<'codes' | 'off' | null>(null)
+  const turnOff = useMutation({ mutationFn: disableTwoFactor })
   const left = status.backup_codes_left
 
   async function run(action: 'codes' | 'off') {
@@ -268,7 +275,7 @@ function EnabledForm({ status, onNewCodes, onOff }: EnabledFormProps) {
       if (action === 'codes') {
         await onNewCodes(code.trim())
       } else {
-        await disableTwoFactor(code.trim())
+        await turnOff.mutateAsync(code.trim())
         toast.success('Two-factor sign-in is off. You sign in with your password alone.')
         onOff()
       }

@@ -5,6 +5,7 @@ import { Field, FieldDescription, FieldError, FieldLabel } from '@ui-sdk/react/f
 import { Input } from '@ui-sdk/react/input'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../api/index.ts'
+import { useMutation } from '../query/index.ts'
 import { StatusBadge } from '../ui/index.ts'
 import type { PanelSettings } from './api.ts'
 import { LockedField } from './LockedField.tsx'
@@ -130,6 +131,7 @@ type FormProps = {
 export function PanelDomainForm({ settings, onSaved, onDirtyChange, askBeforeChange, allowEmpty, onDone }: FormProps) {
   const [draft, setDraft] = useState(settings.panel_domain)
   const [error, setError] = useState<string | null>(null)
+  const saveDomain = useMutation({ mutationFn: saveSettings })
 
   if (settings.panel_domain_locked) return <LockedField label="Panel domain" value={settings.panel_domain} />
 
@@ -157,7 +159,7 @@ export function PanelDomainForm({ settings, onSaved, onDirtyChange, askBeforeCha
       if (!yes) return
     }
     try {
-      const result = await saveSettings({ panel_domain: domain })
+      const result = await saveDomain.mutateAsync({ panel_domain: domain })
       setDraft(result.settings.panel_domain)
       onDirtyChange?.(false)
       onSaved(result.settings)

@@ -88,6 +88,15 @@ change by a change in the panel opts out with
 `meta: { refreshAfterChanges: false }`. Poll with `refetchInterval`, not
 timers. Keys are arrays starting with the area (`['sites', name, 'runs']`);
 one key always means the same loader, so put shared keys next to the loader.
+Changes go through `useMutation` in the component: call
+`await mutation.mutateAsync(variables)` in the handler and keep the usual
+try/catch, toasts and returned promise (buttons and dialogs show the busy
+state from it). One mutation per action, with the row's id in the variables
+for lists; no `onSuccess` invalidation (the refresh above covers it). A
+change that returns or sends a secret (new token, app password, recovery
+key, two-factor codes, passwords) gets `gcTime: 0` and the secret is shown
+from component state, never from `mutation.data`. A request that alters no
+data on the pages (signing out) passes `changesNoData: true` to `request()`.
 Failures are not retried: show `ErrorState` with
 `onRetry={() => query.refetch()}`. The account area's `request()` doesn't
 trigger the refresh; refresh its queries yourself. Secrets shown once (new

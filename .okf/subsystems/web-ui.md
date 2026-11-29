@@ -1,7 +1,7 @@
 ---
 type: Subsystem
 title: Web UI
-description: The React app embedded in ownpaneld, its module layout, lazy-loaded pages, data loading with TanStack Query, strict CSP, and the self-reload after an update.
+description: The React app embedded in ownpaneld, its module layout, lazy-loaded pages, data loading and changes with TanStack Query, strict CSP, and the self-reload after an update.
 resource: https://github.com/danielgtmn/ownpanel/tree/main/web
 tags: [web, react, csp, tanstack-query]
 generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T15:00:00Z }
@@ -58,7 +58,10 @@ action), no refetch on window focus except the sidebar. Every request through
 outdated, so what is on screen loads again; code that needs the fresh data
 before going on awaits `refetch()`. Queries with
 `meta: { refreshAfterChanges: false }` are left out (the backups stored at a
-target, slow to list). Polling uses `refetchInterval`. Keys are arrays that
+target, slow to list). Polling uses `refetchInterval`. Changes go through `useMutation` with
+`mutateAsync` in the existing handlers; mutations that return or send a secret
+use `gcTime: 0` so it doesn't stay in the mutation cache, and signing out
+passes `changesNoData` so nothing loads again just before the session ends. Keys are arrays that
 start with the area (`['sites', name, 'runs']`); one key always goes with the
 same loader, shared keys live next to the loader in `shared/`.[^web-query] [^web-client]
 

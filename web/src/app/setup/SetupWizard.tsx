@@ -6,7 +6,7 @@ import { Input } from '@ui-sdk/react/input'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { markSetupComplete } from '../../shared/session/index.ts'
 import {
   AddressPicker,
@@ -167,6 +167,8 @@ function Wizard({ initial }: { initial: PanelSettings }) {
   const [panelDraft, setPanelDraft] = useState<PanelDraft>({ domain: initial.panel_domain, email: initial.acme_email })
   const [panelErrors, setPanelErrors] = useState<PanelErrors>({})
   const [finished, setFinished] = useState<Finished | null>(null)
+  const saveStep = useMutation({ mutationFn: saveSettings })
+  const finishSetup = useMutation({ mutationFn: finishWizard })
   const headingRef = useRef<HTMLHeadingElement>(null)
   const firstRender = useRef(true)
 
@@ -186,7 +188,7 @@ function Wizard({ initial }: { initial: PanelSettings }) {
   async function continueFromAddresses() {
     if (!settings.server_ips_locked && !sameAddresses(selected, settings.server_ips)) {
       try {
-        const result = await saveSettings({ server_ips: selected })
+        const result = await saveStep.mutateAsync({ server_ips: selected })
         setSettings(result.settings)
         warnIfNotApplied(result)
       } catch (error) {
@@ -206,7 +208,7 @@ function Wizard({ initial }: { initial: PanelSettings }) {
     }
     if (Object.keys(check.change).length > 0) {
       try {
-        const result = await saveSettings(check.change)
+        const result = await saveStep.mutateAsync(check.change)
         setSettings(result.settings)
         setPanelDraft({ domain: result.settings.panel_domain, email: result.settings.acme_email })
         warnIfNotApplied(result)
@@ -233,7 +235,7 @@ function Wizard({ initial }: { initial: PanelSettings }) {
 
   async function finish() {
     try {
-      const done = await runFinish(settings, { loadChecks: getPanelChecks, ask: confirm, complete: finishWizard })
+      const done = await runFinish(settings, { loadChecks: getPanelChecks, ask: confirm, complete: () => finishSetup.mutateAsync() })
       if (done.status === 'cancelled') return
       warnIfNotApplied(done.result)
       if (done.outcome === 'app') {

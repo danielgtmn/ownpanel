@@ -5,7 +5,7 @@ import { Input } from '@ui-sdk/react/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ui-sdk/react/select'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { hrefFor, newMailHref } from '../../shared/routing/index.ts'
 import { ErrorState, FormDialog, LoadingState, StatusBadge } from '../../shared/ui/index.ts'
 import { applyTemplate, listTemplates } from './api.ts'
@@ -248,6 +248,10 @@ function TemplateFlow({
   const templates = useQuery({ queryKey: ['dns', 'templates'], queryFn: listTemplates })
   const [chosen, setChosen] = useState<{ id: string; values: Record<string, string> }>({ id: '', values: {} })
   const [preview, setPreview] = useState<{ template: RecordTemplate; params: Record<string, string>; result: TemplateResult } | null>(null)
+  const runTemplate = useMutation({
+    mutationFn: ({ template, params, confirm }: { template: string; params: Record<string, string>; confirm: boolean }) =>
+      applyTemplate(connectionId, zone, template, params, confirm),
+  })
 
   if (templates.status === 'pending') return <LoadingState label="Loading…" />
   if (templates.status === 'error') {
@@ -261,7 +265,7 @@ function TemplateFlow({
         result={preview.result}
         onBack={() => setPreview(null)}
         onApply={async () => {
-          const result = await applyTemplate(connectionId, zone, preview.template.id, preview.params, true)
+          const result = await runTemplate.mutateAsync({ template: preview.template.id, params: preview.params, confirm: true })
           await onApplied(preview.template.title, result)
         }}
       />
@@ -275,7 +279,7 @@ function TemplateFlow({
       initial={chosen}
       onPreview={async (template, values) => {
         const params = cleanParams(template, values)
-        const result = await applyTemplate(connectionId, zone, template.id, params, false)
+        const result = await runTemplate.mutateAsync({ template: template.id, params, confirm: false })
         setChosen({ id: template.id, values })
         setPreview({ template, params, result })
       }}

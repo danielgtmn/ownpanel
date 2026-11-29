@@ -5,7 +5,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime } from '../../shared/format/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { StatusBadge } from '../../shared/ui/index.ts'
 import { cancelRestore, getRestore } from './api.ts'
 import { mailKeys } from './queries.ts'
@@ -23,6 +23,7 @@ export function MailboxRestore({ target, onSettled }: { target: Target; onSettle
     queryFn: () => getRestore(target.domain, target.local_part),
     refetchInterval: (query) => (restoreActive(query.state.data ?? null) ? POLL_MS : false),
   })
+  const stopRestore = useMutation({ mutationFn: (target: Target) => cancelRestore(target.domain, target.local_part) })
   const current = restore.status === 'success' ? restore.data : null
   const active = restoreActive(current)
 
@@ -41,7 +42,7 @@ export function MailboxRestore({ target, onSettled }: { target: Target; onSettle
     })
     if (!yes) return
     try {
-      await cancelRestore(target.domain, target.local_part)
+      await stopRestore.mutateAsync(target)
       toast.success('Restoring was stopped.')
     } catch (error) {
       toast.error(errorMessage(error))

@@ -4,7 +4,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent } from 'react'
 import { ApiError, errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime } from '../../shared/format/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import {
   formatDay,
   forwardingBody,
@@ -22,7 +22,14 @@ import {
   type OutOfOfficeErrors,
 } from '../../shared/mailrules/index.ts'
 import { ErrorState, LoadingState } from '../../shared/ui/index.ts'
-import { getMailboxRules, setMailboxForwarding, setMailboxMayForward, setMailboxOutOfOffice } from './api.ts'
+import {
+  getMailboxRules,
+  setMailboxForwarding,
+  setMailboxMayForward,
+  setMailboxOutOfOffice,
+  type ForwardingRequest,
+  type OutOfOfficeRequest,
+} from './api.ts'
 import { mailKeys } from './queries.ts'
 import { forwardingStatus, outOfOfficeStatus } from './rules.ts'
 import type { Mailbox, MailboxRules } from './types.ts'
@@ -76,6 +83,10 @@ function OutOfOfficeForm({
   const [errors, setErrors] = useState<OutOfOfficeErrors>({})
   const [form, setForm] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const saveReply = useMutation({
+    mutationFn: ({ id, body, replace }: { id: string; body: OutOfOfficeRequest; replace: boolean }) =>
+      setMailboxOutOfOffice(id, body, replace),
+  })
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -88,7 +99,7 @@ function OutOfOfficeForm({
     setForm(null)
     try {
       const next = await withReplace(mailbox, rules, (replace) =>
-        setMailboxOutOfOffice(mailbox.id, outOfOfficeBody(draft), replace),
+        saveReply.mutateAsync({ id: mailbox.id, body: outOfOfficeBody(draft), replace }),
       )
       if (next) {
         setDraft(outOfOfficeDraft(next.out_of_office))
@@ -149,6 +160,10 @@ function ForwardingForm({
   const [error, setError] = useState<string | null>(null)
   const [form, setForm] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const saveForwarding = useMutation({
+    mutationFn: ({ id, body, replace }: { id: string; body: ForwardingRequest; replace: boolean }) =>
+      setMailboxForwarding(id, body, replace),
+  })
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -161,7 +176,7 @@ function ForwardingForm({
     setForm(null)
     try {
       const next = await withReplace(mailbox, rules, (replace) =>
-        setMailboxForwarding(mailbox.id, forwardingBody(draft), replace),
+        saveForwarding.mutateAsync({ id: mailbox.id, body: forwardingBody(draft), replace }),
       )
       if (next) {
         setDraft(forwardingDraft(next.forwarding))
@@ -223,6 +238,9 @@ export function MailboxRulesForms({
   onRules: (next: MailboxRules) => void
 }) {
   const [switching, setSwitching] = useState(false)
+  const allowForwarding = useMutation({
+    mutationFn: ({ id, allowed }: { id: string; allowed: boolean }) => setMailboxMayForward(id, allowed),
+  })
 
   async function setMayForward(allowed: boolean) {
     if (!allowed) {
@@ -237,7 +255,7 @@ export function MailboxRulesForms({
     }
     setSwitching(true)
     try {
-      await setMailboxMayForward(mailbox.id, allowed)
+      await allowForwarding.mutateAsync({ id: mailbox.id, allowed })
       onRules({ ...rules, may_forward: allowed })
       toast.success(
         allowed ? `${mailbox.address} may forward mail again.` : `${mailbox.address} no longer forwards mail.`,

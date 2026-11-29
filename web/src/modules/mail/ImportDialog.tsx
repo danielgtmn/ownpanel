@@ -17,6 +17,7 @@ import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
 import { toast } from '@ui-sdk/react/toast'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
+import { useMutation } from '../../shared/query/index.ts'
 import { FormDialog, PasswordField, UploadIcon } from '../../shared/ui/index.ts'
 import { cancelImport, checkImport, createUpload, getImport, startFileImport, startImport, uploadPart } from './api.ts'
 import { formatBytes } from './rules.ts'
@@ -40,7 +41,7 @@ import {
   withKind,
   type SourceErrors,
 } from './transfer.ts'
-import type { ImportCheck, MailImport, Mailbox } from './types.ts'
+import type { ImportCheck, ImportChoices, ImportSource, MailImport, Mailbox } from './types.ts'
 
 type Target = Pick<Mailbox, 'domain' | 'local_part' | 'address'>
 type Way = 'account' | 'file'
@@ -177,6 +178,16 @@ function AccountForm({ target, onStarted }: { target: Target; onStarted: (job: M
   const [errors, setErrors] = useState<SourceErrors & { form?: string }>({})
   const [busy, setBusy] = useState(false)
   const [check, setCheck] = useState<ImportCheck | null>(null)
+  // Both send the password of the other account: not kept after the answer.
+  const checkAccount = useMutation({
+    mutationFn: (source: ImportSource) => checkImport(target.domain, target.local_part, source),
+    gcTime: 0,
+  })
+  const startCopying = useMutation({
+    mutationFn: ({ source, choices }: { source: ImportSource; choices: ImportChoices }) =>
+      startImport(target.domain, target.local_part, source, choices),
+    gcTime: 0,
+  })
   const hint = providerHint(username, host)
   const source = () => ({ host: normaliseHost(host), port, username: username.trim(), password })
 
@@ -187,7 +198,7 @@ function AccountForm({ target, onStarted }: { target: Target; onStarted: (job: M
     if (hasErrors(found)) return
     setBusy(true)
     try {
-      setCheck(await checkImport(target.domain, target.local_part, source()))
+      setCheck(await checkAccount.mutateAsync(source()))
     } catch (failure) {
       setErrors({ form: errorMessage(failure) })
     } finally {
@@ -199,7 +210,7 @@ function AccountForm({ target, onStarted }: { target: Target; onStarted: (job: M
     setBusy(true)
     setErrors({})
     try {
-      onStarted(await startImport(target.domain, target.local_part, source(), choicesFor(folders)))
+      onStarted(await startCopying.mutateAsync({ source: source(), choices: choicesFor(folders) }))
     } catch (failure) {
       setErrors({ form: errorMessage(failure) })
       setBusy(false)
@@ -345,6 +356,37 @@ function FileForm({
   const [busy, setBusy] = useState(false)
   const abort = useRef<AbortController | null>(null)
   const jobRef = useRef<MailImport | null>(ready)
+  // Creates the upload and sends the file in parts; onCreated hears of the upload before the first part.
+  const sendFile = useMutation({
+    mutationFn: async ({
+      file,
+      signal,
+      onCreated,
+    }: {
+      file: File
+      signal: AbortSignal
+      onCreated: (created: MailImport) => void
+    }) => {
+      const created = await createUpload(target.domain, target.local_part, file.name, file.size)
+      onCreated(created)
+      await uploadInParts({
+        size: file.size,
+        start: created.received ?? 0,
+        signal,
+        sendPart: (offset, end, onBytes) =>
+          uploadPart(target.domain, target.local_part, created.id, offset, file.slice(offset, end), onBytes, signal),
+        received: async () => (await getImport(target.domain, target.local_part, created.id)).received ?? 0,
+        onProgress: setSent,
+      })
+      return created
+    },
+    // The variables hold the file: not kept once it is sent.
+    gcTime: 0,
+  })
+  const startFile = useMutation({
+    mutationFn: ({ id, choices }: { id: string; choices: ImportChoices }) =>
+      startFileImport(target.domain, target.local_part, id, choices),
+  })
 
   // Closing the dialog during the upload stops it and drops the half file.
   useEffect(() => {
@@ -373,16 +415,12 @@ function FileForm({
     onBusyChange(true)
     setPhase('upload')
     try {
-      const created = await createUpload(target.domain, target.local_part, file.name, file.size)
-      jobRef.current = created
-      await uploadInParts({
-        size: file.size,
-        start: created.received ?? 0,
+      const created = await sendFile.mutateAsync({
+        file,
         signal: controller.signal,
-        sendPart: (offset, end, onBytes) =>
-          uploadPart(target.domain, target.local_part, created.id, offset, file.slice(offset, end), onBytes, controller.signal),
-        received: async () => (await getImport(target.domain, target.local_part, created.id)).received ?? 0,
-        onProgress: setSent,
+        onCreated: (next) => {
+          jobRef.current = next
+        },
       })
       setPhase('read')
       const read = await waitUntilRead(target, created.id, controller.signal)
@@ -407,7 +445,7 @@ function FileForm({
     setBusy(true)
     setProblem(null)
     try {
-      onStarted(await startFileImport(target.domain, target.local_part, job.id, choicesFor(folders)))
+      onStarted(await startFile.mutateAsync({ id: job.id, choices: choicesFor(folders) }))
     } catch (failure) {
       setProblem(errorMessage(failure))
       setBusy(false)

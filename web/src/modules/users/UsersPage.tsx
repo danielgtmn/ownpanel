@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDate, isoTimestamp } from '../../shared/format/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { loadSession, ROLE_LABEL, useSession, type Role, type User } from '../../shared/session/index.ts'
 import { ErrorState, LoadingState, PageHeader } from '../../shared/ui/index.ts'
 import { createUser, deleteUser, listUsers, resetTwoFactor, updateUser } from './api.ts'
@@ -79,10 +79,16 @@ export function UsersPage() {
   const [adding, setAdding] = useState(false)
   const [passwordFor, setPasswordFor] = useState<User | null>(null)
   const [emailFor, setEmailFor] = useState<User | null>(null)
+  const addPerson = useMutation({ mutationFn: createUser })
+  const changePerson = useMutation({
+    mutationFn: ({ id, changes }: { id: string; changes: Parameters<typeof updateUser>[1] }) => updateUser(id, changes),
+  })
+  const turnOffPersonTwoFactor = useMutation({ mutationFn: resetTwoFactor })
+  const removePerson = useMutation({ mutationFn: deleteUser })
   usePageTitle('People')
 
   async function add(person: { name: string; email: string; password: string; role: Role }) {
-    await createUser(person)
+    await addPerson.mutateAsync(person)
     setAdding(false)
     toast.success(`${person.name} was added.`)
   }
@@ -92,7 +98,7 @@ export function UsersPage() {
     const yes = await confirm({ ...question, cancelLabel: 'Cancel' })
     if (!yes) return
     try {
-      await updateUser(person.id, { role: otherRole(person.role) })
+      await changePerson.mutateAsync({ id: person.id, changes: { role: otherRole(person.role) } })
       toast.success(`${person.name} is now ${ROLE_LABEL[otherRole(person.role)].toLowerCase()}.`)
     } catch (error) {
       toast.error(errorMessage(error))
@@ -102,14 +108,14 @@ export function UsersPage() {
 
   async function setPassword(password: string) {
     if (!passwordFor) return
-    await updateUser(passwordFor.id, { password })
+    await changePerson.mutateAsync({ id: passwordFor.id, changes: { password } })
     toast.success(`The password for ${passwordFor.name} was changed.`)
     setPasswordFor(null)
   }
 
   async function setEmail(email: string) {
     if (!emailFor) return
-    await updateUser(emailFor.id, { email })
+    await changePerson.mutateAsync({ id: emailFor.id, changes: { email } })
     // The account menu shows the signed-in person's own address.
     if (isSelf(me, emailFor)) await loadSession()
     toast.success(
@@ -127,7 +133,7 @@ export function UsersPage() {
     })
     if (!yes) return
     try {
-      await resetTwoFactor(person.id)
+      await turnOffPersonTwoFactor.mutateAsync(person.id)
       toast.success(`${person.name} signs in with the password alone now.`)
     } catch (error) {
       toast.error(errorMessage(error))
@@ -144,7 +150,7 @@ export function UsersPage() {
     })
     if (!yes) return
     try {
-      await deleteUser(person.id)
+      await removePerson.mutateAsync(person.id)
       toast.success(`${person.name} was removed.`)
     } catch (error) {
       toast.error(errorMessage(error))

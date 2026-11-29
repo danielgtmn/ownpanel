@@ -4,6 +4,7 @@ import { Input } from '@ui-sdk/react/input'
 import { useState, type FormEvent } from 'react'
 import { ApiError, errorMessage } from '../shared/api/index.ts'
 import { usePageTitle } from '../shared/hooks/index.ts'
+import { useMutation } from '../shared/query/index.ts'
 import { hrefFor } from '../shared/routing/index.ts'
 import {
   codeErrorMessage,
@@ -65,6 +66,9 @@ function PasswordForm({ notice, passwordReset, onCodeNeeded }: PasswordFormProps
   const [error, setError] = useState<string | null>(null)
   const [missingName, setMissingName] = useState(false)
   const [busy, setBusy] = useState(false)
+  const signInWithPassword = useMutation({
+    mutationFn: (input: { name: string; password: string }) => signIn(input.name, input.password),
+  })
   usePageTitle('Sign in')
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -78,7 +82,7 @@ function PasswordForm({ notice, passwordReset, onCodeNeeded }: PasswordFormProps
     setBusy(true)
     setError(null)
     try {
-      if ((await signIn(trimmed, password)) === 'codeNeeded') onCodeNeeded()
+      if ((await signInWithPassword.mutateAsync({ name: trimmed, password })) === 'codeNeeded') onCodeNeeded()
     } catch (caught) {
       setError(signInErrorMessage(caught))
       setBusy(false)
@@ -147,6 +151,7 @@ function CodeForm({ onExpired, onBack }: CodeFormProps) {
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const checkCode = useMutation({ mutationFn: verifySignIn })
   usePageTitle('Enter your code')
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -158,7 +163,7 @@ function CodeForm({ onExpired, onBack }: CodeFormProps) {
     setBusy(true)
     setError(null)
     try {
-      await verifySignIn(code.trim())
+      await checkCode.mutateAsync(code.trim())
     } catch (caught) {
       if (caught instanceof ApiError && caught.code === 'sign_in_expired') {
         onExpired(codeErrorMessage(caught))
@@ -209,7 +214,7 @@ function CodeForm({ onExpired, onBack }: CodeFormProps) {
 function ForgotPasswordForm() {
   const [email, setEmail] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const sendReset = useMutation({ mutationFn: requestPasswordReset })
   const [sent, setSent] = useState(false)
   usePageTitle('Forgot your password?')
 
@@ -220,15 +225,13 @@ function ForgotPasswordForm() {
       setError(invalid)
       return
     }
-    setBusy(true)
     setError(null)
     try {
-      await requestPasswordReset(email.trim())
+      await sendReset.mutateAsync(email.trim())
       setSent(true)
     } catch (caught) {
       setError(errorMessage(caught))
     }
-    setBusy(false)
   }
 
   if (sent) {
@@ -274,8 +277,8 @@ function ForgotPasswordForm() {
           />
           {error ? <FieldError match>{error}</FieldError> : null}
         </Field>
-        <Button type="submit" data-variant="solid" disabled={busy}>
-          {busy ? 'Sending…' : 'Send link'}
+        <Button type="submit" data-variant="solid" disabled={sendReset.isPending}>
+          {sendReset.isPending ? 'Sending…' : 'Send link'}
         </Button>
         <p className="gate-foot">
           <a href={hrefFor()}>Back to sign in</a>

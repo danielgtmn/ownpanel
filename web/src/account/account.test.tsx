@@ -72,7 +72,9 @@ const filters: Filters = {
 
 describe('account area', () => {
   it('signs in with address and password, the password can be shown', () => {
-    const html = renderToStaticMarkup(<SignInForm host="mail.example.com" notice="You signed out." onSignedIn={noop} />)
+    const html = renderToStaticMarkup(
+      withQuery(<SignInForm host="mail.example.com" notice="You signed out." onSignedIn={noop} />),
+    )
     expect(html).toContain('E-mail address')
     expect(html).toMatch(/autocomplete="username"/i)
     expect(html).toMatch(/autocomplete="current-password"/i)
@@ -161,7 +163,9 @@ describe('account area', () => {
 
   it('does not offer to make a setting yours in a mailbox you manage', () => {
     const html = renderToStaticMarkup(
-      <OutOfOfficeSection data={{ ...filters, mailbox: 'team@example.com' }} locked={false} save={async () => null} />,
+      withQuery(
+        <OutOfOfficeSection data={{ ...filters, mailbox: 'team@example.com' }} locked={false} save={async () => null} />,
+      ),
     )
     expect(html).toContain('Set by admin')
     expect(html).not.toContain('makes it yours')
@@ -171,27 +175,31 @@ describe('account area', () => {
     const data = { ...filters, mailbox: 'team@example.com' }
     const save = async () => null
     const html = renderToStaticMarkup(
-      <>
-        <OutOfOfficeSection data={data} locked={false} save={save} />
-        <ForwardingSection data={data} locked={false} save={save} />
-      </>,
+      withQuery(
+        <>
+          <OutOfOfficeSection data={data} locked={false} save={save} />
+          <ForwardingSection data={data} locked={false} save={save} />
+        </>,
+      ),
     )
     expect(html).toContain('Answers mail to team@example.com automatically')
     expect(html).toContain('People who write to team@example.com get this reply')
     expect(html).toContain('Sends all new mail of team@example.com on to another address.')
     expect(html).toContain('Forward its mail')
     expect(html).not.toMatch(/you&#x27;re away|write to you|your new mail|Forward my mail/)
-    const own = renderToStaticMarkup(<OutOfOfficeSection data={filters} locked={false} save={save} />)
+    const own = renderToStaticMarkup(withQuery(<OutOfOfficeSection data={filters} locked={false} save={save} />))
     expect(own).toContain('People who write to you get this reply')
   })
 
   it('shows who set the out-of-office reply and locks the editors for filters from a mail program', () => {
     const save = async () => null
     const html = renderToStaticMarkup(
-      <>
-        <OutOfOfficeSection data={filters} locked save={save} />
-        <ForwardingSection data={{ ...filters, may_forward: false }} locked={false} save={save} />
-      </>,
+      withQuery(
+        <>
+          <OutOfOfficeSection data={filters} locked save={save} />
+          <ForwardingSection data={{ ...filters, may_forward: false }} locked={false} save={save} />
+        </>,
+      ),
     )
     expect(html).toContain('Set by admin')
     expect(html).toContain('Back on Monday.')
@@ -201,7 +209,9 @@ describe('account area', () => {
   })
 
   it('lists filter rules with their conditions and shows what runs under Advanced', () => {
-    const html = renderToStaticMarkup(<FiltersSection data={filters} locked={false} save={async () => null} />)
+    const html = renderToStaticMarkup(
+      withQuery(<FiltersSection data={filters} locked={false} save={async () => null} />),
+    )
     expect(html).toContain('Newsletters')
     expect(html).toContain('When from contains “news”')
     expect(html).toContain('Move to Archive')

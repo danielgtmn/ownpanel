@@ -9,7 +9,7 @@ import { useId, useState, type FormEvent } from 'react'
 import { errorMessage, isNotFound, isSavedButNotApplied } from '../../shared/api/index.ts'
 import { formatDateTime } from '../../shared/format/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useQuery, useQueryClient } from '../../shared/query/index.ts'
+import { useMutation, useQuery, useQueryClient } from '../../shared/query/index.ts'
 import { hrefFor, navigate } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import {
@@ -85,6 +85,8 @@ import type {
   MailDomain,
   MailImport,
   Mailbox,
+  MailboxChange,
+  MailboxKind,
   MailStatus,
   NewMailbox,
 } from './types.ts'
@@ -122,16 +124,18 @@ function StatusSection({
   onChecked: (next: MailDomain) => void
 }) {
   const state = domainState(mail)
+  const activateDomain = useMutation({ mutationFn: activateMailDomain })
+  const checkDomain = useMutation({ mutationFn: checkMailDomain })
   async function activate() {
     await tryTo(async () => {
-      const next = await activateMailDomain(mail.domain)
+      const next = await activateDomain.mutateAsync(mail.domain)
       onChecked(next)
       toast.success(`${mail.domain} now receives mail here.`)
     })
   }
   async function check() {
     await tryTo(async () => {
-      const next = await checkMailDomain(mail.domain)
+      const next = await checkDomain.mutateAsync(mail.domain)
       onChecked(next)
       if (next.active) toast.success(`${mail.domain} now receives mail here.`)
       else toast.info('Not yet. The records are checked again every few minutes.')
@@ -388,6 +392,30 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
   const [importInto, setImportInto] = useState<{ mailbox: Mailbox; ready: MailImport | null } | null>(null)
   const [importOpen, setImportOpen] = useState(false)
   const [restoreFor, setRestoreFor] = useState<Mailbox | null>(null)
+  const addMailbox = useMutation({ mutationFn: (mailbox: NewMailbox) => createMailbox(domain, mailbox) })
+  // Making a mailbox personal and setting a password send the password: not kept after the answer.
+  const changeKind = useMutation({
+    mutationFn: ({ id, kind, password }: { id: string; kind: MailboxKind; password?: string }) =>
+      setMailboxKind(id, kind, password),
+    gcTime: 0,
+  })
+  const changeMailbox = useMutation({
+    mutationFn: ({ id, change }: { id: string; change: MailboxChange }) => updateMailbox(id, change),
+  })
+  // The answer holds the new password: not kept once the dialog has it.
+  const addAppPassword = useMutation({
+    mutationFn: ({ id, name }: { id: string; name: string }) => createAppPassword(id, name),
+    gcTime: 0,
+  })
+  const changePassword = useMutation({
+    mutationFn: ({ id, password }: { id: string; password: string }) => setMailboxPassword(id, password),
+    gcTime: 0,
+  })
+  const changeLimits = useMutation({
+    mutationFn: ({ id, change }: { id: string; change: LimitsChange }) => setMailboxLimits(id, change),
+  })
+  const allowSending = useMutation({ mutationFn: unblockMailbox })
+  const removeMailbox = useMutation({ mutationFn: deleteMailbox })
 
   function openImport(mailbox: Mailbox, ready: MailImport | null) {
     setImportInto({ mailbox, ready })
@@ -419,7 +447,7 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
   async function create(mailbox: NewMailbox) {
     const address = `${mailbox.local_part}@${domain}`
     await saved(
-      () => createMailbox(domain, mailbox),
+      () => addMailbox.mutateAsync(mailbox),
       mailbox.kind === 'shared'
         ? `${address} was created. Open “People with access” to choose who may use it.`
         : `${address} was created.`,
@@ -437,14 +465,17 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    await tryTo(() => saved(() => setMailboxKind(mailbox.id, 'shared'), `${mailbox.address} is now a shared mailbox.`))
+    await tryTo(() => saved(() => changeKind.mutateAsync({ id: mailbox.id, kind: 'shared' }), `${mailbox.address} is now a shared mailbox.`))
     await refresh()
   }
 
   async function makePersonal(password: string) {
     if (!personalFor) return
     const mailbox = personalFor
-    await saved(() => setMailboxKind(mailbox.id, 'personal', password), `${mailbox.address} is now a personal mailbox.`)
+    await saved(
+      () => changeKind.mutateAsync({ id: mailbox.id, kind: 'personal', password }),
+      `${mailbox.address} is now a personal mailbox.`,
+    )
     setPersonalFor(null)
     await refresh()
   }
@@ -453,7 +484,7 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
     if (!nameFor) return
     if (name !== nameFor.display_name) {
       await saved(
-        () => updateMailbox(nameFor.id, { display_name: name }),
+        () => changeMailbox.mutateAsync({ id: nameFor.id, change: { display_name: name } }),
         name ? `${nameFor.address} now sends as “${name}”.` : `${nameFor.address} no longer shows a display name.`,
       )
     }
@@ -465,28 +496,34 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
     if (!appFor) return
     const mailbox = appFor
     // Errors stay in the form. The server always answers a saved app password with its password.
-    const created = await createAppPassword(mailbox.id, name)
+    const created = await addAppPassword.mutateAsync({ id: mailbox.id, name })
     setAppFor(null)
     setNewApp({ address: mailbox.address, name: created.name, password: created.password })
   }
 
   async function setPassword(password: string) {
     if (!passwordFor) return
-    await saved(() => setMailboxPassword(passwordFor.id, password), `The password of ${passwordFor.address} was changed.`)
+    await saved(
+      () => changePassword.mutateAsync({ id: passwordFor.id, password }),
+      `The password of ${passwordFor.address} was changed.`,
+    )
     setPasswordFor(null)
   }
 
   async function setLimits(change: LimitsChange) {
     if (!limitsFor) return
     if (Object.keys(change).length > 0) {
-      await saved(() => setMailboxLimits(limitsFor.id, change), `The limits of ${limitsFor.address} were changed.`)
+      await saved(
+        () => changeLimits.mutateAsync({ id: limitsFor.id, change }),
+        `The limits of ${limitsFor.address} were changed.`,
+      )
     }
     setLimitsFor(null)
     await refresh()
   }
 
   async function unblock(mailbox: Mailbox) {
-    await tryTo(() => saved(() => unblockMailbox(mailbox.id), `${mailbox.address} can send again.`))
+    await tryTo(() => saved(() => allowSending.mutateAsync(mailbox.id), `${mailbox.address} can send again.`))
     await refresh()
   }
 
@@ -498,7 +535,7 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    await tryTo(() => saved(() => deleteMailbox(mailbox.id), `${mailbox.address} was deleted.`))
+    await tryTo(() => saved(() => removeMailbox.mutateAsync(mailbox.id), `${mailbox.address} was deleted.`))
     await refresh()
   }
 
@@ -579,9 +616,18 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
 
 // ---- forwarding ----
 
+type AliasChange = { existing: MailAlias | null; localPart: string; targets: string[]; options: AliasOptions }
+
 function AliasesSection({ domain, onChange }: { domain: string; onChange: () => void }) {
   const aliases = useQuery({ queryKey: mailKeys.aliases(domain), queryFn: () => listAliases(domain) })
   const [dialog, setDialog] = useState<{ open: boolean; existing: MailAlias | null }>({ open: false, existing: null })
+  const saveAlias = useMutation({
+    mutationFn: ({ existing, localPart, targets, options }: AliasChange) =>
+      existing
+        ? updateAlias(existing.id, localPart, targets, options)
+        : createAlias(domain, localPart, targets, options),
+  })
+  const removeAlias = useMutation({ mutationFn: deleteAlias })
 
   async function refresh() {
     await aliases.refetch()
@@ -592,10 +638,7 @@ function AliasesSection({ domain, onChange }: { domain: string; onChange: () => 
     const existing = dialog.existing
     const label = localPart === '*' ? `Mail to all other addresses on ${domain}` : `Mail to ${localPart}@${domain}`
     await saved(
-      () =>
-        existing
-          ? updateAlias(existing.id, localPart, targets, options)
-          : createAlias(domain, localPart, targets, options),
+      () => saveAlias.mutateAsync({ existing, localPart, targets, options }),
       `${label} now goes to ${targets.join(', ')}.`,
     )
     setDialog((current) => ({ ...current, open: false }))
@@ -610,7 +653,7 @@ function AliasesSection({ domain, onChange }: { domain: string; onChange: () => 
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    await tryTo(() => saved(() => deleteAlias(alias.id), 'The forwarding was deleted.'))
+    await tryTo(() => saved(() => removeAlias.mutateAsync(alias.id), 'The forwarding was deleted.'))
     await refresh()
   }
 
@@ -762,10 +805,13 @@ function DeleteForm({ domain, onDelete }: { domain: string; onDelete: (confirm: 
 
 function DangerSection({ mail }: { mail: MailDomain }) {
   const [open, setOpen] = useState(false)
+  const deleteDomain = useMutation({
+    mutationFn: ({ domain, confirm }: { domain: string; confirm: string }) => deleteMailDomain(domain, confirm),
+  })
 
   async function remove(typed: string) {
     try {
-      await deleteMailDomain(mail.domain, typed)
+      await deleteDomain.mutateAsync({ domain: mail.domain, confirm: typed })
       toast.success(`E-mail for ${mail.domain} was deleted.`)
     } catch (error) {
       if (!isSavedButNotApplied(error)) throw error

@@ -5,7 +5,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useEffect, useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDate, isoTimestamp } from '../../shared/format/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { clearQuery, useSearchParams } from '../../shared/routing/index.ts'
 import { EmptyState, ErrorState, ExternalIcon, FormDialog, LoadingState, Section } from '../../shared/ui/index.ts'
 import { hrefFor } from '../../shared/routing/index.ts'
@@ -29,22 +29,14 @@ import {
   type GitHubReturn,
 } from './github.ts'
 
-async function chooseRepositories(connection: GitHubConnection) {
-  try {
-    const { url } = await startChoosingRepositories(connection.id)
-    window.location.assign(url)
-  } catch (error) {
-    toast.error(errorMessage(error))
-  }
-}
-
 type RowProps = {
   connection: GitHubConnection
+  onChooseRepositories: (connection: GitHubConnection) => Promise<void>
   onRemove: (connection: GitHubConnection) => Promise<void>
   onShowRepositories?: (installation: GitHubInstallation) => void
 }
 
-export function ConnectionRow({ connection, onRemove, onShowRepositories }: RowProps) {
+export function ConnectionRow({ connection, onChooseRepositories, onRemove, onShowRepositories }: RowProps) {
   const installed = connection.installations.length > 0
   return (
     <li className="record-row">
@@ -107,7 +99,7 @@ export function ConnectionRow({ connection, onRemove, onShowRepositories }: RowP
       </div>
       <div className="record-actions">
         {installed ? null : (
-          <Button data-variant="solid" pendingAnnouncement="Opening GitHub" onClick={() => chooseRepositories(connection)}>
+          <Button data-variant="solid" pendingAnnouncement="Opening GitHub" onClick={() => onChooseRepositories(connection)}>
             Choose repositories<span className="visually-hidden"> of {connection.owner}</span>
           </Button>
         )}
@@ -172,7 +164,10 @@ const sentence = (text: string) => (/[.!?]$/.test(text.trim()) ? text.trim() : `
 // GitHub sends people back with codes that work once; StrictMode runs effects twice.
 const handledReturns = new Set<string>()
 
-async function finishReturn(step: GitHubReturn): Promise<GitHubConnection | null> {
+async function finishReturn(
+  step: GitHubReturn,
+  chooseRepositories: (connection: GitHubConnection) => Promise<void>,
+): Promise<GitHubConnection | null> {
   switch (step.kind) {
     case 'created': {
       const connection = await finishConnecting(step.code, step.state)
@@ -206,6 +201,21 @@ export function GitHubSection({ onSetPanelDomain }: { onSetPanelDomain?: () => v
   const [connecting, setConnecting] = useState(false)
   const [removed, setRemoved] = useState<GitHubRemoved | null>(null)
   const [browsing, setBrowsing] = useState<GitHubInstallation | null>(null)
+  const startChoosing = useMutation({ mutationFn: startChoosingRepositories })
+  const removeGitHubConnection = useMutation({ mutationFn: removeConnection })
+  const refresh = useMutation({ mutationFn: refreshGitHub })
+  const { mutateAsync: finishGitHubReturn } = useMutation({
+    mutationFn: (step: GitHubReturn) => finishReturn(step, chooseRepositories),
+  })
+
+  async function chooseRepositories(connection: GitHubConnection) {
+    try {
+      const { url } = await startChoosing.mutateAsync(connection.id)
+      window.location.assign(url)
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
 
   const returned = query.has('github') ? query.toString() : ''
   useEffect(() => {
@@ -216,8 +226,8 @@ export function GitHubSection({ onSetPanelDomain }: { onSetPanelDomain?: () => v
     if (handledReturns.has(returned)) return
     handledReturns.add(returned)
     // What finishing changed loads again by itself (every change refreshes what is shown).
-    finishReturn(step).catch((error: unknown) => toast.error(errorMessage(error)))
-  }, [returned])
+    finishGitHubReturn(step).catch((error: unknown) => toast.error(errorMessage(error)))
+  }, [returned, finishGitHubReturn])
 
   async function remove(connection: GitHubConnection) {
     const yes = await confirm({
@@ -229,7 +239,7 @@ export function GitHubSection({ onSetPanelDomain }: { onSetPanelDomain?: () => v
     })
     if (!yes) return
     try {
-      setRemoved(await removeConnection(connection.id))
+      setRemoved(await removeGitHubConnection.mutateAsync(connection.id))
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -238,7 +248,7 @@ export function GitHubSection({ onSetPanelDomain }: { onSetPanelDomain?: () => v
 
   async function checkAgain() {
     try {
-      await refreshGitHub()
+      await refresh.mutateAsync()
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -290,7 +300,13 @@ export function GitHubSection({ onSetPanelDomain }: { onSetPanelDomain?: () => v
       {connections.length > 0 ? (
         <ul className="record-list" aria-label="Connected GitHub accounts">
           {connections.map((connection) => (
-            <ConnectionRow key={connection.id} connection={connection} onRemove={remove} onShowRepositories={setBrowsing} />
+            <ConnectionRow
+              key={connection.id}
+              connection={connection}
+              onChooseRepositories={chooseRepositories}
+              onRemove={remove}
+              onShowRepositories={setBrowsing}
+            />
           ))}
         </ul>
       ) : null}

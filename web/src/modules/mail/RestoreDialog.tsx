@@ -6,7 +6,7 @@ import { Radio, RadioGroup, RadioIndicator } from '@ui-sdk/react/radio'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime } from '../../shared/format/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { FormDialog, LoadingState } from '../../shared/ui/index.ts'
 import { listMailboxBackups, startRestore } from './api.ts'
 import { mailKeys } from './queries.ts'
@@ -22,6 +22,10 @@ function RestoreForm({ target, backups, onStarted }: { target: Target; backups: 
   const [folder, setFolder] = useState(() => defaultRestoreFolder(new Date()))
   const [errors, setErrors] = useState<{ folder?: string; form?: string }>({})
   const [busy, setBusy] = useState(false)
+  const restore = useMutation({
+    mutationFn: ({ backup, folder }: { backup: MailboxBackup; folder: string }) =>
+      startRestore(target.domain, target.local_part, backup.target, backup.snapshot, folder),
+  })
   const several = new Set(backups.backups.map((b) => b.target)).size > 1
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -37,7 +41,7 @@ function RestoreForm({ target, backups, onStarted }: { target: Target; backups: 
     }
     setBusy(true)
     try {
-      await startRestore(target.domain, target.local_part, backup.target, backup.snapshot, folder.trim())
+      await restore.mutateAsync({ backup, folder: folder.trim() })
       onStarted()
     } catch (failure) {
       setErrors({ form: errorMessage(failure) })

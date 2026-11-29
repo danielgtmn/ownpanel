@@ -18,7 +18,7 @@ import {
 } from '../../shared/dns/index.ts'
 import { formatDate, formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
 import { addDomainHref, clearQuery, useSearchParams } from '../../shared/routing/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { EmptyState, ErrorState, LoadingState, Section } from '../../shared/ui/index.ts'
 import { ConnectDialog } from './ConnectDialog.tsx'
@@ -74,9 +74,13 @@ export function ConnectedAccountsSection() {
   const connections = useQuery({ queryKey: dnsConnectionsKey, queryFn: listConnections })
   const wantsConnect = useSearchParams().has('connect')
   const [connecting, setConnecting] = useState(false)
+  // The API token is in the variables: don't keep it around after the request.
+  const connect = useMutation({ mutationFn: createConnection, gcTime: 0 })
+  const checkAccount = useMutation({ mutationFn: checkConnection })
+  const removeAccount = useMutation({ mutationFn: deleteConnection })
 
   async function create(connection: NewConnection) {
-    const created = await createConnection(connection)
+    const created = await connect.mutateAsync(connection)
     setConnecting(false)
     clearQuery()
     toast.success(`${created.name} is connected. Choose under DNS which of its domains to manage here.`, {
@@ -86,7 +90,7 @@ export function ConnectedAccountsSection() {
 
   async function check(connection: Connection) {
     try {
-      const result = await checkConnection(connection.id)
+      const result = await checkAccount.mutateAsync(connection.id)
       if (result.last_error.trim()) toast.warning(`${connection.name}: ${result.last_error.trim()}`)
       else toast.success(`${connection.name} is working.`)
     } catch (error) {
@@ -106,7 +110,7 @@ export function ConnectedAccountsSection() {
     })
     if (!yes) return
     try {
-      await deleteConnection(connection.id)
+      await removeAccount.mutateAsync(connection.id)
       toast.success(`${connection.name} was removed.`)
     } catch (error) {
       toast.error(errorMessage(error))

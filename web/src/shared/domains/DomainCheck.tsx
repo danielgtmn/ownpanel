@@ -1,7 +1,7 @@
 import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
 import { errorMessage, getDomainStatus, pointAnyDomain } from '../api/index.ts'
-import { useQuery } from '../query/index.ts'
+import { useMutation, useQuery } from '../query/index.ts'
 import { StatusBadge } from '../ui/index.ts'
 import { PointHelp } from './PointHelp.tsx'
 import { domainCheckKey } from './queries.ts'
@@ -9,6 +9,7 @@ import { foundText, pointedMessage, statusAction, statusText, statusTone } from 
 
 export function DomainCheck({ domain }: { domain: string }) {
   const status = useQuery({ queryKey: domainCheckKey(domain), queryFn: () => getDomainStatus(domain) })
+  const pointToServer = useMutation({ mutationFn: () => pointAnyDomain(domain) })
 
   if (status.status === 'pending') return <p className="muted domain-check">Checking where {domain} points…</p>
   if (status.status === 'error') {
@@ -27,7 +28,7 @@ export function DomainCheck({ domain }: { domain: string }) {
 
   async function point() {
     try {
-      const changed = await pointAnyDomain(domain)
+      const changed = await pointToServer.mutateAsync()
       toast.success(pointedMessage(domain, changed, current.zone?.zone))
     } catch (error) {
       toast.error(errorMessage(error))

@@ -2,6 +2,7 @@ import { Button } from '@ui-sdk/react/button'
 import { Field, FieldError, FieldLabel } from '@ui-sdk/react/field'
 import { Input } from '@ui-sdk/react/input'
 import { useState, type FormEvent } from 'react'
+import { useMutation } from '../shared/query/index.ts'
 import { PasswordField } from '../shared/ui/index.ts'
 import { accountErrorMessage, signIn, type Me } from './api.ts'
 import { signInErrors, type SignInErrors } from './rules.ts'
@@ -19,6 +20,11 @@ export function SignInForm({
   const [password, setPassword] = useState('')
   const [errors, setErrors] = useState<SignInErrors>({})
   const [busy, setBusy] = useState(false)
+  // Sends the password: not kept after the answer.
+  const startSession = useMutation({
+    mutationFn: ({ address, password }: { address: string; password: string }) => signIn(address, password),
+    gcTime: 0,
+  })
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -30,7 +36,7 @@ export function SignInForm({
     setErrors({})
     setBusy(true)
     try {
-      onSignedIn(await signIn(address.trim(), password))
+      onSignedIn(await startSession.mutateAsync({ address: address.trim(), password }))
     } catch (error) {
       setErrors({ form: accountErrorMessage(error) })
       setBusy(false)

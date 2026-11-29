@@ -11,7 +11,7 @@ import {
   type Redirect,
   type RedirectInput,
 } from '../../shared/api/index.ts'
-import type { UseQueryResult } from '../../shared/query/index.ts'
+import { useMutation, type UseQueryResult } from '../../shared/query/index.ts'
 import { redirectFrom, RedirectDialog, RedirectSummary, sortRedirects } from '../../shared/redirects/index.ts'
 import { EmptyState, ErrorState, LoadingState, Section } from '../../shared/ui/index.ts'
 import type { Site } from './types.ts'
@@ -25,12 +25,16 @@ type Props = {
 export function PathRedirectsSection({ site, redirects, onChanged }: Props) {
   const [dialog, setDialog] = useState<{ open: boolean; existing: Redirect | null }>({ open: false, existing: null })
   const hasDomains = site.domains.length > 0
+  const saveRedirect = useMutation({
+    mutationFn: ({ id, input }: { id: string | null; input: RedirectInput }) =>
+      id ? updateRedirect(id, input) : createRedirect(input),
+  })
+  const removeRedirect = useMutation({ mutationFn: deleteRedirect })
 
   async function save(input: RedirectInput) {
     const existing = dialog.existing
     try {
-      if (existing) await updateRedirect(existing.id, input)
-      else await createRedirect(input)
+      await saveRedirect.mutateAsync({ id: existing ? existing.id : null, input })
       toast.success(`${input.source_domain}${input.source_path} now redirects to ${input.target}.`)
     } catch (error) {
       if (!isSavedButNotApplied(error)) throw error
@@ -50,7 +54,7 @@ export function PathRedirectsSection({ site, redirects, onChanged }: Props) {
     })
     if (!yes) return
     try {
-      await deleteRedirect(redirect.id)
+      await removeRedirect.mutateAsync(redirect.id)
       toast.success(`${from} no longer redirects.`)
     } catch (error) {
       if (isSavedButNotApplied(error)) toast.warning(errorMessage(error))

@@ -3,7 +3,7 @@ import { DialogClose } from '@ui-sdk/react/dialog'
 import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { ApiError, errorMessage, isNotFound } from '../../shared/api/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { hrefFor } from '../../shared/routing/index.ts'
 import { copyText, ErrorState, FormDialog, LoadingState, Section, StatusBadge } from '../../shared/ui/index.ts'
 import { applyMailRecords, getMailRecords } from './api.ts'
@@ -143,6 +143,7 @@ function ConfirmChanges({
 export function RecordsSection({ domain, onApplied }: { domain: string; onApplied: () => void }) {
   const records = useQuery({ queryKey: mailKeys.records(domain), queryFn: () => getMailRecords(domain) })
   const [pending, setPending] = useState<RecordChange[] | null>(null)
+  const applyRecords = useMutation({ mutationFn: (confirm: boolean) => applyMailRecords(domain, confirm) })
 
   if (records.status === 'error' && isNotFound(records.error)) return null
 
@@ -155,7 +156,7 @@ export function RecordsSection({ domain, onApplied }: { domain: string; onApplie
 
   async function apply() {
     try {
-      const result = await applyMailRecords(domain, false)
+      const result = await applyRecords.mutateAsync(false)
       if (result.applied) await finish()
       else if (changesToConfirm(result.changes).length > 0) setPending(result.changes)
       else {
@@ -168,7 +169,7 @@ export function RecordsSection({ domain, onApplied }: { domain: string; onApplie
   }
 
   async function confirmApply() {
-    const result = await applyMailRecords(domain, true)
+    const result = await applyRecords.mutateAsync(true)
     if (!result.applied) throw new ApiError(0, "The records weren't changed. Check them below and try again.")
     await finish()
   }

@@ -42,6 +42,7 @@ const connection: GitHubConnection = {
 }
 
 const remove = () => Promise.resolve()
+const choose = () => Promise.resolve()
 
 describe('returning from GitHub', () => {
   it('reads what GitHub sent back', () => {
@@ -87,7 +88,7 @@ describe('a connection', () => {
   })
 
   it('shows the account, its repositories and a way to remove it', () => {
-    const html = renderToStaticMarkup(<ConnectionRow connection={connection} onRemove={remove} />)
+    const html = renderToStaticMarkup(<ConnectionRow connection={connection} onChooseRepositories={choose} onRemove={remove} />)
     expect(html).toContain('<h3 class="record-title">acme</h3>')
     expect(html).toContain('Organisation')
     expect(html).toContain('3 chosen repositories')
@@ -98,14 +99,14 @@ describe('a connection', () => {
   })
 
   it('asks to choose repositories until that is done', () => {
-    const html = renderToStaticMarkup(<ConnectionRow connection={{ ...connection, installations: [] }} onRemove={remove} />)
+    const html = renderToStaticMarkup(<ConnectionRow connection={{ ...connection, installations: [] }} onChooseRepositories={choose} onRemove={remove} />)
     expect(html).toContain('Not finished: choose which repositories the panel may see.')
     expect(html).toMatch(/<button[^>]*>Choose repositories<span class="visually-hidden"> of acme<\/span><\/button>/)
   })
 
   it('shows a problem GitHub reported', () => {
     const html = renderToStaticMarkup(
-      <ConnectionRow connection={{ ...connection, last_error: 'GitHub no longer accepts the connection.' }} onRemove={remove} />,
+      <ConnectionRow connection={{ ...connection, last_error: 'GitHub no longer accepts the connection.' }} onChooseRepositories={choose} onRemove={remove} />,
     )
     expect(html).toContain('data-tone="problem">GitHub no longer accepts the connection.</p>')
   })
@@ -129,7 +130,7 @@ describe('linked sites and repositories', () => {
     const html = renderToStaticMarkup(
       <ConnectionRow
         connection={{ ...connection, installations: [{ ...installation, sites: [site] }] }}
-        onRemove={remove}
+        onChooseRepositories={choose} onRemove={remove}
         onShowRepositories={() => undefined}
       />,
     )

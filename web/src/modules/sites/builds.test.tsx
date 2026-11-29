@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
+import { withQuery } from '../../shared/query/testing.tsx'
 import {
   checkVariables,
   confidenceLabel,
@@ -108,7 +109,7 @@ describe('build settings', () => {
 
   it('never puts a secret value into the dialog', () => {
     const html = renderToStaticMarkup(
-      <BuildSettingsDialog open site="blog" settings={settings} onOpenChange={() => {}} onSaved={async () => {}} />,
+      withQuery(<BuildSettingsDialog open site="blog" settings={settings} onOpenChange={() => {}} onSaved={async () => {}} />),
     )
     expect(html).toContain('Build settings')
     expect(html).not.toMatch(/Slugify|Regex|Docker|container/i)

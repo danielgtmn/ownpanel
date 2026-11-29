@@ -6,7 +6,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime } from '../../shared/format/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { FormDialog, PasswordField, StatusBadge } from '../../shared/ui/index.ts'
 import { cancelImport, continueImport, getImport, listImports } from './api.ts'
 import { mailKeys } from './queries.ts'
@@ -162,6 +162,15 @@ export function MailboxImports({
     refetchInterval: (query) => ((query.state.data ?? []).some(isActive) ? POLL_MS : false),
   })
   const [continuing, setContinuing] = useState<MailImport | null>(null)
+  const stopImport = useMutation({
+    mutationFn: (id: string) => cancelImport(target.domain, target.local_part, id),
+  })
+  // The password is sent once and not kept.
+  const resumeImport = useMutation({
+    mutationFn: ({ id, password }: { id: string; password: string }) =>
+      continueImport(target.domain, target.local_part, id, password),
+    gcTime: 0,
+  })
   const list = imports.status === 'success' ? imports.data : []
   const active = list.some(isActive)
 
@@ -182,7 +191,7 @@ export function MailboxImports({
       if (!yes) return
     }
     try {
-      await cancelImport(target.domain, target.local_part, job.id)
+      await stopImport.mutateAsync(job.id)
       if (!isFinished(job)) toast.success('The import was cancelled.')
     } catch (error) {
       toast.error(errorMessage(error))
@@ -192,7 +201,7 @@ export function MailboxImports({
 
   async function resume(password: string) {
     if (!continuing) return
-    await continueImport(target.domain, target.local_part, continuing.id, password)
+    await resumeImport.mutateAsync({ id: continuing.id, password })
     toast.success('The import goes on where it stopped.')
     setContinuing(null)
     await imports.refetch()

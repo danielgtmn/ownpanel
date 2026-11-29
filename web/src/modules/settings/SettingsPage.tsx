@@ -3,7 +3,7 @@ import { DialogClose } from '@ui-sdk/react/dialog'
 import { useState, type ReactNode } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useQuery, useQueryClient } from '../../shared/query/index.ts'
+import { useMutation, useQuery, useQueryClient } from '../../shared/query/index.ts'
 import {
   AddressPicker,
   ADDRESSES_PURPOSE,
@@ -56,6 +56,7 @@ function AddressesForm({ settings, onSaved, onDone }: { settings: PanelSettings;
   const [selected, setSelected] = useState(() => initialAddressSelection(settings))
   const [extra, setExtra] = useState<string[]>([])
   const [error, setError] = useState<string | undefined>()
+  const saveAddresses = useMutation({ mutationFn: saveSettings })
 
   async function save() {
     if (selected.length === 0) {
@@ -67,7 +68,7 @@ function AddressesForm({ settings, onSaved, onDone }: { settings: PanelSettings;
       return
     }
     try {
-      const result = await saveSettings({ server_ips: selected })
+      const result = await saveAddresses.mutateAsync({ server_ips: selected })
       onSaved(result.settings)
       announceSaved(result, 'Saved the server addresses.')
       onDone()

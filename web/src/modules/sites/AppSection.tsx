@@ -3,7 +3,7 @@ import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { errorMessage, isNotFound } from '../../shared/api/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { Section, StatusBadge } from '../../shared/ui/index.ts'
 import {
   appStateText,
@@ -257,18 +257,18 @@ function VersionControls({
   version: AppVersion
   onChanged: () => Promise<void>
 }) {
-  const [busy, setBusy] = useState(false)
+  const restartVersion = useMutation({ mutationFn: () => restartApp(site, version.version) })
+  const stopVersion = useMutation({ mutationFn: () => stopApp(site, version.version) })
+  const busy = restartVersion.isPending || stopVersion.isPending
   const stopped = version.stopped
 
   async function restart() {
-    setBusy(true)
     try {
-      await restartApp(site, version.version)
+      await restartVersion.mutateAsync()
       toast.success(stopped ? 'The app was started.' : 'The app was started again.')
     } catch (error) {
       toast.error(errorMessage(error))
     } finally {
-      setBusy(false)
       await onChanged()
     }
   }
@@ -281,14 +281,12 @@ function VersionControls({
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    setBusy(true)
     try {
-      await stopApp(site, version.version)
+      await stopVersion.mutateAsync()
       toast.success('The app was stopped.')
     } catch (error) {
       toast.error(errorMessage(error))
     } finally {
-      setBusy(false)
       await onChanged()
     }
   }

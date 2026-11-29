@@ -1,6 +1,7 @@
 import { Dialog } from '@ui-sdk/react/dialog'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
+import { withQuery } from '../../shared/query/testing.tsx'
 import { AliasDialog } from './AliasDialog.tsx'
 import { CreateMailboxDialog } from './MailboxDialogs.tsx'
 import { GrantForm, PersonalAccessPanel, SharedAccessPanel } from './MailboxSharing.tsx'
@@ -32,7 +33,7 @@ const base: Mailbox = {
 
 describe('sharing in the panel', () => {
   it('lists the people with access of a shared mailbox, with a hint when one does not count', () => {
-    const html = renderToStaticMarkup(<SharedAccessPanel mailbox={base} onMailboxChanged={done} />)
+    const html = renderToStaticMarkup(withQuery(<SharedAccessPanel mailbox={base} onMailboxChanged={done} />))
     expect(html).toContain('anna@example.com')
     expect(html).toContain('Read and write')
     expect(html).toContain('Read, Send as')
@@ -50,7 +51,7 @@ describe('sharing in the panel', () => {
       shared_with: [{ mailbox_id: '3', address: 'carl@example.com', display_name: '', rights: ['read'], active: true }],
       access_to: [{ mailbox_id: '7', address: 'info@example.com', kind: 'shared', rights: ['read', 'manage'], active: true }],
     }
-    const html = renderToStaticMarkup(<PersonalAccessPanel mailbox={personal} onMailboxChanged={done} />)
+    const html = renderToStaticMarkup(withQuery(<PersonalAccessPanel mailbox={personal} onMailboxChanged={done} />))
     expect(html).toContain('Has access to')
     expect(html).toContain('info@example.com')
     expect(html).toContain('Manage filters and out-of-office')

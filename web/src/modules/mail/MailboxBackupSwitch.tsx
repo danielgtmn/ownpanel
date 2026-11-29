@@ -1,6 +1,8 @@
 import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
 import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
 import { useState } from 'react'
+import { useMutation } from '../../shared/query/index.ts'
+import { setMailboxBackupExcluded } from './api.ts'
 import { changeMailboxBackup } from './backupExclusion.ts'
 import type { Mailbox } from './types.ts'
 
@@ -9,12 +11,17 @@ import type { Mailbox } from './types.ts'
 // (mailbox.backup_exclusion_offered).
 export function MailboxBackupSwitch({ mailbox, onChanged }: { mailbox: Mailbox; onChanged: () => Promise<void> }) {
   const [busy, setBusy] = useState(false)
+  const saveBackup = useMutation({
+    mutationFn: ({ id, excluded }: { id: string; excluded: boolean }) => setMailboxBackupExcluded(id, excluded),
+  })
   const excluded = mailbox.backup_excluded === true
 
   async function change(next: boolean) {
     setBusy(true)
     try {
-      await changeMailboxBackup(mailbox, next, onChanged)
+      await changeMailboxBackup(mailbox, next, onChanged, (excluded) =>
+        saveBackup.mutateAsync({ id: mailbox.id, excluded }),
+      )
     } finally {
       setBusy(false)
     }

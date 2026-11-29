@@ -8,8 +8,16 @@ import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
 import { Textarea } from '@ui-sdk/react/textarea'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
+import { useMutation } from '../../shared/query/index.ts'
 import { CopyIcon, FormDialog, PasswordField, StatusBadge, copyText } from '../../shared/ui/index.ts'
-import { testSettings, testTarget, type BackupPart, type BackupTarget, type TestResult } from './api.ts'
+import {
+  testSettings,
+  testTarget,
+  type BackupPart,
+  type BackupTarget,
+  type TargetSettings,
+  type TestResult,
+} from './api.ts'
 import { PartsChoice } from './PartsChoice.tsx'
 import {
   draftFromTarget,
@@ -375,6 +383,9 @@ function TargetForm({ target, atParts, onSubmit, onSavingChange }: FormProps) {
   const [errors, setErrors] = useState<DraftErrors>({})
   const [busy, setBusy] = useState<'test' | 'save' | null>(null)
   const [result, setResult] = useState<TestResult | null>(null)
+  const testStored = useMutation({ mutationFn: testTarget })
+  // The settings carry the password or key: not kept once the test is done.
+  const testEntered = useMutation({ mutationFn: (settings: TargetSettings) => testSettings(settings), gcTime: 0 })
 
   const settingsChanged =
     !editing || secretsEntered(draft) || JSON.stringify(settingsFromDraft({ ...draft, name: '' })) !== JSON.stringify(settingsFromDraft({ ...initial, name: '' }))
@@ -414,9 +425,9 @@ function TargetForm({ target, atParts, onSubmit, onSavingChange }: FormProps) {
           setErrors({ form: 'To test changed settings, enter the password or key again. Saving tests them too.' })
           return
         }
-        setResult(await testTarget(target.id))
+        setResult(await testStored.mutateAsync(target.id))
       } else {
-        setResult(await testSettings(settingsFromDraft(draft)))
+        setResult(await testEntered.mutateAsync(settingsFromDraft(draft)))
       }
     } catch (error) {
       setErrors({ form: errorMessage(error) })

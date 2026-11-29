@@ -104,12 +104,12 @@ export function markSetupComplete() {
 }
 
 export async function signOutNow(): Promise<void> {
-  await request<void>('/logout', { method: 'POST', silentUnauthorized: true })
+  await request<void>('/logout', { method: 'POST', silentUnauthorized: true, changesNoData: true })
   update(signedOut(null))
 }
 
 export async function signOutEverywhereNow(): Promise<void> {
-  await request<void>('/account/logout-everywhere', { method: 'POST', silentUnauthorized: true })
+  await request<void>('/account/logout-everywhere', { method: 'POST', silentUnauthorized: true, changesNoData: true })
   update(signedOut(null))
 }
 

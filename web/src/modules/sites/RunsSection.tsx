@@ -4,7 +4,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { clearQuery, useSearchParams } from '../../shared/routing/index.ts'
 import { ErrorState, ExternalIcon, FormDialog, LoadingState, Section, StatusBadge } from '../../shared/ui/index.ts'
 import {
@@ -353,9 +353,10 @@ function BuildControls({
   onStarted: (run: Run) => Promise<void>
 }) {
   const [editing, setEditing] = useState(false)
+  const buildSite = useMutation({ mutationFn: () => startBuild(site) })
   async function buildNow() {
     try {
-      const run = await startBuild(site)
+      const run = await buildSite.mutateAsync()
       toast.success(`Building ${site} from commit ${run.short_commit}.`)
       await onStarted(run)
     } catch (error) {
@@ -417,6 +418,7 @@ export function RunsSection({ site, app = false }: { site: string; app?: boolean
     refetchOnWindowFocus: true,
   })
   const settings = useQuery({ queryKey: ['sites', site, 'build-settings'], queryFn: () => getBuildSettings(site) })
+  const cancelBuild = useMutation({ mutationFn: (run: string) => cancelRun(site, run) })
   const query = useSearchParams()
   const [openId, setOpenId] = useState<string | null>(null)
   // A link to a run (from GitHub) opens it once.
@@ -432,7 +434,7 @@ export function RunsSection({ site, app = false }: { site: string; app?: boolean
 
   async function cancel(run: Run) {
     try {
-      const next = await cancelRun(site, run.id)
+      const next = await cancelBuild.mutateAsync(run.id)
       toast.success(next.status === 'cancelled' ? `The build of ${run.short_commit} is cancelled.` : 'Stopping the build…')
     } catch (error) {
       toast.error(errorMessage(error))

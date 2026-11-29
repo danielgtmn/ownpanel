@@ -13,6 +13,7 @@ import { Input } from '@ui-sdk/react/input'
 import { toast } from '@ui-sdk/react/toast'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
+import { useMutation } from '../../shared/query/index.ts'
 import { copyText } from '../../shared/ui/index.ts'
 import {
   acceptGitHostKey,
@@ -41,10 +42,15 @@ type Props = {
  */
 export function GitSourceDetails({ site, source, onChange, onSecret }: Props) {
   const steps = gitHostSteps(source.server)
+  const checkAccess = useMutation({ mutationFn: () => checkGitSource(site) })
+  const newDeployKey = useMutation({ mutationFn: () => replaceDeployKey(site) })
+  // Answers the new secret: shown once from onSecret, not kept here.
+  const newNotifySecret = useMutation({ mutationFn: () => replaceNotifySecret(site), gcTime: 0 })
+  const trustHostKey = useMutation({ mutationFn: (fingerprint: string) => acceptGitHostKey(site, fingerprint) })
 
   async function check() {
     try {
-      const result = await checkGitSource(site)
+      const result = await checkAccess.mutateAsync()
       if (!result.ok) {
         toast.error(result.source?.problem ?? "Couldn't reach the repository.")
       } else if (!result.branch_found) {
@@ -68,7 +74,7 @@ export function GitSourceDetails({ site, source, onChange, onSecret }: Props) {
     })
     if (!yes) return
     try {
-      await replaceDeployKey(site)
+      await newDeployKey.mutateAsync()
       toast.success('New deploy key made. Add it to the repository.')
     } catch (error) {
       toast.error(errorMessage(error))
@@ -86,7 +92,7 @@ export function GitSourceDetails({ site, source, onChange, onSecret }: Props) {
     })
     if (!yes) return
     try {
-      const state = await replaceNotifySecret(site)
+      const state = await newNotifySecret.mutateAsync()
       if (state.notify_secret) {
         onSecret({ secret: state.notify_secret, url: state.source?.notify_url ?? '', server: state.source?.server })
       }
@@ -105,7 +111,7 @@ export function GitSourceDetails({ site, source, onChange, onSecret }: Props) {
     })
     if (!yes) return
     try {
-      await acceptGitHostKey(site, fingerprint)
+      await trustHostKey.mutateAsync(fingerprint)
       toast.success(`The panel trusts the new server key of ${source.server}.`)
     } catch (error) {
       toast.error(errorMessage(error))
