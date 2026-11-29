@@ -283,10 +283,14 @@ type sieveDuplicateRec struct {
 // accountPrefRec: settings a person makes for their own mailbox that are
 // user data (not administered by the panel); the id is the storage id.
 // FreeBusyHidden: others in the organisation cannot see when the person is
-// busy (G5a).
+// busy (G5a). ScheduleDefault: the id of the own calendar new invitations
+// go to ("" for the usual one); InvitationMailOff: no notification mail
+// for invitations inside the organisation (on by default, G5b-1b).
 type accountPrefRec struct {
-	ID             string `db:"id,id"`
-	FreeBusyHidden bool   `db:"free_busy_hidden"`
+	ID                string `db:"id,id"`
+	FreeBusyHidden    bool   `db:"free_busy_hidden"`
+	ScheduleDefault   string `db:"schedule_default"`
+	InvitationMailOff bool   `db:"invitation_mail_off"`
 }
 
 // schedJobRec is a scheduling job between mailboxes (G5b): written in the

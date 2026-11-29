@@ -160,7 +160,8 @@ func (s *Store) SetDAVShares(ctx context.Context, owner, coll string, specs []DA
 		want[sp.Receiver] = sp.Access
 	}
 	return s.write(ctx, func(tx *repos, _ *changes) error {
-		n, err := tx.davCollections.Count(ctx, ablage.And(ablage.Eq("id", coll), ablage.Eq("storage_id", owner)))
+		// The scheduling inbox is never shared.
+		n, err := tx.davCollections.Count(ctx, ablage.And(ablage.Eq("id", coll), ablage.Eq("storage_id", owner), ablage.Ne("kind", KindScheduleInbox)))
 		if err != nil {
 			return err
 		}
