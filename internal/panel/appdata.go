@@ -485,10 +485,22 @@ func (s *Service) RestoreSiteAppData(ctx context.Context, a Actor, name string, 
 	cancel()
 	<-done
 	<-done
+	// The app service's own answer (it refused the data, e.g. it does not
+	// fit) is the reason: the target and the check then only saw their
+	// pipe closed.
+	var serviceAnswer *apps.Error
+	answered := errors.As(rerr, &serviceAnswer)
 	switch {
 	case rerr == nil:
 	case ctx.Err() != nil:
 		return AppData{}, ctx.Err()
+	case answered:
+		s.record(ctx, a, "site.app-data-restore-failed", site.Name, t.Name)
+		if !a.administers() {
+			slog.Warn("restoring the data of an app failed", "site", site.Name, "err", rerr)
+			return AppData{}, &Error{Kind: KindOf(dataError(rerr)), Msg: dataMessage(a, rerr.Error()), Err: rerr}
+		}
+		return AppData{}, dataError(rerr)
 	case childErr != nil && worker.CodeOf(childErr) == worker.CodeNotFound:
 		if site.BackupExcluded {
 			return AppData{}, errorf(NotFound, "the data of this app is not in that backup: the site is left out of backups")

@@ -30,6 +30,9 @@ type dataRunner struct {
 	removed  []string
 	// busy: how many RemoveData calls answer "busy" first.
 	busy int
+	// refuse: RestoreData stops reading after a few bytes and answers
+	// with this (as the app service does when the data does not fit).
+	refuse *apps.Error
 }
 
 func newDataRunner(r *fakeRunner) *dataRunner {
@@ -98,6 +101,13 @@ func (d *dataRunner) RemoveData(_ context.Context, app string) error {
 }
 
 func (d *dataRunner) RestoreData(_ context.Context, app string, r io.Reader) (apps.Data, error) {
+	d.dmu.Lock()
+	refuse := d.refuse
+	d.dmu.Unlock()
+	if refuse != nil {
+		io.ReadFull(r, make([]byte, 10))
+		return apps.Data{}, refuse
+	}
 	b, err := io.ReadAll(r)
 	if err != nil {
 		return apps.Data{}, &apps.Error{Status: 400, Message: "the data is not readable: " + err.Error()}
@@ -488,5 +498,38 @@ func TestAppDataMessagesForOwners(t *testing.T) {
 		if got := dataMessage(bobActor, msg); !strings.Contains(got, want) || strings.Contains(got, "/run") {
 			t.Errorf("%q → %q", msg, got)
 		}
+	}
+}
+
+// When the app service refuses the data (it does not fit), that is what
+// the person is told, not that the backup target failed (found in the
+// re-test of #147).
+func TestRestoreAppDataRefusedByTheAppService(t *testing.T) {
+	svc, dr, dt, target, set := dataBackupService(t)
+	ctx := context.Background()
+	dt.rows = []BackupAppDataRow{{Snapshot: "20990101T030000Z-0001", SnapshotTime: time.Now().Add(time.Hour), Files: 1, Bytes: 1, Key: set.ID}}
+	big := &tar.Header{Name: "big", Typeflag: tar.TypeReg, Mode: 0o644, Size: 1 << 20}
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	top := "app-data/acme"
+	tw.WriteHeader(&tar.Header{Name: top + "/", Typeflag: tar.TypeDir, Mode: 0o700})
+	tw.WriteHeader(&tar.Header{Name: top + "/files/", Typeflag: tar.TypeDir, Mode: 0o777})
+	big.Name = top + "/files/big"
+	tw.WriteHeader(big)
+	tw.Write(make([]byte, 1<<20))
+	tw.WriteHeader(&tar.Header{Name: top + "/format-1", Typeflag: tar.TypeReg, Mode: 0o600})
+	tw.WriteHeader(&tar.Header{Name: top + "/key-" + set.ID, Typeflag: tar.TypeReg, Mode: 0o600})
+	tw.WriteHeader(&tar.Header{Name: top + "/owners", Typeflag: tar.TypeReg, Mode: 0o600})
+	tw.Close()
+	dt.streams["20990101T030000Z-0001"] = b.Bytes()
+	dr.dmu.Lock()
+	dr.refuse = &apps.Error{Status: 400, Message: "the data does not fit within the app's limit (it needs room next to the data the app has now until it replaces it)"}
+	dr.dmu.Unlock()
+	_, err := svc.RestoreSiteAppData(ctx, admin, "acme", RestoreAppDataInput{Target: target, Backup: "20990101T030000Z-0001"})
+	if err == nil || !strings.Contains(err.Error(), "does not fit") {
+		t.Fatalf("err %v", err)
+	}
+	if acts := activities(t, svc, "site.app-data-restore-failed"); len(acts) != 1 {
+		t.Errorf("activity %+v", acts)
 	}
 }
