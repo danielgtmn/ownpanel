@@ -98,6 +98,7 @@ var refusedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("2001:db8::/32"),
 	netip.MustParsePrefix("2002::/16"), // 6to4 embeds IPv4
 	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("::/96"), // IPv4-compatible (deprecated): embeds IPv4
 }
 
 // PublicAddress tells whether a is an address on the internet: not

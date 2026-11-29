@@ -476,27 +476,73 @@ func TestRefresh(t *testing.T) {
 	if status, _ := e.refresh(other, t2.Refresh); status != 400 {
 		t.Fatalf("other program: %d", status)
 	}
-	// A concurrent refresh with the old token within 30 s still works.
+	// A concurrent refresh with the old token within 30 s works once, and
+	// the tokens of the first refresh lose: only one chain lives on.
 	e.clk.add(10 * time.Second)
 	status, t3 := e.refresh(id, tk.Refresh)
 	if status != 200 {
 		t.Fatalf("reuse within grace: %d %+v", status, t3)
 	}
-	// After the grace the reuse ends the whole grant.
-	e.clk.add(oauth.RefreshGrace)
-	if status, t4 := e.refresh(id, tk.Refresh); status != 400 || t4.Error != "invalid_grant" {
-		t.Fatalf("reuse after grace: %d %+v", status, t4)
+	if status, _ := e.mcpStatus(t3.Access); status != 200 {
+		t.Fatalf("access of the surviving chain: %d", status)
 	}
-	for _, a := range []string{t2.Access, t3.Access} {
-		if status, _ := e.mcpStatus(a); status != 401 {
-			t.Fatalf("access after the grant ended: %d", status)
-		}
+	// Using a token of the losing chain ends the whole grant.
+	if status, _ := e.mcpStatus(t2.Access); status != 401 {
+		t.Fatalf("access of the losing chain: %d", status)
 	}
-	if status, _ := e.refresh(id, t3.Refresh); status != 400 {
-		t.Fatalf("refresh after the grant ended: %d", status)
+	if status, _ := e.mcpStatus(t3.Access); status != 401 {
+		t.Fatalf("grant still alive after the losing chain was used: %d", status)
 	}
-	if evs := e.events(oauth.EventRevoked); len(evs) != 1 || !strings.Contains(evs[0].Detail, "used twice") {
+	if evs := e.events(oauth.EventRevoked); len(evs) != 1 || !strings.Contains(evs[0].Detail, "concurrent refresh") {
 		t.Fatalf("%+v", evs)
+	}
+
+	e.cookie = ""
+	// The losing chain's refresh token ends the grant too.
+	id, tk = e.connect("Claude", "read")
+	_, a2 := e.refresh(id, tk.Refresh)
+	_, a3 := e.refresh(id, tk.Refresh)
+	if status, _ := e.refresh(id, a2.Refresh); status != 400 {
+		t.Fatalf("refresh of the losing chain: %d", status)
+	}
+	if status, _ := e.mcpStatus(a3.Access); status != 401 {
+		t.Fatalf("grant alive after the losing refresh token: %d", status)
+	}
+
+	// Only one reuse within the grace: a third use ends the grant.
+	id, tk = e.connect("Claude", "read")
+	e.refresh(id, tk.Refresh)
+	_, b3 := e.refresh(id, tk.Refresh)
+	if status, _ := e.refresh(id, tk.Refresh); status != 400 {
+		t.Fatalf("third use: %d", status)
+	}
+	if status, _ := e.mcpStatus(b3.Access); status != 401 {
+		t.Fatalf("grant alive after a third use: %d", status)
+	}
+
+	// A reuse within the grace after the first chain went on ends it.
+	id, tk = e.connect("Claude", "read")
+	_, c2 := e.refresh(id, tk.Refresh)
+	_, c3 := e.refresh(id, c2.Refresh)
+	if status, _ := e.refresh(id, tk.Refresh); status != 400 {
+		t.Fatalf("reuse after the chain went on: %d", status)
+	}
+	if status, _ := e.mcpStatus(c3.Access); status != 401 {
+		t.Fatalf("grant alive: %d", status)
+	}
+
+	// After the grace the reuse ends the whole grant.
+	id, tk = e.connect("Claude", "read")
+	_, d2 := e.refresh(id, tk.Refresh)
+	e.clk.add(oauth.RefreshGrace + time.Second)
+	if status, d4 := e.refresh(id, tk.Refresh); status != 400 || d4.Error != "invalid_grant" {
+		t.Fatalf("reuse after grace: %d %+v", status, d4)
+	}
+	if status, _ := e.mcpStatus(d2.Access); status != 401 {
+		t.Fatalf("access after the grant ended: %d", status)
+	}
+	if status, _ := e.refresh(id, d2.Refresh); status != 400 {
+		t.Fatalf("refresh after the grant ended: %d", status)
 	}
 	e.cookie = "" // the session ended meanwhile
 	// Revoking a refresh token (RFC 7009) ends its grant.

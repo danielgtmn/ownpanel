@@ -21,10 +21,15 @@ type pending struct {
 	selfReported bool
 	host         string
 	redirectURI  string
-	state        string
-	challenge    string
-	resource     string
-	expires      time.Time
+	// redirectGiven: the request named redirectURI (else it was the one
+	// registered address).
+	redirectGiven bool
+	state         string
+	challenge     string
+	resource      string
+	network       string // config.Network of the browser that started it
+	created       time.Time
+	expires       time.Time
 }
 
 // Errors of the consent page (package account maps them to answers).
@@ -90,21 +95,12 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		back("invalid_target", "tokens are issued for "+Resource(dir)+" only")
 		return
 	}
-	p := &pending{client: c, redirectURI: redirect, state: q.Get("state"), challenge: q.Get("code_challenge"), resource: resource,
-		expires: s.o.Now().Add(RequestTTL)}
+	now := s.o.Now()
+	p := &pending{client: c, redirectURI: redirect, redirectGiven: q.Get("redirect_uri") != "", state: q.Get("state"),
+		challenge: q.Get("code_challenge"), resource: resource, network: config.Network(ip), created: now, expires: now.Add(RequestTTL)}
 	p.name, p.selfReported, p.host = describeClient(c, redirect)
 	id := newSecret("")
-	s.mu.Lock()
-	s.sweepLocked(s.o.Now())
-	full := len(s.pending) >= maxPending
-	if !full {
-		s.pending[hash(id)] = p
-	}
-	s.mu.Unlock()
-	if full {
-		page(w, http.StatusServiceUnavailable, "Too many connection requests right now. Try again later.")
-		return
-	}
+	s.addPending(hash(id), p)
 	http.Redirect(w, r, ConsentPagePath+"?"+url.Values{ConsentPageQueryParam: {id}}.Encode(), http.StatusSeeOther)
 }
 
@@ -198,6 +194,58 @@ type RequestView struct {
 	Expires      time.Time
 }
 
+// addPending keeps a request. A network has at most MaxPendingPerNetwork
+// waiting and all together at most maxPending: beyond that the oldest
+// (of the network, else of all) makes room, so a flood cannot lock others
+// out for the request's lifetime.
+func (s *Server) addPending(key string, p *pending) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sweepLocked(p.created)
+	var mine []string
+	for k, q := range s.pending {
+		if q.network == p.network {
+			mine = append(mine, k)
+		}
+	}
+	if len(mine) >= MaxPendingPerNetwork {
+		s.dropOldestLocked(mine)
+	}
+	if len(s.pending) >= maxPending {
+		s.dropOldestLocked(nil)
+	}
+	s.pending[key] = p
+}
+
+// dropOldestLocked removes the oldest pending request among keys (nil:
+// all).
+func (s *Server) dropOldestLocked(keys []string) {
+	if keys == nil {
+		for k := range s.pending {
+			keys = append(keys, k)
+		}
+	}
+	oldest := ""
+	for _, k := range keys {
+		if oldest == "" || s.pending[k].created.Before(s.pending[oldest].created) {
+			oldest = k
+		}
+	}
+	delete(s.pending, oldest)
+}
+
+// pendingClients are the programs with an authorization request waiting
+// (not to be evicted from the program table meanwhile).
+func (s *Server) pendingClients() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, p := range s.pending {
+		out = append(out, p.client.ID)
+	}
+	return out
+}
+
 func (s *Server) lookup(id string) (*pending, bool) {
 	if id == "" || len(id) > 64 {
 		return nil, false
@@ -226,41 +274,55 @@ func (s *Server) Request(id string) (RequestView, bool) {
 // either way, except when a refusal of the server leaves it for another
 // try (ErrNotAllowed, ErrTooMany).
 func (s *Server) Decide(ctx context.Context, id string, m *config.Mailbox, accept bool, rights Rights) (string, error) {
-	p, ok := s.lookup(id)
+	// Taken out at once, so two answers at the same time cannot both
+	// create a grant; put back when the server refuses.
+	p, ok := s.take(id)
 	if !ok {
 		return "", ErrRequestGone
+	}
+	putBack := func() {
+		s.mu.Lock()
+		s.pending[hash(id)] = p
+		s.mu.Unlock()
 	}
 	dir := s.o.Backend.Directory()
 	iss := Issuer(dir)
 	if !accept {
-		s.forget(id)
 		return withQuery(p.redirectURI, url.Values{"error": {"access_denied"}, "error_description": {"the person did not allow it"},
 			"state": {p.state}, "iss": {iss}}), nil
 	}
-	if m.Shared() || m.PasswordHash == "" {
-		return "", ErrNotAllowed
-	}
-	if !dir.MayUseAI(m) {
+	if m.Shared() || m.PasswordHash == "" || !dir.MayUseAI(m) {
+		putBack()
 		return "", ErrNotAllowed
 	}
 	code := newSecret(codePrefix)
 	now := s.o.Now()
 	g := storage.MCPGrant{ClientID: p.client.ID, StorageID: m.StorageID, Credential: Fingerprint(m.PasswordHash),
 		Rights: int(rights.Normalize()), Name: p.name, SelfReported: p.selfReported, Host: p.host, RedirectURI: p.redirectURI,
-		Challenge: p.challenge, Resource: p.resource, Created: now}
+		RedirectGiven: p.redirectGiven, Challenge: p.challenge, Resource: p.resource, Created: now}
 	err := s.o.Backend.Store().CreateMCPGrant(ctx, &g, hash(code), now.Add(CodeTTL), MaxGrants)
 	if errors.Is(err, storage.ErrMCPGrantsFull) {
+		putBack()
 		return "", ErrTooMany
 	}
 	if err != nil {
+		putBack()
 		return "", err
 	}
-	s.forget(id)
 	return withQuery(p.redirectURI, url.Values{"code": {code}, "state": {p.state}, "iss": {iss}}), nil
 }
 
-func (s *Server) forget(id string) {
+// take removes and returns a request that has not expired.
+func (s *Server) take(id string) (*pending, bool) {
+	if id == "" || len(id) > 64 {
+		return nil, false
+	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.pending[hash(id)]
 	delete(s.pending, hash(id))
-	s.mu.Unlock()
+	if !ok || !s.o.Now().Before(p.expires) {
+		return nil, false
+	}
+	return p, true
 }

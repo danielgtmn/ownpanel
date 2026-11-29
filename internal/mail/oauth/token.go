@@ -98,7 +98,7 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case g.ClientID != id:
 				bad = "The code was issued to another program."
-			case redirect != "" && redirect != g.RedirectURI:
+			case (redirect != "" || g.RedirectGiven) && redirect != g.RedirectURI:
 				bad = "redirect_uri differs from the one of the authorization request."
 			case !verifierOK(verifier, g.Challenge):
 				bad = "The code_verifier does not match the code_challenge."
@@ -250,6 +250,10 @@ func (s *Server) Verify(ctx context.Context, token string) (Access, error) {
 	st := s.o.Backend.Store()
 	now := s.o.Now()
 	g, ok, err := st.MCPAccess(ctx, hash(token), now)
+	if errors.Is(err, storage.ErrMCPReused) {
+		s.revokedEvent(g, "", "a token replaced by a concurrent refresh was used")
+		return Access{}, ErrInvalidToken
+	}
 	if err != nil {
 		return Access{}, err
 	}
