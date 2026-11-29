@@ -262,3 +262,22 @@ func TestDropLeavesARestoreAlone(t *testing.T) {
 		t.Errorf("after RemoveRestore: %s", got)
 	}
 }
+
+// Pack writes entries in the order Check requires and backup targets keep:
+// "x" and what is in it before "x-y" and "x.y" ('/' sorts lowest).
+func TestPackOrder(t *testing.T) {
+	files := t.TempDir()
+	for _, d := range []string{"x", "x/z", "x.y", "x-y/q"} {
+		os.MkdirAll(filepath.Join(files, d), 0o755)
+	}
+	for _, f := range []string{"x/a", "x.y/b", "x-y/c", "x0"} {
+		write(t, filepath.Join(files, f), f)
+	}
+	data, _ := pack(t, files, PackOptions{Key: "k"})
+	all := names(t, data)
+	for i := 1; i < len(all); i++ {
+		if cmpPath(strings.TrimSuffix(all[i-1], "/"), strings.TrimSuffix(all[i], "/")) >= 0 {
+			t.Errorf("%q before %q", all[i-1], all[i])
+		}
+	}
+}

@@ -36,6 +36,7 @@ import (
 	"archive/tar"
 	"bufio"
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -256,6 +257,11 @@ type checker struct {
 	st     Stats
 	wrote  bool
 	format bool
+	// last is the entry below files/ before this one (seen: there was
+	// one); lastFile that it was a file (a report of the same name may
+	// withdraw it).
+	last           string
+	seen, lastFile bool
 }
 
 // CheckTar is Check on a tar stream that is read already: first, if not
@@ -407,8 +413,16 @@ func (c *checker) entry(hdr *tar.Header, rel string) error {
 	if !ValidRel(rel) || (strings.HasSuffix(hdr.Name, "/") && hdr.Typeflag != tar.TypeDir) {
 		return errors.New("the data of the app holds an entry with a name that is not allowed")
 	}
+	// Strictly in tree order: a backup target keeps entries so, and a
+	// name twice could stand for two things.
+	reason, skipped := hdr.PAXRecords[PAXSkipped]
+	withdraws := skipped && c.lastFile && rel == c.last
+	if c.seen && !withdraws && cmpPath(c.last, rel) >= 0 {
+		return errors.New("the data of the app is not in order")
+	}
+	c.last, c.seen, c.lastFile = rel, true, !skipped && hdr.Typeflag == tar.TypeReg
 	name := FileName(c.o.To, rel)
-	if reason, ok := hdr.PAXRecords[PAXSkipped]; ok {
+	if skipped {
 		if hdr.Size != 0 {
 			return errors.New("the data of the app holds a report that is not valid")
 		}
@@ -479,6 +493,25 @@ type zeros struct{}
 func (zeros) Read(b []byte) (int, error) {
 	clear(b)
 	return len(b), nil
+}
+
+// cmpPath is internal/backup/repo's order of paths, the order Pack writes
+// entries in: segment by segment, a folder right before what is in it
+// ("a", "a/b", "a.b"); bytes compared with '/' lowest.
+func cmpPath(a, b string) int {
+	for i := 0; i < min(len(a), len(b)); i++ {
+		if a[i] == b[i] {
+			continue
+		}
+		if a[i] == '/' {
+			return -1
+		}
+		if b[i] == '/' {
+			return 1
+		}
+		return cmp.Compare(a[i], b[i])
+	}
+	return cmp.Compare(len(a), len(b))
 }
 
 // cleanReason keeps a report short and plain.

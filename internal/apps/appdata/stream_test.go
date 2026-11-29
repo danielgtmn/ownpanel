@@ -3,7 +3,6 @@ package appdata
 import (
 	"archive/tar"
 	"bytes"
-	"cmp"
 	"errors"
 	"io"
 	"strings"
@@ -141,6 +140,12 @@ func TestCheckRefuses(t *testing.T) {
 		"bad key":      append(head("acme"), entry{name: "app-data/acme/format-1", typ: tar.TypeReg}, entry{name: "app-data/acme/key-A/B", typ: tar.TypeReg}, entry{name: "app-data/acme/owners", typ: tar.TypeReg}),
 		"broken off":   append(head("acme"), entry{name: "app-data/acme/format-1", typ: tar.TypeReg}, entry{name: "app-data/acme/owners", typ: tar.TypeReg, pax: map[string]string{PAXSkipped: SkipBrokeOff}}),
 		"after owners": append(head("acme"), entry{name: "app-data/acme/format-1", typ: tar.TypeReg}, entry{name: "app-data/acme/x", typ: tar.TypeReg}),
+		// Strictly in tree order (#147 re-check L-a).
+		"twice":        whole("acme", "", file("x"), file("x")),
+		"out of order": whole("acme", "", file("b"), file("a")),
+		"dir after":    whole("acme", "", file("a.b"), entry{name: "app-data/acme/files/a/", typ: tar.TypeDir}),
+		"report twice": whole("acme", "", entry{name: "app-data/acme/files/p", typ: tar.TypeReg, pax: map[string]string{PAXSkipped: SkipSpecial}},
+			entry{name: "app-data/acme/files/p", typ: tar.TypeReg, pax: map[string]string{PAXSkipped: SkipSpecial}}),
 	} {
 		var out bytes.Buffer
 		if _, err := Check(bytes.NewReader(stream(t, entries...)), tar.NewWriter(&out), CheckOptions{From: "acme", To: "acme", KeepSkipped: true}); err == nil {
@@ -149,6 +154,12 @@ func TestCheckRefuses(t *testing.T) {
 	}
 	if _, err := Check(strings.NewReader("not a tar"), tar.NewWriter(io.Discard), CheckOptions{From: "acme", To: "acme"}); err == nil {
 		t.Error("garbage accepted")
+	}
+	// A report right after a file of its name withdraws it; that is in order.
+	ok := whole("acme", "", entry{name: "app-data/acme/files/a/", typ: tar.TypeDir}, file("a/x"), file("a.b"),
+		entry{name: "app-data/acme/files/a.b", typ: tar.TypeReg, pax: map[string]string{PAXSkipped: SkipChanged}}, file("b"))
+	if _, err := Check(bytes.NewReader(stream(t, ok...)), tar.NewWriter(io.Discard), CheckOptions{From: "acme", To: "acme", KeepSkipped: true}); err != nil {
+		t.Errorf("in order: %v", err)
 	}
 }
 
@@ -179,28 +190,12 @@ func TestCheckBrokeOff(t *testing.T) {
 	}
 }
 
-// cmpPath is internal/backup/repo's order of paths: a folder before what
-// is in it, "/" before every other byte.
-func cmpPath(a, b string) int {
-	for i := 0; i < min(len(a), len(b)); i++ {
-		if a[i] == b[i] {
-			continue
-		}
-		if a[i] == '/' {
-			return -1
-		}
-		if b[i] == '/' {
-			return 1
-		}
-		return cmp.Compare(a[i], b[i])
-	}
-	return cmp.Compare(len(a), len(b))
-}
-
 // The entries of an app come in the order a backup target keeps them,
 // also next to an app whose name starts with this one's.
 func TestStreamOrder(t *testing.T) {
 	var all []string
+	// ("shop.x" cannot be an app; names with "." and "-" below files/
+	// are in TestPackOrder.)
 	for _, app := range []string{"shop", "shop-api"} {
 		var b bytes.Buffer
 		if err := Empty(&b, app, "k"); err != nil {

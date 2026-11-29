@@ -117,7 +117,9 @@ type packer struct {
 	// left out beyond MaxReports; cut that the entry budget ended the walk;
 	// lostOwners the owners not kept.
 	reports, unreported, lostOwners int
-	cut, crowdedTop                 bool
+	// long counts the entries left out for a path too long.
+	long            int
+	cut, crowdedTop bool
 }
 
 // incomplete says what was left out as a whole ("" for nothing).
@@ -128,6 +130,9 @@ func (p *packer) incomplete() string {
 	}
 	if p.cut {
 		parts = append(parts, "entries beyond the budget left out")
+	}
+	if p.long > 0 {
+		parts = append(parts, fmt.Sprintf("%d entries with a path too long left out", p.long))
 	}
 	if p.unreported > 0 {
 		parts = append(parts, fmt.Sprintf("%d more entries left out", p.unreported))
@@ -177,6 +182,8 @@ func stamp(ts unix.Timespec) time.Time { return time.Unix(ts.Sec, ts.Nsec) }
 // tree order.
 func (p *packer) walk(fd int, rel string, names []string) error {
 	slices.Sort(names)
+	// A name twice (a folder changing while it was read) is one entry.
+	names = slices.Compact(names)
 	for _, name := range names {
 		if p.cut {
 			return nil
@@ -185,10 +192,10 @@ func (p *packer) walk(fd int, rel string, names []string) error {
 		if rel != "" {
 			child = rel + "/" + name
 		}
-		if len(child) > MaxPath || strings.ContainsRune(name, 0) {
-			if err := p.skip(safeName(child), SkipLong); err != nil {
-				return err
-			}
+		if len(child) > MaxPath || !ValidRel(child) {
+			// Counted, not reported: a shortened name would not be in
+			// the stream's order.
+			p.long++
 			continue
 		}
 		var st unix.Stat_t
@@ -219,15 +226,6 @@ func (p *packer) walk(fd int, rel string, names []string) error {
 		}
 	}
 	return nil
-}
-
-// safeName is a name too long for the stream, cut so it can be reported.
-func safeName(s string) string {
-	s = strings.ReplaceAll(s, "\x00", "?")
-	if len(s) > 200 {
-		s = s[:200]
-	}
-	return strings.Trim(s, "/")
 }
 
 func reason(err error) string {
