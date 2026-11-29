@@ -74,6 +74,7 @@ func (r *buildRun) handOver(ctx context.Context) (BuildResult, error) {
 		return res, err
 	}
 	if r.req.App.record {
+		defer r.s.appInFlight(r.spec.Site, r.req.App.Version)()
 		if b, err := src.Get(ctx, r.spec.ID); err == nil {
 			r.s.makeRoomForImage(ctx, r.spec.Site, b.ImageArchiveBytes)
 		}

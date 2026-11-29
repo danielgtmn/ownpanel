@@ -128,6 +128,10 @@ type appSites struct {
 	// draining: "site/version" → until when an old version keeps running.
 	draining map[string]time.Time
 	previews map[string]*appPreview // "site/version"
+	// inFlight: "site/version" of builds whose image is being handed over
+	// and recorded; the app service may keep the image before the
+	// version's release and row exist.
+	inFlight map[string]bool
 	// started is when this panel started: previews it finds running are
 	// let go after appPreviewIdle from then.
 	started time.Time
@@ -152,6 +156,7 @@ func (a *appSites) init() {
 		a.switching = map[string]string{}
 		a.draining = map[string]time.Time{}
 		a.previews = map[string]*appPreview{}
+		a.inFlight = map[string]bool{}
 		a.started = time.Now()
 	}
 }
@@ -177,7 +182,7 @@ func (s *Service) appBusy(site, version string, now time.Time) bool {
 	s.appSites.mu.Lock()
 	defer s.appSites.mu.Unlock()
 	s.appSites.init()
-	if s.appSites.switching[site] == version {
+	if s.appSites.switching[site] == version || s.appSites.inFlight[appKey(site, version)] {
 		return true
 	}
 	if until, ok := s.appSites.draining[appKey(site, version)]; ok {
@@ -367,9 +372,27 @@ func (s *Service) withApp(ctx context.Context, views ...*Site) {
 	}
 }
 
+// appInFlight marks a version whose image is being handed over as busy
+// (appBusy), so nothing removes its image before it is recorded; the
+// returned function ends that.
+func (s *Service) appInFlight(site, version string) func() {
+	s.appSites.mu.Lock()
+	s.appSites.init()
+	s.appSites.inFlight[appKey(site, version)] = true
+	s.appSites.mu.Unlock()
+	return func() {
+		s.appSites.mu.Lock()
+		delete(s.appSites.inFlight, appKey(site, version))
+		s.appSites.mu.Unlock()
+	}
+}
+
 // appVersionAdded records the version an app build handed over: the
-// release and the row. Without a port of its own the app listens on 8080.
+// release and the row, under the site's lock. Without a port of its own
+// the app listens on 8080.
 func (s *Service) appVersionAdded(ctx context.Context, site, version, tag string, img AppImage) error {
+	unlock := s.appLock(site)
+	defer unlock()
 	port := appDefaultPort
 	if len(img.Ports) > 0 && img.Ports[0] > 0 && img.Ports[0] < 65536 {
 		port = img.Ports[0]
@@ -984,11 +1007,7 @@ func (s *Service) reconcileApps(ctx context.Context) error {
 				if !ok {
 					continue
 				}
-				if _, site := appSites[app]; !site {
-					_ = r.Remove(ctx, app, ver)
-				} else if !s.deploys.HasRelease(app, ver) && !s.appBusy(app, ver, now) {
-					_ = r.Remove(ctx, app, ver)
-				}
+				s.removeStrayImage(ctx, r, app, ver, now)
 			}
 		}
 	}
@@ -996,6 +1015,25 @@ func (s *Service) reconcileApps(ctx context.Context) error {
 		return s.syncSaved(ctx)
 	}
 	return nil
+}
+
+// removeStrayImage removes the kept image of a version whose site or
+// release is gone. It decides under the site's lock: a build may be
+// handing the version over and recording it right now.
+func (s *Service) removeStrayImage(ctx context.Context, r AppRunner, app, ver string, now time.Time) {
+	unlock := s.appLock(app)
+	defer unlock()
+	if s.appBusy(app, ver, now) {
+		return
+	}
+	if site, err := s.store.Site(ctx, app); err == nil && site.Kind == store.SiteKindApp && s.deploys.HasRelease(app, ver) {
+		return
+	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return
+	}
+	if err := r.Remove(ctx, app, ver); err != nil {
+		slog.Warn("removing the image of a version that is no longer kept", "app", app, "version", ver, "err", err)
+	}
 }
 
 func (s *Service) reconcileApp(ctx context.Context, r AppRunner, site string, set store.SiteApp,
@@ -1016,7 +1054,7 @@ func (s *Service) reconcileApp(ctx context.Context, r AppRunner, site string, se
 	cur := s.deploys.Current(site)
 	for ver, row := range rows {
 		switch {
-		case !s.deploys.HasRelease(site, ver) && ver != switching:
+		case !s.deploys.HasRelease(site, ver) && !s.appBusy(site, ver, now):
 			if err := r.Remove(ctx, site, ver); err != nil {
 				slog.Warn("removing an app version that is no longer kept", "site", site, "version", ver, "err", err)
 				continue

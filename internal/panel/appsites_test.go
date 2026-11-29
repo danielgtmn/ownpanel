@@ -32,6 +32,8 @@ type fakeRunner struct {
 	down      bool
 	nextPort  int
 	calls     []string
+	// onLoad runs after an image was kept, before LoadImage answers.
+	onLoad func(app, version string)
 }
 
 func newFakeRunner() *fakeRunner {
@@ -90,10 +92,14 @@ func (f *fakeRunner) LoadImage(_ context.Context, app, version string, r io.Read
 		return apps.Image{}, &apps.Error{Status: http.StatusBadRequest, Message: err.Error()}
 	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.call("load " + app + "/" + version)
 	f.kept[app+"/"+version] = info.ID
 	f.sizes[info.ID] = info.Bytes
+	onLoad := f.onLoad
+	f.mu.Unlock()
+	if onLoad != nil {
+		onLoad(app, version)
+	}
 	return apps.Image{ID: info.ID, Bytes: info.Bytes, Kept: []string{app + "/" + version}}, nil
 }
 
@@ -626,5 +632,28 @@ func TestReconcileWaitsForSwitch(t *testing.T) {
 		if row, _ := svc.store.AppVersion(ctx, "acme", v); row.State != store.AppVersionReady {
 			t.Errorf("%s: %+v", v, row)
 		}
+	}
+}
+
+// M1: the reconcile loop runs while a build's image is handed over (kept
+// by the app service, but no release or row yet): the new version and its
+// image survive.
+func TestReconcileDuringHandOver(t *testing.T) {
+	svc, runner, _ := appSiteService(t)
+	ctx := context.Background()
+	runner.onLoad = func(app, version string) {
+		if err := svc.reconcileApps(ctx); err != nil {
+			t.Errorf("reconcile: %v", err)
+		}
+	}
+	v1, err := buildApp(t, svc, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !runner.keeps("acme", v1) || !runner.running("acme", v1) || svc.deploys.Current("acme") != v1 {
+		t.Fatal("the version was removed while it was handed over")
+	}
+	if _, err := svc.store.AppVersion(ctx, "acme", v1); err != nil {
+		t.Fatal(err)
 	}
 }
