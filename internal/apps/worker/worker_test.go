@@ -191,8 +191,8 @@ func (f *fakeRuntime) PrepareData(_ context.Context, dir string, idBase int64) e
 	return nil
 }
 
-func (f *fakeRuntime) PackData(_ context.Context, files, app string, _ int64, w io.Writer) error {
-	return appdata.Pack(w, files, app, 0)
+func (f *fakeRuntime) PackData(_ context.Context, files, app string, _ int64, o appdata.PackOptions, w io.Writer) error {
+	return appdata.Pack(w, files, app, 0, o)
 }
 
 func (f *fakeRuntime) UnpackData(_ context.Context, dir, app string, _ int64, r io.Reader) error {

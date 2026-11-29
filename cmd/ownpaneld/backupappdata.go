@@ -152,7 +152,7 @@ func restoreAppDataFrom(ctx context.Context, c *apps.Client, r io.Reader, from, 
 		tw := tar.NewWriter(pw)
 		// Check stops after the owners file of the app.
 		var err error
-		st, err = appdata.CheckTar(tr, first, tw, from, to, false)
+		st, err = appdata.CheckTar(tr, first, tw, appdata.CheckOptions{From: from, To: to})
 		if err == nil {
 			err = tw.Close()
 		}
@@ -172,6 +172,8 @@ type appDataRow struct {
 	SnapshotTime time.Time `json:"snapshot_time"`
 	Files        int64     `json:"files"`
 	Bytes        int64     `json:"bytes"`
+	// Key is the key the data names ("" for none).
+	Key string `json:"key,omitempty"`
 }
 
 // appDataBackups lists the backups that hold the data of app.
@@ -217,7 +219,11 @@ func appDataBackups(ctx context.Context, r *backuprepo.Repo, app string) ([]appD
 				rows = append(rows, *row)
 				break
 			}
-			if !strings.HasPrefix(e.Path, top+"/") {
+			if k, ok := strings.CutPrefix(e.Path, top+"/key-"); ok && apps.ValidDataKey(k) {
+				row.Key = k
+				continue
+			}
+			if !strings.HasPrefix(e.Path, top+"/files/") {
 				continue
 			}
 			if e.Mode.IsRegular() {
@@ -267,7 +273,7 @@ func (childTargets) AppDataBackups(ctx context.Context, c target.Config, key, ap
 	out := panel.BackupAppDataScan{Unread: max(resp.SiteVersionsUnread, 0)}
 	for _, row := range resp.AppData {
 		out.Backups = append(out.Backups, panel.BackupAppDataRow{Snapshot: clean(row.Snapshot), SnapshotTime: row.SnapshotTime,
-			Files: row.Files, Bytes: row.Bytes})
+			Files: row.Files, Bytes: row.Bytes, Key: row.Key})
 	}
 	return out, nil
 }

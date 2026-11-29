@@ -47,7 +47,7 @@ func TestDataBackupAndRestore(t *testing.T) {
 	if err := c.DataArchive(ctx, "shop", &copy); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := appdata.Check(bytes.NewReader(copy.Bytes()), tar.NewWriter(&bytes.Buffer{}), "shop", "shop", true); err != nil {
+	if _, err := appdata.Check(bytes.NewReader(copy.Bytes()), tar.NewWriter(&bytes.Buffer{}), appdata.CheckOptions{From: "shop", To: "shop", KeepSkipped: true, Key: "k"}); err != nil {
 		t.Fatalf("the copy: %v", err)
 	}
 	os.WriteFile(filepath.Join(files, "db", "x"), []byte("after"), 0o600)

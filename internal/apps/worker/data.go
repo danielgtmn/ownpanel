@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"archive/tar"
 	"bytes"
 	"context"
 	"errors"
@@ -384,28 +383,19 @@ func (w *Worker) beginData(app string, restore bool) (int, *appData, func(), err
 
 // PackData writes an app's data as a stream (apps.PathData) to out.
 func (w *Worker) PackData(ctx context.Context, app string, out io.Writer) error {
-	slot, _, end, err := w.beginData(app, false)
+	slot, d, end, err := w.beginData(app, false)
 	if err != nil {
 		return err
 	}
 	defer end()
+	w.mu.Lock()
+	budget := appdata.PackBudget(d.limit, d.key)
+	w.mu.Unlock()
 	if _, err := os.Lstat(w.dataDir(app)); errors.Is(err, os.ErrNotExist) {
 		// No version ran yet: no data.
-		return emptyData(out, app)
+		return appdata.Empty(out, app, budget.Key)
 	}
-	return w.cfg.Runtime.PackData(ctx, w.dataFiles(app), app, idBaseOf(slot), out)
-}
-
-// emptyData writes the stream of an app without data.
-func emptyData(out io.Writer, app string) error {
-	tw := tar.NewWriter(out)
-	if err := tw.WriteHeader(&tar.Header{Name: appdata.Top(app) + "/", Typeflag: tar.TypeDir, Mode: 0o777, ModTime: time.Now(), Format: tar.FormatPAX}); err != nil {
-		return err
-	}
-	if err := tw.WriteHeader(&tar.Header{Name: apps.DataOwnersName(app), Typeflag: tar.TypeReg, Mode: 0o600, ModTime: time.Now(), Format: tar.FormatPAX}); err != nil {
-		return err
-	}
-	return tw.Close()
+	return w.cfg.Runtime.PackData(ctx, w.dataFiles(app), app, idBaseOf(slot), budget, out)
 }
 
 // RestoreData replaces an app's data with the stream r. The stream is

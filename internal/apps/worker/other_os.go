@@ -11,6 +11,7 @@ import (
 	"os"
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
+	"github.com/danielgtmn/ownpanel/internal/apps/appdata"
 	"github.com/danielgtmn/ownpanel/internal/sandbox"
 )
 
@@ -83,7 +84,7 @@ func NewDisk() Disk { return sandbox.QuotaDisk{Name: "app disk"} }
 func (p *Podman) PrepareData(context.Context, string, int64) error { return errNotLinux }
 
 // PackData implements Runtime.
-func (p *Podman) PackData(context.Context, string, string, int64, io.Writer) error {
+func (p *Podman) PackData(context.Context, string, string, int64, appdata.PackOptions, io.Writer) error {
 	return errNotLinux
 }
 

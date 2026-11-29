@@ -223,6 +223,8 @@ type BackupAppDataRow struct {
 	Snapshot     string
 	SnapshotTime time.Time
 	Files, Bytes int64
+	// Key is the key the data names: whose data it is.
+	Key string
 }
 
 // AppDataBackup is a backup that holds an app site's data.
@@ -380,7 +382,7 @@ func (s *Service) RestoreSiteAppData(ctx context.Context, a Actor, name string, 
 	}()
 	go func() {
 		tw := tar.NewWriter(toService)
-		_, checkErr = appdata.Check(fromTarget, tw, site.Name, site.Name, false)
+		_, checkErr = appdata.Check(fromTarget, tw, appdata.CheckOptions{From: site.Name, To: site.Name})
 		if checkErr == nil {
 			checkErr = tw.Close()
 		}

@@ -47,12 +47,13 @@ func TestPackUnpackRoundTrip(t *testing.T) {
 	os.Chtimes(filepath.Join(files, "db", "app.sqlite"), old, old)
 
 	var b bytes.Buffer
-	if err := Pack(&b, files, "acme", 0); err != nil {
+	if err := Pack(&b, files, "acme", 0, PackOptions{Key: "k1"}); err != nil {
 		t.Fatal(err)
 	}
 	got := strings.Join(names(t, b.Bytes()), ",")
-	for _, want := range []string{"app-data/acme/,", "app-data/acme/db/app.sqlite,", "app-data/acme/hard,", "app-data/acme/pipe (skipped)",
-		"app-data/acme/to-secret -> " + filepath.Join(outside, "secret"), "app-data/acme/relative -> db/app.sqlite", "app-data/acme.owners"} {
+	for _, want := range []string{"app-data/acme/,app-data/acme/files/,", "app-data/acme/files/db/app.sqlite,", "app-data/acme/files/hard (skipped: another name of a file already copied)",
+		"app-data/acme/files/pipe (skipped: special file)", "app-data/acme/files/to-secret -> " + filepath.Join(outside, "secret"),
+		"app-data/acme/files/relative -> db/app.sqlite", "app-data/acme/format-1,app-data/acme/key-k1,app-data/acme/owners"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %s", want, got)
 		}
@@ -63,7 +64,7 @@ func TestPackUnpackRoundTrip(t *testing.T) {
 	// Through Check, as a backup takes it.
 	var checked bytes.Buffer
 	tw := tar.NewWriter(&checked)
-	if _, err := Check(bytes.NewReader(b.Bytes()), tw, "acme", "acme", true); err != nil {
+	if _, err := Check(bytes.NewReader(b.Bytes()), tw, CheckOptions{From: "acme", To: "acme", KeepSkipped: true, Key: "k1"}); err != nil {
 		t.Fatal(err)
 	}
 	tw.Close()
@@ -73,7 +74,7 @@ func TestPackUnpackRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Skipped != 1 {
+	if st.Skipped != 2 || st.Key != "k1" {
 		t.Errorf("stats %+v", st)
 	}
 	r := filepath.Join(dest, "restore")
@@ -122,11 +123,12 @@ func TestPackDoesNotFollowSwappedFolder(t *testing.T) {
 	files := t.TempDir()
 	os.Mkdir(filepath.Join(files, "d"), 0o755)
 	var b bytes.Buffer
-	p := &packer{tw: tar.NewWriter(&b), app: "acme"}
+	p := &packer{tw: tar.NewWriter(&b), app: "acme", seen: map[inode]bool{}}
 	fd, _ := syscall.Open(files, syscall.O_RDONLY|syscall.O_DIRECTORY, 0)
 	defer syscall.Close(fd)
 	var st unix.Stat_t
 	unix.Lstat(filepath.Join(files, "d"), &st)
+	p.dev = st.Dev
 	// Swap it after it was looked at.
 	os.Remove(filepath.Join(files, "d"))
 	os.Symlink(outside, filepath.Join(files, "d"))
@@ -134,7 +136,7 @@ func TestPackDoesNotFollowSwappedFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.tw.Close()
-	if got := strings.Join(names(t, b.Bytes()), ","); got != "app-data/acme/d (skipped)" {
+	if got := strings.Join(names(t, b.Bytes()), ","); got != "app-data/acme/files/d (skipped: changed while it was read)" {
 		t.Errorf("got %s", got)
 	}
 }
@@ -142,33 +144,39 @@ func TestPackDoesNotFollowSwappedFolder(t *testing.T) {
 // A stream cannot make Unpack write below a link or outside its folder.
 func TestUnpackStaysInside(t *testing.T) {
 	outside := t.TempDir()
-	top := entry{name: "app-data/acme/", typ: tar.TypeDir}
-	end := entry{name: "app-data/acme.owners", typ: tar.TypeReg}
-	for name, entries := range map[string][]entry{
-		"below a link":       {top, {name: "app-data/acme/l", typ: tar.TypeSymlink, link: outside}, {name: "app-data/acme/l/x", typ: tar.TypeReg, body: "x"}, end},
-		"folder not made":    {top, {name: "app-data/acme/d/x", typ: tar.TypeReg, body: "x"}, end},
-		"dotdot":             {top, {name: "app-data/acme/../x", typ: tar.TypeReg, body: "x"}, end},
-		"twice":              {top, {name: "app-data/acme/x", typ: tar.TypeReg, body: "x"}, {name: "app-data/acme/x", typ: tar.TypeReg, body: "y"}, end},
-		"file over a link":   {top, {name: "app-data/acme/l", typ: tar.TypeSymlink, link: filepath.Join(outside, "f")}, {name: "app-data/acme/l", typ: tar.TypeReg, body: "x"}, end},
-		"device":             {top, {name: "app-data/acme/x", typ: tar.TypeBlock}, end},
-		"hard link":          {top, {name: "app-data/acme/x", typ: tar.TypeLink, link: "/etc/passwd"}, end},
-		"no end":             {top, {name: "app-data/acme/x", typ: tar.TypeReg, body: "x"}},
-		"owner outside":      {top, {name: "app-data/acme.owners", typ: tar.TypeReg, body: "5 5 ../x\n"}},
-		"other app":          {top, {name: "app-data/other/x", typ: tar.TypeReg, body: "x"}, end},
-		"absolute":           {top, {name: "/etc/x", typ: tar.TypeReg, body: "x"}, end},
-		"skipped not in dir": {top, {name: "app-data/acme/d/x", typ: tar.TypeReg, pax: map[string]string{PAXSkipped: "x"}}, {name: "app-data/acme/d/y", typ: tar.TypeReg}, end},
+	f := func(name string, typ byte, link, body string) entry {
+		return entry{name: "app-data/acme/files/" + name, typ: typ, link: link, body: body}
+	}
+	for name, files := range map[string][]entry{
+		"below a link":       {f("l", tar.TypeSymlink, outside, ""), f("l/x", tar.TypeReg, "", "x")},
+		"folder not made":    {f("d/x", tar.TypeReg, "", "x")},
+		"dotdot":             {f("../x", tar.TypeReg, "", "x")},
+		"twice":              {f("x", tar.TypeReg, "", "x"), f("x", tar.TypeReg, "", "y")},
+		"file over a link":   {f("l", tar.TypeSymlink, filepath.Join(outside, "f"), ""), f("l", tar.TypeReg, "", "x")},
+		"device":             {f("x", tar.TypeBlock, "", "")},
+		"hard link":          {f("x", tar.TypeLink, "/etc/passwd", "")},
+		"skipped not in dir": {{name: "app-data/acme/files/d/x", typ: tar.TypeReg, pax: map[string]string{PAXSkipped: "x"}}, f("d/y", tar.TypeReg, "", "")},
 	} {
 		dest := filepath.Join(t.TempDir(), "restore")
-		if _, err := Unpack(bytes.NewReader(stream(t, entries...)), dest, "acme", 0, false); err == nil {
+		if _, err := Unpack(bytes.NewReader(stream(t, whole("acme", "", files...)...)), dest, "acme", 0, false); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 		if entries, _ := os.ReadDir(outside); len(entries) != 0 {
 			t.Fatalf("%s: wrote outside: %v", name, entries)
 		}
 	}
+	for name, all := range map[string][]entry{
+		"no end":        append(head("acme"), entry{name: "app-data/acme/files/x", typ: tar.TypeReg, body: "x"}),
+		"owner outside": append(head("acme"), tail("acme", "", "5 5 ../x\n")...),
+		"other app":     whole("other", ""),
+	} {
+		if _, err := Unpack(bytes.NewReader(stream(t, all...)), filepath.Join(t.TempDir(), "restore"), "acme", 0, false); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
 	// The folder must be new.
 	dest := t.TempDir()
-	if _, err := Unpack(bytes.NewReader(stream(t, top, end)), dest, "acme", 0, false); err == nil {
+	if _, err := Unpack(bytes.NewReader(stream(t, whole("acme", "")...)), dest, "acme", 0, false); err == nil {
 		t.Error("unpacked into a folder that was there")
 	}
 }

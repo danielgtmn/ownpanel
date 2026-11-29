@@ -68,7 +68,8 @@ The format is stored data: changes need a design review first
 # Data of apps
 
 The part `app-data` (with the sites) holds `app-data/<app>/` and
-`app-data/<app>.owners` (container ids, owners are not kept by the format
+`app-data/<app>/{files/…, format-1, incomplete?, key-<key>, owners}`
+(container ids, owners are not kept by the format
 otherwise). It comes from the app service, which reads each app's folder
 as the app user; every entry is checked (`appdata.Check`) before it is
 written. A whole-server restore leaves it out; one app's data comes back

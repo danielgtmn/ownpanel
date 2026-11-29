@@ -10,7 +10,7 @@ import (
 var errLinux = errors.New("the data of apps is only kept on Linux")
 
 // Pack is only implemented on Linux.
-func Pack(io.Writer, string, string, int) error { return errLinux }
+func Pack(io.Writer, string, string, int, PackOptions) error { return errLinux }
 
 // Unpack is only implemented on Linux.
 func Unpack(io.Reader, string, string, int, bool) (Stats, error) { return Stats{}, errLinux }

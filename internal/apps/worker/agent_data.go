@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
+	"github.com/danielgtmn/ownpanel/internal/apps/appdata"
 	"github.com/danielgtmn/ownpanel/internal/sandbox"
 )
 
@@ -66,7 +67,19 @@ func (a *Agent) handleData(rw http.ResponseWriter, r *http.Request) {
 	dir := filepath.Join(a.Work, dirData, app)
 	ctx, cancel := context.WithTimeout(r.Context(), dataTimeout)
 	defer cancel()
-	cmd := a.Podman.Command(ctx, "unshare", exe, AppDataCommand, op, "-dir", dir, "-app", app, "-id-base", strconv.FormatInt(base, 10))
+	args := []string{"unshare", exe, AppDataCommand, op, "-dir", dir, "-app", app, "-id-base", strconv.FormatInt(base, 10)}
+	if op == dataOpPack {
+		q := r.URL.Query()
+		key := q.Get("key")
+		maxBytes, err1 := strconv.ParseInt(q.Get("max_bytes"), 10, 64)
+		maxEntries, err2 := strconv.Atoi(q.Get("max_entries"))
+		if !apps.ValidDataKey(key) || err1 != nil || err2 != nil || maxBytes < 0 || maxEntries < 0 {
+			writeError(rw, errorf(statusBadRequest, "not a budget of a copy"))
+			return
+		}
+		args = append(args, "-key", key, "-max-bytes", strconv.FormatInt(maxBytes, 10), "-max-entries", strconv.Itoa(maxEntries))
+	}
+	cmd := a.Podman.Command(ctx, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &sandbox.LimitedBuffer{B: &stderr, N: 16 << 10}
 	cmd.WaitDelay = 5 * time.Second
@@ -117,10 +130,21 @@ func firstLine(s string, err error) string {
 	return s
 }
 
+// dataPack copies an app's data through the agent within the budgets.
+func (c *agentClient) dataPack(ctx context.Context, app string, idBase int64, o appdata.PackOptions, out io.Writer) error {
+	return c.dataQuery(ctx, dataOpPack, app, idBase, url.Values{"key": {o.Key}, "max_bytes": {strconv.FormatInt(o.MaxBytes, 10)},
+		"max_entries": {strconv.Itoa(o.MaxEntries)}}, nil, out)
+}
+
 // data runs an operation on an app's data through the agent. in is sent
 // as the body, out receives the answer of pack.
 func (c *agentClient) data(ctx context.Context, op, app string, idBase int64, in io.Reader, out io.Writer) error {
-	q := url.Values{"app": {app}, "base": {strconv.FormatInt(idBase, 10)}}
+	return c.dataQuery(ctx, op, app, idBase, url.Values{}, in, out)
+}
+
+func (c *agentClient) dataQuery(ctx context.Context, op, app string, idBase int64, q url.Values, in io.Reader, out io.Writer) error {
+	q.Set("app", app)
+	q.Set("base", strconv.FormatInt(idBase, 10))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://agent/data/"+op+"?"+q.Encode(), in)
 	if err != nil {
 		return err

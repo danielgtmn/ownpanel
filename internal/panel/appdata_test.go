@@ -268,12 +268,21 @@ func (d *dataTargets) RestoreAppData(_ context.Context, c target.Config, key, ba
 	return err
 }
 
-func appStream(app string, entries ...*tar.Header) []byte {
+// appStream is an app's data stream (format 1) with entries below files/
+// and the key key ("" for none).
+func appStream(app, key string, entries ...*tar.Header) []byte {
 	var b bytes.Buffer
 	tw := tar.NewWriter(&b)
-	tw.WriteHeader(&tar.Header{Name: "app-data/" + app + "/", Typeflag: tar.TypeDir, Mode: 0o777})
+	top := "app-data/" + app
+	tw.WriteHeader(&tar.Header{Name: top + "/", Typeflag: tar.TypeDir, Mode: 0o700})
+	tw.WriteHeader(&tar.Header{Name: top + "/files/", Typeflag: tar.TypeDir, Mode: 0o777})
 	for _, h := range entries {
+		h.Name = top + "/files/" + h.Name
 		tw.WriteHeader(h)
+	}
+	tw.WriteHeader(&tar.Header{Name: top + "/format-1", Typeflag: tar.TypeReg, Mode: 0o600})
+	if key != "" {
+		tw.WriteHeader(&tar.Header{Name: top + "/key-" + key, Typeflag: tar.TypeReg, Mode: 0o600})
 	}
 	tw.WriteHeader(&tar.Header{Name: apps.DataOwnersName(app), Typeflag: tar.TypeReg, Mode: 0o600})
 	tw.Close()
@@ -291,8 +300,8 @@ func TestRestoreAppData(t *testing.T) {
 	}
 	svc.secrets = box
 	dt := &dataTargets{fakeTargets: &fakeTargets{places: map[string]fakePlace{}}, streams: map[string][]byte{
-		"20990102T030000Z-0002": appStream("acme", &tar.Header{Name: "app-data/acme/db", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"}),
-		"20990101T030000Z-0001": appStream("other"),
+		"20990102T030000Z-0002": appStream("acme", "", &tar.Header{Name: "db", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"}),
+		"20990101T030000Z-0001": appStream("other", ""),
 	}}
 	svc.backups = newBackups(BackupConfig{Dir: t.TempDir(), Targets: dt})
 	added, err := svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "Box", Settings: s3Settings("b1")})
@@ -323,7 +332,7 @@ func TestRestoreAppData(t *testing.T) {
 	dr.dmu.Lock()
 	got := dr.restored["acme"]
 	dr.dmu.Unlock()
-	if !bytes.Contains(got, []byte("app-data/acme/db")) || !bytes.Contains(got, []byte("/etc/passwd")) {
+	if !bytes.Contains(got, []byte("app-data/acme/files/db")) || !bytes.Contains(got, []byte("/etc/passwd")) {
 		t.Errorf("restored %q", got)
 	}
 	if acts := activities(t, svc, "site.app-data-restored"); len(acts) != 1 || !strings.Contains(acts[0].Detail, "Box") {

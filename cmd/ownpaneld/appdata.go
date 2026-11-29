@@ -39,10 +39,13 @@ func runAppData(args []string) error {
 	dir := fs.String("dir", "", "the app's data folder (data/<app> on the app disk)")
 	app := fs.String("app", "", "the app")
 	base := fs.Int("id-base", 0, "the id of the app's root in this namespace")
+	key := fs.String("key", "", "pack: the key of the data, written into the stream")
+	maxBytes := fs.Int64("max-bytes", 0, "pack: the most bytes of files to copy (0: no bound)")
+	maxEntries := fs.Int("max-entries", 0, "pack: the most entries to copy (0: the format's most)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
-	err := appData(op, *dir, *app, *base)
+	err := appData(op, *dir, *app, *base, appdata.PackOptions{Key: *key, MaxBytes: *maxBytes, MaxEntries: *maxEntries})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, strings.ReplaceAll(err.Error(), "\n", " "))
 		os.Exit(1)
@@ -50,7 +53,7 @@ func runAppData(args []string) error {
 	return nil
 }
 
-func appData(op, dir, app string, base int) error {
+func appData(op, dir, app string, base int, o appdata.PackOptions) error {
 	switch {
 	case !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || filepath.Base(dir) != app || !apps.ValidApp(app):
 		return errors.New("not the data folder of an app")
@@ -66,7 +69,7 @@ func appData(op, dir, app string, base int) error {
 		return appdata.Prepare(dir, base)
 	case "pack":
 		w := bufio.NewWriterSize(os.Stdout, 256<<10)
-		if err := appdata.Pack(w, filepath.Join(dir, "files"), app, base); err != nil {
+		if err := appdata.Pack(w, filepath.Join(dir, "files"), app, base, o); err != nil {
 			return err
 		}
 		return w.Flush()

@@ -29,13 +29,9 @@ import (
 //	                               data with it (the app's versions stop
 //	                               for the moment the folders are swapped)
 //
-// The tar stream: a folder DataPrefix/<app>/ with the files as they are
-// (folders, regular files and symbolic links, with their modes and
-// times), then DataPrefix/<app>.owners, the last entry: one line
-// "<uid> <gid> <path>" for every entry not owned by the app's root, ids as
-// the app sees them (0 to 65535), path relative to the folder with "\\"
-// and "\n" escaped. The owners file also marks a complete stream. Package
-// internal/apps/appdata reads and writes it.
+// The tar stream is format 1 of package internal/apps/appdata (see its
+// package comment): DataPrefix/<app>/files/… with the app's files, a
+// format marker, the key of the data and the owners file last.
 const (
 	PathData = "/data"
 	// DataPath is where an app finds its data.
@@ -90,8 +86,9 @@ var dataKeyRe = regexp.MustCompile(`^[0-9a-z]{1,64}$`)
 // ValidDataKey tells whether s can be a Spec.DataKey ("" is allowed: no key).
 func ValidDataKey(s string) bool { return s == "" || dataKeyRe.MatchString(s) }
 
-// DataOwnersName is the name of the owners file of app in a data stream.
-func DataOwnersName(app string) string { return DataPrefix + "/" + app + ".owners" }
+// DataOwnersName is the name of the owners file of app in a data stream
+// (its last entry, see internal/apps/appdata).
+func DataOwnersName(app string) string { return DataPrefix + "/" + app + "/owners" }
 
 func dataPath(app, rest string) (string, error) {
 	if !ValidApp(app) {

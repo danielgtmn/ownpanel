@@ -4,6 +4,7 @@ package appdata
 
 import (
 	"archive/tar"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -24,49 +25,116 @@ import (
 // Every entry is opened relative to its open folder without following a
 // link and checked against what was looked at: an app that swaps a folder
 // for a link while it is read gets the entry reported as changed, never
-// anything outside dir. Pipes, sockets and devices are reported, not read.
-// A file that shrinks while it is copied is padded and withdrawn.
-func Pack(w io.Writer, dir, app string, idBase int) error {
-	if !apps.ValidApp(app) {
+// anything outside dir. What the app placed never makes Pack fail or grow
+// beyond its budgets: pipes, sockets and devices, sparse files, further
+// names of a hard-linked file, folders with too many names, entries beyond
+// the budgets and owners beyond MaxOwnersBytes are left out and reported
+// (one by one up to MaxReports, then counted in the incomplete marker).
+// A file that shrinks while it is copied is padded and withdrawn. Only
+// errors of w or of dir itself end Pack.
+func Pack(w io.Writer, dir, app string, idBase int, o PackOptions) error {
+	if !apps.ValidApp(app) || !apps.ValidDataKey(o.Key) {
 		return errors.New("not an app name")
+	}
+	if o.MaxEntries <= 0 || o.MaxEntries > MaxEntries {
+		o.MaxEntries = MaxEntries
 	}
 	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return fmt.Errorf("opening the data: %w", err)
 	}
+	defer unix.Close(fd)
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
-		unix.Close(fd)
 		return err
 	}
-	p := &packer{tw: tar.NewWriter(w), app: app, base: idBase, dev: st.Dev}
-	if err := p.entry(fd, "", &st); err != nil {
-		unix.Close(fd)
+	p := &packer{tw: tar.NewWriter(w), app: app, base: idBase, dev: st.Dev, o: o, seen: map[inode]bool{}}
+	now := time.Now()
+	if err := p.tw.WriteHeader(&tar.Header{Name: Top(app) + "/", Typeflag: tar.TypeDir, Mode: 0o700, ModTime: now, Format: tar.FormatPAX}); err != nil {
 		return err
 	}
-	err = p.walk(fd, "")
-	unix.Close(fd)
+	if err := p.tw.WriteHeader(&tar.Header{Name: FileName(app, ""), Typeflag: tar.TypeDir, Mode: int64(st.Mode & 0o1777), ModTime: stamp(st.Mtim), Format: tar.FormatPAX}); err != nil {
+		return err
+	}
+	names, crowded, err := readNames(fd, MaxDirNames)
 	if err != nil {
+		return fmt.Errorf("reading the data: %w", err)
+	}
+	p.crowdedTop = crowded
+	if err := p.walk(fd, "", names); err != nil {
 		return err
 	}
-	data := FormatOwners(p.owners)
-	hdr := &tar.Header{Name: apps.DataOwnersName(app), Typeflag: tar.TypeReg, Mode: 0o600, Size: int64(len(data)), ModTime: time.Now(), Format: tar.FormatPAX}
-	if err := p.tw.WriteHeader(hdr); err != nil {
+	if err := p.tw.WriteHeader(empty(formatName(app))); err != nil {
 		return err
 	}
-	if _, err := p.tw.Write(data); err != nil {
+	if note := p.incomplete(); note != "" {
+		h := empty(incompleteName(app))
+		h.PAXRecords = map[string]string{PAXIncomplete: note}
+		if err := p.tw.WriteHeader(h); err != nil {
+			return err
+		}
+	}
+	if o.Key != "" {
+		if err := p.tw.WriteHeader(empty(keyName(app, o.Key))); err != nil {
+			return err
+		}
+	}
+	h := empty(OwnersName(app))
+	h.Size, h.ModTime = int64(p.owners.Len()), now
+	if err := p.tw.WriteHeader(h); err != nil {
+		return err
+	}
+	if _, err := p.tw.Write(p.owners.Bytes()); err != nil {
 		return err
 	}
 	return p.tw.Close()
 }
+
+type inode struct{ dev, ino uint64 }
 
 type packer struct {
 	tw      *tar.Writer
 	app     string
 	base    int
 	dev     uint64
+	o       PackOptions
 	entries int
-	owners  []Owner
+	bytes   int64
+	owners  bytes.Buffer
+	seen    map[inode]bool // hard-linked files copied already
+	// reports counts the entries reported one by one; unreported those
+	// left out beyond MaxReports; cut that the entry budget ended the walk;
+	// lostOwners the owners not kept.
+	reports, unreported, lostOwners int
+	cut, crowdedTop                 bool
+}
+
+// incomplete says what was left out as a whole ("" for nothing).
+func (p *packer) incomplete() string {
+	var parts []string
+	if p.crowdedTop {
+		parts = append(parts, "the top folder has too many entries and was left out")
+	}
+	if p.cut {
+		parts = append(parts, "entries beyond the budget left out")
+	}
+	if p.unreported > 0 {
+		parts = append(parts, fmt.Sprintf("%d more entries left out", p.unreported))
+	}
+	if p.lostOwners > 0 {
+		parts = append(parts, fmt.Sprintf("owners of %d entries not kept", p.lostOwners))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// skip reports an entry that is left out.
+func (p *packer) skip(rel, reason string) error {
+	if p.reports >= MaxReports {
+		p.unreported++
+		return nil
+	}
+	p.reports++
+	return writeSkipped(p.tw, p.app, rel, reason)
 }
 
 // ids turns an owner on the server into one of the app's (outside the
@@ -79,55 +147,51 @@ func (p *packer) ids(st *unix.Stat_t) (int, int) {
 	return uid, gid
 }
 
+// owner notes the owner of an entry, while the owners file has room.
+func (p *packer) owner(rel string, uid, gid int) {
+	if uid == 0 && gid == 0 {
+		return
+	}
+	line := ownerLine(Owner{UID: uid, GID: gid, Path: rel})
+	if p.owners.Len()+len(line) > MaxOwnersBytes {
+		p.lostOwners++
+		return
+	}
+	p.owners.WriteString(line)
+}
+
 func stamp(ts unix.Timespec) time.Time { return time.Unix(ts.Sec, ts.Nsec) }
 
-// entry writes the header of a folder (with st) or link.
-func (p *packer) entry(_ int, rel string, st *unix.Stat_t) error {
-	uid, gid := p.ids(st)
-	if rel != "" && (uid != 0 || gid != 0) {
-		p.owners = append(p.owners, Owner{UID: uid, GID: gid, Path: rel})
-	}
-	hdr := &tar.Header{Name: header(p.app, rel), Typeflag: tar.TypeDir, Mode: int64(st.Mode & 0o7777),
-		ModTime: stamp(st.Mtim), Uid: uid, Gid: gid, Format: tar.FormatPAX}
-	return p.tw.WriteHeader(hdr)
-}
-
-func (p *packer) count() error {
-	p.entries++
-	if p.entries > MaxEntries {
-		return fmt.Errorf("the data holds more than %d entries", MaxEntries)
-	}
-	return nil
-}
-
-// walk writes the entries of the open folder fd (at rel) in tree order.
-func (p *packer) walk(fd int, rel string) error {
-	names, err := readNames(fd)
-	if err != nil {
-		return fmt.Errorf("reading a folder of the data: %w", err)
-	}
+// walk writes the entries named names of the open folder fd (at rel) in
+// tree order.
+func (p *packer) walk(fd int, rel string, names []string) error {
 	slices.Sort(names)
 	for _, name := range names {
-		if err := p.count(); err != nil {
-			return err
+		if p.cut {
+			return nil
 		}
 		child := name
 		if rel != "" {
 			child = rel + "/" + name
 		}
 		if len(child) > MaxPath || strings.ContainsRune(name, 0) {
-			if err := writeSkipped(p.tw, p.app, safeName(child), SkipLong); err != nil {
+			if err := p.skip(safeName(child), SkipLong); err != nil {
 				return err
 			}
 			continue
 		}
 		var st unix.Stat_t
 		if err := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-			if err := writeSkipped(p.tw, p.app, child, reason(err)); err != nil {
+			if err := p.skip(child, reason(err)); err != nil {
 				return err
 			}
 			continue
 		}
+		if p.entries >= p.o.MaxEntries {
+			p.cut = true
+			return nil
+		}
+		p.entries++
 		var werr error
 		switch st.Mode & unix.S_IFMT {
 		case unix.S_IFDIR:
@@ -137,7 +201,7 @@ func (p *packer) walk(fd int, rel string) error {
 		case unix.S_IFLNK:
 			werr = p.link(fd, name, child, &st)
 		default:
-			werr = writeSkipped(p.tw, p.app, child, SkipSpecial)
+			werr = p.skip(child, SkipSpecial)
 		}
 		if werr != nil {
 			return werr
@@ -170,56 +234,88 @@ func same(fd int, want *unix.Stat_t, kind uint32) bool {
 
 func (p *packer) dir(parent int, name, rel string, st *unix.Stat_t) error {
 	if st.Dev != p.dev {
-		// Another file system mounted inside (cannot happen in a data
-		// folder; never crossed).
-		return writeSkipped(p.tw, p.app, rel, SkipSpecial)
+		return p.skip(rel, SkipSpecial)
 	}
 	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
-			return writeSkipped(p.tw, p.app, rel, SkipChanged)
+			return p.skip(rel, SkipChanged)
 		}
-		return writeSkipped(p.tw, p.app, rel, reason(err))
+		return p.skip(rel, reason(err))
 	}
 	defer unix.Close(fd)
 	if !same(fd, st, unix.S_IFDIR) {
-		return writeSkipped(p.tw, p.app, rel, SkipChanged)
+		return p.skip(rel, SkipChanged)
 	}
-	if err := p.entry(fd, rel, st); err != nil {
+	// A folder with more names than a folder may have is left out whole
+	// (its names are needed sorted, in memory).
+	names, crowded, err := readNames(fd, MaxDirNames)
+	if err != nil {
+		return p.skip(rel, SkipUnread)
+	}
+	if crowded {
+		return p.skip(rel, SkipCrowded)
+	}
+	uid, gid := p.ids(st)
+	p.owner(rel, uid, gid)
+	hdr := &tar.Header{Name: FileName(p.app, rel) + "/", Typeflag: tar.TypeDir, Mode: int64(st.Mode & 0o7777),
+		ModTime: stamp(st.Mtim), Uid: uid, Gid: gid, Format: tar.FormatPAX}
+	if err := p.tw.WriteHeader(hdr); err != nil {
 		return err
 	}
-	return p.walk(fd, rel)
+	return p.walk(fd, rel, names)
 }
 
 func (p *packer) file(parent int, name, rel string, st *unix.Stat_t) error {
+	// Further names of a hard-linked file are not copied again: a few
+	// inodes could otherwise stand for any number of copies.
+	if st.Nlink > 1 {
+		id := inode{uint64(st.Dev), st.Ino}
+		if p.seen[id] {
+			return p.skip(rel, SkipHardLink)
+		}
+		if len(p.seen) < MaxEntries {
+			p.seen[id] = true
+		}
+	}
+	// A sparse file would be copied with every hole as zeros.
+	if st.Size > 1<<20 && st.Blocks*512 < st.Size/2 {
+		return p.skip(rel, SkipSparse)
+	}
+	if p.o.MaxBytes > 0 && p.bytes+st.Size > p.o.MaxBytes {
+		return p.skip(rel, SkipBudget)
+	}
 	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		if errors.Is(err, unix.ELOOP) {
-			return writeSkipped(p.tw, p.app, rel, SkipChanged)
+			return p.skip(rel, SkipChanged)
 		}
-		return writeSkipped(p.tw, p.app, rel, reason(err))
+		return p.skip(rel, reason(err))
 	}
 	f := os.NewFile(uintptr(fd), rel)
 	defer f.Close()
 	if !same(fd, st, unix.S_IFREG) {
-		return writeSkipped(p.tw, p.app, rel, SkipChanged)
+		return p.skip(rel, SkipChanged)
 	}
 	var now unix.Stat_t
 	if err := unix.Fstat(fd, &now); err != nil {
-		return writeSkipped(p.tw, p.app, rel, SkipUnread)
+		return p.skip(rel, SkipUnread)
+	}
+	// The size it has now, within what was checked above.
+	size := min(now.Size, st.Size)
+	if now.Size > 1<<20 && now.Blocks*512 < now.Size/2 {
+		return p.skip(rel, SkipSparse)
 	}
 	uid, gid := p.ids(&now)
-	if uid != 0 || gid != 0 {
-		p.owners = append(p.owners, Owner{UID: uid, GID: gid, Path: rel})
-	}
-	size := now.Size
-	hdr := &tar.Header{Name: header(p.app, rel), Typeflag: tar.TypeReg, Mode: int64(now.Mode & 0o7777), Size: size,
+	hdr := &tar.Header{Name: FileName(p.app, rel), Typeflag: tar.TypeReg, Mode: int64(now.Mode & 0o7777), Size: size,
 		ModTime: stamp(now.Mtim), Uid: uid, Gid: gid, Format: tar.FormatPAX}
 	if err := p.tw.WriteHeader(hdr); err != nil {
 		return err
 	}
+	p.bytes += size
 	n, err := io.CopyN(p.tw, f, size)
 	if n == size && err == nil {
+		p.owner(rel, uid, gid)
 		return nil
 	}
 	// It shrank or could not be read: fill to the size given, then
@@ -230,54 +326,90 @@ func (p *packer) file(parent int, name, rel string, st *unix.Stat_t) error {
 	return writeSkipped(p.tw, p.app, rel, SkipChanged)
 }
 
-type zeros struct{}
-
-func (zeros) Read(b []byte) (int, error) {
-	clear(b)
-	return len(b), nil
-}
-
 func (p *packer) link(parent int, name, rel string, st *unix.Stat_t) error {
 	buf := make([]byte, MaxLink+1)
 	n, err := unix.Readlinkat(parent, name, buf)
 	if err != nil {
-		return writeSkipped(p.tw, p.app, rel, reason(err))
+		return p.skip(rel, reason(err))
 	}
 	if n == 0 || n > MaxLink {
-		return writeSkipped(p.tw, p.app, rel, SkipLong)
+		return p.skip(rel, SkipLong)
 	}
 	uid, gid := p.ids(st)
-	if uid != 0 || gid != 0 {
-		p.owners = append(p.owners, Owner{UID: uid, GID: gid, Path: rel})
-	}
-	return p.tw.WriteHeader(&tar.Header{Name: header(p.app, rel), Typeflag: tar.TypeSymlink, Linkname: string(buf[:n]),
+	p.owner(rel, uid, gid)
+	return p.tw.WriteHeader(&tar.Header{Name: FileName(p.app, rel), Typeflag: tar.TypeSymlink, Linkname: string(buf[:n]),
 		Mode: 0o777, ModTime: stamp(st.Mtim), Uid: uid, Gid: gid, Format: tar.FormatPAX})
 }
 
-// readNames returns the names in the open folder fd (it is read through a
-// duplicate, fd stays open and at its place).
-func readNames(fd int) ([]string, error) {
+// readNames returns the names in the open folder fd, read in batches
+// through a duplicate (fd stays open and at its place); with more than
+// most names it stops and says the folder is crowded.
+func readNames(fd, most int) ([]string, bool, error) {
 	dup, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	f := os.NewFile(uintptr(dup), ".")
 	defer f.Close()
-	return f.Readdirnames(-1)
+	var names []string
+	for {
+		batch, err := f.Readdirnames(4096)
+		names = append(names, batch...)
+		if len(names) > most {
+			return nil, true, nil
+		}
+		if errors.Is(err, io.EOF) || (err == nil && len(batch) == 0) {
+			return names, false, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+	}
 }
 
 // Unpack writes the data stream of app from r into the new folder dir (it
 // must not exist; its parent must), as the app's data: everything belongs
 // to the app's ids (idBase and the owners file), folders, files and links
 // only, nothing is written below a link or outside dir, no link is ever
-// followed. Modes keep their permission and sticky bits only. With
-// chown false (tests as an ordinary user) owners are left as they are.
-// On an error, what was written stays; the caller removes dir.
+// followed. The stream goes through Check first. Modes keep their
+// permission and sticky bits only. With chown false (tests as an ordinary
+// user) owners are left as they are. On an error, what was written stays;
+// the caller removes dir.
 func Unpack(r io.Reader, dir, app string, idBase int, chown bool) (Stats, error) {
 	var st Stats
 	if !apps.ValidApp(app) {
 		return st, errors.New("not an app name")
 	}
+	pr, pw := io.Pipe()
+	var cst Stats
+	checked := make(chan error, 1)
+	go func() {
+		tw := tar.NewWriter(pw)
+		var err error
+		cst, err = Check(r, tw, CheckOptions{From: app, To: app, KeepSkipped: true})
+		if err == nil {
+			err = tw.Close()
+		}
+		pw.CloseWithError(err)
+		checked <- err
+	}()
+	st, err := unpackChecked(pr, dir, app, idBase, chown)
+	if err == nil {
+		// The end of the checked stream: Check finishes it.
+		_, err = io.Copy(io.Discard, pr)
+	} else {
+		pr.CloseWithError(err)
+	}
+	if cerr := <-checked; err == nil && cerr != nil {
+		err = cerr
+	}
+	st.Key, st.Incomplete = cst.Key, cst.Incomplete
+	return st, err
+}
+
+// unpackChecked unpacks a stream Check wrote.
+func unpackChecked(r io.Reader, dir, app string, idBase int, chown bool) (Stats, error) {
+	var st Stats
 	if err := unix.Mkdir(dir, 0o700); err != nil {
 		return st, fmt.Errorf("making the folder for the data: %w", err)
 	}
@@ -294,7 +426,7 @@ func Unpack(r io.Reader, dir, app string, idBase int, chown bool) (Stats, error)
 		return st, err
 	}
 	tr := tar.NewReader(r)
-	top, ownersName := Top(app)+"/", apps.DataOwnersName(app)
+	files := filesDir(app) + "/"
 	var last string
 	for {
 		hdr, err := tr.Next()
@@ -304,15 +436,8 @@ func Unpack(r io.Reader, dir, app string, idBase int, chown bool) (Stats, error)
 		if err != nil {
 			return st, fmt.Errorf("the data is not readable: %v", err)
 		}
-		st.Entries++
-		if st.Entries > MaxEntries+2 {
-			return st, fmt.Errorf("the data has more than %d entries", MaxEntries)
-		}
-		if hdr.Name == ownersName && hdr.Typeflag == tar.TypeReg {
-			if hdr.Size < 0 || hdr.Size > MaxOwnersBytes {
-				return st, errors.New("the owners of the data are too large")
-			}
-			data, err := io.ReadAll(io.LimitReader(tr, hdr.Size))
+		if hdr.Name == OwnersName(app) {
+			data, err := io.ReadAll(io.LimitReader(tr, int64(MaxOwnersBytes)))
 			if err != nil {
 				return st, err
 			}
@@ -327,16 +452,11 @@ func Unpack(r io.Reader, dir, app string, idBase int, chown bool) (Stats, error)
 			}
 			return st, u.finish()
 		}
-		if hdr.Name == top {
-			continue
+		rel, below := strings.CutPrefix(hdr.Name, files)
+		if !below || rel == "" {
+			continue // the folders, the format, the key and the marker
 		}
-		if !strings.HasPrefix(hdr.Name, top) {
-			return st, errors.New("the data holds an entry outside its folder")
-		}
-		rel := strings.TrimSuffix(strings.TrimPrefix(hdr.Name, top), "/")
-		if !ValidRel(rel) {
-			return st, errors.New("the data holds an entry with a name that is not allowed")
-		}
+		rel = strings.TrimSuffix(rel, "/")
 		if _, skipped := hdr.PAXRecords[PAXSkipped]; skipped {
 			st.Skipped++
 			if rel == last {
@@ -611,7 +731,7 @@ func Repair(appDir string, base int) error {
 	if err := unix.Fstatat(fd, "restore", &st, unix.AT_SYMLINK_NOFOLLOW); err == nil && st.Mode&unix.S_IFMT == unix.S_IFDIR {
 		from = "restore"
 	} else {
-		names, err := readNames(fd)
+		names, _, err := readNames(fd, MaxDirNames)
 		if err != nil {
 			return err
 		}

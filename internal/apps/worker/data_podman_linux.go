@@ -5,6 +5,8 @@ package worker
 import (
 	"context"
 	"io"
+
+	"github.com/danielgtmn/ownpanel/internal/apps/appdata"
 )
 
 func (p *Podman) agent() *agentClient {
@@ -20,8 +22,8 @@ func (p *Podman) PrepareData(ctx context.Context, dir string, idBase int64) erro
 }
 
 // PackData implements Runtime.
-func (p *Podman) PackData(ctx context.Context, _, app string, idBase int64, w io.Writer) error {
-	return p.agent().data(ctx, dataOpPack, app, idBase, nil, w)
+func (p *Podman) PackData(ctx context.Context, _, app string, idBase int64, o appdata.PackOptions, w io.Writer) error {
+	return p.agent().dataPack(ctx, app, idBase, o, w)
 }
 
 // UnpackData implements Runtime.

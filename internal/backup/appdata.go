@@ -14,7 +14,7 @@ import (
 )
 
 // AppDataDir is the folder of a backup that holds the data of the apps
-// (#147): AppDataDir/<app>/ with the app's files and AppDataDir/<app>.owners
+// (#147): AppDataDir/<app>/ with the app's files, its format, key and owners
 // (see apps.PathData). Backup targets keep it as a part of its own, backed
 // up with the sites.
 const AppDataDir = apps.DataPrefix
@@ -42,10 +42,12 @@ type AppDataStats struct {
 
 // WriteAppData writes the data of every app (but those in except) to tw
 // under AppDataDir, in tree order. With stream (a backup target), entries
-// the app service could not read are reported (repo.PAXSkipped). An app
-// whose data cannot be had at all (its stream fails before its first
-// entry) is left out and named in the stats; a stream that breaks off in
-// the middle fails the whole backup, which is then not complete.
+// the app service could not read are reported (repo.PAXSkipped). No app
+// can make the backup fail: an app whose data cannot be had at all (its
+// stream fails before its first entry) is left out, and one whose stream
+// breaks off in the middle ends with its owners file reported as left out
+// (appdata.MarkBrokeOff), so it is never taken for complete; both are
+// named in the stats. Only errors of tw end it.
 func WriteAppData(ctx context.Context, tw *tar.Writer, src AppDataSource, stream bool, except []string) (AppDataStats, error) {
 	var st AppDataStats
 	list, err := src.Apps(ctx)
@@ -75,7 +77,18 @@ func WriteAppData(ctx context.Context, tw *tar.Writer, src AppDataSource, stream
 				}
 				continue
 			}
-			return st, fmt.Errorf("the data of the app %s: %w", app, err)
+			// Not broken off: nothing of it was written (Check says
+			// ErrBrokeOff once it wrote an entry).
+			if errors.Is(err, appdata.ErrBrokeOff) {
+				if merr := appdata.MarkBrokeOff(tw, app); merr != nil {
+					return st, merr
+				}
+			}
+			st.Failed = append(st.Failed, app)
+			if st.FailedErr == nil {
+				st.FailedErr = fmt.Errorf("%s: %w", app, err)
+			}
+			continue
 		}
 		st.Apps++
 		st.Files += cs.Files
@@ -106,7 +119,7 @@ func copyAppData(ctx context.Context, tw *tar.Writer, src AppDataSource, app str
 		werr := <-done
 		return appdata.Stats{}, &earlyError{errors.Join(werr, ignoreEOF(err))}
 	}
-	st, err := appdata.Check(head, tw, app, app, stream)
+	st, err := appdata.Check(head, tw, appdata.CheckOptions{From: app, To: app, KeepSkipped: stream})
 	pr.CloseWithError(errStreamRead)
 	werr := <-done
 	if err != nil {

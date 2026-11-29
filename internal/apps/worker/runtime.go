@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
+	"github.com/danielgtmn/ownpanel/internal/apps/appdata"
 )
 
 // Runtime is what the service needs from the container runtime. The real
@@ -71,8 +72,9 @@ type Runtime interface {
 	// PrepareData gives the new folder dir and its files/ to the app's
 	// root (idBase).
 	PrepareData(ctx context.Context, dir string, idBase int64) error
-	// PackData writes files as the data stream of app to w.
-	PackData(ctx context.Context, files, app string, idBase int64, w io.Writer) error
+	// PackData writes files as the data stream of app to w, within the
+	// budgets of o.
+	PackData(ctx context.Context, files, app string, idBase int64, o appdata.PackOptions, w io.Writer) error
 	// UnpackData writes the data stream of app from r into dir/restore
 	// (removing what an earlier restore left first).
 	UnpackData(ctx context.Context, dir, app string, idBase int64, r io.Reader) error
