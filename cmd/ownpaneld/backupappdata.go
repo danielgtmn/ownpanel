@@ -36,12 +36,12 @@ import (
 // service at socket. nil (and no error) when the app service is not set up
 // on this server; an error when it is but does not answer.
 func appDataSource(socket string) (*backup.AppDataSource, error) {
-	if _, err := os.Stat(apps.StateFile); errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(appsStateFile); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	fi, err := os.Stat(socket)
 	if err != nil || fi.Mode()&fs.ModeSocket == 0 {
-		if st, serr := os.ReadFile(apps.StateFile); serr == nil && !strings.HasPrefix(strings.TrimSpace(string(st)), "ready") {
+		if !appsReady(appsStateFile) {
 			// Apps are turned off or unavailable here: no data.
 			return nil, nil
 		}
@@ -66,6 +66,25 @@ func appDataSource(socket string) (*backup.AppDataSource, error) {
 			return c.DataArchive(ctx, app, w)
 		},
 	}, nil
+}
+
+// appsStateFile is where install.sh says whether apps are set up.
+var appsStateFile = apps.StateFile
+
+// appsReady tells whether the state file says apps are set up here
+// ("state=ready"; a file that cannot be read counts as set up, so the
+// data is not left out unnoticed).
+func appsReady(file string) bool {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return true
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "state="); ok {
+			return v == "ready"
+		}
+	}
+	return true
 }
 
 // appDataPart is the part backup.AppDataDir of a backup to a target.

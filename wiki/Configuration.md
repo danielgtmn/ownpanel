@@ -76,7 +76,7 @@ There is no configuration file and there are no other environment variables for 
 | `-mail-data` | `/var/lib/ownpanel-mail` | Data directory of the mail service; skipped if it does not exist. |
 | `-caddy-storage` | `/var/lib/ownpanel-caddy/storage` | Caddy's certificates; if it does not exist, `caddy/` in the data directory. |
 | `-no-mail` | off | Leave the stored mail out of the archive. |
-| `-no-app-data` | off | Leave the data of the apps out of the archive. Without it, the backup fails when apps are set up but the app service does not run. |
+| `-no-app-data` | off | Leave the data of the apps out of the archive. Without it, when apps are set up but the app service does not run (or an app's data cannot be read), the archive is written without that data and the command ends with an error. |
 | `-app-service` | `/run/ownpanel-apps/apps.sock` | The app service's socket; the apps' data comes from it. |
 
 See [[Backup and Restore|Backup-and-Restore]].

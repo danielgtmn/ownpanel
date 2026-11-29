@@ -148,16 +148,27 @@ func runBackup(args []string) error {
 			return err
 		}
 	}
+	// The apps' data that could not be had does not cost the rest of the
+	// backup: the archive is written, and the command ends with an error.
+	var missing error
 	if !*noAppData {
-		if src.AppData, err = appDataSource(*appService); err != nil {
-			return fmt.Errorf("%w (-no-app-data)", err)
+		if src.AppData, missing = appDataSource(*appService); missing != nil {
+			fmt.Fprintf(os.Stderr, "Warning: %v; the archive is written without it\n", missing)
 		}
-		src.AppDataDone = reportAppData
+		src.AppDataDone = func(st backup.AppDataStats) {
+			reportAppData(st)
+			if len(st.Failed) > 0 {
+				missing = fmt.Errorf("the data of %d apps could not be backed up (%s)", len(st.Failed), strings.Join(st.Failed, ", "))
+			}
+		}
 	}
 	if err := backup.CreateFrom(*dataDir, *out, src); err != nil {
 		return err
 	}
 	slog.Info("backup written", "file", *out)
+	if missing != nil {
+		return fmt.Errorf("the backup %s was written, but without all the data of the apps: %w", *out, missing)
+	}
 	return nil
 }
 

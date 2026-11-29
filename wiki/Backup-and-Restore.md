@@ -30,7 +30,7 @@ The archive is written with mode 0600. It can be made **while everything runs**:
 | `mail/` | the mail service's data: a consistent copy of its index (`mail.db`), every stored message, calendar entry and contact, its last configuration (with mailbox password hashes and DKIM keys) and an empty file `restored` |
 | `app-data/` | the data of every app (what it keeps in `/data`, see [The data of apps](#the-data-of-apps)): `app-data/<site>/` with its files (`files/`), the format, the key of the data and its owners (format 1, see there) |
 
-When apps are set up but the app service does not run, the backup stops and says so (add `-no-app-data` to back up without the apps' data).
+When apps are set up but the app service does not run, or the data of an app cannot be read, the archive is written without that data, the command says so and ends with an error (add `-no-app-data` to leave the apps' data out on purpose).
 
 Not included: `setup-code` (only exists before the first admin), Caddy's home directory with its saved config (`/var/lib/ownpanel-caddy/home`; ownpaneld pushes the full config again on start), `/etc/ownpanel` (your flags in `ownpaneld.env`), the binaries and the systemd units. Keep a copy of your `ownpaneld.env` yourself.
 
