@@ -596,3 +596,35 @@ func TestAppPreview(t *testing.T) {
 		t.Fatal("the live version was stopped")
 	}
 }
+
+// A switch that ends while the reconcile loop waits for the site's lock is
+// not taken for one the panel never finished (found end to end).
+func TestReconcileWaitsForSwitch(t *testing.T) {
+	svc, _, _ := appSiteService(t)
+	ctx := context.Background()
+	v1, _ := buildApp(t, svc, true)
+	v2, _ := buildApp(t, svc, false)
+	unlock := svc.appLock("acme")
+	svc.appSites.mu.Lock()
+	svc.appSites.switching["acme"] = v2
+	svc.appSites.mu.Unlock()
+	if _, err := svc.store.UpdateAppVersion(ctx, "acme", v2, func(v *store.AppVersion) { v.State = store.AppVersionSwitching }); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error)
+	go func() { done <- svc.reconcileApps(ctx) }()
+	time.Sleep(100 * time.Millisecond) // reconcile reads the sites and waits for the lock
+	svc.store.UpdateAppVersion(ctx, "acme", v2, func(v *store.AppVersion) { v.State = store.AppVersionReady })
+	svc.appSites.mu.Lock()
+	delete(svc.appSites.switching, "acme")
+	svc.appSites.mu.Unlock()
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{v1, v2} {
+		if row, _ := svc.store.AppVersion(ctx, "acme", v); row.State != store.AppVersionReady {
+			t.Errorf("%s: %+v", v, row)
+		}
+	}
+}

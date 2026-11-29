@@ -937,10 +937,6 @@ func (s *Service) reconcileApps(ctx context.Context) error {
 			names = append(names, site.Name)
 		}
 	}
-	rows, err := s.store.AppVersions(ctx, names...)
-	if err != nil {
-		return err
-	}
 	sets, err := s.store.SiteApps(ctx, names)
 	if err != nil {
 		return err
@@ -961,9 +957,11 @@ func (s *Service) reconcileApps(ctx context.Context) error {
 	changed := false
 	now := time.Now()
 	for _, name := range names {
-		if s.reconcileApp(ctx, r, name, rows[name], sets[name], byApp[name], now) {
-			changed = true
+		c, err := s.reconcileApp(ctx, r, name, sets[name], byApp[name], now)
+		if err != nil {
+			return err
 		}
+		changed = changed || c
 	}
 	// Apps of sites that are gone.
 	for app, versions := range byApp {
@@ -997,10 +995,17 @@ func (s *Service) reconcileApps(ctx context.Context) error {
 	return nil
 }
 
-func (s *Service) reconcileApp(ctx context.Context, r AppRunner, site string, rows map[string]store.AppVersion, set store.SiteApp,
-	running map[string]apps.Instance, now time.Time) (changed bool) {
+func (s *Service) reconcileApp(ctx context.Context, r AppRunner, site string, set store.SiteApp,
+	running map[string]apps.Instance, now time.Time) (changed bool, _ error) {
 	unlock := s.appLock(site)
 	defer unlock()
+	// The versions are read under the site's lock: read before it, a
+	// switch that ended meanwhile would still look unfinished.
+	all, err := s.store.AppVersions(ctx, site)
+	if err != nil {
+		return false, err
+	}
+	rows := all[site]
 	s.appSites.mu.Lock()
 	s.appSites.init()
 	switching := s.appSites.switching[site]
@@ -1070,5 +1075,5 @@ func (s *Service) reconcileApp(ctx context.Context, r AppRunner, site string, ro
 			changed = true
 		}
 	}
-	return changed
+	return changed, nil
 }
