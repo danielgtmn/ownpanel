@@ -766,3 +766,34 @@ func TestSyncDuringSwitch(t *testing.T) {
 		t.Fatalf("the web server was left on another version: %s", web.last())
 	}
 }
+
+// M6: the first version of a site cannot go live because the web server
+// refuses: the site has no live version again, no stored address, and the
+// reconcile loop does not run it again.
+func TestFirstSwitchWebServerRefuses(t *testing.T) {
+	svc, runner, _ := appSiteService(t)
+	ctx := context.Background()
+	v1, _ := buildApp(t, svc, false)
+	web := &failOnceWeb{failNext: true}
+	svc.web = web
+	if _, err := svc.MakeLive(ctx, admin, "acme", v1); err == nil {
+		t.Fatal("went live although the web server refused")
+	}
+	row, _ := svc.store.AppVersion(ctx, "acme", v1)
+	if cur := svc.deploys.Current("acme"); cur != "" || row.Upstream != "" || row.State != store.AppVersionFailed {
+		t.Fatalf("live %q, row %+v", cur, row)
+	}
+	if runner.running("acme", v1) {
+		t.Fatal("the failed version still runs")
+	}
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if runner.running("acme", v1) {
+		t.Fatal("the reconcile loop ran the failed version again")
+	}
+	// It can be tried again.
+	if _, err := svc.MakeLive(ctx, admin, "acme", v1); err != nil || svc.deploys.Current("acme") != v1 {
+		t.Fatalf("again: %v", err)
+	}
+}

@@ -509,6 +509,22 @@ func (m *Manager) Previous(site string) string {
 	return m.previous(site, m.Releases(site))
 }
 
+// ClearCurrent makes no release live again (a site's first app version
+// that could not go live after all); id is the release that was live, which
+// is pending again. It does nothing when another release is live.
+func (m *Manager) ClearCurrent(site, id string) error {
+	if m.Current(site) != id {
+		return nil
+	}
+	if err := m.markPending(site, id); err != nil {
+		return err
+	}
+	if err := os.Remove(m.Root(site)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // Rollback activates the given release, or the one before the current release
 // when id is empty.
 func (m *Manager) Rollback(site, id string) (string, error) {

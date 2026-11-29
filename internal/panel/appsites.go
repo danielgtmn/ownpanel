@@ -502,6 +502,12 @@ func (s *Service) makeAppLive(ctx context.Context, a Actor, site store.Site, ver
 		// back here too.
 		if old != "" {
 			_, _ = s.deploys.Rollback(site.Name, old)
+		} else if cerr := s.deploys.ClearCurrent(site.Name, version); cerr != nil {
+			// The first version of the site: nothing was live before.
+			slog.Error("taking back a version that could not go live", "site", site.Name, "version", version, "err", cerr)
+		}
+		if _, uerr := s.store.UpdateAppVersion(ctx, site.Name, version, func(v *store.AppVersion) { v.Upstream = "" }); uerr != nil {
+			slog.Error("forgetting the address of a version that could not go live", "site", site.Name, "version", version, "err", uerr)
 		}
 	}
 	s.syncMu.Unlock()

@@ -796,3 +796,32 @@ func TestDeployStopsWhenCancelled(t *testing.T) {
 		t.Fatal("cancelled deployment left files behind")
 	}
 }
+
+func TestAppReleasesAndClearCurrent(t *testing.T) {
+	m := &Manager{Base: t.TempDir()}
+	id, err := m.NewReleaseID("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.AddApp("acme", id, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !m.HasRelease("acme", id) || !m.Pending("acme", id) || m.Current("acme") != "" {
+		t.Fatal("an app release is added pending")
+	}
+	if err := m.AddApp("acme", id, ""); err == nil {
+		t.Fatal("added twice")
+	}
+	if _, err := m.Rollback("acme", id); err != nil || m.Current("acme") != id {
+		t.Fatalf("live: %v", err)
+	}
+	if err := m.ClearCurrent("acme", "other"); err != nil || m.Current("acme") != id {
+		t.Fatal("cleared for another release")
+	}
+	if err := m.ClearCurrent("acme", id); err != nil || m.Current("acme") != "" || !m.Pending("acme", id) {
+		t.Fatalf("not cleared: %v", err)
+	}
+	if err := m.RemoveRelease("acme", id); err != nil || m.HasRelease("acme", id) {
+		t.Fatalf("remove: %v", err)
+	}
+}
