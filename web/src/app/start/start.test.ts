@@ -18,7 +18,7 @@ describe('getting started', () => {
       ['mail', false],
     ])
     expect(checklistProgress(items)).toBe('0 of 4 done')
-    expect(items.find((item) => item.id === 'dns')?.href).toBe('#/settings?connect=1')
+    expect(items.find((item) => item.id === 'dns')?.href).toBe('#/settings/services?connect=1')
     expect(items.find((item) => item.id === 'site')?.href).toBe('#/sites?new=1')
   })
 

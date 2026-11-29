@@ -1,8 +1,24 @@
 import { Button } from '@ui-sdk/react/button'
 import { DialogClose } from '@ui-sdk/react/dialog'
-import { useState, type ReactNode } from 'react'
+import {
+  NavigationMenu,
+  NavigationMenuItem,
+  NavigationMenuLink,
+  NavigationMenuList,
+} from '@ui-sdk/react/navigation-menu'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
+import {
+  clearQuery,
+  navigateTo,
+  replaceHash,
+  settingsHref,
+  useSearchParams,
+  type SettingsPageId,
+} from '../../shared/routing/index.ts'
+import type { ModuleProps } from '../types.ts'
+import { pageForQuery, selectedSettingsPage, settingsPages } from './pages.ts'
 import { useMutation, useQuery, useQueryClient } from '../../shared/query/index.ts'
 import {
   AddressPicker,
@@ -214,16 +230,29 @@ function CertificateSection({ settings, onSaved }: { settings: PanelSettings; on
   )
 }
 
-function Loaded({ settings }: { settings: PanelSettings }) {
+function useSetSettings(): Saved {
   const queryClient = useQueryClient()
   // A saved change answers with the new settings: show them at once (they also load again in the background).
-  const setSettings: Saved = (next) => queryClient.setQueryData(settingsKey, next)
+  return (next) => queryClient.setQueryData(settingsKey, next)
+}
+
+function ServerPage({ settings }: { settings: PanelSettings }) {
+  const setSettings = useSetSettings()
   const [panelOpen, setPanelOpen] = useState(false)
+  // "Set panel domain" on another sub-page leads here with ?panel.
+  const wantsPanel = useSearchParams().has('panel')
+  const [seenPanel, setSeenPanel] = useState(false)
+  if (wantsPanel !== seenPanel) {
+    setSeenPanel(wantsPanel)
+    if (wantsPanel && !settings.panel_domain_locked) setPanelOpen(true)
+  }
+  useEffect(() => {
+    if (wantsPanel) clearQuery()
+  }, [wantsPanel])
   const notice = ipAccessNotice(settings)
 
   return (
     <>
-      <PageHeader title="Settings" description="Your connected accounts, GitHub, and how people reach this panel, the sites and the mail on this server." />
       {notice ? (
         <div className="notice settings-notice">
           <p>{notice}</p>
@@ -232,21 +261,109 @@ function Loaded({ settings }: { settings: PanelSettings }) {
           )}
         </div>
       ) : null}
-      <ConnectedAccountsSection />
-      <GitHubSection onSetPanelDomain={settings.panel_domain_locked ? undefined : () => setPanelOpen(true)} />
       <AddressesSection settings={settings} onSaved={setSettings} />
       <PanelAddressSection settings={settings} onSaved={setSettings} open={panelOpen} onOpenChange={setPanelOpen} />
       <CertificateSection settings={settings} onSaved={setSettings} />
+    </>
+  )
+}
+
+function ServicesPage() {
+  const settings = useQuery(settingsQuery)
+  const canSetPanelDomain = settings.data ? !settings.data.panel_domain_locked : false
+  return (
+    <>
+      <ConnectedAccountsSection />
+      <GitHubSection
+        onSetPanelDomain={canSetPanelDomain ? () => navigateTo(settingsHref('server', { panel: '1' })) : undefined}
+      />
+    </>
+  )
+}
+
+function MailPage({ settings }: { settings: PanelSettings }) {
+  return <MailSection settings={settings} onSaved={useSetSettings()} />
+}
+
+function SitesPage({ settings }: { settings: PanelSettings }) {
+  const setSettings = useSetSettings()
+  return (
+    <>
       <PreviewsSection settings={settings} onSaved={setSettings} />
-      <MailSection settings={settings} onSaved={setSettings} />
       <BuildsSection />
       <AppsSection />
-      <UpdatesSection />
+    </>
+  )
+}
+
+// The parts that need the panel's settings wait for them; once loaded they stay even if loading again fails, so open dialogs keep what was typed.
+function WithSettings({ children }: { children: (settings: PanelSettings) => ReactNode }) {
+  const settings = useQuery(settingsQuery)
+  if (settings.data) return children(settings.data)
+  if (settings.isError) {
+    return <ErrorState title="Couldn't load the settings" message={errorMessage(settings.error)} onRetry={() => settings.refetch()} />
+  }
+  return <LoadingState label="Loading settings…" />
+}
+
+function SubPage({ page }: { page: SettingsPageId }) {
+  switch (page) {
+    case 'server':
+      return <WithSettings>{(settings) => <ServerPage settings={settings} />}</WithSettings>
+    case 'services':
+      return <ServicesPage />
+    case 'mail':
+      return <WithSettings>{(settings) => <MailPage settings={settings} />}</WithSettings>
+    case 'sites':
+      return <WithSettings>{(settings) => <SitesPage settings={settings} />}</WithSettings>
+    case 'updates':
+      return <UpdatesSection />
+  }
+}
+
+function ServerSettings({ segments }: { segments: string[] }) {
+  const query = useSearchParams()
+  const requested = selectedSettingsPage(segments[0])
+  const fromQuery = segments.length === 0 ? pageForQuery(query) : undefined
+  const page = fromQuery ?? requested ?? 'server'
+  const label = settingsPages.find((p) => p.id === page)?.label ?? 'Settings'
+  usePageTitle(page === 'server' ? 'Settings' : `${label} · Settings`)
+  const redirect = fromQuery !== undefined || requested === undefined || segments.length > 1
+  useEffect(() => {
+    if (redirect) replaceHash(settingsHref(page, Object.fromEntries(query)))
+  }, [redirect, page, query])
+  // On narrow screens the list is a row that scrolls sideways: keep the current page in view.
+  const nav = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const row = nav.current
+    const current = row?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!row || !current || row.scrollWidth <= row.clientWidth) return
+    row.scrollLeft = current.offsetLeft - (row.clientWidth - current.offsetWidth) / 2
+  }, [page])
+
+  return (
+    <>
+      <PageHeader title="Settings" description="How this server is reached, and the services, mail and sites on it." />
+      <div className="settings-layout">
+        <NavigationMenu ref={nav} aria-label="Settings" orientation="vertical" className="settings-nav">
+          <NavigationMenuList>
+            {settingsPages.map((p) => (
+              <NavigationMenuItem key={p.id}>
+                <NavigationMenuLink href={settingsHref(p.id)} current={p.id === page}>
+                  {p.label}
+                </NavigationMenuLink>
+              </NavigationMenuItem>
+            ))}
+          </NavigationMenuList>
+        </NavigationMenu>
+        <div className="settings-content">{redirect ? null : <SubPage key={page} page={page} />}</div>
+      </div>
     </>
   )
 }
 
 function MemberSettings() {
+  usePageTitle('Settings')
   return (
     <>
       <PageHeader title="Settings" description="The accounts this panel may use for you." />
@@ -255,19 +372,7 @@ function MemberSettings() {
   )
 }
 
-function ServerSettings() {
-  const settings = useQuery(settingsQuery)
-
-  // Once loaded, the page stays even if loading again in the background fails, so open dialogs keep what was typed.
-  if (settings.data) return <Loaded settings={settings.data} />
-  if (settings.isError) {
-    return <ErrorState title="Couldn't load the settings" message={errorMessage(settings.error)} onRetry={() => settings.refetch()} />
-  }
-  return <LoadingState label="Loading settings…" />
-}
-
-export function SettingsPage() {
+export function SettingsPage({ segments }: ModuleProps) {
   const { user } = useSession()
-  usePageTitle('Settings')
-  return user.role === 'admin' ? <ServerSettings /> : <MemberSettings />
+  return user.role === 'admin' ? <ServerSettings segments={segments} /> : <MemberSettings />
 }
