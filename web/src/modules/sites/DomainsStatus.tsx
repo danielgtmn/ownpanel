@@ -101,7 +101,7 @@ export function DomainsStatus({ siteName, domains }: { siteName: string; domains
       </ul>
       {canPoint ? (
         <p className="muted domain-status-note">
-          After you point a domain, DNS changes can take a few minutes to be visible.
+          After you point a domain, it can take a few minutes until visitors reach the site there.
         </p>
       ) : null}
     </>

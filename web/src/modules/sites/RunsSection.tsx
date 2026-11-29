@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
 import { useMutation, useQuery } from '../../shared/query/index.ts'
-import { clearQuery, useSearchParams } from '../../shared/routing/index.ts'
+import { clearQuery, hrefFor, useSearchParams } from '../../shared/routing/index.ts'
 import { ErrorState, ExternalIcon, FormDialog, LoadingState, Section, StatusBadge } from '../../shared/ui/index.ts'
 import {
   ACTIVE_REFRESH_MS,
@@ -15,10 +15,8 @@ import {
   LOG_REFRESH_MS,
   runFromQuery,
   settingsSummary,
-  startBuild,
   type BuildSettings,
 } from './builds.ts'
-import { BuildSettingsDialog } from './BuildSettingsDialog.tsx'
 import {
   commitLink,
   getSiteRuns,
@@ -30,13 +28,12 @@ import {
   RUNS_REFRESH_MS,
   runTrigger,
 } from './runs.ts'
+import { tabSegments } from './sitePage.ts'
 import { runAuthor, runStatus, type Run } from './source.ts'
 
 const title = 'Builds'
-const description =
-  'Every push to the linked branch, and every “Build now”, builds the site and publishes it. Pull requests get a preview that is not live. A failed build leaves the site as it is. The newest come first.'
-const descriptionWaiting =
-  'Every push to the linked branch is listed here. Once building on the server is available, each one is built and published.'
+const description = 'Every push to the linked branch and every “Build now” builds and publishes the site; pull requests get a preview.'
+const descriptionWaiting = 'Pushes to the linked branch are listed here and built once building on the server is available.'
 
 /** The commit's short id, a link to its page on GitHub when known. */
 export function CommitId({ run }: { run: Run }) {
@@ -205,7 +202,6 @@ function RunLog({ site, run, publishingAvailable }: { site: string; run: Run; pu
           className="run-log-text"
           tabIndex={0}
           aria-label="Output of the build"
-          aria-live={runActive(run) ? 'polite' : undefined}
           onScroll={(event) => {
             const el = event.currentTarget
             follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24
@@ -229,7 +225,10 @@ export function RunDetails({ site, run, publishingAvailable }: { site: string; r
   return (
     <div className="run-details">
       <div className="run-details-status">
-        <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+        {/* Says when the build ends; the output itself is not read out line by line. */}
+        <span role="status">
+          <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+        </span>
         {note ? <p className="run-note">{note}</p> : null}
       </div>
       <dl className="run-facts">
@@ -338,65 +337,25 @@ function RunDialog({
   )
 }
 
-/** "Build now" and the build settings, above the list. */
-function BuildControls({
-  site,
-  app,
-  settings,
-  onStarted,
-}: {
-  site: string
-  app: boolean
-  settings: BuildSettings
-  onStarted: (run: Run) => void
-}) {
-  const [editing, setEditing] = useState(false)
-  const buildSite = useMutation({ mutationFn: () => startBuild(site), meta: { errorToast: true } })
-  async function buildNow() {
-    // A failure shows its own toast (meta.errorToast): undefined then.
-    const run = await buildSite.mutateAsync().catch(() => undefined)
-    if (!run) return
-    toast.success(`Building ${site} from commit ${run.short_commit}.`)
-    onStarted(run)
-  }
+/** How the site is built, above the list; the settings themselves are under Settings. */
+function BuildSummary({ site, app, settings }: { site: string; app: boolean; settings?: BuildSettings }) {
+  const settingsLink = (
+    <a className="inline-link" href={hrefFor(...tabSegments(site, 'settings'))}>
+      {app ? 'App settings' : 'Build settings'}
+    </a>
+  )
   if (app) {
     return (
-      <>
-        <p className="build-summary">
-          Built from the recipe in your source, or as the kind of app chosen under “Starting new versions”.
-        </p>
-        <div className="build-controls">
-          <Button data-variant="solid" pendingAnnouncement="Starting the build" onClick={buildNow}>
-            Build now
-          </Button>
-        </div>
-      </>
+      <p className="build-summary">
+        Built from the recipe in your source, or as the kind of app chosen in the settings. {settingsLink}
+      </p>
     )
   }
+  if (!settings) return null
   return (
-    <>
-      <p className="build-summary">{settingsSummary(settings)}</p>
-      <div className="build-controls">
-        <Button data-variant={settings.configured ? undefined : 'solid'} onClick={() => setEditing(true)}>
-          Build settings
-        </Button>
-        {settings.configured ? (
-          <Button data-variant="solid" pendingAnnouncement="Starting the build" onClick={buildNow}>
-            Build now
-          </Button>
-        ) : null}
-      </div>
-      <BuildSettingsDialog
-        open={editing}
-        onOpenChange={setEditing}
-        site={site}
-        settings={settings}
-        onSaved={() => {
-          setEditing(false)
-          toast.success(`The build settings of ${site} are saved.`)
-        }}
-      />
-    </>
+    <p className="build-summary">
+      {settingsSummary(settings)} {settingsLink}
+    </p>
   )
 }
 
@@ -412,7 +371,11 @@ export function RunsSection({ site, app = false }: { site: string; app?: boolean
     },
     refetchOnWindowFocus: true,
   })
-  const settings = useQuery({ queryKey: ['sites', site, 'build-settings'], queryFn: () => getBuildSettings(site) })
+  const settings = useQuery({
+    queryKey: ['sites', site, 'build-settings'],
+    queryFn: () => getBuildSettings(site),
+    enabled: !app,
+  })
   const cancelBuild = useMutation({ mutationFn: (run: string) => cancelRun(site, run), meta: { errorToast: true } })
   const query = useSearchParams()
   const [openId, setOpenId] = useState<string | null>(null)
@@ -453,17 +416,12 @@ export function RunsSection({ site, app = false }: { site: string; app?: boolean
   return (
     <Section
       title={title}
-      description={`${publishingAvailable ? description : descriptionWaiting} The last ${kept} are kept.`}
+      description={`${publishingAvailable ? description : descriptionWaiting} The newest ${kept} are kept.`}
     >
-      {publishingAvailable && settings.status === 'success' ? (
-        <BuildControls
-          site={site}
-          app={app}
-          settings={settings.data}
-          onStarted={(run) => setOpenId(run.id)}
-        />
+      {publishingAvailable ? (
+        <BuildSummary site={site} app={app} settings={settings.status === 'success' ? settings.data : undefined} />
       ) : null}
-      {publishingAvailable && settings.status === 'error' ? (
+      {publishingAvailable && !app && settings.status === 'error' ? (
         <p className="form-error">Couldn't load the build settings: {errorMessage(settings.error)}</p>
       ) : null}
       {list.length === 0 ? (

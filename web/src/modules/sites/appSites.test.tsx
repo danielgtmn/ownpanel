@@ -60,7 +60,7 @@ describe('app sites', () => {
     const html = renderToStaticMarkup(withQuery(<VersionsSection site={site} />))
     expect(html).toContain('did not answer at /health within 45 seconds')
     expect(html).toContain('Build it again to make it live')
-    expect(html).toContain('Every build of your app becomes a version')
+    expect(html).toContain('Every build becomes a version')
     // Only the failed one can be made live: the live one is live, the
     // other needs a new build.
     expect(html.match(/Make live/g)?.length).toBe(1)

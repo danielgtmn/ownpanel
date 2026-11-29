@@ -52,15 +52,15 @@ export function VersionsSection({ site }: VersionsSectionProps) {
       title="Versions"
       description={
         app
-          ? 'Every build of your app becomes a version, and earlier ones are kept so you can go back. A version that is not live starts when someone opens its preview and stops again after a while without visits.'
-          : 'Every time you publish, the previous files are kept so you can go back. A version you publish without making it live waits here until you make it live.'
+          ? 'Every build becomes a version; earlier ones are kept so you can go back.'
+          : 'Every publish becomes a version; earlier ones are kept so you can go back.'
       }
     >
       {versions.length === 0 ? (
         <p className="muted">
           {app
-            ? 'Nothing built yet. Connect the source of your app below; every change you push becomes a version.'
-            : 'Nothing published yet. Upload your files above to create the first version.'}
+            ? 'Nothing built yet. Once the source is linked, every change you push becomes a version.'
+            : 'Nothing published yet. Upload files or link a repository to create the first version.'}
         </p>
       ) : (
         <>

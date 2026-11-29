@@ -1,4 +1,5 @@
 import { Button } from '@ui-sdk/react/button'
+import { DialogClose } from '@ui-sdk/react/dialog'
 import {
   FileInput,
   FileInputDropzone,
@@ -14,18 +15,20 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
 import { useMutation } from '../../shared/query/index.ts'
-import { Section, UploadIcon } from '../../shared/ui/index.ts'
+import { FormDialog, UploadIcon } from '../../shared/ui/index.ts'
 import { publishArchive } from './api.ts'
 import { ACCEPT, MAX_BYTES, rejectionMessage } from './uploadRules.ts'
 
 
-type PublishSectionProps = {
+type PublishFormProps = {
   name: string
   /** Versions can be opened on an address of their own. */
   previewAddresses: boolean
+  /** Called once the files are published. */
+  onPublished?: () => void
 }
 
-export function PublishSection({ name, previewAddresses }: PublishSectionProps) {
+function PublishForm({ name, previewAddresses, onPublished }: PublishFormProps) {
   const [files, setFiles] = useState<File[]>([])
   const [live, setLive] = useState(true)
   const [rejection, setRejection] = useState<string | null>(null)
@@ -41,8 +44,8 @@ export function PublishSection({ name, previewAddresses }: PublishSectionProps) 
     try {
       await publishFiles.mutateAsync({ file, live })
       if (live) toast.success('Your site is live with the new files.')
-      else if (previewAddresses) toast.success('Published. Visitors still see the live version; open the preview below to check the new one.')
-      else toast.success('Published. Visitors still see the live version until you make the new one live below.')
+      else if (previewAddresses) toast.success('Published. Visitors still see the live version; open its preview under Versions to check the new one.')
+      else toast.success('Published. Visitors still see the live version until you make the new one live under Versions.')
     } catch (error) {
       if (isSavedButNotApplied(error)) {
         toast.warning(errorMessage(error))
@@ -52,13 +55,10 @@ export function PublishSection({ name, previewAddresses }: PublishSectionProps) 
       }
     }
     setFiles([])
+    onPublished?.()
   }
 
   return (
-    <Section
-      title="Publish"
-      description="Upload your site's files as a .zip, .tar.gz or .tgz archive. The top level of the archive becomes the root of your site; an archive that contains a single folder works too."
-    >
       <div className="publish">
         <FileInput
           accept={ACCEPT}
@@ -112,7 +112,8 @@ export function PublishSection({ name, previewAddresses }: PublishSectionProps) 
             {failure}
           </p>
         ) : null}
-        <div>
+        <div className="form-actions">
+          <DialogClose>Cancel</DialogClose>
           <Button
             data-variant="solid"
             disabled={files.length === 0}
@@ -123,6 +124,24 @@ export function PublishSection({ name, previewAddresses }: PublishSectionProps) 
           </Button>
         </div>
       </div>
-    </Section>
+  )
+}
+
+type UploadDialogProps = PublishFormProps & {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}
+
+/** Uploads the site's files and publishes them. */
+export function UploadDialog({ open, onOpenChange, name, previewAddresses }: UploadDialogProps) {
+  return (
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Upload files"
+      description="Upload the site's files as one archive; its top level, or the single folder in it, becomes the site."
+    >
+      <PublishForm name={name} previewAddresses={previewAddresses} onPublished={() => onOpenChange(false)} />
+    </FormDialog>
   )
 }
