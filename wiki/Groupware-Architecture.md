@@ -960,8 +960,13 @@ support.
   or `read-write`, the receiver's display name and colour, created; unique
   per collection and receiver). `SetDAVShares` replaces a collection's list
   and keeps the receivers' names and colours; at most 100 per collection
-  and 200 received per mailbox (counted over all rows of the receiver,
-  also those not in effect). Deleting a collection deletes its shares
+  and 200 received per mailbox, counting only the receiver's shares in
+  effect (those it sees and can remove; the others are never shown to it,
+  as that would show something of other organisations). Whether a new
+  share may be made is decided inside the write transaction
+  (`directory.MayShareCollection` passed in), so a share removed by a
+  concurrent request is not made anew for a mailbox that may no longer
+  receive; shares kept while not in effect stay. Deleting a collection deletes its shares
   (cascade); deleting a mailbox deletes the shares it made and received.
   No events, nothing pushed, no activity entries: shares are user data.
 - **Who can receive** (`directory.MayShareCollection`): both mailboxes
@@ -1018,8 +1023,12 @@ support.
   mailboxes) for the suggestions — the plan's "autocomplete from the
   directory" uses this list, not the directory address book. `GET
   /collections` lists each collection's shares with `active`. A share kept
-  but not in effect may stay in a `PUT` list; new ones must fit. The
-  received list shows only shares in effect; team collections are not in it.
+  but not in effect may stay in a `PUT` list; new ones must fit. An
+  address outside the organisation, unknown or a shared mailbox of another
+  organisation, gets the same "There is no mailbox … in your
+  organisation"; only a shared mailbox of the own organisation is named
+  as such. The received list shows only shares in effect; team
+  collections are not in it.
 - **Web** (`web/src/account/CalendarsSection.tsx`,
   `CollectionShareDialog.tsx`): each calendar and address book shows who
   it is shared with ("Only you", "Shared with …", a badge when some

@@ -31,7 +31,7 @@ func (e *env) share(specs map[byte]string) storage.DAVCollection {
 	for id, access := range specs {
 		list = append(list, storage.DAVShareSpec{Receiver: mailtest.ID(id), Access: access})
 	}
-	if err := st.SetDAVShares(ctx, mailtest.ID('a'), c.ID, list); err != nil {
+	if err := st.SetDAVShares(ctx, mailtest.ID('a'), c.ID, list, nil); err != nil {
 		e.t.Fatal(err)
 	}
 	return c
@@ -218,12 +218,12 @@ func TestShareRevokedAtOnce(t *testing.T) {
 	view := e.receivedPath('b', bobCalHome)
 	expect(t, e.bob("PUT", view+"b.ics", nil, event("b", "")), http.StatusCreated)
 	// Made read-only: the next write is refused.
-	if err := e.srv.Store().SetDAVShares(context.Background(), mailtest.ID('a'), c.ID, []storage.DAVShareSpec{{Receiver: mailtest.ID('b'), Access: storage.ShareRead}}); err != nil {
+	if err := e.srv.Store().SetDAVShares(context.Background(), mailtest.ID('a'), c.ID, []storage.DAVShareSpec{{Receiver: mailtest.ID('b'), Access: storage.ShareRead}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	expect(t, e.bob("PUT", view+"c.ics", nil, event("c", "")), http.StatusForbidden, "need-privileges")
 	// Removed: gone on the next request.
-	if err := e.srv.Store().SetDAVShares(context.Background(), mailtest.ID('a'), c.ID, nil); err != nil {
+	if err := e.srv.Store().SetDAVShares(context.Background(), mailtest.ID('a'), c.ID, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	expect(t, e.bob("GET", view+"a.ics", nil, ""), http.StatusNotFound)
@@ -261,7 +261,7 @@ func TestShareOtherOrganisation(t *testing.T) {
 
 	// A share with a mailbox of another organisation (not made through
 	// the account page) never counts.
-	if err := e.srv.Store().SetDAVShares(ctx, mailtest.ID('a'), c.ID, []storage.DAVShareSpec{{Receiver: mailtest.ID('d'), Access: storage.ShareReadWrite}}); err != nil {
+	if err := e.srv.Store().SetDAVShares(ctx, mailtest.ID('a'), c.ID, []storage.DAVShareSpec{{Receiver: mailtest.ID('d'), Access: storage.ShareReadWrite}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	daveView := e.receivedPath('d', "/dav/calendars/dave@other.test/")
@@ -349,7 +349,50 @@ func TestTeamCollections(t *testing.T) {
 	e.cfg.Mailboxes[len(e.cfg.Mailboxes)-1].Grants = e.cfg.Mailboxes[len(e.cfg.Mailboxes)-1].Grants[1:]
 	e.reload()
 	expect(t, e.bob("GET", view+"t.ics", nil, ""), http.StatusNotFound)
-	// A personal mailbox's calendars are not reachable through the same
-	// kind of name.
-	expect(t, e.bob("PROPFIND", bobCalHome+TeamName(mailtest.ID('a'), storage.DefaultCalendar)+"/", map[string]string{"Depth": "0"}, ""), http.StatusNotFound)
+	// A personal mailbox's calendars are not team calendars, even for
+	// someone it is delegated to with Read.
+	e.cfg.Mailboxes[0].Grants = []config.Grant{{StorageID: mailtest.ID('b'), Rights: []string{config.RightRead}}}
+	e.reload()
+	if !e.srv.Directory().Rights(mailtest.ID('a'), mailtest.ID('b')).Has(config.Read) {
+		t.Fatal("the delegation is not in effect")
+	}
+	aliceAsTeam := bobCalHome + TeamName(mailtest.ID('a'), storage.DefaultCalendar) + "/"
+	expect(t, e.bob("PROPFIND", aliceAsTeam, map[string]string{"Depth": "0"}, ""), http.StatusNotFound)
+	expect(t, e.bob("GET", aliceAsTeam+"x.ics", nil, ""), http.StatusNotFound)
+	ms = parseMS(t, e.bob("PROPFIND", bobCalHome, map[string]string{"Depth": "1"}, propfindCollections))
+	for _, x := range ms.Responses {
+		if strings.Contains(x.Href, mailtest.ID('a')) {
+			t.Fatalf("a delegated personal calendar is listed: %s", x.Href)
+		}
+	}
+}
+
+// A read-write receiver may not set more on an address book than its
+// owner may: Apple's calendar properties are refused there for both.
+func TestShareAddressBookProperties(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	st := e.srv.Store()
+	if err := st.EnsureDefaultDAVCollections(ctx, mailtest.ID('a')); err != nil {
+		t.Fatal(err)
+	}
+	book, err := st.DAVCollection(ctx, mailtest.ID('a'), davobj.AddressBook, storage.DefaultAddressBook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetDAVShares(ctx, mailtest.ID('a'), book.ID, []storage.DAVShareSpec{{Receiver: mailtest.ID('b'), Access: storage.ShareReadWrite}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	view := e.receivedPath('b', "/dav/addressbooks/bob@example.org/")
+	for _, prop := range []string{`<a:calendar-order>1</a:calendar-order>`, `<a:calendar-color>#FF0000</a:calendar-color>`} {
+		patch := `<?xml version="1.0"?><d:propertyupdate xmlns:d="DAV:" xmlns:a="http://apple.com/ns/ical/"><d:set><d:prop>` + prop + `</d:prop></d:set></d:propertyupdate>`
+		for who, r := range map[string]resp{
+			"owner":    e.as("PROPPATCH", "/dav/addressbooks/alice@example.org/contacts/", nil, patch),
+			"receiver": e.bob("PROPPATCH", view, nil, patch),
+		} {
+			if ms := parseMS(t, r); !strings.Contains(ms.Responses[0].Propstat[0].Status, "403") {
+				t.Fatalf("%s set %s on an address book: %+v", who, prop, ms)
+			}
+		}
+	}
 }

@@ -20,7 +20,7 @@ func TestDAVShares(t *testing.T) {
 	}
 	defer s.Close()
 	c := defaultCalendar(t, s, idA)
-	if err := s.SetDAVShares(ctx, idA, c.ID, []DAVShareSpec{{Receiver: idB, Access: ShareRead}, {Receiver: idC, Access: ShareReadWrite}}); err != nil {
+	if err := s.SetDAVShares(ctx, idA, c.ID, []DAVShareSpec{{Receiver: idB, Access: ShareRead}, {Receiver: idC, Access: ShareReadWrite}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	list, err := s.DAVShares(ctx, idA, c.ID)
@@ -33,11 +33,11 @@ func TestDAVShares(t *testing.T) {
 		{{Receiver: idB, Access: "all"}},
 		{{Receiver: idB, Access: ShareRead}, {Receiver: idB, Access: ShareReadWrite}},
 	} {
-		if err := s.SetDAVShares(ctx, idA, c.ID, specs); err == nil {
+		if err := s.SetDAVShares(ctx, idA, c.ID, specs, nil); err == nil {
 			t.Fatalf("accepted %v", specs)
 		}
 	}
-	if err := s.SetDAVShares(ctx, idB, c.ID, nil); !errors.Is(err, ErrNoCollection) {
+	if err := s.SetDAVShares(ctx, idB, c.ID, nil, nil); !errors.Is(err, ErrNoCollection) {
 		t.Fatalf("another mailbox's collection: %v", err)
 	}
 
@@ -53,7 +53,7 @@ func TestDAVShares(t *testing.T) {
 	if err := s.UpdateReceivedDAVShare(ctx, idC, rcv[0].ID, &name, nil); !errors.Is(err, ErrNoShare) {
 		t.Fatalf("someone else's share: %v", err)
 	}
-	if err := s.SetDAVShares(ctx, idA, c.ID, []DAVShareSpec{{Receiver: idB, Access: ShareReadWrite}}); err != nil {
+	if err := s.SetDAVShares(ctx, idA, c.ID, []DAVShareSpec{{Receiver: idB, Access: ShareReadWrite}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.ReceivedDAVShare(ctx, idB, rcv[0].ID)
@@ -79,7 +79,7 @@ func TestDAVShares(t *testing.T) {
 	}
 
 	// Deleting the collection deletes its shares.
-	if err := s.SetDAVShares(ctx, idA, c.ID, []DAVShareSpec{{Receiver: idB, Access: ShareRead}}); err != nil {
+	if err := s.SetDAVShares(ctx, idA, c.ID, []DAVShareSpec{{Receiver: idB, Access: ShareRead}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DeleteDAVCollection(ctx, idA, c.ID); err != nil {
@@ -95,10 +95,10 @@ func TestDAVShares(t *testing.T) {
 	// Deleting a mailbox deletes the shares it made and received.
 	ca := defaultCalendar(t, s, idA)
 	cb := defaultCalendar(t, s, idB)
-	if err := s.SetDAVShares(ctx, idA, ca.ID, []DAVShareSpec{{Receiver: idB, Access: ShareRead}}); err != nil {
+	if err := s.SetDAVShares(ctx, idA, ca.ID, []DAVShareSpec{{Receiver: idB, Access: ShareRead}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetDAVShares(ctx, idB, cb.ID, []DAVShareSpec{{Receiver: idA, Access: ShareRead}, {Receiver: idC, Access: ShareRead}}); err != nil {
+	if err := s.SetDAVShares(ctx, idB, cb.ID, []DAVShareSpec{{Receiver: idA, Access: ShareRead}, {Receiver: idC, Access: ShareRead}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DeleteMailbox(ctx, idA); err != nil {
@@ -124,17 +124,17 @@ func TestDAVShareLimits(t *testing.T) {
 	for i := range many {
 		many[i] = DAVShareSpec{Receiver: hexID(i + 1), Access: ShareRead}
 	}
-	if err := s.SetDAVShares(ctx, idA, c.ID, many); !errors.Is(err, ErrTooManyShares) {
+	if err := s.SetDAVShares(ctx, idA, c.ID, many, nil); !errors.Is(err, ErrTooManyShares) {
 		t.Fatalf("101 shares: %v", err)
 	}
-	if err := s.SetDAVShares(ctx, idA, c.ID, many[:MaxDAVSharesPerCollection]); err != nil {
+	if err := s.SetDAVShares(ctx, idA, c.ID, many[:MaxDAVSharesPerCollection], nil); err != nil {
 		t.Fatal(err)
 	}
 	// A receiver with as many shares as it may have gets no more.
 	defer func(v int) { maxDAVSharesReceived = v }(maxDAVSharesReceived)
 	maxDAVSharesReceived = 2
 	cb := defaultCalendar(t, s, idB)
-	if err := s.SetDAVShares(ctx, idB, cb.ID, []DAVShareSpec{{Receiver: hexID(1), Access: ShareRead}}); err != nil {
+	if err := s.SetDAVShares(ctx, idB, cb.ID, []DAVShareSpec{{Receiver: hexID(1), Access: ShareRead}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	book, err := s.DAVCollection(ctx, idB, davobj.AddressBook, DefaultAddressBook)
@@ -142,11 +142,11 @@ func TestDAVShareLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	var tooMany *TooManyReceivedError
-	if err := s.SetDAVShares(ctx, idB, book.ID, []DAVShareSpec{{Receiver: hexID(1), Access: ShareRead}}); !errors.As(err, &tooMany) || tooMany.Receiver != hexID(1) {
+	if err := s.SetDAVShares(ctx, idB, book.ID, []DAVShareSpec{{Receiver: hexID(1), Access: ShareRead}}, nil); !errors.As(err, &tooMany) || tooMany.Receiver != hexID(1) {
 		t.Fatalf("third share received: %v", err)
 	}
 	// Changing existing ones is fine.
-	if err := s.SetDAVShares(ctx, idB, cb.ID, []DAVShareSpec{{Receiver: hexID(1), Access: ShareReadWrite}}); err != nil {
+	if err := s.SetDAVShares(ctx, idB, cb.ID, []DAVShareSpec{{Receiver: hexID(1), Access: ShareReadWrite}}, nil); err != nil {
 		t.Fatal(err)
 	}
 }

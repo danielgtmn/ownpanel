@@ -46,6 +46,20 @@ type TooManyReceivedError struct{ Receiver string }
 
 func (e *TooManyReceivedError) Error() string { return "mailbox has too many shares: " + e.Receiver }
 
+// MayNotReceiveError: a new share would not be in effect (InEffect said
+// no).
+type MayNotReceiveError struct{ Receiver string }
+
+func (e *MayNotReceiveError) Error() string {
+	return "mailbox may not receive this share: " + e.Receiver
+}
+
+// InEffect tells whether a share of a collection of owner with receiver
+// (storage ids) counts (directory.MayShareCollection). nil: every share.
+type InEffect func(owner, receiver string) bool
+
+func (f InEffect) holds(owner, receiver string) bool { return f == nil || f(owner, receiver) }
+
 // DAVShare is a collection shared with a mailbox.
 type DAVShare struct {
 	ID           string
@@ -119,9 +133,13 @@ func (s *Store) DAVShares(ctx context.Context, owner, coll string) ([]DAVShare, 
 
 // SetDAVShares makes specs the shares of owner's collection coll: shares
 // of receivers not listed go, the access of those listed is set, new ones
-// are made. The receivers' own names and colours stay. Whether the
-// receivers may receive is up to the caller.
-func (s *Store) SetDAVShares(ctx context.Context, owner, coll string, specs []DAVShareSpec) error {
+// are made. The receivers' own names and colours stay. Existing shares are
+// kept whether they are in effect or not; a new one must be (inEffect,
+// decided in the transaction, so a share removed meanwhile is not made
+// anew for a mailbox that may no longer receive: MayNotReceiveError). The
+// received limit counts only the receiver's shares in effect: those it
+// can see and remove.
+func (s *Store) SetDAVShares(ctx context.Context, owner, coll string, specs []DAVShareSpec, inEffect InEffect) error {
 	if err := checkID(owner); err != nil {
 		return err
 	}
@@ -177,9 +195,19 @@ func (s *Store) SetDAVShares(ctx context.Context, owner, coll string, specs []DA
 		slices.Sort(added)
 		now := sec(s.now())
 		for _, rcv := range added {
-			n, err := tx.davShares.Count(ctx, ablage.Eq("receiver", rcv))
+			if !inEffect.holds(owner, rcv) {
+				return &MayNotReceiveError{Receiver: rcv}
+			}
+			byOwner, err := tx.davShares.Aggregate(ctx, ablage.Aggregation{Where: ablage.Eq("receiver", rcv), GroupBy: []string{"owner"},
+				Values: []ablage.Agg{ablage.CountAll("n")}})
 			if err != nil {
 				return err
+			}
+			var n int64
+			for _, row := range byOwner {
+				if inEffect.holds(row["owner"].(string), rcv) {
+					n += row["n"].(int64)
+				}
 			}
 			if n >= int64(maxDAVSharesReceived) {
 				return &TooManyReceivedError{Receiver: rcv}

@@ -90,16 +90,39 @@ func (h *Handler) setCollectionShares(w http.ResponseWriter, r *http.Request, s 
 		return
 	}
 	dir := h.opts.Backend.Directory()
+	ownOrg, _ := dir.OrganisationOf(s.mailbox.StorageID)
+	noMailbox := func(addr string) {
+		writeError(w, http.StatusBadRequest, "There is no mailbox "+addr+" in your organisation.")
+	}
 	specs := []storage.DAVShareSpec{}
 	for _, x := range in.Shares {
 		addr := directory.Normalize(x.Address)
-		other, ok := dir.Mailbox(addr)
-		switch {
-		case addr == s.mailbox.Address:
+		if addr == s.mailbox.Address {
 			writeError(w, http.StatusBadRequest, "You can't share a "+what+" with yourself.")
 			return
+		}
+		other, ok := dir.Mailbox(addr)
+		var org string
+		if ok {
+			org, _ = dir.OrganisationOf(other.StorageID)
+		}
+		// Shares made before stay listable while they are not in
+		// effect (SetDAVShares decides that again in its transaction);
+		// anything else must be a person of the organisation. Mailboxes
+		// outside it all get the same answer, so nothing about them shows.
+		kept := ok && slices.ContainsFunc(have, func(sh storage.DAVShare) bool { return sh.Receiver == other.StorageID })
+		switch {
 		case !ok:
-			writeError(w, http.StatusBadRequest, "There is no mailbox "+addr+" in your organisation.")
+			noMailbox(addr)
+			return
+		case !kept && org != ownOrg:
+			noMailbox(addr)
+			return
+		case !kept && other.Shared():
+			writeError(w, http.StatusBadRequest, addr+" is a shared mailbox; share with the people who use it instead.")
+			return
+		case !kept && !dir.MayShareCollection(s.mailbox.StorageID, other.StorageID):
+			noMailbox(addr)
 			return
 		case !storage.ValidShareAccess(x.Access):
 			writeError(w, http.StatusBadRequest, "Choose what "+addr+" may do.")
@@ -108,22 +131,21 @@ func (h *Handler) setCollectionShares(w http.ResponseWriter, r *http.Request, s 
 			writeError(w, http.StatusBadRequest, addr+" is listed twice.")
 			return
 		}
-		// Shares made before stay listable while they are not in
-		// effect; new ones must fit.
-		kept := slices.ContainsFunc(have, func(sh storage.DAVShare) bool { return sh.Receiver == other.StorageID })
-		if !kept && !dir.MayShareCollection(s.mailbox.StorageID, other.StorageID) {
-			if other.Shared() {
-				writeError(w, http.StatusBadRequest, addr+" is a shared mailbox; share with the people who use it instead.")
-			} else {
-				writeError(w, http.StatusBadRequest, "There is no mailbox "+addr+" in your organisation.")
-			}
-			return
-		}
 		specs = append(specs, storage.DAVShareSpec{Receiver: other.StorageID, Access: x.Access})
 	}
-	err = st.SetDAVShares(r.Context(), s.mailbox.StorageID, c.ID, specs)
+	err = st.SetDAVShares(r.Context(), s.mailbox.StorageID, c.ID, specs, dir.MayShareCollection)
 	var tooMany *storage.TooManyReceivedError
+	var mayNot *storage.MayNotReceiveError
 	switch {
+	case errors.As(err, &mayNot):
+		// The list changed meanwhile (removed by someone else) and the
+		// mailbox can no longer receive.
+		addr := mayNot.Receiver
+		if m, ok := dir.MailboxByStorageID(mayNot.Receiver); ok {
+			addr = m.Address
+		}
+		noMailbox(addr)
+		return
 	case errors.As(err, &tooMany):
 		addr := tooMany.Receiver
 		if m, ok := dir.MailboxByStorageID(tooMany.Receiver); ok {

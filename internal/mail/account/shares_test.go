@@ -3,6 +3,7 @@ package account
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/danielgtmn/ownpanel/internal/mail/config"
@@ -17,6 +18,7 @@ func TestCollectionShares(t *testing.T) {
 	cfg.Mailboxes = append(cfg.Mailboxes,
 		config.Mailbox{StorageID: mailtest.ID('c'), Address: "carl@other.example", PasswordHash: mailtest.CheapHash("carl-password-1")},
 		config.Mailbox{StorageID: mailtest.ID('d'), Address: "team@example.org", Kind: config.KindShared},
+		config.Mailbox{StorageID: mailtest.ID('e'), Address: "office@other.example", Kind: config.KindShared},
 	)
 	if err := e.srv.Load(context.Background(), &cfg); err != nil {
 		t.Fatal(err)
@@ -38,6 +40,13 @@ func TestCollectionShares(t *testing.T) {
 		`{"shares":[{"address":"bob@example.org","access":"read"},{"address":"BOB@example.org","access":"read-write"}]}`: "twice",
 	} {
 		want(t, e.do(req{method: "PUT", path: path, body: body, cookie: cookie}), 400, msg)
+	}
+	// A shared mailbox of another organisation answers like a missing
+	// one: nothing about other organisations shows.
+	outside := e.do(req{method: "PUT", path: path, body: `{"shares":[{"address":"office@other.example","access":"read"}]}`, cookie: cookie})
+	want(t, outside, 400, "There is no mailbox office@other.example in your organisation.")
+	if strings.Contains(outside.Body.String(), "shared") {
+		t.Fatalf("revealed a shared mailbox of another organisation: %s", outside.Body)
 	}
 	want(t, e.do(req{method: "PUT", path: "/account/api/collections/calendar/nope/shares", body: `{"shares":[]}`, cookie: cookie}), 404, "")
 	// Changing needs the app's own requests.
