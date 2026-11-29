@@ -618,7 +618,8 @@ func (s *Service) drain(site, old string) {
 	s.appSites.mu.Lock()
 	s.appSites.init()
 	wait := appDrain
-	s.appSites.draining[appKey(site, old)] = time.Now().Add(wait)
+	until := time.Now().Add(wait)
+	s.appSites.draining[appKey(site, old)] = until
 	s.appSites.mu.Unlock()
 	go func() {
 		time.Sleep(wait)
@@ -626,6 +627,12 @@ func (s *Service) drain(site, old string) {
 		unlock := s.appLock(site)
 		defer unlock()
 		s.appSites.mu.Lock()
+		if !s.appSites.draining[appKey(site, old)].Equal(until) {
+			// It drains again since (a later switch away from it): that
+			// drain decides.
+			s.appSites.mu.Unlock()
+			return
+		}
 		delete(s.appSites.draining, appKey(site, old))
 		s.appSites.mu.Unlock()
 		if r == nil || s.deploys.Current(site) == old || s.appBusy(site, old, time.Now()) {

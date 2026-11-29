@@ -842,3 +842,28 @@ func TestLostLiveVersionThatCannotRun(t *testing.T) {
 		t.Fatal("not served again once it runs")
 	}
 }
+
+// L1: a version that drains a second time is not cut short by the end of
+// its first drain.
+func TestSecondDrainIsNotCutShort(t *testing.T) {
+	svc, runner, _ := appSiteService(t)
+	ctx := context.Background()
+	appDrain = 300 * time.Millisecond
+	v1, _ := buildApp(t, svc, true)
+	v2, _ := buildApp(t, svc, true) // v1 drains until t+300ms
+	time.Sleep(200 * time.Millisecond)
+	if _, err := svc.MakeLive(ctx, admin, "acme", v1); err != nil { // v2 drains
+		t.Fatal(err)
+	}
+	if _, err := svc.MakeLive(ctx, admin, "acme", v2); err != nil { // v1 drains again until ~t+500ms
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond) // the first drain of v1 has ended
+	if !runner.running("acme", v1) {
+		t.Fatal("the second drain of v1 was cut short")
+	}
+	waitFor(t, func() bool { return !runner.running("acme", v1) })
+	if !runner.running("acme", v2) {
+		t.Fatal("the live version was stopped")
+	}
+}
