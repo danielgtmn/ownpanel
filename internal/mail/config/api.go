@@ -346,6 +346,11 @@ type Status struct {
 	Mailboxes []MailboxStatus `json:"mailboxes"`
 	// Orphans are storage ids that have data but are not configured.
 	Orphans []string `json:"orphans"`
+	// Kinds are the mailbox kinds the service knows (Kinds); a service
+	// that reports none knows personal and shared only. The panel offers
+	// a kind only once it is listed, since a service leaves a mailbox of a
+	// kind it does not know out of its configuration.
+	Kinds []string `json:"kinds,omitempty"`
 }
 
 // Listener is the state of one port.

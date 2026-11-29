@@ -19,6 +19,19 @@ import (
 // maxPrincipalResults bounds one search.
 const maxPrincipalResults = 50
 
+// calUserType is the calendar-user-type (RFC 6638 section 2.4.2) of a
+// mailbox: ROOM or RESOURCE for rooms and equipment (G5b-2), INDIVIDUAL
+// for personal and shared mailboxes.
+func calUserType(m *config.Mailbox) string {
+	if !m.Resource() {
+		return "INDIVIDUAL"
+	}
+	if m.Policy().Type == config.ResourceEquipment {
+		return "RESOURCE"
+	}
+	return "ROOM"
+}
+
 func (h *Handler) principalSearchSet(w http.ResponseWriter) {
 	item := func(name xml.Name, desc string) string {
 		return elem(dn("principal-search-property"), elem(dn("prop"), elem(name, ""))+elem(dn("description"), escText(desc)))
@@ -27,7 +40,7 @@ func (h *Handler) principalSearchSet(w http.ResponseWriter) {
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte(`<?xml version="1.0" encoding="utf-8"?>` + "\n" +
 		`<d:principal-search-property-set xmlns:d="DAV:" xmlns:c="` + nsCal + `">` +
-		item(pDisplayName, "Name") + item(pCalUserAddrSet, "E-mail address") +
+		item(pDisplayName, "Name") + item(pCalUserAddrSet, "E-mail address") + item(pCalUserType, "Kind") +
 		"</d:principal-search-property-set>\n"))
 }
 
@@ -37,6 +50,12 @@ type searchTerm struct {
 	names []xml.Name
 	text  string
 	mode  string // "starts-with", "equals" or "contains"
+}
+
+// matchesExactly compares a fixed value, such as a calendar-user-type,
+// whatever the match type: "ROOM" never finds "INDIVIDUAL" by a part.
+func (t searchTerm) matchesExactly(v string) bool {
+	return strings.EqualFold(strings.TrimSpace(t.text), v)
 }
 
 func (t searchTerm) matches(values []string) bool {
@@ -117,6 +136,8 @@ func (h *Handler) principalSearch(w http.ResponseWriter, pc *propCtx, root *node
 					hit = hit || t.matches([]string{m.DisplayName})
 				case pCalUserAddrSet, pEmailAddressSet:
 					hit = hit || t.matches(addrs)
+				case pCalUserType:
+					hit = hit || t.matchesExactly(calUserType(m))
 				}
 			}
 			if anyOf && hit {
@@ -157,7 +178,7 @@ func principalProps(m *config.Mailbox, addrs []string, names []xml.Name) []propR
 				r.inner += elem(xml.Name{Space: nsCS, Local: "email-address"}, escText(a))
 			}
 		case pCalUserType:
-			r.inner = "INDIVIDUAL"
+			r.inner = calUserType(m)
 		case pPrincipalURL:
 			r.inner = href(principalPath(m))
 		case pResourceType:

@@ -61,10 +61,10 @@ func mailboxKind(k string) (string, error) {
 	switch v := strings.ToLower(strings.TrimSpace(k)); v {
 	case "", config.KindPersonal:
 		return config.KindPersonal, nil
-	case config.KindShared:
-		return config.KindShared, nil
+	case config.KindShared, config.KindResource:
+		return v, nil
 	}
-	return "", errorf(Invalid, "a mailbox is personal or shared")
+	return "", errorf(Invalid, "a mailbox is personal, shared or a room or equipment")
 }
 
 // senderPolicy normalizes a sender policy; "" is anyone.
@@ -148,6 +148,9 @@ func (s *Service) addSharing(ctx context.Context, views []Mailbox) ([]Mailbox, e
 			})
 		}
 	}
+	if err := s.addBookers(ctx, views); err != nil {
+		return nil, err
+	}
 	return views, nil
 }
 
@@ -160,10 +163,13 @@ func (s *Service) mailboxWithSharing(ctx context.Context, m store.Mailbox, usage
 	return v[0], nil
 }
 
-// SetMailboxKind makes a mailbox shared or personal. A mailbox made shared
-// loses its password and app passwords (mail programs and the self-service
-// area are signed out) and the access it had to other mailboxes; one made
-// personal needs a password.
+// SetMailboxKind makes a mailbox shared, personal or a resource (a room
+// or equipment). A personal mailbox made shared or a resource loses its
+// password and app passwords (mail programs and the self-service area are
+// signed out) and the access it had to other mailboxes; one made personal
+// needs a password. A resource made something else loses its booking
+// policy; one is made a resource only once the mail service knows the
+// kind, with the policy of a room until it is set.
 func (s *Service) SetMailboxKind(ctx context.Context, a Actor, id string, kind, password string) (view Mailbox, _ error) {
 	defer s.offerMailboxExclusion(ctx, a, &view)
 	m, err := s.visibleMailbox(ctx, a, id)
@@ -182,16 +188,32 @@ func (s *Service) SetMailboxKind(ctx context.Context, a Actor, id string, kind, 
 	}
 	addr := m.LocalPart + "@" + m.Domain
 	switch k {
-	case config.KindShared:
+	case config.KindShared, config.KindResource:
 		if password != "" {
-			return Mailbox{}, errorf(Invalid, "a shared mailbox has no password")
+			return Mailbox{}, errorf(Invalid, "nobody signs in to a shared mailbox or a room or equipment, so it has no password")
 		}
-		// What the mailbox changed itself is recorded first.
-		s.catchUpMailEvents(ctx)
-		if err := s.store.MakeMailboxShared(ctx, m.ID); err != nil {
+		booking := ""
+		if k == config.KindResource {
+			if err := s.needResourceKind(ctx); err != nil {
+				return Mailbox{}, err
+			}
+			booking = storedBooking{Type: config.ResourceRoom}.encode()
+		}
+		detail := "now shared"
+		if k == config.KindResource {
+			detail = "now a room or equipment"
+		}
+		if !store.NoSignInKind(m.Kind) {
+			// What the mailbox changed itself is recorded first.
+			s.catchUpMailEvents(ctx)
+			detail += ": its password and app passwords were removed and it was signed out everywhere"
+		} else if m.Kind == config.KindResource {
+			detail += ": its booking rules were removed"
+		}
+		if err := s.store.MakeMailboxNoSignIn(ctx, m.ID, k, booking); err != nil {
 			return Mailbox{}, storeError(err)
 		}
-		s.record(ctx, a, "mail.mailbox.kind", addr, "now shared: its password and app passwords were removed and it was signed out everywhere")
+		s.record(ctx, a, "mail.mailbox.kind", addr, detail)
 	default:
 		if err := validatePassword(password); err != nil {
 			return Mailbox{}, err
@@ -260,7 +282,9 @@ func (s *Service) SetMailboxGrant(ctx context.Context, a Actor, id string, grant
 	if err := needMailWrite(a); err != nil {
 		return Mailbox{}, err
 	}
-	if m.Kind != config.KindShared {
+	// Shared mailboxes and resources (whose Write holders approve
+	// bookings) get their grants here.
+	if !store.NoSignInKind(m.Kind) {
 		return Mailbox{}, errorf(Invalid, "people share a personal mailbox themselves, in their own settings; make the mailbox shared to give access to it here")
 	}
 	r, err := grantRights(rights)
@@ -314,8 +338,8 @@ func (s *Service) granteeFor(ctx context.Context, m store.Mailbox, address strin
 	if g.ID == m.ID {
 		return store.Mailbox{}, errorf(Invalid, "a mailbox cannot be given access to itself")
 	}
-	if g.Kind == config.KindShared {
-		return store.Mailbox{}, errorf(Invalid, "%s is a shared mailbox; give access to the people who use it instead", addr)
+	if store.NoSignInKind(g.Kind) {
+		return store.Mailbox{}, errorf(Invalid, "nobody signs in to %s; give access to the people themselves instead", addr)
 	}
 	return g, nil
 }
@@ -344,7 +368,7 @@ func (s *Service) RemoveMailboxGrant(ctx context.Context, a Actor, id, granteeID
 	if found == nil {
 		return Mailbox{}, errorf(NotFound, "this mailbox has no such access")
 	}
-	if m.Kind != config.KindShared {
+	if !store.NoSignInKind(m.Kind) {
 		// Recorded first, so a change the person made meanwhile is not
 		// pushed back over this one.
 		s.catchUpMailEvents(ctx)

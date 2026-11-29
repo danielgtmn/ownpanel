@@ -160,6 +160,7 @@ func preconditionName(kind, pre string) xml.Name {
 }
 
 func (h *Handler) put(w http.ResponseWriter, r *http.Request, rq *request, res *resource) {
+	defer rq.releaseAll()
 	if res.typ != resObject {
 		if res.typ == resNone {
 			http.NotFound(w, r)
@@ -226,6 +227,20 @@ func (h *Handler) put(w http.ResponseWriter, r *http.Request, rq *request, res *
 			writeError(w, http.StatusForbidden, cn("max-attendees-per-instance"), "")
 			return
 		}
+		if errors.Is(err, errResourceBooking) {
+			http.Error(w, "Bookings of a room or equipment come from the organiser's invitation; only accepting or declining them is possible here.", http.StatusForbidden)
+			return
+		}
+		var bc *bookingConflict
+		if errors.As(err, &bc) {
+			http.Error(w, "This booking collides with another one and cannot be accepted. "+bc.why, http.StatusConflict)
+			return
+		}
+		if errors.Is(err, errResourceBusy) {
+			w.Header().Set("Retry-After", "10")
+			http.Error(w, "The room or equipment is busy with another booking. Try again in a moment.", http.StatusServiceUnavailable)
+			return
+		}
 		if err != nil {
 			h.fail(w, err)
 			return
@@ -243,16 +258,23 @@ func (h *Handler) put(w http.ResponseWriter, r *http.Request, rq *request, res *
 		jobs = sc.jobs
 	}
 	obj, created, err := rq.st.PutDAVObject(rq.ctx, *res.coll, res.name, stored, info, cond, jobs...)
+	rq.releaseAll()
 	if !h.storeError(w, res, err) {
 		return
 	}
 	obj, stored = h.afterPut(rq, res, sc, obj, stored)
+	answered := false
+	if sc != nil && sc.book {
+		// Rooms and equipment answer before the organiser's program hears
+		// back (G5b-2); their answer changes the organiser's copy.
+		answered = h.bookInline(rq, res, sc.owner, sc.uid, obj)
+	}
 	if tag := obj.ScheduleTag(); tag != "" {
 		w.Header().Set("Schedule-Tag", `"`+tag+`"`)
 	}
 	// When the server changed the object, the client must fetch it again
 	// (RFC 4791 section 5.3.4): no ETag then.
-	if bytes.Equal(stored, data) {
+	if bytes.Equal(stored, data) && !answered {
 		w.Header().Set("ETag", `"`+obj.ETag()+`"`)
 	}
 	if created {

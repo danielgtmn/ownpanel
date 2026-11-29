@@ -223,6 +223,9 @@ type mailboxRow struct {
 	// NoMCP: the mailbox may not be used from AI programs (G7); false, the
 	// default, allows it.
 	NoMCP bool `db:"no_mcp"`
+	// Booking is the booking policy of a room or equipment (G5b-2) as
+	// JSON; empty for other kinds.
+	Booking string
 }
 
 type mailAliasRow struct {
