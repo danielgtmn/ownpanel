@@ -190,7 +190,8 @@ signed in with the full address and the mailbox password. There they can
 - **share a calendar or address book** with colleagues and remove one
   shared with them from their list (see
   [Sharing calendars and address books](#sharing-calendars-and-address-books));
-- decide whether **others in their organisation can see when they're busy**
+- decide whether **others in their organisation can see when they're busy**,
+  and whether invitations from their organisation also **come by mail**
   (see [Invitations and busy times](#invitations-and-busy-times));
 - **share their mailbox** with colleagues and see which mailboxes they have
   access to (see [Sharing your own mailbox](#sharing-your-own-mailbox));
@@ -426,20 +427,33 @@ answers arrive as mail, and the server marks in your event who accepted or
 declined — but only when the answer really comes from that person's address
 (its domain vouches for it, or it comes from a mailbox on this server).
 
-**Inside your organisation, invitations go straight into calendars**, no
-mail: within a few seconds the event appears in each person's calendar
-("Calendar", or their first calendar that takes events), waiting for an
-answer. When they accept, decline or delete it, your event shows their
-answer right away, and the other people invited see it too (after a minute
-or so). Every later change you make reaches their copy; their own alarms,
+**Inside your organisation, invitations go straight into calendars**:
+within a few seconds the event appears in each person's calendar (the one
+they chose for invitations in their program, else "Calendar", else their
+first calendar that takes events), waiting for an answer. Each person also
+gets a short **message about it** ("Anna Example invited you to …"), which
+they can turn off on their mailbox's own page with **Tell me by mail about
+invitations from my organisation**; the message has no buttons to answer,
+the event in the calendar is where they answer. Programs that show
+scheduling notices (Apple Calendar, for example) show one as well; the
+notices are kept 30 days (at most 200), count towards the mailbox's
+storage, and are left out when it is full. When they accept, decline or
+delete it, your event shows their answer right away, and the other people
+invited see it too (after a minute or so). Someone who answers a single
+date of a repeating event (accepting only next week's meeting, say) gets
+that answer kept for that date in your event, even if your program saves
+the event before it has seen the answer; it stays until you move that
+date, take it out or reschedule the series. At most 100 such single-date
+answers are kept per event. Every later change you make reaches their copy; their own alarms,
 "free/busy" setting, categories and answer stay. When you cancel or delete
 the event, or remove someone, their copy stays in their calendar marked as
 cancelled, so they see what happened; they can then delete it. Someone who
 deleted the event gets it back only when you invite them again or move it,
-never while they have declined it. A team calendar of a shared mailbox
-gets invitations to the shared mailbox; everyone who may change it can
-answer for it. People of other organisations on this server and outside
-get the invitation as mail.
+never while they have declined it. Small changes (a new description, say)
+reach their copy silently, without a message. A team calendar of a shared
+mailbox gets invitations to the shared mailbox (no message, as nobody
+signs in to it); everyone who may change it can answer for it. People of
+other organisations on this server and outside get the invitation as mail.
 
 When someone **outside** invites **you**, the invitation stays a mail;
 your program offers to accept it, and when you accept, decline or delete
