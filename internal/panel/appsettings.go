@@ -608,23 +608,34 @@ func (s *Service) liveAppSpec(ctx context.Context, site string) (apps.Spec, bool
 
 // restartLive stops the live version (unless it is stopped) and runs it
 // with spec, under the site's lock, as long as it is still what serves the
-// site.
-func (s *Service) restartLive(ctx context.Context, a Actor, site string, v AppVersion, spec apps.Spec) (apps.Instance, error) {
+// site. stopped says whether it stopped anything; errors are panel errors.
+func (s *Service) restartLive(ctx context.Context, a Actor, site string, v AppVersion, spec apps.Spec) (in apps.Instance, stopped bool, err error) {
 	unlock := s.appLock(site)
 	defer unlock()
 	if live, err := s.appLiveInstance(ctx, site); err != nil || live != v.Version {
-		return apps.Instance{}, errorf(Conflict, "the live version changed meanwhile; the app was left as it is")
+		return apps.Instance{}, false, errorf(Conflict, "the live version changed meanwhile; the app was left as it is")
 	}
-	if fresh, ok, err := s.liveAppSpec(ctx, site); ok && err == nil {
-		spec = fresh // settings saved while waiting for the lock
+	// Settings saved while waiting for the lock; the app is not stopped
+	// when they cannot be read now.
+	fresh, ok, err := s.liveAppSpec(ctx, site)
+	if ok && err != nil {
+		return apps.Instance{}, false, err
+	}
+	if ok {
+		spec = fresh
 	}
 	if !v.Stopped {
 		if _, err := s.appControl().Stop(ctx, site, v.Version); err != nil {
-			return apps.Instance{}, appError(err)
+			return apps.Instance{}, false, appError(err)
 		}
 		s.record(ctx, a, "app.stop", site, v.Version)
+		stopped = true
 	}
-	return s.appRunner().Run(ctx, site, v.Version, spec)
+	in, err = s.appRunner().Run(ctx, site, v.Version, spec)
+	if err != nil {
+		return apps.Instance{}, stopped, appError(err)
+	}
+	return in, stopped, nil
 }
 
 // roomForCopy makes sure the app service can take one more copy of a
@@ -675,11 +686,16 @@ func (s *Service) roomForCopy(ctx context.Context, r AppRunner, site, live strin
 	s.appSites.mu.Unlock()
 	slices.SortFunc(old, func(a, b draining) int { return a.until.Compare(b.until) })
 	for i := 0; len(list)-i >= apps.MaxVersionsPerApp && i < len(old); i++ {
+		k := appKey(site, old[i].version)
 		s.appSites.mu.Lock()
-		delete(s.appSites.draining, appKey(site, old[i].version))
+		delete(s.appSites.draining, k) // letGo spares what drains
 		s.appSites.mu.Unlock()
 		if s.letGo(ctx, r, site, old[i].version) {
 			synced = true
+		} else {
+			s.appSites.mu.Lock()
+			s.appSites.draining[k] = old[i].until // still let go when it ends
+			s.appSites.mu.Unlock()
 		}
 	}
 	if synced {

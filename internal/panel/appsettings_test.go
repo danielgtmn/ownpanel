@@ -731,8 +731,8 @@ func TestRestartReadsSettingsFirst(t *testing.T) {
 	}
 	// The copy that served before is not live any more.
 	view := AppVersion{Version: live, Live: true}
-	if _, err := svc.restartLive(ctx, admin, "acme", view, apps.Spec{}); KindOf(err) != Conflict {
-		t.Fatalf("restart of a copy that is not live: %v", err)
+	if _, stopped, err := svc.restartLive(ctx, admin, "acme", view, apps.Spec{}); KindOf(err) != Conflict || stopped {
+		t.Fatalf("restart of a copy that is not live: stopped %v, %v", stopped, err)
 	}
 	now, _ := svc.appLiveInstance(ctx, "acme")
 	if !runner.running("acme", now) {

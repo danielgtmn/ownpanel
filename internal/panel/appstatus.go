@@ -315,6 +315,7 @@ func (s *Service) RestartApp(ctx context.Context, a Actor, name, version string)
 		return AppVersion{}, errorf(Unavailable, "apps cannot be started on this server right now; the app was left as it is")
 	}
 	var in apps.Instance
+	stopped := false
 	if live, ok, lerr := s.liveAppSpec(ctx, app.Site); v.Live && ok {
 		// The live version of an app site starts with the settings stored
 		// now (#144): they may have changed while it was stopped. They are
@@ -322,21 +323,24 @@ func (s *Service) RestartApp(ctx context.Context, a Actor, name, version string)
 		if lerr != nil {
 			return AppVersion{}, lerr
 		}
-		in, err = s.restartLive(ctx, a, app.Site, v, live)
+		in, stopped, err = s.restartLive(ctx, a, app.Site, v, live)
 	} else {
 		if !v.Stopped {
 			if _, err := c.Stop(ctx, app.Site, v.Version); err != nil {
 				return AppVersion{}, appError(err)
 			}
 			s.record(ctx, a, "app.stop", app.Site, v.Version)
+			stopped = true
 		}
-		in, err = c.Start(ctx, app.Site, v.Version)
+		if in, err = c.Start(ctx, app.Site, v.Version); err != nil {
+			err = appError(err)
+		}
 	}
 	if err != nil {
-		if v.Stopped {
-			return AppVersion{}, appError(err)
+		if !stopped {
+			return AppVersion{}, err
 		}
-		return AppVersion{}, errorf(KindOf(appError(err)), "the app was stopped but could not be started again: %v", appError(err))
+		return AppVersion{}, errorf(KindOf(err), "the app was stopped but could not be started again: %s", errorMessage(err))
 	}
 	s.record(ctx, a, "app.start", app.Site, v.Version)
 	s.appStartedByHand(app.Site, v.Version, in.Upstream)
