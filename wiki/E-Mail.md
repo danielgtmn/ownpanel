@@ -69,12 +69,17 @@ outgoing encryption policies (MTA-STS, DANE). See [[Roadmap|Roadmap]].
    address (an address of yours that receives reports about mail problems).
    The server's certificate is requested automatically once the name points
    at the server. Until the mail server has a name, a domain's e-mail page
-   only says so and shows neither records nor settings for mail programs.
+   only says so, with **Name the mail server** leading straight to the
+   name's dialog in Settings, and shows neither records nor settings for
+   mail programs. If the name is in a zone of your DNS connection, **Add the
+   records** under Mail health points it at the server.
 2. **Turn on e-mail for a domain:** from the domain in the sidebar, or from
-   the add menu. You can do this for a domain of one of your sites or
-   redirects, or one in a zone of your DNS connection. Administrators can do
-   it for any domain.
-3. **DNS records:** the domain's e-mail page lists the records mail needs.
+   the add menu. The dialog offers the domains you can use: those of your
+   sites and redirects and the zones of your DNS connections.
+   With a DNS connection you can also enter a name below one of its domains,
+   like `lists.example.org`; administrators can enter any domain.
+3. **DNS records:** the domain's e-mail page lists the records mail needs;
+   while the domain waits for them, they come right after its status.
    If the domain's DNS is in one of your DNS connections, **Set up records**
    creates them; if the domain currently receives mail somewhere else, you
    confirm first that it should come here from now on. Otherwise create them
@@ -100,12 +105,18 @@ outgoing encryption policies (MTA-STS, DANE). See [[Roadmap|Roadmap]].
 
 4. **Wait for the domain to become active.** The domain receives mail once
    its MX record points at the mail server name; the panel checks every few
-   minutes, or at once with **Check now**. Until then its mailboxes can
+   minutes, or at once with **Check now** (shown once the mail server has
+   a name). Until then its mailboxes can
    neither receive nor send. This protects other people's mail: nobody can
    claim a domain on this server that does not really point here.
    Administrators can make a domain receive at once (**Receive mail here
    now**), for setups where mail reaches the server another way.
-5. **Create mailboxes** and forwarding on the domain's e-mail page.
+5. **Create mailboxes** and forwarding on the domain's e-mail page. After
+   creating a mailbox, the panel shows how to connect a device to it; it is
+   there later too, as **Connect a device** on the mailbox. The other
+   actions of a mailbox (display name, limits, app passwords, out-of-office
+   and forwarding, import, restore, download, shared or personal, delete)
+   are in its **More** menu.
 
 ## Mail programs
 
@@ -123,8 +134,8 @@ ask `autoconfig.<domain>` (or `<domain>/.well-known/autoconfig/…` when the
 domain is a site of this panel), Outlook asks `autodiscover.<domain>`, and
 some use the SRV records. These answers exist only for active mail domains
 and are the same for every address, so they never tell whether a mailbox
-exists. For iPhone, iPad and Mac, **Download setup for Apple devices** on a
-mailbox gives a profile to install; it contains no password and asks for it
+exists. For iPhone, iPad and Mac, **Connect a device → Download setup** on
+a mailbox gives a profile to install; it contains no password and asks for it
 during installation (it is not signed, so the device shows it as
 unverified).
 A mailbox can send as its own address and as forwarding addresses that
@@ -192,7 +203,8 @@ signed in with the full address and the mailbox password. There they can
 - **share a calendar or address book** with colleagues and remove one
   shared with them from their list (see
   [Sharing calendars and address books](#sharing-calendars-and-address-books));
-- decide whether **others in their organisation can see when they're busy**
+- decide whether **others in their organisation can see when they're busy**,
+  and whether invitations from their organisation also **come by mail**
   (see [Invitations and busy times](#invitations-and-busy-times));
 - **share their mailbox** with colleagues and see which mailboxes they have
   access to (see [Sharing your own mailbox](#sharing-your-own-mailbox));
@@ -341,7 +353,7 @@ completing addresses while writing.
 | Password | the mailbox password, or an app password (with **Only allow mail programs with app passwords**, only an app password) |
 
 - **iPhone, iPad, Mac:** download the **setup for Apple devices** on the
-  mailbox's own page (or in the panel) and install it: it adds the mail
+  mailbox's own page (or in the panel under **Connect a device**) and install it: it adds the mail
   account, the calendars and the contacts, and asks for the password once
   for each. By hand: Settings → Calendar → Accounts → Add Account → Other →
   Add CalDAV Account (and Add CardDAV Account in Contacts) with the mail
@@ -428,20 +440,35 @@ answers arrive as mail, and the server marks in your event who accepted or
 declined — but only when the answer really comes from that person's address
 (its domain vouches for it, or it comes from a mailbox on this server).
 
-**Inside your organisation, invitations go straight into calendars**, no
-mail: within a few seconds the event appears in each person's calendar
-("Calendar", or their first calendar that takes events), waiting for an
-answer. When they accept, decline or delete it, your event shows their
-answer right away, and the other people invited see it too (after a minute
-or so). Every later change you make reaches their copy; their own alarms,
+**Inside your organisation, invitations go straight into calendars**:
+within a few seconds the event appears in each person's calendar (the one
+they chose for invitations in their program, else "Calendar", else their
+first calendar that takes events), waiting for an answer. Each person also
+gets a short **message about it** ("Anna Example invited you to …"), which
+they can turn off on their mailbox's own page with **Tell me by mail about
+invitations from my organisation**; the message has no buttons to answer,
+the event in the calendar is where they answer. At most 10 such messages
+an hour and 50 a day come from one organiser; after that, changes only
+show in the calendar for a while. Programs that show
+scheduling notices (Apple Calendar, for example) show one as well; the
+notices are kept 30 days (at most 200), count towards the mailbox's
+storage, and are left out when it is full. When they accept, decline or
+delete it, your event shows their answer right away, and the other people
+invited see it too (after a minute or so). Someone who answers a single
+date of a repeating event (accepting only next week's meeting, say) gets
+that answer kept for that date in your event, even if your program saves
+the event before it has seen the answer; it stays until you move that
+date, take it out or reschedule the series. At most 100 such single-date
+answers are kept per event. Every later change you make reaches their copy; their own alarms,
 "free/busy" setting, categories and answer stay. When you cancel or delete
 the event, or remove someone, their copy stays in their calendar marked as
 cancelled, so they see what happened; they can then delete it. Someone who
 deleted the event gets it back only when you invite them again or move it,
-never while they have declined it. A team calendar of a shared mailbox
-gets invitations to the shared mailbox; everyone who may change it can
-answer for it. People of other organisations on this server and outside
-get the invitation as mail.
+never while they have declined it. Small changes (a new description, say)
+reach their copy silently, without a message. A team calendar of a shared
+mailbox gets invitations to the shared mailbox (no message, as nobody
+signs in to it); everyone who may change it can answer for it. People of
+other organisations on this server and outside get the invitation as mail.
 
 When someone **outside** invites **you**, the invitation stays a mail;
 your program offers to accept it, and when you accept, decline or delete
@@ -649,8 +676,11 @@ rules; **Make personal** needs a password.
 An invitation is **declined as a whole** when any of its dates collides
 with another booking or a blocked time, breaks a rule, has more than 500
 dates within the days ahead, or lies entirely in the past or beyond the
-days ahead. The organiser's event then shows the room as declined;
-rescheduling the event to free dates books it again. Someone not allowed
+days ahead. Events that repeat more often than hourly, extra dates with a
+length of their own, and times without a time zone are declined too. The
+organiser's event then shows the room as declined, and the answer in the
+organiser's invitations inbox names the reason (for a collision, up to
+three of the dates); rescheduling the event to free dates books it again. Someone not allowed
 to book gets no answer from the room (the organiser's program shows that
 the room refused the organiser).
 
@@ -663,8 +693,10 @@ Give people access under **People with access**, as for a shared mailbox:
   links or alarms).
 - **Write**: they also accept, decline and cancel bookings there (they
   cannot move them: the times stay the organiser's), and with **Wait for
-  approval** they get a mail for each request waiting. They can also block
-  a time with an event of their own (repairs, cleaning).
+  approval** they get a mail when a request waits (at most one an hour per
+  event; people who turned off mail about invitations get none). Accepting
+  a request that now collides with another booking is refused. They can
+  also block a time with an event of their own (repairs, cleaning).
 
 Everyone of the organisation sees when a room or equipment is busy, in
 the free/busy view of their calendar program; nobody can hide this.
@@ -856,7 +888,8 @@ password first if it may have been stolen.
 **Settings → E-mail → Mail health** checks:
 
 - the mail service runs with the current settings,
-- the mail server name points at this server,
+- the mail server name points at this server. If its zone is in your DNS
+  account, **Add the records** writes its address records,
 - the mail server name has an SPF record that allows this server
   (`v=spf1 a -all`, or `a` added to an existing one): bounces and mail
   forwarded to other servers are sent under that name. If its zone is in
@@ -867,6 +900,9 @@ password first if it may have been stolen.
 - every port is listening (another mail program may hold one),
 - postmaster mail has somewhere to go,
 - no blocklist refused to answer this server in the last 7 days.
+
+On a server without the mail service, it says **E-mail isn't installed on
+this server** instead.
 
 ## Spam checks
 
