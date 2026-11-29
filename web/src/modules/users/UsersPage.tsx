@@ -7,12 +7,12 @@ import { formatDate, isoTimestamp } from '../../shared/format/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
 import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import { loadSession, ROLE_LABEL, useSession, type Role, type User } from '../../shared/session/index.ts'
-import { ErrorState, LoadingState, PageHeader } from '../../shared/ui/index.ts'
+import { ErrorState, LoadingState, PageHeader, RowActions } from '../../shared/ui/index.ts'
 import { createUser, deleteUser, listUsers, resetTwoFactor, updateUser } from './api.ts'
 import { AddPersonDialog } from './AddPersonDialog.tsx'
 import { NewPasswordDialog } from './NewPasswordDialog.tsx'
 import { PersonEmailDialog } from './PersonEmailDialog.tsx'
-import { isSelf, otherRole, roleChangeQuestion } from './rules.ts'
+import { isSelf, otherRole, personMoreActions, roleChangeQuestion } from './rules.ts'
 
 type PersonRowProps = {
   person: User
@@ -44,31 +44,11 @@ function PersonRow({ person, self, onChangeRole, onNewPassword, onEmail, onReset
           <p className="muted record-note">Another administrator can change your role or remove you.</p>
         ) : null}
       </div>
-      <div className="record-actions">
-        {self ? null : (
-          <Button pendingAnnouncement="Saving" onClick={() => onChangeRole(person)}>
-            {person.role === 'admin' ? 'Make member' : 'Make administrator'}
-            <span className="visually-hidden"> ({person.name})</span>
-          </Button>
-        )}
-        <Button onClick={() => onEmail(person)}>
-          {person.email ? 'Change e-mail address' : 'Add e-mail address'}
-          <span className="visually-hidden"> ({person.name})</span>
-        </Button>
+      <RowActions subject={person.name} more={personMoreActions(person, self, { onChangeRole, onEmail, onResetTwoFactor, onRemove })}>
         <Button onClick={() => onNewPassword(person)}>
           Set new password<span className="visually-hidden"> ({person.name})</span>
         </Button>
-        {person.two_factor && !self ? (
-          <Button pendingAnnouncement="Turning off" onClick={() => onResetTwoFactor(person)}>
-            Turn off two-factor sign-in<span className="visually-hidden"> ({person.name})</span>
-          </Button>
-        ) : null}
-        {self ? null : (
-          <Button data-variant="destructive" pendingAnnouncement="Removing" onClick={() => onRemove(person)}>
-            Remove<span className="visually-hidden"> {person.name}</span>
-          </Button>
-        )}
-      </div>
+      </RowActions>
     </li>
   )
 }

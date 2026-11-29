@@ -4,11 +4,11 @@ import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
 import { Meter, MeterIndicator, MeterTrack } from '@ui-sdk/react/meter'
 import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
 import { toast } from '@ui-sdk/react/toast'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { formatDateTime } from '../shared/format/index.ts'
 import { useMutation, wentThrough } from '../shared/query/index.ts'
 import { rightsText, withGrant, withoutGrant } from '../shared/sharing/index.ts'
-import { copyText, Section, StatusBadge } from '../shared/ui/index.ts'
+import { copyText, scrollToSection, Section, SectionLevel, StatusBadge } from '../shared/ui/index.ts'
 import { AccountFilters } from './AccountFilters.tsx'
 import { AIProgramsSection } from './AIProgramsSection.tsx'
 import {
@@ -50,6 +50,25 @@ import {
 } from './rules.ts'
 
 type Dialog = 'name' | 'password' | 'app' | null
+
+const accountGroups = [
+  { id: 'account-mail', label: 'Mail' },
+  { id: 'account-sign-in', label: 'Sign-in and devices' },
+  { id: 'account-sharing', label: 'Sharing' },
+  { id: 'account-rules', label: 'Rules' },
+]
+
+function Group({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  const titleId = `${id}-title`
+  return (
+    <section id={id} className="account-group" aria-labelledby={titleId}>
+      <h2 id={titleId} className="account-group-title">
+        {title}
+      </h2>
+      <SectionLevel level={3}>{children}</SectionLevel>
+    </section>
+  )
+}
 
 // The toast for a failed request, unless the session ended (the sign-in screen takes over then).
 const failureText = (error: unknown) => (isSessionEnded(error) ? null : accountErrorMessage(error))
@@ -213,42 +232,96 @@ export function AccountPage({
           <div className="page-header-row">
             <div className="page-header-text">
               <h1 className="account-address">{me.address}</h1>
-              <p className="muted">
-                {me.display_name ? `Mail you send shows the name ${me.display_name}.` : 'Mail you send shows no name.'}
-              </p>
+              <dl className="account-summary">
+                <div>
+                  <dt>Name</dt>
+                  <dd>
+                    {me.display_name ? <span>{me.display_name}</span> : <span className="muted">No name set</span>}
+                    <Button className="link-button" onClick={() => setDialog('name')}>
+                      Change<span className="visually-hidden"> name</span>
+                    </Button>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Storage</dt>
+                  <dd className="account-usage">
+                    {share !== null ? (
+                      <Meter value={Math.round(share * 100)} aria-label="Storage used">
+                        <MeterTrack>
+                          <MeterIndicator />
+                        </MeterTrack>
+                      </Meter>
+                    ) : null}
+                    <span>{usageText(me)}</span>
+                    <span className="muted">{messagesText(me.messages)}</span>
+                  </dd>
+                </div>
+              </dl>
             </div>
-          </div>
-        </header>
-
-        <Section title="Storage" description="How much room your mail takes on the server.">
-          <div className="account-usage">
-            {share !== null ? (
-              <Meter value={Math.round(share * 100)} aria-label="Storage used">
-                <MeterTrack>
-                  <MeterIndicator />
-                </MeterTrack>
-              </Meter>
-            ) : null}
-            <span>{usageText(me)}</span>
-            <span className="muted">{messagesText(me.messages)}</span>
           </div>
           {share !== null && share >= 0.9 ? (
             <p className="notice account-notice">
               Your mailbox is almost full. Delete mail you no longer need, or new mail can't be stored.
             </p>
           ) : null}
-        </Section>
+        </header>
 
-        <AccountFilters managed={managedMailboxes(me.access)} />
+        <nav className="account-nav" aria-label="On this page">
+          {accountGroups.map((group) => (
+            <a
+              key={group.id}
+              href={`#${group.id}`}
+              onClick={(event) => {
+                event.preventDefault()
+                scrollToSection(group.id)
+              }}
+            >
+              {group.label}
+            </a>
+          ))}
+        </nav>
 
+        <Group id="account-mail" title="Mail">
         <Section
-          title="Your name"
-          description="The name people see next to your address."
-          actions={<Button onClick={() => setDialog('name')}>Change name</Button>}
+          title="Settings for mail programs"
+          description="Enter these in a mail program or on a phone to read and send your mail."
         >
-          <p className="account-value">{me.display_name || <span className="muted">No name set</span>}</p>
+          <dl className="account-client">
+            {clientRows(me.client, me.address, me.app_passwords_only).map((row) => (
+              <div key={row.label}>
+                <dt>{row.label}</dt>
+                <dd>
+                  {row.copy ? <code>{row.value}</code> : <span>{row.value}</span>}
+                  {row.copy ? (
+                    <Button className="copy-button" onClick={() => copyText(row.value)}>
+                      Copy<span className="visually-hidden"> {row.label.toLowerCase()}</span>
+                    </Button>
+                  ) : null}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <div className="account-apple">
+            <p className="muted">
+              On an iPhone, iPad or Mac, download the setup and open it; it asks for the password when you install it.
+              {me.client.dav_url ? ' It sets up your calendars and contacts too.' : ''}
+            </p>
+            <Button className="account-download" render={<a href={APPLE_SETUP_URL} download />}>
+              Download setup for Apple devices
+            </Button>
+          </div>
         </Section>
 
+        <CalendarsSection
+          client={me.client}
+          address={me.address}
+          appPasswordsOnly={me.app_passwords_only}
+          freeBusyShown={me.free_busy_shown}
+          onChange={onChange}
+        />
+        </Group>
+
+        <Group id="account-sign-in" title="Sign-in and devices">
         <Section
           title="Password"
           description="The password you sign in with here and, unless you allow only app passwords, in mail programs. Choose one you don't use anywhere else."
@@ -313,6 +386,13 @@ export function AccountPage({
           </div>
         </Section>
 
+        <AIProgramsSection
+          ai={me.ai_programs}
+          onCreateAppPassword={me.app_passwords_available ? () => setDialog('app') : undefined}
+        />
+        </Group>
+
+        <Group id="account-sharing" title="Sharing">
         <Section
           title="Your mailbox is shared with"
           description="People of your organisation who may use your mailbox with their own sign-in, for example an assistant. It shows up in their mail program next to their own."
@@ -384,46 +464,11 @@ export function AccountPage({
             </ul>
           )}
         </Section>
+        </Group>
 
-        <Section
-          title="Settings for mail programs"
-          description="Enter these in a mail program or on a phone to read and send your mail."
-        >
-          <dl className="account-client">
-            {clientRows(me.client, me.address, me.app_passwords_only).map((row) => (
-              <div key={row.label}>
-                <dt>{row.label}</dt>
-                <dd>
-                  {row.copy ? <code>{row.value}</code> : <span>{row.value}</span>}
-                  {row.copy ? (
-                    <Button className="copy-button" onClick={() => copyText(row.value)}>
-                      Copy<span className="visually-hidden"> {row.label.toLowerCase()}</span>
-                    </Button>
-                  ) : null}
-                </dd>
-              </div>
-            ))}
-          </dl>
-          <div className="account-apple">
-            <p className="muted">
-              On an iPhone, iPad or Mac, download the setup and open it; it asks for the password when you install it.
-              {me.client.dav_url ? ' It sets up your calendars and contacts too.' : ''}
-            </p>
-            <Button className="account-download" render={<a href={APPLE_SETUP_URL} download />}>
-              Download setup for Apple devices
-            </Button>
-          </div>
-        </Section>
-
-        <CalendarsSection
-          client={me.client}
-          address={me.address}
-          appPasswordsOnly={me.app_passwords_only}
-          freeBusyShown={me.free_busy_shown}
-          onChange={onChange}
-        />
-
-        <AIProgramsSection ai={me.ai_programs} />
+        <Group id="account-rules" title="Rules">
+          <AccountFilters managed={managedMailboxes(me.access)} />
+        </Group>
 
         <footer className="account-footer muted">The people who manage this server can reset your password.</footer>
       </main>
