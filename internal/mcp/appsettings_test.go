@@ -67,6 +67,10 @@ func TestAppVariablesTool(t *testing.T) {
 		b, _ := json.Marshal(res.StructuredContent)
 		all += string(b)
 	}
+	// Making the secret plain without sending its value would show it.
+	res = call_(t, cs, "set_site_app_variables", map[string]any{"site": "shop", "variables": []map[string]any{{"name": "API_KEY"}}})
+	refused(t, res, "to make it a variable that is not secret")
+	all += text(res)
 	// Refusals name the variable, never the value.
 	for _, args := range []map[string]any{
 		{"site": "shop", "variables": []map[string]any{{"name": "PORT", "value": acmeSecret}}},

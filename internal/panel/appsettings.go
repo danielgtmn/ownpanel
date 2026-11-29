@@ -215,6 +215,10 @@ func cleanAppVariables(in []AppVariableInput, old []appVar) ([]appVar, error) {
 		switch {
 		case v.Value != nil:
 			av.Value = *v.Value
+		case had[v.Name].Secret && !v.Secret:
+			// Keeping a secret's value while making it plain would show
+			// it: a plain variable needs its value sent.
+			return nil, errorf(Invalid, "enter a value for %s to make it a variable that is not secret", v.Name)
 		case had[v.Name].Name != "":
 			av.Value = had[v.Name].Value
 		default:

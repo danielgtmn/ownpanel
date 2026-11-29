@@ -47,6 +47,14 @@ func TestSiteBuildsOverHTTP(t *testing.T) {
 	if rec.Code != 200 || strings.Contains(rec.Body.String(), secret) || !strings.Contains(rec.Body.String(), `{"name":"TOKEN","secret":true}`) {
 		t.Fatalf("save: %d %s", rec.Code, rec.Body)
 	}
+	// Making the secret plain without sending its value would show it.
+	rec = e.as("PUT", "/api/sites/blog/build-settings", `{"command":"","output":".","variables":[{"name":"TOKEN"}]}`)
+	if rec.Code != 400 || strings.Contains(rec.Body.String(), secret) {
+		t.Fatalf("secret made plain: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.as("GET", "/api/sites/blog/build-settings", ""); strings.Contains(rec.Body.String(), secret) {
+		t.Fatalf("secret shown: %s", rec.Body)
+	}
 	if rec := e.as("PUT", "/api/sites/blog/build-settings", `{"output":"../x"}`); rec.Code != 400 {
 		t.Fatalf("bad output: %d %s", rec.Code, rec.Body)
 	}

@@ -214,6 +214,17 @@ func TestAppVariablesSealedAndNeverShown(t *testing.T) {
 	if !found {
 		t.Errorf("no activity entry: %+v", acts)
 	}
+	// A secret cannot be made plain without its value: that would show
+	// the stored one.
+	if _, err := svc.SetSiteAppVariables(ctx, admin, "acme", []AppVariableInput{{Name: "API_KEY"}}); KindOf(err) != Invalid || strings.Contains(err.Error(), acmeSecret) {
+		t.Fatalf("secret made plain without a value: %v", err)
+	}
+	if got, _ := svc.Site(ctx, admin, "acme"); strings.Contains(asJSON(t, got), acmeSecret) {
+		t.Fatal("secret shown after making it plain")
+	}
+	if _, err := cleanAppVariables([]AppVariableInput{{Name: "API_KEY"}}, []appVar{{Name: "API_KEY", Value: acmeSecret, Secret: true}}); KindOf(err) != Invalid {
+		t.Fatalf("cleanAppVariables: %v", err)
+	}
 	// Saving again without the secret's value keeps it, and with the same
 	// values restarts nothing.
 	if _, err := svc.SetSiteAppVariables(ctx, admin, "acme", []AppVariableInput{

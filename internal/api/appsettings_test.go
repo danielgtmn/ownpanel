@@ -66,6 +66,12 @@ func TestAppVariablesRoute(t *testing.T) {
 		}
 		all += rec.Body.String()
 	}
+	// Making the secret plain without sending its value would show it.
+	rec = e.as("PUT", "/api/sites/shop/app/variables", `{"variables":[{"name":"API_KEY"}]}`)
+	if rec.Code != 400 {
+		t.Errorf("secret made plain without a value: %d %s", rec.Code, rec.Body)
+	}
+	all += rec.Body.String()
 	if rec := e.as("PUT", "/api/sites/nope/app/variables", `{"variables":[]}`); rec.Code != 404 {
 		t.Errorf("missing site: %d", rec.Code)
 	}
