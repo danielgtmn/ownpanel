@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -286,9 +287,14 @@ func (pc *propCtx) collectionProp(res *resource, name xml.Name) (string, int, er
 		}
 		return elem(dn("collection"), "") + elem(crn("addressbook"), ""), http.StatusOK, nil
 	case pOwner:
+		// The principals of others are not visible.
+		if !res.own() {
+			return "", http.StatusNotFound, nil
+		}
 		return href(principalPath(res.owner)), http.StatusOK, nil
 	case pQuotaUsed, pQuotaAvailable:
-		if res.dir != nil {
+		// Nor is the quota of others (a full one answers 507).
+		if res.dir != nil || !res.own() {
 			return "", http.StatusNotFound, nil
 		}
 		return pc.quota(res.owner, name)
@@ -315,10 +321,7 @@ func (pc *propCtx) collectionProp(res *resource, name xml.Name) (string, int, er
 	c := res.coll
 	switch name {
 	case pDisplayName:
-		if c.DisplayName == "" {
-			return escText(c.Name), http.StatusOK, nil
-		}
-		return escText(c.DisplayName), http.StatusOK, nil
+		return escText(res.view.DisplayName()), http.StatusOK, nil
 	case pGetCTag:
 		return escText(c.CTag()), http.StatusOK, nil
 	case pSyncToken:
@@ -332,10 +335,11 @@ func (pc *propCtx) collectionProp(res *resource, name xml.Name) (string, int, er
 			}
 			return escText(c.Description), http.StatusOK, nil
 		case pCalColor:
-			if c.Color == "" {
+			color := res.view.Color()
+			if color == "" {
 				return "", http.StatusNotFound, nil
 			}
-			return escText(c.Color), http.StatusOK, nil
+			return escText(color), http.StatusOK, nil
 		case pSupportedCalComps:
 			comps := c.Components
 			if len(comps) == 0 {
@@ -395,6 +399,9 @@ func (pc *propCtx) objectProp(res *resource, name xml.Name, data func() ([]byte,
 	case pGetLastModified:
 		return escText(mod.UTC().Format(httpDate)), http.StatusOK, nil
 	case pOwner:
+		if !res.own() {
+			return "", http.StatusNotFound, nil
+		}
 		return href(principalPath(res.owner)), http.StatusOK, nil
 	case pCalData, pAddressData:
 		if (name == pCalData) != (res.kind == davobj.Calendar) || data == nil {
@@ -541,23 +548,22 @@ func (h *Handler) propfindChildren(w http.ResponseWriter, ms *msWriter, pc *prop
 	rq := pc.rq
 	switch res.typ {
 	case resHome:
-		colls, err := rq.st.DAVCollections(rq.ctx, res.owner.StorageID, res.kind)
+		views, err := h.opts.Authorizer.List(rq.ctx, rq.st, rq.dir, rq.user, res.kind)
 		if err != nil {
 			return err
 		}
-		for i := range colls {
-			c := &colls[i]
-			privs := h.opts.Authorizer.Collection(rq.dir, rq.user, res.owner, res.kind, c.Name)
-			if privs == PrivNone {
-				continue
-			}
-			child := &resource{typ: resCollection, path: collectionPath(res.owner, res.kind, c.Name), owner: res.owner, kind: res.kind, privs: privs, coll: c, name: c.Name, exists: true}
+		for i := range views {
+			v := &views[i]
+			cpath := collectionPath(rq.user, res.kind, v.Name)
+			child := &resource{typ: resCollection, path: cpath, cpath: cpath, kind: res.kind, name: v.Name}
+			child.setView(v)
 			if err := h.propfindOne(w, ms, pc, child, pr); err != nil {
 				return err
 			}
 		}
-		if res.kind == davobj.AddressBook && res.owner.StorageID == rq.user.StorageID {
-			child := &resource{typ: resCollection, path: collectionPath(res.owner, res.kind, directoryName), owner: res.owner, kind: res.kind, privs: PrivRead,
+		if res.kind == davobj.AddressBook {
+			cpath := collectionPath(rq.user, res.kind, directoryName)
+			child := &resource{typ: resCollection, path: cpath, cpath: cpath, owner: rq.user, kind: res.kind, privs: PrivRead,
 				dir: h.directoryBook(rq.dir, rq.user), name: directoryName, exists: true}
 			if err := h.propfindOne(w, ms, pc, child, pr); err != nil {
 				return err
@@ -583,7 +589,7 @@ func (h *Handler) eachObject(rq *request, res *resource, objs []storage.DAVObjec
 	}
 	if res.dir != nil {
 		for _, card := range res.dir.cards {
-			child := &resource{typ: resObject, path: objectPath(res.owner, res.kind, directoryName, card.name), owner: res.owner, kind: res.kind,
+			child := &resource{typ: resObject, path: res.cpath + url.PathEscape(card.name), cpath: res.cpath, owner: res.owner, kind: res.kind,
 				privs: res.privs, dir: res.dir, name: card.name, card: card, exists: true}
 			if err := fn(child); err != nil {
 				return err
@@ -600,8 +606,8 @@ func (h *Handler) eachObject(rq *request, res *resource, objs []storage.DAVObjec
 	}
 	for i := range objs {
 		o := &objs[i]
-		child := &resource{typ: resObject, path: objectPath(res.owner, res.kind, res.coll.Name, o.Name), owner: res.owner, kind: res.kind,
-			privs: res.privs, coll: res.coll, name: o.Name, obj: o, exists: true}
+		child := &resource{typ: resObject, path: res.cpath + url.PathEscape(o.Name), cpath: res.cpath, owner: res.owner, kind: res.kind,
+			privs: res.privs, coll: res.coll, view: res.view, name: o.Name, obj: o, exists: true}
 		if err := fn(child); err != nil {
 			return err
 		}
@@ -672,10 +678,22 @@ func (h *Handler) proppatch(w http.ResponseWriter, r *http.Request, rq *request,
 			v = ""
 		}
 		okValue := true
+		share := res.view.Share != nil
 		switch {
 		case ch.name == pDisplayName:
 			okValue = oneLine(v, maxDisplayName)
+			if res.view.Team {
+				// Holders see "<name> (<team>)"; a name set back
+				// keeps the team out of the stored one.
+				v = strings.TrimSuffix(v, res.view.ownerSuffix())
+			}
 			u.DisplayName = &v
+		case share && ch.name == pCalColor && res.kind == davobj.Calendar:
+			// A receiver changes only its own name and colour.
+			okValue = v == "" || colorRe.MatchString(v)
+			u.Color = &v
+		case share && !ignoredProps[ch.name]:
+			okValue = false
 		case ch.name == pCalDescription && res.kind == davobj.Calendar, ch.name == pCardDescription && res.kind == davobj.AddressBook:
 			okValue = utf8.RuneCountInString(v) <= maxDescription && !strings.ContainsRune(v, 0)
 			u.Description = &v
@@ -698,7 +716,18 @@ func (h *Handler) proppatch(w http.ResponseWriter, r *http.Request, rq *request,
 			}
 		}
 	} else if writable {
-		if err := rq.st.UpdateDAVCollection(rq.ctx, res.owner.StorageID, res.coll.ID, u); err != nil {
+		var err error
+		if sh := res.view.Share; sh != nil {
+			err = rq.st.UpdateReceivedDAVShare(rq.ctx, rq.user.StorageID, sh.ID, u.DisplayName, u.Color)
+		} else {
+			err = rq.st.UpdateDAVCollection(rq.ctx, res.owner.StorageID, res.coll.ID, u)
+		}
+		if errors.Is(err, storage.ErrNoShare) || errors.Is(err, storage.ErrNoCollection) {
+			// Removed meanwhile.
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
 			h.fail(w, err)
 			return
 		}

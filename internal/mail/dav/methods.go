@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -125,8 +126,8 @@ func collectionTitle(res *resource) string {
 	switch {
 	case res.dir != nil:
 		return directoryDisplayName
-	case res.coll != nil && res.coll.DisplayName != "":
-		return res.coll.DisplayName
+	case res.view != nil:
+		return res.view.DisplayName()
 	}
 	return res.name
 }
@@ -219,7 +220,7 @@ func (h *Handler) storeError(w http.ResponseWriter, res *resource, err error) bo
 	case errors.Is(err, storage.ErrPrecondition):
 		http.Error(w, "The object was changed or created meanwhile.", http.StatusPreconditionFailed)
 	case errors.As(err, &uc):
-		writeError(w, http.StatusForbidden, preconditionName(res.kind, "no-uid-conflict"), href(objectPath(res.owner, res.kind, res.coll.Name, uc.Name)))
+		writeError(w, http.StatusForbidden, preconditionName(res.kind, "no-uid-conflict"), href(res.cpath+url.PathEscape(uc.Name)))
 	case errors.Is(err, storage.ErrOverQuota):
 		writeError(w, http.StatusInsufficientStorage, preQuotaExceeded, "")
 	case errors.Is(err, storage.ErrTooManyObjects), errors.Is(err, storage.ErrTooManyCollections):
@@ -244,6 +245,18 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request, rq *request, re
 	switch {
 	case res.typ == resObject && res.dir == nil && res.privs.Has(PrivUnbind|PrivWriteContent):
 		if !h.storeError(w, res, rq.st.DeleteDAVObject(rq.ctx, *res.coll, res.name, conditions(r))) {
+			return
+		}
+	case res.typ == resCollection && res.view != nil && res.view.Share != nil:
+		// The receiver removes the share from its list, read-only or not;
+		// the owner's collection stays.
+		err := rq.st.DeleteReceivedDAVShare(rq.ctx, rq.user.StorageID, res.view.Share.ID)
+		if errors.Is(err, storage.ErrNoShare) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			h.fail(w, err)
 			return
 		}
 	case res.typ == resCollection && res.dir == nil && res.privs.Has(PrivAll):
@@ -276,7 +289,8 @@ func (h *Handler) mkcol(w http.ResponseWriter, r *http.Request, rq *request, res
 		writeError(w, http.StatusForbidden, preNeedPrivileges, "")
 		return
 	}
-	if !collNameRe.MatchString(res.name) || res.name == directoryName {
+	// Names of collections of others (shared~…) are reserved.
+	if !collNameRe.MatchString(res.name) || res.name == directoryName || strings.HasPrefix(strings.ToLower(res.name), SharedPrefix) {
 		http.Error(w, "This name cannot be used for a collection.", http.StatusForbidden)
 		return
 	}
