@@ -729,6 +729,9 @@ func (s *Service) AppPreview(ctx context.Context, label, key string) (AppPreview
 		}
 		return AppPreviewAnswer{Status: 502, Page: appPage("This version is not running right now.", false)}, nil
 	}
+	if v, err := s.store.AppVersion(ctx, site, version); err == nil && v.ImageGone {
+		return AppPreviewAnswer{Status: 502, Page: appPage("This version was removed to make room for newer ones. Build it again to open it.", false)}, nil
+	}
 	s.appSites.mu.Lock()
 	s.appSites.init()
 	p := s.appSites.previews[appKey(site, version)]

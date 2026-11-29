@@ -2,7 +2,7 @@ import type { DomainState } from '../api/index.ts'
 import { normalizeHost, registrableDomain } from './suffix.ts'
 
 // release is the live version's id, when known.
-export type SourceSite = { name: string; domains: string[]; live: boolean; release?: string }
+export type SourceSite = { name: string; domains: string[]; live: boolean; release?: string; app?: boolean }
 export type SourceZone = { connectionId: string; connectionName: string; name: string }
 export type SourceRedirect = { id: string; source: string; target: string }
 // A domain with e-mail turned on. active: its mail records point to this server, so it receives mail.
@@ -26,6 +26,7 @@ export type FamilySite = {
   release?: string
   domains: string[]
   otherFamilies: string[]
+  app?: boolean
 }
 
 export type Family = {
@@ -75,6 +76,7 @@ export function buildFamilies(sources: DomainSources): Family[] {
         release: site.release,
         domains: own,
         otherFamilies: domains.filter((other) => other !== domain),
+        app: site.app,
       })
     }
   }

@@ -1,7 +1,7 @@
 import { listRecordNames, request, type DomainStatus } from '../../shared/api/index.ts'
 import type { DomainSources, PointStates, SourceZone, ZoneRecords } from '../../shared/families/index.ts'
 
-type SiteData = { name: string; domains: string[] | null; current_release: string }
+type SiteData = { name: string; domains: string[] | null; current_release: string; kind?: string }
 type ZoneData = { zones?: { connection_id: string; connection_name: string; name: string }[] | null }
 type RedirectData = { id: string; source_domain: string; source_path: string; target: string }
 type MailDomainData = { domain: string; active: boolean }
@@ -32,6 +32,7 @@ export async function loadSources(): Promise<DomainSources> {
       domains: site.domains ?? [],
       live: site.current_release !== '',
       release: site.current_release || undefined,
+      ...(site.kind === 'app' ? { app: true } : {}),
     })),
     zones: (zones.zones ?? []).map((zone) => ({
       connectionId: zone.connection_id,
