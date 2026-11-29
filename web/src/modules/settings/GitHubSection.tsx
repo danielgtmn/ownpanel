@@ -5,7 +5,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useEffect, useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDate, isoTimestamp } from '../../shared/format/index.ts'
-import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import { clearQuery, useSearchParams } from '../../shared/routing/index.ts'
 import { EmptyState, ErrorState, ExternalIcon, FormDialog, LoadingState, Section } from '../../shared/ui/index.ts'
 import { hrefFor } from '../../shared/routing/index.ts'
@@ -201,20 +201,17 @@ export function GitHubSection({ onSetPanelDomain }: { onSetPanelDomain?: () => v
   const [connecting, setConnecting] = useState(false)
   const [removed, setRemoved] = useState<GitHubRemoved | null>(null)
   const [browsing, setBrowsing] = useState<GitHubInstallation | null>(null)
-  const startChoosing = useMutation({ mutationFn: startChoosingRepositories })
-  const removeGitHubConnection = useMutation({ mutationFn: removeConnection })
-  const refresh = useMutation({ mutationFn: refreshGitHub })
+  const startChoosing = useMutation({ mutationFn: startChoosingRepositories, meta: { errorToast: true } })
+  const removeGitHubConnection = useMutation({ mutationFn: removeConnection, meta: { errorToast: true } })
+  const refresh = useMutation({ mutationFn: refreshGitHub, meta: { errorToast: true } })
   const { mutateAsync: finishGitHubReturn } = useMutation({
     mutationFn: (step: GitHubReturn) => finishReturn(step, chooseRepositories),
+    meta: { errorToast: true },
   })
 
   async function chooseRepositories(connection: GitHubConnection) {
-    try {
-      const { url } = await startChoosing.mutateAsync(connection.id)
-      window.location.assign(url)
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
+    const started = startChoosing.mutateAsync(connection.id)
+    if (await wentThrough(started)) window.location.assign((await started).url)
   }
 
   const returned = query.has('github') ? query.toString() : ''
@@ -226,7 +223,7 @@ export function GitHubSection({ onSetPanelDomain }: { onSetPanelDomain?: () => v
     if (handledReturns.has(returned)) return
     handledReturns.add(returned)
     // What finishing changed loads again by itself (every change refreshes what is shown).
-    finishGitHubReturn(step).catch((error: unknown) => toast.error(errorMessage(error)))
+    void wentThrough(finishGitHubReturn(step))
   }, [returned, finishGitHubReturn])
 
   async function remove(connection: GitHubConnection) {
@@ -238,22 +235,11 @@ export function GitHubSection({ onSetPanelDomain }: { onSetPanelDomain?: () => v
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      setRemoved(await removeGitHubConnection.mutateAsync(connection.id))
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
-    await github.refetch()
+    await wentThrough(removeGitHubConnection.mutateAsync(connection.id).then(setRemoved))
   }
 
   async function checkAgain() {
-    try {
-      await refresh.mutateAsync()
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
-    // Keep the button busy until the new state shows.
-    await github.refetch()
+    await wentThrough(refresh.mutateAsync())
   }
 
   const ready = github.status === 'success' && github.data.ready

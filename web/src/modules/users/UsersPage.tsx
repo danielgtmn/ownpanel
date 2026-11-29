@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDate, isoTimestamp } from '../../shared/format/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import { loadSession, ROLE_LABEL, useSession, type Role, type User } from '../../shared/session/index.ts'
 import { ErrorState, LoadingState, PageHeader } from '../../shared/ui/index.ts'
 import { createUser, deleteUser, listUsers, resetTwoFactor, updateUser } from './api.ts'
@@ -83,8 +83,13 @@ export function UsersPage() {
   const changePerson = useMutation({
     mutationFn: ({ id, changes }: { id: string; changes: Parameters<typeof updateUser>[1] }) => updateUser(id, changes),
   })
-  const turnOffPersonTwoFactor = useMutation({ mutationFn: resetTwoFactor })
-  const removePerson = useMutation({ mutationFn: deleteUser })
+  // The role changes from a confirmation, not a form, so its failure is a toast.
+  const changeRoleOf = useMutation({
+    mutationFn: (person: User) => updateUser(person.id, { role: otherRole(person.role) }),
+    meta: { errorToast: true },
+  })
+  const turnOffPersonTwoFactor = useMutation({ mutationFn: resetTwoFactor, meta: { errorToast: true } })
+  const removePerson = useMutation({ mutationFn: deleteUser, meta: { errorToast: true } })
   usePageTitle('People')
 
   async function add(person: { name: string; email: string; password: string; role: Role }) {
@@ -97,13 +102,9 @@ export function UsersPage() {
     const question = roleChangeQuestion(person)
     const yes = await confirm({ ...question, cancelLabel: 'Cancel' })
     if (!yes) return
-    try {
-      await changePerson.mutateAsync({ id: person.id, changes: { role: otherRole(person.role) } })
+    if (await wentThrough(changeRoleOf.mutateAsync(person))) {
       toast.success(`${person.name} is now ${ROLE_LABEL[otherRole(person.role)].toLowerCase()}.`)
-    } catch (error) {
-      toast.error(errorMessage(error))
     }
-    await people.refetch()
   }
 
   async function setPassword(password: string) {
@@ -132,13 +133,9 @@ export function UsersPage() {
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      await turnOffPersonTwoFactor.mutateAsync(person.id)
+    if (await wentThrough(turnOffPersonTwoFactor.mutateAsync(person.id))) {
       toast.success(`${person.name} signs in with the password alone now.`)
-    } catch (error) {
-      toast.error(errorMessage(error))
     }
-    await people.refetch()
   }
 
   async function remove(person: User) {
@@ -149,13 +146,7 @@ export function UsersPage() {
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      await removePerson.mutateAsync(person.id)
-      toast.success(`${person.name} was removed.`)
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
-    await people.refetch()
+    if (await wentThrough(removePerson.mutateAsync(person.id))) toast.success(`${person.name} was removed.`)
   }
 
   return (

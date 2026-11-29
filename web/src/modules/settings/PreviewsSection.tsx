@@ -7,7 +7,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { pointedMessage } from '../../shared/domains/index.ts'
-import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import {
   announceSaved,
   DnsRecords,
@@ -114,7 +114,7 @@ function dnsBadge(check: PreviewDnsCheck): { text: string; tone: 'positive' | 'n
 
 function PreviewDns({ settings }: { settings: PanelSettings }) {
   const checks = useQuery(panelChecksQuery('preview', settings.preview_domain, settings.server_ips.join(',')))
-  const pointDomain = useMutation({ mutationFn: pointPreviewDomain })
+  const pointDomain = useMutation({ mutationFn: pointPreviewDomain, meta: { errorToast: true } })
 
   if (checks.status === 'pending') return <p className="muted">Checking where the preview addresses point…</p>
   if (checks.status === 'error') return <p className="muted">Couldn't check where the preview addresses point: {errorMessage(checks.error)}</p>
@@ -123,12 +123,8 @@ function PreviewDns({ settings }: { settings: PanelSettings }) {
   const badge = dnsBadge(check)
 
   async function point() {
-    try {
-      const changed = await pointDomain.mutateAsync()
-      toast.success(pointedMessage(check!.name, changed, check!.zone?.zone))
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
+    const changing = pointDomain.mutateAsync()
+    if (await wentThrough(changing)) toast.success(pointedMessage(check!.name, await changing, check!.zone?.zone))
     // Keep the button busy until the new state shows.
     await checks.refetch()
   }

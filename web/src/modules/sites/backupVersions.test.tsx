@@ -100,7 +100,6 @@ describe('versions in backups', () => {
 
 describe('leaving a site out of backups', () => {
   const site = { name: 'blog', owner: 'anna', domains: [], current_release: '', releases: [], backups: true }
-  const done = async () => undefined
 
   it('shows the switch where the panel offers it, not wherever backups can be looked in', () => {
     expect(showsSiteBackupSwitch({ ...site, backup_exclusion_offered: true })).toBe(true)
@@ -110,17 +109,16 @@ describe('leaving a site out of backups', () => {
   })
 
   it('says what leaving out means, and shows the state', () => {
-    let html = renderToStaticMarkup(withQuery(<BackupExclusionSection site={{ ...site, backup_excluded: false }} onChanged={done} />))
+    let html = renderToStaticMarkup(withQuery(<BackupExclusionSection site={{ ...site, backup_excluded: false }} />))
     expect(html).toContain('Leave out of backups')
     expect(html).toContain('can’t be brought back from there')
     expect(html).toContain('aria-checked="false"')
-    html = renderToStaticMarkup(withQuery(<BackupExclusionSection site={{ ...site, backup_excluded: true }} onChanged={done} />))
+    html = renderToStaticMarkup(withQuery(<BackupExclusionSection site={{ ...site, backup_excluded: true }} />))
     expect(html).toContain('aria-checked="true"')
   })
 })
 
 describe('switching a site out of backups and back', () => {
-  const reload = vi.fn(async () => undefined)
   const save = (excluded: boolean) => setSiteBackupExcluded('blog', excluded)
   beforeEach(() => {
     vi.clearAllMocks()
@@ -128,8 +126,8 @@ describe('switching a site out of backups and back', () => {
     ui.request.mockResolvedValue({})
   })
 
-  it('asks before leaving it out, then saves and reloads', async () => {
-    expect(await changeSiteBackup('blog', true, save, reload)).toBe(true)
+  it('asks before leaving it out, then saves', async () => {
+    expect(await changeSiteBackup('blog', true, save)).toBe(true)
     const asked = ui.confirm.mock.calls[0][0]
     expect(asked.title).toBe('Leave blog out of backups?')
     expect(asked.description).toContain("Its versions won't be in backups made from now on")
@@ -137,20 +135,17 @@ describe('switching a site out of backups and back', () => {
     expect(asked.confirmLabel).toBe('Leave out')
     expect(ui.request).toHaveBeenCalledWith('/sites/blog/backup', { method: 'PUT', body: { excluded: true } })
     expect(ui.toast.success).toHaveBeenCalledWith('blog is left out of backups from now on.')
-    expect(reload).toHaveBeenCalledOnce()
   })
 
   it('changes nothing when the person cancels', async () => {
     ui.confirm.mockResolvedValue(false)
-    expect(await changeSiteBackup('blog', true, save, reload)).toBe(false)
+    expect(await changeSiteBackup('blog', true, save)).toBe(false)
     expect(ui.request).not.toHaveBeenCalled()
-    expect(reload).not.toHaveBeenCalled()
   })
 
   it('takes it in again at once, without asking', async () => {
-    await changeSiteBackup('blog', false, save, reload)
+    await changeSiteBackup('blog', false, save)
     expect(ui.confirm).not.toHaveBeenCalled()
     expect(ui.request).toHaveBeenCalledWith('/sites/blog/backup', { method: 'PUT', body: { excluded: false } })
-    expect(reload).toHaveBeenCalledOnce()
   })
 })

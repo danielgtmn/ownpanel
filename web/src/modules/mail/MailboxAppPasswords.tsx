@@ -4,48 +4,34 @@ import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
 import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
 import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
-import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
+import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime } from '../../shared/format/index.ts'
-import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import { ErrorState, LoadingState } from '../../shared/ui/index.ts'
 import { listAppPasswords, revokeAppPassword, updateMailbox } from './api.ts'
 import { mailKeys } from './queries.ts'
 import { appPasswordUse } from './rules.ts'
 import type { AppPassword, Mailbox } from './types.ts'
 
-// A change that is saved but not yet passed on to the mail server is not a failure for the person.
-async function saved(run: () => Promise<unknown>, success: string) {
-  try {
-    await run()
-    toast.success(success)
-  } catch (error) {
-    if (!isSavedButNotApplied(error)) {
-      toast.error(errorMessage(error))
-      return
-    }
-    toast.warning(errorMessage(error))
-  }
+// A change that went through says so. A failure is shown by the change itself (meta.errorToast): a change
+// that is saved but not yet passed on to the mail server is a warning, not a failure, for the person.
+async function saved(change: Promise<unknown>, success: string) {
+  if (await wentThrough(change)) toast.success(success)
 }
 
 // MailboxAppPasswords lists a mailbox's app passwords and holds the switch
 // that lets mail programs sign in with app passwords only. Creating one
 // happens in a dialog of the page (onCreate); the list loads again after it by itself.
-export function MailboxAppPasswords({
-  mailbox,
-  onCreate,
-  onMailboxChanged,
-}: {
-  mailbox: Mailbox
-  onCreate: (mailbox: Mailbox) => void
-  onMailboxChanged: () => Promise<void>
-}) {
+export function MailboxAppPasswords({ mailbox, onCreate }: { mailbox: Mailbox; onCreate: (mailbox: Mailbox) => void }) {
   const apps = useQuery({ queryKey: mailKeys.appPasswords(mailbox.id), queryFn: () => listAppPasswords(mailbox.id) })
   const [switching, setSwitching] = useState(false)
   const revokeApp = useMutation({
     mutationFn: ({ id, appId }: { id: string; appId: string }) => revokeAppPassword(id, appId),
+    meta: { errorToast: true },
   })
   const onlyAppPasswords = useMutation({
     mutationFn: ({ id, only }: { id: string; only: boolean }) => updateMailbox(id, { app_passwords_only: only }),
+    meta: { errorToast: true },
   })
   const list = apps.status === 'success' ? apps.data : []
 
@@ -60,8 +46,7 @@ export function MailboxAppPasswords({
       cancelLabel: 'Keep it',
     })
     if (!yes) return
-    await saved(() => revokeApp.mutateAsync({ id: mailbox.id, appId: app.id }), `The app password “${app.name}” was revoked.`)
-    await apps.refetch()
+    await saved(revokeApp.mutateAsync({ id: mailbox.id, appId: app.id }), `The app password “${app.name}” was revoked.`)
   }
 
   async function setOnly(next: boolean) {
@@ -79,12 +64,11 @@ export function MailboxAppPasswords({
     }
     setSwitching(true)
     await saved(
-      () => onlyAppPasswords.mutateAsync({ id: mailbox.id, only: next }),
+      onlyAppPasswords.mutateAsync({ id: mailbox.id, only: next }),
       next
         ? `Mail programs now sign in to ${mailbox.address} with app passwords only.`
         : `Mail programs can sign in to ${mailbox.address} with the mailbox password again.`,
     )
-    await onMailboxChanged()
     setSwitching(false)
   }
 

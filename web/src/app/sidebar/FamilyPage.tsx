@@ -24,7 +24,7 @@ import {
   type Zone,
 } from '../../shared/dns/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import {
   addDomainHref,
   connectAccountHref,
@@ -43,16 +43,16 @@ import type { DomainData } from './useDomainData.ts'
 function DnsOffer({ domain }: { domain: string }) {
   const { user } = useSession()
   const connections = useQuery({ queryKey: dnsConnectionsKey, queryFn: listConnections })
-  const available = useQuery({ queryKey: dnsAvailableZonesKey, queryFn: listAvailableZones })
-  const manageHere = useMutation({ mutationFn: (zone: Zone) => adoptZone(zone.connection_id, zone.name) })
+  const available = useQuery({ queryKey: dnsAvailableZonesKey, queryFn: listAvailableZones, meta: { slow: true } })
+  const manageHere = useMutation({
+    mutationFn: (zone: Zone) => adoptZone(zone.connection_id, zone.name),
+    meta: { errorToast: true },
+  })
 
   async function adopt(zone: Zone) {
-    try {
-      await manageHere.mutateAsync(zone)
+    if (await wentThrough(manageHere.mutateAsync(zone))) {
       toast.success(`${zone.name} is now managed here.`)
       navigate('dns', zone.connection_id, zone.name)
-    } catch (error) {
-      toast.error(errorMessage(error))
     }
   }
 
@@ -108,21 +108,19 @@ function DnsOffer({ domain }: { domain: string }) {
 
 // The domains of the family the person added by hand, with a way to take each out of the panel again.
 function AddedSection({ family, allHref }: { family: Family; allHref: string }) {
-  const removeDomain = useMutation({ mutationFn: removeAddedDomain })
+  const removeDomain = useMutation({ mutationFn: removeAddedDomain, meta: { errorToast: true } })
 
   async function remove(domain: string) {
-    try {
-      const removed = await removeDomain.mutateAsync(domain)
-      const stays = staysBecause(removed)
-      if (stays) {
-        toast.info(`${removed.name} was removed from your list. ${stays}`)
-        return
-      }
-      toast.success(`${removed.name} was removed from the panel.`)
-      window.location.hash = allHref
-    } catch (error) {
-      toast.error(errorMessage(error))
+    // A failure is already on screen as a toast (meta.errorToast).
+    const removed = await removeDomain.mutateAsync(domain).catch(() => null)
+    if (!removed) return
+    const stays = staysBecause(removed)
+    if (stays) {
+      toast.info(`${removed.name} was removed from your list. ${stays}`)
+      return
     }
+    toast.success(`${removed.name} was removed from the panel.`)
+    window.location.hash = allHref
   }
 
   return (

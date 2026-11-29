@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import { EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge } from '../../shared/ui/index.ts'
 import { createToken, deleteToken, listTokens } from './api.ts'
 import { accessLabel, expiryLabel, lastUsedLabel, scopeLabel } from './rules.ts'
@@ -49,7 +49,7 @@ export function AccessPage() {
   const [secretName, setSecretName] = useState('')
   // The new token is shown once from state, never kept with the mutation.
   const createNewToken = useMutation({ mutationFn: createToken, gcTime: 0 })
-  const removeToken = useMutation({ mutationFn: deleteToken })
+  const removeToken = useMutation({ mutationFn: deleteToken, meta: { errorToast: true } })
   usePageTitle('Access tokens')
 
   async function create(token: NewToken) {
@@ -67,14 +67,7 @@ export function AccessPage() {
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      await removeToken.mutateAsync(token.id)
-      toast.success(`${token.name} was deleted.`)
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
-    // A token that was already gone fails without changing anything: show the list as it is now.
-    await tokens.refetch()
+    if (await wentThrough(removeToken.mutateAsync(token.id))) toast.success(`${token.name} was deleted.`)
   }
 
   const newTokenButton = (

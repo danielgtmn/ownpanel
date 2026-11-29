@@ -2,7 +2,7 @@ import { confirm } from '@ui-sdk/react/alert-dialog'
 import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
 import { useRef, useState } from 'react'
-import { useMutation, useQuery } from '../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../shared/query/index.ts'
 import { copyText, Section, StatusBadge } from '../shared/ui/index.ts'
 import {
   accountErrorMessage,
@@ -49,12 +49,18 @@ export function CalendarsSection({
     mutationFn: ({ collection, file }: { collection: Collection; file: File }) => importFile(collection, file),
     // The variables hold the file: not kept once it is sent.
     gcTime: 0,
+    // A session that ended leads back to signing in; nothing to say then.
+    meta: { errorToast: (err) => (isSessionEnded(err) ? null : accountErrorMessage(err)) },
   })
   const saveShares = useMutation({
     mutationFn: ({ collection, shares }: { collection: Collection; shares: ShareInput[] }) =>
       setCollectionShares(collection, shares),
   })
-  const removeReceived = useMutation({ mutationFn: (item: ReceivedCollection) => removeReceivedCollection(item.id) })
+  const removeReceived = useMutation({
+    mutationFn: (item: ReceivedCollection) => removeReceivedCollection(item.id),
+    // A session that ended leads back to signing in; nothing to say then.
+    meta: { errorToast: (err) => (isSessionEnded(err) ? null : accountErrorMessage(err)) },
+  })
 
   const rows = calendarRows(client, address, appPasswordsOnly)
   if (rows.length === 0) return null
@@ -77,21 +83,14 @@ export function CalendarsSection({
       return
     }
     setBusy(collection.kind + '/' + collection.name)
-    try {
-      const result = await addFile.mutateAsync({ collection, file })
-      toast.success(`${collection.display_name}: ${importedText(result, collection.kind)}`)
-    } catch (err) {
-      if (!isSessionEnded(err)) toast.error(accountErrorMessage(err))
-    }
+    const adding = addFile.mutateAsync({ collection, file })
+    if (await wentThrough(adding)) toast.success(`${collection.display_name}: ${importedText(await adding, collection.kind)}`)
     setBusy(null)
-    // The account's requests don't refresh the page's data by themselves.
-    await collections.refetch()
   }
 
   // Failures show in the dialog (CollectionShareForm).
   async function share(collection: Collection, shares: ShareInput[]) {
     await saveShares.mutateAsync({ collection, shares })
-    await collections.refetch()
     setSharing((current) => ({ ...current, open: false }))
     toast.success(
       shares.length === 0
@@ -109,13 +108,9 @@ export function CalendarsSection({
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      await removeReceived.mutateAsync(item)
+    if (await wentThrough(removeReceived.mutateAsync(item))) {
       toast.success(`${item.display_name} was removed from your list.`)
-    } catch (err) {
-      if (!isSessionEnded(err)) toast.error(accountErrorMessage(err))
     }
-    await received.refetch()
   }
 
   const calendars = data?.collections.filter((c) => c.kind === 'calendar') ?? []

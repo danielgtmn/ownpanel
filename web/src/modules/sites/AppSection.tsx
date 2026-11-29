@@ -3,7 +3,7 @@ import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { errorMessage, isNotFound } from '../../shared/api/index.ts'
-import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import { Section, StatusBadge } from '../../shared/ui/index.ts'
 import {
   appStateText,
@@ -33,10 +33,7 @@ const MAX_LINES = 2000
 const MAX_CHARS = 1_000_000
 
 /** Reads the site's app again and again; null while it isn't one (or not known yet). */
-function useSiteApp(site: string): {
-  app: SiteApp | null
-  reload: () => Promise<void>
-} {
+function useSiteApp(site: string): SiteApp | null {
   const query = useQuery({
     queryKey: ['sites', site, 'app'],
     queryFn: async ({ signal }) => {
@@ -52,12 +49,7 @@ function useSiteApp(site: string): {
     refetchInterval: REFRESH_MS,
   })
 
-  return {
-    app: query.data ?? null,
-    reload: async () => {
-      await query.refetch()
-    },
-  }
+  return query.data ?? null
 }
 
 export function UsageMeters({ version }: { version: AppVersion }) {
@@ -251,26 +243,17 @@ function AppOutput({ site, version }: { site: string; version: AppVersion }) {
 function VersionControls({
   site,
   version,
-  onChanged,
 }: {
   site: string
   version: AppVersion
-  onChanged: () => Promise<void>
 }) {
-  const restartVersion = useMutation({ mutationFn: () => restartApp(site, version.version) })
-  const stopVersion = useMutation({ mutationFn: () => stopApp(site, version.version) })
+  const restartVersion = useMutation({ mutationFn: () => restartApp(site, version.version), meta: { errorToast: true } })
+  const stopVersion = useMutation({ mutationFn: () => stopApp(site, version.version), meta: { errorToast: true } })
   const busy = restartVersion.isPending || stopVersion.isPending
   const stopped = version.stopped
 
   async function restart() {
-    try {
-      await restartVersion.mutateAsync()
-      toast.success(stopped ? 'The app was started.' : 'The app was started again.')
-    } catch (error) {
-      toast.error(errorMessage(error))
-    } finally {
-      await onChanged()
-    }
+    if (await wentThrough(restartVersion.mutateAsync())) toast.success(stopped ? 'The app was started.' : 'The app was started again.')
   }
 
   async function stop() {
@@ -281,14 +264,7 @@ function VersionControls({
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      await stopVersion.mutateAsync()
-      toast.success('The app was stopped.')
-    } catch (error) {
-      toast.error(errorMessage(error))
-    } finally {
-      await onChanged()
-    }
+    if (await wentThrough(stopVersion.mutateAsync())) toast.success('The app was stopped.')
   }
 
   return (
@@ -308,7 +284,7 @@ function VersionControls({
 }
 
 export function AppSection({ site }: { site: string }) {
-  const { app, reload } = useSiteApp(site)
+  const app = useSiteApp(site)
   const [shown, setShown] = useState<string | null>(null)
   if (!app || app.versions.length === 0) return null
   const current = app.versions.find((v) => v.version === shown) ?? app.versions[0]
@@ -318,7 +294,7 @@ export function AppSection({ site }: { site: string }) {
     <Section title="App" description="The program of this site that answers visitors. It keeps running on the server.">
       <div className="app-version">
         <AppVersionState version={app.versions[0]} />
-        <VersionControls site={site} version={app.versions[0]} onChanged={reload} />
+        <VersionControls site={site} version={app.versions[0]} />
       </div>
       {others.length > 0 ? (
         <details className="app-others">
@@ -327,7 +303,7 @@ export function AppSection({ site }: { site: string }) {
             <div key={v.version} className="app-version">
               <AppVersionState version={v} />
               <div className="app-controls">
-                <VersionControls site={site} version={v} onChanged={reload} />
+                <VersionControls site={site} version={v} />
                 <Button onClick={() => setShown(v.version)} disabled={current.version === v.version}>
                   Show output
                   <span className="visually-hidden"> of version {v.version}</span>

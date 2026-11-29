@@ -1,8 +1,7 @@
 import { Button } from '@ui-sdk/react/button'
 import { confirm } from '@ui-sdk/react/alert-dialog'
 import { toast } from '@ui-sdk/react/toast'
-import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
-import { useMutation } from '../../shared/query/index.ts'
+import { useMutation, wentThrough } from '../../shared/query/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { Section, StatusBadge } from '../../shared/ui/index.ts'
 import { makeLive } from './api.ts'
@@ -11,7 +10,6 @@ import type { Site } from './types.ts'
 
 type VersionsSectionProps = {
   site: Site
-  onChanged: () => Promise<void>
 }
 
 function NoPreviewAddresses() {
@@ -29,11 +27,11 @@ function NoPreviewAddresses() {
   )
 }
 
-export function VersionsSection({ site, onChanged }: VersionsSectionProps) {
+export function VersionsSection({ site }: VersionsSectionProps) {
   const versions = siteVersions(site)
   const app = isApp(site)
   const wait = site.app?.health_timeout_seconds ?? 60
-  const switchVersion = useMutation({ mutationFn: (release: string) => makeLive(site.name, release) })
+  const switchVersion = useMutation({ mutationFn: (release: string) => makeLive(site.name, release), meta: { errorToast: true } })
 
   async function switchTo(release: string) {
     const label = formatReleaseDate(release)
@@ -46,14 +44,7 @@ export function VersionsSection({ site, onChanged }: VersionsSectionProps) {
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      await switchVersion.mutateAsync(release)
-      toast.success(`The version from ${label} is live.`)
-    } catch (error) {
-      if (isSavedButNotApplied(error)) toast.warning(errorMessage(error))
-      else toast.error(errorMessage(error))
-    }
-    await onChanged()
+    if (await wentThrough(switchVersion.mutateAsync(release))) toast.success(`The version from ${label} is live.`)
   }
 
   return (

@@ -4,7 +4,7 @@ title: Web UI
 description: The React app embedded in ownpaneld, its module layout, lazy-loaded pages, data loading and changes with TanStack Query, strict CSP, and the self-reload after an update.
 resource: https://github.com/danielgtmn/ownpanel/tree/main/web
 tags: [web, react, csp, tanstack-query]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T15:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T18:00:00Z }
 sources:
   - id: web-src
     resource: https://github.com/danielgtmn/ownpanel/tree/main/web/src
@@ -53,27 +53,38 @@ reload action.[^commit-bundle-split]
 Pages load server data with TanStack Query (`useQuery`, imported only from
 `shared/query`). Defaults: `staleTime: 0` (cached data shows at once and loads
 again when a page opens), `retry: false` (failures show at once with a retry
-action), no refetch on window focus except the sidebar. Every request through
-`request()` that changed something (`onDataChange`) marks all queries as
-outdated, so what is on screen loads again; code that needs the fresh data
-before going on awaits `refetch()`. Queries with
-`meta: { refreshAfterChanges: false }` are left out (the backups stored at a
-target, slow to list). Polling uses `refetchInterval`. Changes go through `useMutation` with
-`mutateAsync` in the existing handlers; finished mutations aren't kept
-(`gcTime: 0` by default), since their variables and answers can hold secrets, and signing out
-passes `changesNoData` so nothing loads again just before the session ends. Keys are arrays that
+action), no refetch on window focus except the sidebar. Keys are arrays that
 start with the area (`['sites', name, 'runs']`); one key always goes with the
-same loader, shared keys live next to the loader in `shared/`.[^web-query] [^web-client]
+same loader. Polling uses `refetchInterval`.[^web-query]
+
+Changes go through `useMutation`. The mutation cache refreshes after every
+change, also a failed one (it may have changed something, or shown that the
+screen is outdated): all queries are marked outdated and `mutateAsync`
+resolves once the active ones have loaded again, so code after a change sees
+fresh data and doesn't refetch by hand. Queries with `meta.slow` (DNS
+lookups, provider records, mail health, panel checks) load again without
+being waited for; `meta.refreshAfterChanges: false` leaves data out entirely
+(stored backups); `changesNoData` skips the refresh (signing out). A request
+outside a mutation that changed something (`onDataChange` in `request()`)
+marks everything outdated without waiting. Finished mutations aren't kept
+(`gcTime: 0`), since their variables and answers can hold secrets; signing
+out clears the cache.[^web-query] [^web-client]
+
+Failures of changes started from a button or a confirmation are shown as a
+toast by the mutation cache (`meta.errorToast`, `shared/query/failures.ts`);
+changes in a form show the failure at the fields instead, so a toast never
+repeats a form error. The server answers 502 both for "saved, the web or
+mail server catches up" and for an outside service that failed (nothing
+saved); the first carries `"code": "not_applied"` and is shown as a warning,
+the second as an error. Loads that fail show `ErrorState` in place.
 
 `request()` over `fetch` stays the transport: it carries the panel's own
 rules (the change header, the reload after an update, sign-in on 401,
-"saved but not applied" on 502), which axios would only move into
-interceptors. A normalized cache (Normy) was left out because many things are
-identified by name rather than an id and the lists are small on a nearby
-server, so loading again is cheap; GraphQL was left out because the REST API
-is public (publish action, tokens) and the MCP server already covers agents.
-The account area has its own `request()` without `onDataChange` and refreshes
-its queries itself.
+"saved but not applied"), which axios would only move into interceptors. A
+normalized cache (Normy) was left out because many things are identified by
+name rather than an id and the lists are small on a nearby server, so
+loading again is cheap; GraphQL was left out because the REST API is public
+(publish action, tokens) and the MCP server already covers agents.
 
 # Reload after an update
 

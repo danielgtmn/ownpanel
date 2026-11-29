@@ -98,7 +98,7 @@ func writeBuild(w http.ResponseWriter, res panel.BuildResult, err error) {
 			Error string `json:"error"`
 			Code  string `json:"code,omitempty"`
 			panel.BuildResult
-		}{strings.ToUpper(msg[:1]) + msg[1:], panel.CodeOf(err), res})
+		}{strings.ToUpper(msg[:1]) + msg[1:], errorCode(err), res})
 	default:
 		writeFailure(w, err)
 	}

@@ -22,7 +22,7 @@ type Props = {
   site: string
   current: SiteSource | null
   publishingAvailable: boolean
-  onLinked: (state: SiteSourceState) => Promise<void>
+  onLinked: (state: SiteSourceState) => void
 }
 
 /**
@@ -40,7 +40,11 @@ export function GitSourceForm({ site, current, publishingAvailable, onLinked }: 
   const [folder, setFolder] = useState(git?.folder ?? '')
   const [errors, setErrors] = useState<{ address?: string; branch?: string; folder?: string; form?: string }>({})
   const [busy, setBusy] = useState(false)
-  const checkRepository = useMutation({ mutationFn: (repository: string) => inspectGitRepository(site, repository) })
+  // Only looks at the repository: nothing on the pages changes.
+  const checkRepository = useMutation({
+    mutationFn: (repository: string) => inspectGitRepository(site, repository),
+    meta: { changesNoData: true },
+  })
   // Answers the notification secret of a new link: shown once by the section, not kept here.
   const linkRepository = useMutation({ mutationFn: (input: GitSourceInput) => setGitSource(site, input), gcTime: 0 })
 
@@ -88,7 +92,7 @@ export function GitSourceForm({ site, current, publishingAvailable, onLinked }: 
         host_key: checked.host_key,
         folder: checkedFolder.folder,
       })
-      await onLinked(state)
+      onLinked(state)
     } catch (error) {
       setErrors({ form: errorMessage(error) })
       setBusy(false)

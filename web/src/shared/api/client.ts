@@ -117,12 +117,16 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   const outdated = build.notice(response.headers.get(BUILD_HEADER))
   if (outdated && !response.ok && build.reloadIfDue()) return new Promise<T>(() => {})
 
-  if (method !== 'GET' && !options.changesNoData && (response.ok || response.status === 502)) changeListeners.forEach((listener) => listener())
+  const changed = () => {
+    if (method !== 'GET' && !options.changesNoData) changeListeners.forEach((listener) => listener())
+  }
   if (!response.ok) {
     const error = await readError(response)
+    if (isSavedButNotApplied(error)) changed()
     if (error.status === 401 && !options.silentUnauthorized) unauthorizedHandler?.()
     throw error
   }
+  changed()
   let data: T
   if (response.status === 204) {
     data = undefined as T
@@ -142,8 +146,10 @@ export function isUnauthorized(error: unknown): boolean {
   return error instanceof ApiError && error.status === 401
 }
 
+// The change is saved, only the web or mail server catches up. The server marks it with a code: a 502
+// without it is an outside service (DNS provider, GitHub, a backup target) that failed, and nothing changed.
 export function isSavedButNotApplied(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 502
+  return error instanceof ApiError && error.status === 502 && error.code === 'not_applied'
 }
 
 export function isNotFound(error: unknown): boolean {

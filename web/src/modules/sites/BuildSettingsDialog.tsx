@@ -29,7 +29,7 @@ type Props = {
   onOpenChange: (open: boolean) => void
   site: string
   settings: BuildSettings
-  onSaved: (settings: BuildSettings) => Promise<void>
+  onSaved: (settings: BuildSettings) => void
 }
 
 type Proposal =
@@ -144,7 +144,7 @@ function SettingsForm({ site, settings, onSaved }: Omit<Props, 'open' | 'onOpenC
         image: command.trim() ? image : '',
         variables: variablesInput(rows),
       })
-      await onSaved(saved)
+      onSaved(saved)
     } catch (e) {
       setError(errorMessage(e))
       setBusy(false)

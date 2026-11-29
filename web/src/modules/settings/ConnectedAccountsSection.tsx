@@ -18,7 +18,7 @@ import {
 } from '../../shared/dns/index.ts'
 import { formatDate, formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
 import { addDomainHref, clearQuery, useSearchParams } from '../../shared/routing/index.ts'
-import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { EmptyState, ErrorState, LoadingState, Section } from '../../shared/ui/index.ts'
 import { ConnectDialog } from './ConnectDialog.tsx'
@@ -76,8 +76,8 @@ export function ConnectedAccountsSection() {
   const [connecting, setConnecting] = useState(false)
   // The API token is in the variables: don't keep it around after the request.
   const connect = useMutation({ mutationFn: createConnection, gcTime: 0 })
-  const checkAccount = useMutation({ mutationFn: checkConnection })
-  const removeAccount = useMutation({ mutationFn: deleteConnection })
+  const checkAccount = useMutation({ mutationFn: checkConnection, meta: { errorToast: true } })
+  const removeAccount = useMutation({ mutationFn: deleteConnection, meta: { errorToast: true } })
 
   async function create(connection: NewConnection) {
     const created = await connect.mutateAsync(connection)
@@ -89,15 +89,12 @@ export function ConnectedAccountsSection() {
   }
 
   async function check(connection: Connection) {
-    try {
-      const result = await checkAccount.mutateAsync(connection.id)
+    const checking = checkAccount.mutateAsync(connection.id)
+    if (await wentThrough(checking)) {
+      const result = await checking
       if (result.last_error.trim()) toast.warning(`${connection.name}: ${result.last_error.trim()}`)
       else toast.success(`${connection.name} is working.`)
-    } catch (error) {
-      toast.error(errorMessage(error))
     }
-    // Keep the button busy until the new state shows.
-    await connections.refetch()
   }
 
   async function remove(connection: Connection) {
@@ -109,13 +106,7 @@ export function ConnectedAccountsSection() {
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      await removeAccount.mutateAsync(connection.id)
-      toast.success(`${connection.name} was removed.`)
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
-    await connections.refetch()
+    if (await wentThrough(removeAccount.mutateAsync(connection.id))) toast.success(`${connection.name} was removed.`)
   }
 
   const connectButton = (

@@ -6,7 +6,7 @@ import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
 import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { formatDateTime } from '../shared/format/index.ts'
-import { useMutation } from '../shared/query/index.ts'
+import { useMutation, wentThrough } from '../shared/query/index.ts'
 import { rightsText, withGrant, withoutGrant } from '../shared/sharing/index.ts'
 import { copyText, Section, StatusBadge } from '../shared/ui/index.ts'
 import { AccountFilters } from './AccountFilters.tsx'
@@ -50,9 +50,12 @@ import {
 
 type Dialog = 'name' | 'password' | 'app' | null
 
-// Shows a failed request as a toast, unless the session ended (the sign-in screen takes over then).
+// The toast for a failed request, unless the session ended (the sign-in screen takes over then).
+const failureText = (error: unknown) => (isSessionEnded(error) ? null : accountErrorMessage(error))
+
 function failed(error: unknown) {
-  if (!isSessionEnded(error)) toast.error(accountErrorMessage(error))
+  const text = failureText(error)
+  if (text !== null) toast.error(text)
 }
 
 export function AccountPage({
@@ -80,10 +83,13 @@ export function AccountPage({
   })
   // The answer holds the new app password: shown from state, not kept here.
   const newAppPassword = useMutation({ mutationFn: createAppPassword, gcTime: 0 })
-  const revokeApp = useMutation({ mutationFn: revokeAppPassword })
-  const onlyAppPasswords = useMutation({ mutationFn: setAppPasswordsOnly })
+  const revokeApp = useMutation({ mutationFn: revokeAppPassword, meta: { errorToast: failureText } })
+  const onlyAppPasswords = useMutation({ mutationFn: setAppPasswordsOnly, meta: { errorToast: failureText } })
   const saveDelegations = useMutation({ mutationFn: setDelegations })
-  const endSession = useMutation({ mutationFn: signOut })
+  // Stopping to share comes from a confirmation, not the form, so its failure is a toast.
+  const stopSharing = useMutation({ mutationFn: setDelegations, meta: { errorToast: failureText } })
+  // Signing out changes nothing shown: the page goes back to signing in and forgets the loaded data.
+  const endSession = useMutation({ mutationFn: signOut, meta: { changesNoData: true } })
   const share = usageShare(me)
   const close = (open: boolean) => {
     if (!open) setDialog(null)
@@ -126,9 +132,9 @@ export function AccountPage({
       cancelLabel: 'Keep it',
     })
     if (!yes) return
+    if (!(await wentThrough(revokeApp.mutateAsync(app.id)))) return
+    toast.success(`The app password “${app.name}” was revoked.`)
     try {
-      await revokeApp.mutateAsync(app.id)
-      toast.success(`The app password “${app.name}” was revoked.`)
       onChange(await loadMe())
     } catch (error) {
       failed(error)
@@ -149,15 +155,14 @@ export function AccountPage({
       if (!yes) return
     }
     setSwitching(true)
-    try {
-      onChange(await onlyAppPasswords.mutateAsync(next))
+    const saving = onlyAppPasswords.mutateAsync(next)
+    if (await wentThrough(saving)) {
+      onChange(await saving)
       toast.success(
         next
           ? 'Mail programs now sign in with app passwords only.'
           : 'Mail programs can sign in with your mailbox password again.',
       )
-    } catch (error) {
-      failed(error)
     }
     setSwitching(false)
   }
@@ -178,12 +183,10 @@ export function AccountPage({
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      onChange(await saveDelegations.mutateAsync(withoutGrant(me.shared_with, person.address)))
-      toast.success(`Your mailbox is no longer shared with ${person.address}.`)
-    } catch (error) {
-      failed(error)
-    }
+    const saving = stopSharing.mutateAsync(withoutGrant(me.shared_with, person.address))
+    if (!(await wentThrough(saving))) return
+    onChange(await saving)
+    toast.success(`Your mailbox is no longer shared with ${person.address}.`)
   }
 
   async function leave() {

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ApiError, errorMessage } from '../../shared/api/index.ts'
 import { fetchRecoveryKey, showRecoveryKey, usePendingRecoveryKey } from '../../shared/backups/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import { EmptyState, ErrorState, LoadingState, PageHeader } from '../../shared/ui/index.ts'
 import {
   addTarget,
@@ -65,10 +65,24 @@ export function BackupsPage() {
     mutationFn: ({ id, change }: { id: string; change: TargetChange }) => updateTarget(id, change),
     gcTime: 0,
   })
-  const createTarget = useMutation({ mutationFn: addTarget, gcTime: 0 })
-  const startBackup = useMutation({ mutationFn: runNow })
-  const testPlace = useMutation({ mutationFn: testTarget })
-  const removePlace = useMutation({ mutationFn: removeTarget })
+  // The recovery key of a new place is shown as soon as the answer is there, before the refresh after
+  // the change loads a state that asks for it again.
+  const createTarget = useMutation({
+    mutationFn: addTarget,
+    gcTime: 0,
+    onSuccess: (added) => {
+      if (added.recovery_key) showRecoveryKey(added.recovery_key)
+    },
+  })
+  const startBackup = useMutation({
+    mutationFn: runNow,
+    meta: {
+      errorToast: (error) =>
+        error instanceof ApiError && error.status === 409 ? 'A backup is already waiting or running.' : undefined,
+    },
+  })
+  const testPlace = useMutation({ mutationFn: testTarget, meta: { errorToast: true } })
+  const removePlace = useMutation({ mutationFn: removeTarget, meta: { errorToast: true } })
   // Schedule first, then how long backups are kept, as two requests.
   const saveTimes = useMutation({
     mutationFn: async ({ id, change }: { id: string; change: ScheduleChange }) => {
@@ -151,42 +165,25 @@ export function BackupsPage() {
       if (change) await editTarget.mutateAsync({ id: dialog.target.id, change })
       setDialogOpen(false)
       toast.success(`${request.name} was saved.`)
-      await reload()
     } else {
-      try {
-        const added = await createTarget.mutateAsync({ name: request.name, settings: request.settings, parts: request.parts })
-        setDialogOpen(false)
-        // Shown above the pages, so it survives this page being left meanwhile.
-        if (added.recovery_key) showRecoveryKey(added.recovery_key)
-        else toast.success(`${request.name} is set up. The first backup runs at the next scheduled time.`)
-      } finally {
-        // Also when the answer got lost: the place may be set up, and then
-        // the new state brings its recovery key back.
-        await reload()
-      }
+      // When the answer got lost, the place may be set up anyway: the state loaded after the change
+      // brings its recovery key back.
+      const added = await createTarget.mutateAsync({ name: request.name, settings: request.settings, parts: request.parts })
+      setDialogOpen(false)
+      // The recovery key is shown above the pages (createTarget), so it survives this page being left.
+      if (!added.recovery_key) toast.success(`${request.name} is set up. The first backup runs at the next scheduled time.`)
     }
   }
 
   async function run(target: BackupTarget) {
-    try {
-      await startBackup.mutateAsync(target.id)
-      toast.success('The backup starts in a few seconds.')
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 409) toast.error('A backup is already waiting or running.')
-      else toast.error(errorMessage(error))
-    }
-    await reload()
+    if (await wentThrough(startBackup.mutateAsync(target.id))) toast.success('The backup starts in a few seconds.')
   }
 
   async function test(target: BackupTarget) {
-    try {
-      const result = await testPlace.mutateAsync(target.id)
-      if (result.ok) toast.success(`${target.name} can be reached and its backups are there.`)
-      else toast.error(explainError(result.error ?? ''))
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
-    await reload()
+    // A failed request shows its own toast (meta.errorToast): undefined then.
+    const result = await testPlace.mutateAsync(target.id).catch(() => undefined)
+    if (result?.ok) toast.success(`${target.name} can be reached and its backups are there.`)
+    else if (result) toast.error(explainError(result.error ?? ''))
   }
 
   async function remove(target: BackupTarget) {
@@ -198,25 +195,15 @@ export function BackupsPage() {
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      await removePlace.mutateAsync(target.id)
-      toast.success(`${target.name} was removed.`)
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
-    await reload()
+    if (await wentThrough(removePlace.mutateAsync(target.id))) toast.success(`${target.name} was removed.`)
   }
 
   async function saveSchedule(change: ScheduleChange) {
     if (!scheduleFor) return
-    try {
-      await saveTimes.mutateAsync({ id: scheduleFor.id, change })
-      setScheduleFor(null)
-      if (change.schedule || change.retention) toast.success('Saved.')
-    } finally {
-      // Even if only part of it was saved, the page shows what is stored now.
-      await reload()
-    }
+    // Even if only part of it was saved, the page shows what is stored now (the refresh after every change).
+    await saveTimes.mutateAsync({ id: scheduleFor.id, change })
+    setScheduleFor(null)
+    if (change.schedule || change.retention) toast.success('Saved.')
   }
 
   const canAdd = status?.can_connect ?? false

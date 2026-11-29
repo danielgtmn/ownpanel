@@ -11,7 +11,7 @@ import {
   type Redirect,
   type RedirectInput,
 } from '../../shared/api/index.ts'
-import { useMutation, type UseQueryResult } from '../../shared/query/index.ts'
+import { useMutation, wentThrough, type UseQueryResult } from '../../shared/query/index.ts'
 import { redirectFrom, RedirectDialog, RedirectSummary, sortRedirects } from '../../shared/redirects/index.ts'
 import { EmptyState, ErrorState, LoadingState, Section } from '../../shared/ui/index.ts'
 import type { Site } from './types.ts'
@@ -19,17 +19,16 @@ import type { Site } from './types.ts'
 type Props = {
   site: Site
   redirects: UseQueryResult<Redirect[]>
-  onChanged: () => Promise<void>
 }
 
-export function PathRedirectsSection({ site, redirects, onChanged }: Props) {
+export function PathRedirectsSection({ site, redirects }: Props) {
   const [dialog, setDialog] = useState<{ open: boolean; existing: Redirect | null }>({ open: false, existing: null })
   const hasDomains = site.domains.length > 0
   const saveRedirect = useMutation({
     mutationFn: ({ id, input }: { id: string | null; input: RedirectInput }) =>
       id ? updateRedirect(id, input) : createRedirect(input),
   })
-  const removeRedirect = useMutation({ mutationFn: deleteRedirect })
+  const removeRedirect = useMutation({ mutationFn: deleteRedirect, meta: { errorToast: true } })
 
   async function save(input: RedirectInput) {
     const existing = dialog.existing
@@ -41,7 +40,6 @@ export function PathRedirectsSection({ site, redirects, onChanged }: Props) {
       toast.warning(errorMessage(error))
     }
     setDialog((current) => ({ ...current, open: false }))
-    await onChanged()
   }
 
   async function remove(redirect: Redirect) {
@@ -53,14 +51,7 @@ export function PathRedirectsSection({ site, redirects, onChanged }: Props) {
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      await removeRedirect.mutateAsync(redirect.id)
-      toast.success(`${from} no longer redirects.`)
-    } catch (error) {
-      if (isSavedButNotApplied(error)) toast.warning(errorMessage(error))
-      else toast.error(errorMessage(error))
-    }
-    await onChanged()
+    if (await wentThrough(removeRedirect.mutateAsync(redirect.id))) toast.success(`${from} no longer redirects.`)
   }
 
   const addButton = hasDomains ? (

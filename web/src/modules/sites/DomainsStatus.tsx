@@ -14,7 +14,7 @@ import { StatusBadge } from '../../shared/ui/index.ts'
 
 type RowProps = {
   status: DomainStatus
-  /** Points the domain to this server; answers the records that changed. */
+  /** Points the domain to this server; answers the records that changed. A failure shows its own toast. */
   pointToServer: (domain: string) => Promise<ChangedRecord[]>
   onPointed: () => Promise<unknown>
 }
@@ -23,12 +23,8 @@ function DomainRow({ status, pointToServer, onPointed }: RowProps) {
   const action = statusAction(status)
 
   async function point() {
-    try {
-      const changed = await pointToServer(status.domain)
-      toast.success(pointedMessage(status.domain, changed, status.zone?.zone))
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
+    const changed = await pointToServer(status.domain).catch(() => undefined)
+    if (changed) toast.success(pointedMessage(status.domain, changed, status.zone?.zone))
     await onPointed()
   }
 
@@ -57,8 +53,10 @@ export function DomainsStatus({ siteName, domains }: { siteName: string; domains
   const statuses = useQuery({
     queryKey: ['sites', siteName, 'domain-status', domains.join(',')],
     queryFn: () => getDomainStatuses(siteName),
+    // Looks the domains up in DNS.
+    meta: { slow: true },
   })
-  const point = useMutation({ mutationFn: (domain: string) => pointDomain(siteName, domain) })
+  const point = useMutation({ mutationFn: (domain: string) => pointDomain(siteName, domain), meta: { errorToast: true } })
 
   if (statuses.status === 'pending') {
     return (
