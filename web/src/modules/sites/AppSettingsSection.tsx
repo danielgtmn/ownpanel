@@ -12,6 +12,7 @@ import { saveAppSettings, saveAppVariables } from './api.ts'
 import { getSiteSource } from './source.ts'
 import {
   appSettingsInput,
+  appVariableNameAllowed,
   appVariableRows,
   checkAppVariables,
   dockerfileOptions,
@@ -294,7 +295,12 @@ function useEnvExample(site: Site, open: boolean) {
 function VariablesForm({ site, open, onSaved }: { site: Site; open: boolean; onSaved: () => void }) {
   const [error, setError] = useState<string | null>(null)
   const example = useEnvExample(site, open)
-  const variables = useVariables(() => appVariableRows(site.app?.variables), example.data, () => setError(null))
+  const variables = useVariables(
+    () => appVariableRows(site.app?.variables),
+    example.data,
+    () => setError(null),
+    appVariableNameAllowed,
+  )
   const [busy, setBusy] = useState(false)
   const saveVariables = useMutation({
     mutationFn: (variables: BuildVariableInput[]) => saveAppVariables(site.name, variables),

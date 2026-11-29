@@ -1,10 +1,15 @@
-import { checkVariables, type VariableRow } from './builds.ts'
+import { checkVariables, validVariableName, type VariableRow } from './builds.ts'
 import { appPresets } from './releases.ts'
 import type { AppSettings, AppVariable } from './types.ts'
 
 /** Names the server sets for every app; the server refuses them too. */
 const keptNames = new Set(['PORT', 'HOSTNAME', 'HOME', 'PATH', 'GCONV_PATH'])
 const keptPrefixes = ['LD_', 'OWNPANEL_']
+
+/** Whether a name from the repository's example file can be a variable of an app (not one the server keeps). */
+export function appVariableNameAllowed(name: string): boolean {
+  return validVariableName(name) && !keptNames.has(name) && !keptPrefixes.some((p) => name.startsWith(p))
+}
 
 /** The most variables an app can have (as the server allows). */
 export const MAX_APP_VARIABLES = 50

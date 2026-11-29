@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkAppVariables } from './appSettings.ts'
+import { appVariableNameAllowed, checkAppVariables } from './appSettings.ts'
 import { checkVariables, variablesInput, type VariableRow } from './builds.ts'
 import {
   addSuggestions,
@@ -45,6 +45,7 @@ describe('reading variables text', () => {
         { name: 'lower', value: 'kept as written' },
       ],
       errors: [],
+      twice: ['API_URL'],
     })
   })
 
@@ -62,11 +63,18 @@ describe('reading variables text', () => {
 
   it('tells variables from a pasted value', () => {
     expect(looksLikeVariables('API_KEY=abc', false)).toBe(true)
-    expect(looksLikeVariables('API_KEY=abc', true)).toBe(true)
+    expect(looksLikeVariables('API_KEY=abc', true)).toBe(false)
     expect(looksLikeVariables('dGVzdA==', true)).toBe(false)
     expect(looksLikeVariables('https://x.dev/?a=b', true)).toBe(false)
     expect(looksLikeVariables('just a value', false)).toBe(false)
-    expect(looksLikeVariables('A=1\nb=2', true)).toBe(true)
+    // Into a value field one line is always a value, also one that looks like NAME=value.
+    expect(looksLikeVariables('CN=admin,DC=example,DC=com', true)).toBe(false)
+    expect(looksLikeVariables('MZXW6YTBOI======', true)).toBe(false)
+    expect(looksLikeVariables('QUJDRA==', true)).toBe(false)
+    expect(looksLikeVariables('A=1\nB=2', true)).toBe(true)
+    // Several lines into a value field count only when every one is NAME=value (a key ending in == is not).
+    expect(looksLikeVariables('-----BEGIN KEY-----\nYk9JQ0tFWQ==\n-----END KEY-----', true)).toBe(false)
+    expect(looksLikeVariables('A=1\nb=2', true)).toBe(false)
   })
 })
 
@@ -115,6 +123,12 @@ describe('the text view', () => {
     })
   })
 
+  it('refuses a name twice, as the list does', () => {
+    const rows = [{ ...row(0, 'TOKEN', ''), secret: true, stored: true }, row(1, 'TOKEN', 'abcd1')]
+    expect(rowsFromText(rowsToText(rows), rows)).toEqual({ errors: ['TOKEN is there twice.'] })
+    expect(rowsFromText('A=1\nA=2', [])).toEqual({ errors: ['A is there twice.'] })
+  })
+
   it('blocks switching back while a line is wrong', () => {
     expect(rowsFromText('A=1\nbroken', [])).toEqual({ errors: ['Line 2: write it as NAME=value.'] })
   })
@@ -135,5 +149,11 @@ describe('names from the repository', () => {
     const saved = savedRows(filled)
     expect(saved.map((r) => r.name)).toEqual(['MODE', 'SMTP_HOST'])
     expect(checkAppVariables(saved)).toBeNull()
+  })
+
+  it('suggests only names that can be saved there', () => {
+    const odd = { path: '.env.example', names: ['lower_case', 'PORT', 'OWNPANEL_X', 'HOSTNAME', 'API_KEY'] }
+    expect(addSuggestions([], odd).map((r) => r.name)).toEqual(['PORT', 'OWNPANEL_X', 'HOSTNAME', 'API_KEY'])
+    expect(addSuggestions([], odd, appVariableNameAllowed).map((r) => r.name)).toEqual(['API_KEY'])
   })
 })

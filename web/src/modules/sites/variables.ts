@@ -1,10 +1,10 @@
-import type { EnvExample, VariableRow } from './builds.ts'
+import { validVariableName, type EnvExample, type VariableRow } from './builds.ts'
 
 /** One NAME=value line as read. */
 export type EnvEntry = { name: string; value: string }
 
 /** What was read from variables text: the entries, or messages for people (never with values, they may be secret). */
-export type EnvParse = { entries: EnvEntry[]; errors: string[] }
+export type EnvParse = { entries: EnvEntry[]; errors: string[]; twice: string[] }
 
 /** The largest file of variables read in the browser. */
 export const MAX_VARIABLES_FILE_BYTES = 256 * 1024
@@ -12,11 +12,13 @@ export const MAX_VARIABLES_FILE_BYTES = 256 * 1024
 /**
  * Reads text in the usual variables file form: NAME=value per line, # comments, an optional `export `, values in
  * single quotes taken literally, in double quotes with \n, \r, \" and \\, unquoted values ending at " #". Names stay
- * exactly as written (the name check of the form says what's wrong); the last of a name twice wins.
+ * exactly as written (the name check of the form says what's wrong); the last of a name twice wins, and `twice` names
+ * them.
  */
 export function parseEnvText(text: string): EnvParse {
   const found = new Map<string, string>()
   const errors: string[] = []
+  const twice = new Set<string>()
   const lines = text.split(/\r\n|\n|\r/)
   lines.forEach((raw, index) => {
     const at = `Line ${index + 1}`
@@ -39,9 +41,10 @@ export function parseEnvText(text: string): EnvParse {
       errors.push(`${at}: ${value.problem}`)
       return
     }
+    if (found.has(name)) twice.add(name)
     found.set(name, value)
   })
-  return { entries: [...found].map(([name, value]) => ({ name, value })), errors }
+  return { entries: [...found].map(([name, value]) => ({ name, value })), errors, twice: [...twice] }
 }
 
 function readValue(rest: string): string | { problem: string } {
@@ -82,14 +85,16 @@ const linePattern = /^\s*(export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=/
 const strictLinePattern = /^\s*(export\s+)?[A-Z_][A-Z0-9_]*=/
 
 /**
- * Whether pasted text is variables rather than one value. In a value field one line counts only with an upper-case
- * name right before =, so values like a base64 key ending in = or an address with ?a=b paste as they are.
+ * Whether pasted text is variables rather than one value. Into a value field, one line is always a value (an LDAP name
+ * like CN=admin,DC=example or a key ending in = is a value, not a variable), and several lines count only when every
+ * one of them is NAME=value. Into a name field one line of NAME=value is enough.
  */
 export function looksLikeVariables(text: string, intoValue: boolean): boolean {
   const lines = text.split(/\r\n|\n|\r/).filter((line) => line.trim() !== '' && !line.trim().startsWith('#'))
   if (lines.length === 0) return false
+  if (intoValue) return lines.length > 1 && lines.every((line) => strictLinePattern.test(line))
   if (lines.length > 1) return lines.some((line) => linePattern.test(line))
-  return (intoValue ? strictLinePattern : linePattern).test(lines[0])
+  return linePattern.test(lines[0])
 }
 
 const nextKey = (rows: VariableRow[]) => rows.reduce((max, row) => Math.max(max, row.key), -1) + 1
@@ -154,6 +159,8 @@ export function rowsToText(rows: VariableRow[]): string {
 export function rowsFromText(text: string, rows: VariableRow[]): { rows: VariableRow[] } | { errors: string[] } {
   const parsed = parseEnvText(text)
   if (parsed.errors.length) return { errors: parsed.errors }
+  // As in the list: a name twice is refused, not merged (it could replace a stored secret unseen).
+  if (parsed.twice.length) return { errors: parsed.twice.map((name) => `${name} is there twice.`) }
   let key = nextKey(rows)
   return {
     rows: parsed.entries.map((entry) => {
@@ -165,10 +172,15 @@ export function rowsFromText(text: string, rows: VariableRow[]): { rows: Variabl
 }
 
 /** The example file's names that aren't variables yet, added as empty rows marked with where they come from. */
-export function addSuggestions(rows: VariableRow[], example: EnvExample): VariableRow[] {
+export function addSuggestions(
+  rows: VariableRow[],
+  example: EnvExample,
+  accept: (name: string) => boolean = validVariableName,
+): VariableRow[] {
   let key = nextKey(rows)
   const have = new Set(rows.map((row) => row.name.trim()))
-  const fresh = example.names.filter((name, i) => !have.has(name) && example.names.indexOf(name) === i)
+  // Only names that can be saved here: not lower-case ones, not the ones the server keeps for itself.
+  const fresh = example.names.filter((name, i) => !have.has(name) && example.names.indexOf(name) === i && accept(name))
   return [
     ...rows,
     ...fresh.map((name) => ({ key: key++, name, value: '', secret: false, stored: false, suggested: example.path })),

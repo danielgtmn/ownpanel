@@ -363,9 +363,9 @@ Some variable names are refused because the build environment sets them itself o
 The variables of a build and those of a running app are entered the same way on the site page:
 
 - **From the repository:** when the site is linked and the repository has an example file of variables (`.env.example`, `.env.sample`, `.env.template`, `.env.dist`, `example.env` or `.env.local.example`, in the site's folder, else at the root), the names in it that are not set yet are added as empty rows, marked with the file (in the build settings once the repository was looked at: for a site without build settings when the dialog opens, otherwise with **Suggest from the repository**). Only the names are read, never the values in the file. Rows from it left empty are not saved. The build settings proposal lists the names too (`env_example`, MCP `propose_site_build_settings`).
-- **Pasting:** pasting lines such as `API_KEY=abc` into the list adds them as variables; a name that is already there gets the new value.
+- **Pasting:** pasting `API_KEY=abc` into a name field, or several such lines into any field, adds them as variables; a name that is already there gets the new value. One line pasted into a value field stays that value, also one with `=` in it.
 - **A file:** a file in that form (such as `.env`) can be chosen; it is read in the browser and its variables are added the same way. Nothing is sent until you save.
-- **As text:** the list can be switched to text, one `NAME=value` per line, like a file. A stored secret shows as `NAME=` with nothing after it, which keeps its value. A removed line removes the variable.
+- **As text:** the list can be switched to text, one `NAME=value` per line, like a file. A stored secret shows as `NAME=` with nothing after it, which keeps its value. A removed line removes the variable; a name may appear only once.
 
 In all of them, empty lines and lines starting with `#` are skipped, `export ` before a name is allowed, values in single quotes are taken as they are and values in double quotes understand `\n`; a value must stay on one line.
 

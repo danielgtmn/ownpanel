@@ -15,9 +15,14 @@ export type VariablesView = 'rows' | 'text'
 
 /**
  * The state of a variables editor, kept by the form that saves it. `example` adds the names of the repository's
- * example file once, as soon as it is known and the rows are shown.
+ * example file once, as soon as it is known and the rows are shown; `accept` says which names can be variables there.
  */
-export function useVariables(initial: () => VariableRow[], example: EnvExample | null | undefined, onEdit: () => void) {
+export function useVariables(
+  initial: () => VariableRow[],
+  example: EnvExample | null | undefined,
+  onEdit: () => void,
+  accept?: (name: string) => boolean,
+) {
   const [rows, setRowsState] = useState<VariableRow[]>(initial)
   const [view, setView] = useState<VariablesView>('rows')
   const [text, setTextState] = useState('')
@@ -27,7 +32,7 @@ export function useVariables(initial: () => VariableRow[], example: EnvExample |
 
   if (example && example.names.length > 0 && suggested === null && view === 'rows') {
     setSuggested(example)
-    setRowsState((list) => addSuggestions(list, example))
+    setRowsState((list) => addSuggestions(list, example, accept))
   }
 
   function edited() {
