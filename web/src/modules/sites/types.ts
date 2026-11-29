@@ -10,6 +10,8 @@ export type AppSettings = {
   port?: number
   /** What the running app gets as its environment. Only in answers; secret values are never sent. */
   variables?: AppVariable[]
+  /** The stored variables can't be read (the server's key changed): they must be entered again. */
+  variables_unreadable?: boolean
 }
 
 /** A variable of a running app as shown: secret ones come without their value. */

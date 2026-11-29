@@ -241,24 +241,33 @@ func cleanAppVariables(in []AppVariableInput, old []appVar) ([]appVar, error) {
 	return out, nil
 }
 
-// appEnvOf unseals what is stored for a site.
+// appEnvOf unseals what is stored for a site. When the variables cannot
+// be read, it returns the port with no variables and an error (Conflict):
+// nothing may run or be stored as if the app had no variables until they
+// are entered again.
 func (s *Service) appEnvOf(row store.AppEnv) (appEnv, error) {
 	out := appEnv{Port: row.Port}
 	if len(row.Variables) == 0 {
 		return out, nil
 	}
 	if s.secrets == nil {
-		return appEnv{}, errorf(Internal, "no secret key configured; the app's variables cannot be read")
+		return out, errorf(Conflict, "%s", errAppVarsUnreadable)
 	}
 	raw, err := s.secrets.Open(row.Variables, appVariablesPurpose)
 	if err != nil {
-		return appEnv{}, errorf(Conflict, "the app's variables cannot be read because the server's secret key has changed; enter them again")
+		return out, errorf(Conflict, "%s", errAppVarsUnreadable)
 	}
-	if err := json.Unmarshal(raw, &out.Vars); err != nil {
-		return appEnv{}, errorf(Internal, "the app's variables are damaged; enter them again")
+	var vars []appVar
+	if err := json.Unmarshal(raw, &vars); err != nil {
+		return out, errorf(Conflict, "%s", errAppVarsUnreadable)
 	}
+	out.Vars = vars
 	return out, nil
 }
+
+// errAppVarsUnreadable says why an app whose variables cannot be read is
+// not started or changed.
+const errAppVarsUnreadable = "the app's variables cannot be read (the server's secret key has changed or they are damaged); enter them again under the variables of the running app"
 
 // loadAppEnv reads and unseals what a site's versions run with.
 func (s *Service) loadAppEnv(ctx context.Context, site string) (store.AppEnv, appEnv, error) {
@@ -376,7 +385,7 @@ func (s *Service) SetSiteAppVariables(ctx context.Context, a Actor, name string,
 	if err != nil {
 		return Site{}, storeError(err)
 	}
-	if err := s.applyAppSettings(ctx, a, site.Name, set, func(have appEnv) (appEnv, error) {
+	if err := s.applyAppSettings(ctx, a, site.Name, set, true, func(have appEnv) (appEnv, error) {
 		vars, err := cleanAppVariables(in, have.Vars)
 		if err != nil {
 			return appEnv{}, err
@@ -392,7 +401,13 @@ func (s *Service) SetSiteAppVariables(ctx context.Context, a Actor, name string,
 // port and variables from the stored ones. When they change what the live
 // version runs with, it is started again with them first (see the top of
 // this file); nothing is stored when that fails.
-func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, set store.SiteApp, next func(appEnv) (appEnv, error)) error {
+//
+// newVars says that next replaces the variables with a list the caller
+// sent in full. Stored variables that cannot be read are never replaced
+// by anything else (other changes are refused until they are entered
+// again), and the live version is then never changed in place: what it
+// runs with is not known.
+func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, set store.SiteApp, newVars bool, next func(appEnv) (appEnv, error)) error {
 	// Not left half done when the caller goes away.
 	ctx = context.WithoutCancel(ctx)
 	unlock := s.appLock(site)
@@ -402,7 +417,8 @@ func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, se
 		return storeError(err)
 	}
 	row, have, err := s.loadAppEnv(ctx, site)
-	if err != nil && KindOf(err) != Conflict {
+	unreadable := err != nil
+	if unreadable && (KindOf(err) != Conflict || !newVars) {
 		return err
 	}
 	env, err := next(have)
@@ -439,14 +455,14 @@ func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, se
 		// The app service does not run it now: the reconcile loop runs it
 		// again with what is stored.
 		return commit()
-	case err != nil && have.sameRun(env):
+	case err != nil && !unreadable && have.sameRun(env):
 		return commit()
 	case err != nil:
 		return errorf(KindOf(appError(err)), "the app could not be started with the new settings, so nothing was changed: %s", errorMessage(appError(err)))
 	case in.Desired == apps.DesiredStopped:
 		// Stopped on purpose: it starts with these settings (RestartApp).
 		return commit()
-	case have.sameRun(env):
+	case !unreadable && have.sameRun(env):
 		// Only the health check (or how it is built) changed: no restart.
 		if err := commit(); err != nil {
 			return err

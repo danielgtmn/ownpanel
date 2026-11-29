@@ -94,6 +94,10 @@ type AppSettings struct {
 	// answers only (SetSiteAppVariables changes them); secret values are
 	// never shown (#144).
 	Variables []AppVariable `json:"variables,omitempty"`
+	// VariablesUnreadable: the stored variables cannot be read (the
+	// server's secret key changed); new versions, previews and other
+	// changes wait until they are entered again (#144).
+	VariablesUnreadable bool `json:"variables_unreadable,omitempty"`
 }
 
 // AppVersionState is what a version of an app site is, next to Version.
@@ -226,7 +230,7 @@ func cleanAppSettings(in AppSettings) (AppSettings, error) {
 	if out.Port < 0 || out.Port > 65535 {
 		return AppSettings{}, errorf(Invalid, "the port must be between 1 and 65535, or empty to take the one the app declares")
 	}
-	out.Variables = nil
+	out.Variables, out.VariablesUnreadable = nil, false
 	if !build.ValidPreset(out.Preset) {
 		return AppSettings{}, errorf(Invalid, "the kind of app must be one of %s, or empty to recognise it", strings.Join(build.Presets, ", "))
 	}
@@ -314,7 +318,7 @@ func (s *Service) SetSiteAppSettings(ctx context.Context, a Actor, name string, 
 		return Site{}, err
 	}
 	set := store.SiteApp{Site: site.Name, HealthPath: clean.HealthPath, HealthTimeoutSeconds: clean.HealthTimeoutSeconds, Preset: clean.Preset}
-	if err := s.applyAppSettings(ctx, a, site.Name, set, func(have appEnv) (appEnv, error) {
+	if err := s.applyAppSettings(ctx, a, site.Name, set, false, func(have appEnv) (appEnv, error) {
 		return appEnv{Port: clean.Port, Vars: have.Vars}, nil
 	}); err != nil {
 		return Site{}, err
@@ -388,7 +392,8 @@ func (s *Service) withApp(ctx context.Context, views ...*Site) {
 		if env, err := s.appEnvOf(envs[v.Name]); err == nil {
 			as.Variables = appVariablesView(env.Vars)
 		} else {
-			slog.Warn("reading the variables of an app", "site", v.Name, "err", err)
+			// Shown in the answer; nothing to log on every view.
+			as.VariablesUnreadable = true
 		}
 		if as.Variables == nil {
 			as.Variables = []AppVariable{}

@@ -314,7 +314,12 @@ export function AppVariablesSection({ site, onChanged }: Props) {
         </Button>
       }
     >
-      {variables.length === 0 ? (
+      {site.app?.variables_unreadable ? (
+        <p className="form-error" role="alert">
+          The variables can’t be read any more, for example after the server’s key was replaced. The app keeps running,
+          but new versions, previews and other changes wait until you enter all variables again.
+        </p>
+      ) : variables.length === 0 ? (
         <p className="muted">No variables yet.</p>
       ) : (
         <dl className="app-facts">

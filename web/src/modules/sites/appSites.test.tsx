@@ -99,6 +99,10 @@ describe('app sites', () => {
     expect(html).toContain('<code>production</code>')
     expect(html).not.toMatch(/environment|container|encrypt/i)
     expect(renderToStaticMarkup(<AppVariablesSection site={site} onChanged={noop} />)).toContain('No variables yet')
+    const unreadable: Site = { ...site, app: { ...site.app!, variables_unreadable: true } }
+    expect(renderToStaticMarkup(<AppVariablesSection site={unreadable} onChanged={noop} />)).toContain(
+      'enter all variables again',
+    )
     expect(appVariableRows(variables)[0]).toMatchObject({ name: 'API_KEY', value: '', secret: true, stored: true })
   })
 

@@ -610,3 +610,77 @@ func TestAppSettingsRaces(t *testing.T) {
 	}
 	check()
 }
+
+// Variables that cannot be read (the secret key changed) are never
+// replaced by nothing, the port stays, and the live version is never
+// changed in place; other changes, new versions and previews wait until
+// they are entered again.
+func TestAppSettingsWithUnreadableVariables(t *testing.T) {
+	svc, runner, _, v1 := appSettingsService(t)
+	ctx := context.Background()
+	if _, err := svc.SetSiteAppSettings(ctx, admin, "acme", AppSettings{HealthPath: "/", HealthTimeoutSeconds: 5, Port: 4000}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetSiteAppVariables(ctx, admin, "acme", []AppVariableInput{{Name: "API_KEY", Value: ptr(acmeSecret), Secret: true}}); err != nil {
+		t.Fatal(err)
+	}
+	live, _ := svc.appLiveInstance(ctx, "acme")
+	before, _ := svc.store.AppEnv(ctx, "acme")
+	v2, _ := buildApp(t, svc, false)
+	withSecretKey(t, svc) // a new key: the stored variables cannot be read
+
+	site, err := svc.Site(ctx, admin, "acme")
+	if err != nil || site.App.Port != 4000 || !site.App.VariablesUnreadable || len(site.App.Variables) != 0 {
+		t.Fatalf("%+v %v", site.App, err)
+	}
+	calls := func() int {
+		runner.mu.Lock()
+		defer runner.mu.Unlock()
+		return len(runner.calls)
+	}
+	n := calls()
+	// A change of the health check alone is refused; nothing runs, nothing
+	// is stored.
+	if _, err := svc.SetSiteAppSettings(ctx, admin, "acme", AppSettings{HealthPath: "/ready", HealthTimeoutSeconds: 5, Port: 4000}); KindOf(err) != Conflict || !strings.Contains(err.Error(), "enter them again") {
+		t.Fatalf("health check change: %v", err)
+	}
+	if after, _ := svc.store.AppEnv(ctx, "acme"); !bytes.Equal(after.Variables, before.Variables) || after.Port != 4000 {
+		t.Fatal("the stored variables or the port changed")
+	}
+	if set, _ := svc.store.SiteApp(ctx, "acme"); set.HealthPath != "/" {
+		t.Fatalf("settings changed: %+v", set)
+	}
+	if calls() != n {
+		t.Fatal("the app service was asked to run something")
+	}
+	// New versions and previews wait too; the live one keeps serving.
+	if _, err := svc.MakeLive(ctx, admin, "acme", v2); KindOf(err) != Conflict {
+		t.Fatalf("make live: %v", err)
+	}
+	if !runner.running("acme", live) || svc.deploys.Current("acme") != v1 {
+		t.Fatal("the live version changed")
+	}
+	// Entering the variables again, even none, starts a new copy next to
+	// the live one (what that runs with is not known) and keeps the port.
+	if _, err := svc.SetSiteAppVariables(ctx, admin, "acme", nil); err != nil {
+		t.Fatal(err)
+	}
+	now, _ := svc.appLiveInstance(ctx, "acme")
+	if now == live || runner.spec("acme", now).Port != 4000 || len(runner.spec("acme", now).Secrets) != 0 {
+		t.Fatalf("not started next to the old one: %s %v", now, runner.spec("acme", now))
+	}
+	runner.mu.Lock()
+	inPlace := 0
+	for _, c := range runner.calls[n:] {
+		if c == "run acme/"+live {
+			inPlace++
+		}
+	}
+	runner.mu.Unlock()
+	if inPlace != 0 {
+		t.Fatal("the live copy was run again in place")
+	}
+	if got, _ := svc.Site(ctx, admin, "acme"); got.App.VariablesUnreadable || got.App.Port != 4000 {
+		t.Fatalf("%+v", got.App)
+	}
+}
