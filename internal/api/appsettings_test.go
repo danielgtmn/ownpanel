@@ -41,7 +41,7 @@ func TestAppVariablesRoute(t *testing.T) {
 	e := &env{t: t, h: (&Server{Panel: svc}).Handler(), svc: svc, st: st, code: filepath.Join(dir, "setup-code")}
 	e.cookie = e.setup("root", "root-password-1")
 	root, _ := st.UserByName(context.Background(), "root")
-	if _, err := st.CreateAppSite(context.Background(), "shop", nil, root.ID, store.SiteApp{HealthPath: "/", HealthTimeoutSeconds: 60}); err != nil {
+	if _, err := st.CreateAppSite(context.Background(), "shop", nil, root.ID, store.SiteApp{HealthPath: "/", HealthTimeoutSeconds: 60}, 0); err != nil {
 		t.Fatal(err)
 	}
 	all := ""

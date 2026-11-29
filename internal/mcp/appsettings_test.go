@@ -23,7 +23,7 @@ func TestAppVariablesTool(t *testing.T) {
 	box, _ := panzerschrank.New(key)
 	e := newEnvWith(t, "panel.example.com", func(c *panel.Config) { st, c.Secrets = c.Store, box })
 	ctx := context.Background()
-	if _, err := st.CreateAppSite(ctx, "shop", nil, e.admin.UserID, store.SiteApp{HealthPath: "/", HealthTimeoutSeconds: 60}); err != nil {
+	if _, err := st.CreateAppSite(ctx, "shop", nil, e.admin.UserID, store.SiteApp{HealthPath: "/", HealthTimeoutSeconds: 60}, 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.svc.SaveSite(ctx, e.admin, "blog", nil); err != nil {

@@ -297,16 +297,7 @@ func (s *Service) CreateAppSite(ctx context.Context, a Actor, name string, domai
 	if !s.appsOffered(ctx) {
 		return Site{}, errorf(Unavailable, "this server cannot run apps right now")
 	}
-	view, err = s.saveSite(ctx, a, name, domains, &clean)
-	if err == nil && clean.Port != 0 {
-		if err := s.store.CommitAppSettings(ctx, name, store.AppSettingsChange{Port: clean.Port, By: a.UserID}); err != nil {
-			return view, storeError(err)
-		}
-		if view.App != nil {
-			view.App.Port = clean.Port
-		}
-	}
-	return view, err
+	return s.saveSite(ctx, a, name, domains, &clean)
 }
 
 // SetSiteAppSettings changes the settings of an app site. A new health

@@ -13,7 +13,7 @@ func TestAppEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateAppSite(ctx, "shop", nil, u.ID, SiteApp{HealthPath: "/", HealthTimeoutSeconds: 60}); err != nil {
+	if _, err := s.CreateAppSite(ctx, "shop", nil, u.ID, SiteApp{HealthPath: "/", HealthTimeoutSeconds: 60}, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.AddAppVersion(ctx, AppVersion{Site: "shop", Version: "v1", Image: "sha256:x", Port: 8080, State: AppVersionReady}); err != nil {
@@ -58,11 +58,25 @@ func TestAppEnv(t *testing.T) {
 	if err := s.CommitAppSettings(ctx, "missing", AppSettingsChange{}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing site: %v", err)
 	}
+	// Created with its port in the same transaction; a failed creation
+	// leaves no row behind.
+	if _, err := s.CreateAppSite(ctx, "cafe", nil, u.ID, SiteApp{HealthPath: "/", HealthTimeoutSeconds: 60}, 3000); err != nil {
+		t.Fatal(err)
+	}
+	if env, _ := s.AppEnv(ctx, "cafe"); env.Port != 3000 || env.UpdatedBy != "acme" {
+		t.Fatalf("%+v", env)
+	}
+	if _, err := s.CreateAppSite(ctx, "cafe2", nil, "no-such-user", SiteApp{HealthPath: "/", HealthTimeoutSeconds: 60}, 3000); err == nil {
+		t.Fatal("created for a missing user")
+	}
+	if env, _ := s.AppEnv(ctx, "cafe2"); env.Port != 0 {
+		t.Fatalf("left a row: %+v", env)
+	}
 	// Deleted with the site.
 	if err := s.DeleteSite(ctx, "shop"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateAppSite(ctx, "shop", nil, u.ID, SiteApp{HealthPath: "/", HealthTimeoutSeconds: 60}); err != nil {
+	if _, err := s.CreateAppSite(ctx, "shop", nil, u.ID, SiteApp{HealthPath: "/", HealthTimeoutSeconds: 60}, 0); err != nil {
 		t.Fatal(err)
 	}
 	if env, _ := s.AppEnv(ctx, "shop"); env.Port != 0 || env.Variables != nil || env.Runs != 0 {
