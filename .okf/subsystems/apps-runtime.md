@@ -170,10 +170,14 @@ Marked `draft` because the epic is still in progress.[^issue-32]
   with the site's key made after it was created.[^issue-147]
 * Pack never fails on what the app placed: sparse files, further names of
   hard links, crowded folders, entries and bytes beyond the budget (limit
-  + a quarter) are left out and reported; a copy that breaks off is marked
-  (owners reported as left out) and the backup goes on with the other
-  apps. A restore swaps folders and removes the old data in the
-  background.[^worker-data-go]
+  + a quarter) are left out and reported; every name read counts against
+  the entry budget (and 256 MB of names), so its memory is bounded too. A
+  copy that breaks off is marked (owners reported as left out) and the
+  backup goes on with the other apps. Streams are strictly in tree order
+  (Check refuses anything else), which lets Unpack hold only the chain of
+  open folders. A restore swaps folders and removes the replaced `old-*`
+  folder in the background (`app-data drop`, never `restore/`, so a
+  second restore can start at once).[^worker-data-go]
 * Adoption (`Verify`) expects exactly that one mount, also in the kernel's
   mountinfo (path on the app disk, its device, options).[^wiki-security]
 
