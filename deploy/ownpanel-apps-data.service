@@ -2,6 +2,10 @@
 Description=Set the size limits of the ownpanel apps' data
 Documentation=https://github.com/danielgtmn/ownpanel/wiki/Security#apps
 ConditionPathExists=/etc/ownpanel/apps.env
+# The limits file may change many times a second (apps created and removed
+# one after the other); a start limit would stop the watch, and with it
+# every new limit, until the next start of the setup.
+StartLimitIntervalSec=0
 
 # Started by ownpanel-apps-data.path. ownpanel-apps-setup reads the limits
 # the app service asks for (ownpaneld apps-data-quotas checks them: never
