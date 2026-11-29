@@ -28,6 +28,8 @@ type dataRunner struct {
 	runs     []string          // "version key" of every Run
 	restored map[string][]byte // app → the stream restored
 	removed  []string
+	// busy: how many RemoveData calls answer "busy" first.
+	busy int
 }
 
 func newDataRunner(r *fakeRunner) *dataRunner {
@@ -86,6 +88,10 @@ func (d *dataRunner) SetDataLimit(_ context.Context, app string, bytes int64) (a
 func (d *dataRunner) RemoveData(_ context.Context, app string) error {
 	d.dmu.Lock()
 	defer d.dmu.Unlock()
+	if d.busy > 0 {
+		d.busy--
+		return &apps.Error{Status: 409, Message: "the data of " + app + " is being copied, restored or removed; try again in a moment"}
+	}
 	d.removed = append(d.removed, app)
 	delete(d.data, app)
 	return nil
@@ -199,7 +205,11 @@ func TestAppData(t *testing.T) {
 		t.Errorf("site of files: %v", err)
 	}
 
-	// Deleting the site removes its data.
+	// Deleting the site removes its data, also when the app service is
+	// busy with it for a moment (the reconcile loop removing it too).
+	dr.dmu.Lock()
+	dr.busy = 3
+	dr.dmu.Unlock()
 	if err := svc.DeleteSite(ctx, admin, "acme"); err != nil {
 		t.Fatal(err)
 	}

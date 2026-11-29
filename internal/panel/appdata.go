@@ -189,10 +189,29 @@ func (s *Service) removeAppDataOf(ctx context.Context, site string) {
 	if r == nil {
 		return
 	}
-	if err := r.RemoveData(context.WithoutCancel(ctx), site); err != nil {
+	ctx = context.WithoutCancel(ctx)
+	// The reconcile loop may be removing it at the same moment (the app
+	// service then answers "busy"): wait for that, so the data is gone
+	// when the site's delete returns.
+	deadline := time.Now().Add(appDataRemoveWait)
+	for {
+		err := r.RemoveData(ctx, site)
+		var ae *apps.Error
+		switch {
+		case err == nil || apps.IsNotFound(err):
+			return
+		case errors.As(err, &ae) && ae.Status == 409 && time.Now().Before(deadline):
+			time.Sleep(appPoll)
+			continue
+		}
 		slog.Warn("removing the data of a deleted app; it is tried again", "site", site, "err", err)
+		return
 	}
 }
+
+// appDataRemoveWait bounds how long deleting a site waits for its app's
+// data to go.
+var appDataRemoveWait = 2 * time.Minute
 
 // reconcileAppData removes data the app service keeps for apps whose site
 // is gone, or that belongs to an earlier site of the same name.
