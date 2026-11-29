@@ -140,7 +140,7 @@ func TestCheckBookingNamesDates(t *testing.T) {
 	room, _ := dir.Mailbox(roomAddr)
 	alice, _ := dir.Mailbox("alice@example.org")
 	req, _ := davobj.DecodeCalendar([]byte(roomCal("a-1", "20261203T093000Z", "20261203T103000Z", "RRULE:FREQ=WEEKLY;COUNT=6\r\n")))
-	why, err := r.checkBooking(ctx, dir, alice, room, ResourceCopy(CopyFor(req, roomAddr)), now)
+	why, err := r.checkBooking(ctx, dir, alice, room, ResourceCopy(CopyFor(req, roomAddr)), now, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestCheckBookingNamesDates(t *testing.T) {
 	}
 	// Too many dates in the window.
 	many, _ := davobj.DecodeCalendar([]byte(roomCal("a-2", "20261121T000000Z", "20261121T000500Z", "RRULE:FREQ=HOURLY\r\n")))
-	if why, _ := r.checkBooking(ctx, dir, alice, room, ResourceCopy(CopyFor(many, roomAddr)), now); !strings.Contains(why, "more than 500") {
+	if why, _ := r.checkBooking(ctx, dir, alice, room, ResourceCopy(CopyFor(many, roomAddr)), now, false); !strings.Contains(why, "more than 500") {
 		t.Fatalf("got %q", why)
 	}
 }

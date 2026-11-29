@@ -280,6 +280,17 @@ type request struct {
 	st   *storage.Store
 	user *config.Mailbox
 	ip   string // the client's address, for the Received field of mail sent
+	// release frees what the request holds until its change is stored (the
+	// booking lock of a resource, G5b-2).
+	release []func()
+}
+
+// releaseAll frees what the request holds.
+func (rq *request) releaseAll() {
+	for _, f := range rq.release {
+		f()
+	}
+	rq.release = nil
 }
 
 // ServeHTTP authenticates and dispatches.

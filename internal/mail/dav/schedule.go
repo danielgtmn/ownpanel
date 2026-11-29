@@ -276,7 +276,19 @@ var errResourceBooking = errors.New("bookings come from invitations")
 // organiser as an attendee's would, with SENT-BY. A new booking, or
 // turning a blocked time into one, is refused. It returns the organiser
 // of the event to schedule and whether cal was changed.
+//
+// Every such change holds the resource's booking lock until it is stored,
+// so a booking never passes its check against a calendar about to change.
+// Accepting a booking that waited is refused (errBookingConflict) when it
+// now collides with another booking or a blocked time.
 func (h *Handler) resourcePut(rq *request, res *resource, cal *ical.Calendar, org string) (string, bool, error) {
+	ctx, cancel := context.WithTimeout(rq.ctx, resourceLockWait)
+	unlock, err := h.jobs.LockResource(ctx, res.owner.StorageID)
+	cancel()
+	if err != nil {
+		return "", false, errResourceBusy
+	}
+	rq.release = append(rq.release, unlock)
 	old, err := h.previous(rq, res, sched.UID(cal))
 	if err != nil {
 		return "", false, err
@@ -292,9 +304,34 @@ func (h *Handler) resourcePut(rq *request, res *resource, cal *ical.Calendar, or
 		return "", false, errResourceBooking
 	}
 	addrs := sched.Addresses(rq.dir, res.owner)
-	held := sched.KeepOnlyPartStat(old, cal, func(a string) bool { return slices.Contains(addrs, a) })
+	own := func(a string) bool { return slices.Contains(addrs, a) }
+	before := sched.AnswerOf(old, own)
+	held := sched.KeepOnlyPartStat(old, cal, own)
+	if sched.AnswerOf(cal, own) == "ACCEPTED" && before != "ACCEPTED" {
+		if orgBox := sched.Internal(rq.dir, res.owner, oldOrg); orgBox != nil {
+			why, err := h.jobs.BookingConflict(rq.ctx, rq.dir, orgBox, res.owner, cal)
+			if err != nil {
+				return "", false, err
+			}
+			if why != "" {
+				return "", false, &bookingConflict{why: why}
+			}
+		}
+	}
 	return oldOrg, held, nil
 }
+
+// resourceLockWait bounds how long a holder's change waits for a booking
+// of the same resource.
+const resourceLockWait = 10 * time.Second
+
+// errResourceBusy: the resource's bookings kept it busy too long.
+var errResourceBusy = errors.New("the room or equipment is busy with another booking")
+
+// bookingConflict: a holder accepted a booking that collides.
+type bookingConflict struct{ why string }
+
+func (e *bookingConflict) Error() string { return e.why }
 
 // schedulePut decides what a PUT of cal schedules; nil when nothing.
 func (h *Handler) schedulePut(rq *request, res *resource, cal *ical.Calendar) (*scheduling, error) {

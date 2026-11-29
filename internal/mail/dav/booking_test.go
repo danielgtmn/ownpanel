@@ -326,8 +326,8 @@ func TestBookingManualApproval(t *testing.T) {
 	if l := roomLine(e.bob("GET", roomCal+"man-2.ics", nil, "").body); !strings.Contains(l, "NEEDS-ACTION") {
 		t.Fatalf("a reschedule did not ask again: %s", l)
 	}
-	if n := len(e.inbox('b')); n != 3 {
-		t.Fatalf("bob has %d notices, want 3", n)
+	if n := len(e.inbox('b')); n != 2 {
+		t.Fatalf("bob has %d notices, want 2 (a reschedule within the hour sends no second notice)", n)
 	}
 	// Bob deletes it: declined.
 	expect(t, e.bob("DELETE", roomCal+"man-2.ics", nil, ""), http.StatusNoContent)

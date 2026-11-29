@@ -61,6 +61,44 @@ const (
 	bookExpansionBudget = 20_000
 )
 
+// AnswerOf is the PARTSTAT of the first attendee of cal that own accepts
+// (the master's, else the first component listing one), "" when none.
+func AnswerOf(cal *ical.Calendar, own func(string) bool) string {
+	if cal == nil {
+		return ""
+	}
+	comps := events(cal)
+	if m := master(cal); m != nil {
+		comps = append([]*ical.Component{m}, comps...)
+	}
+	for _, c := range comps {
+		for _, at := range c.Props.Values(ical.PropAttendee) {
+			if own(Address(at.Value)) {
+				return partStat(&at)
+			}
+		}
+	}
+	return ""
+}
+
+// KeyBookingNotice + resource + ":" + organiser + ":" + UID: one send log
+// entry per approver notice (at most one an hour).
+const KeyBookingNotice = "booknotice:"
+
+// LockResource takes the lock of resource sid that bookings take, until
+// the returned function is called (a holder's change in its calendar).
+func (r *Runner) LockResource(ctx context.Context, sid string) (func(), error) {
+	return r.locks.lock(ctx, sid)
+}
+
+// BookingConflict tells, for a holder accepting a booking that waited
+// (cal, the resource's copy with the organiser org), why it collides with
+// another booking or a blocked time of resource m now, or "". Call it
+// under LockResource.
+func (r *Runner) BookingConflict(ctx context.Context, dir *directory.Directory, org, m *config.Mailbox, cal *ical.Calendar) (string, error) {
+	return r.checkBooking(ctx, dir, org, m, cal, r.now(), true)
+}
+
 // resourceLocks serialises bookings per resource. One mail service process
 // owns mail.db, so a lock in memory is enough.
 type resourceLocks struct {
@@ -111,19 +149,54 @@ func ResourceCopy(cal *ical.Calendar) *ical.Calendar {
 	return cal
 }
 
-// timeData is what decides when a booking takes place, per component.
+// timeData is what decides when a booking takes place: per component the
+// time properties as written and, since the same text means other times
+// under another zone definition, every VTIMEZONE they name (its offsets,
+// rules, X-LIC-LOCATION, a Windows name: all of it), so a change of only
+// a zone books again.
 func timeData(cal *ical.Calendar) string {
 	var keys []string
+	tzids := map[string]bool{}
 	for _, c := range events(cal) {
 		k := davobj.RecurrenceKey(cal, c) + "|" + strings.ToUpper(propText(c, ical.PropStatus))
 		for _, name := range []string{ical.PropDateTimeStart, ical.PropDateTimeEnd, ical.PropDuration, ical.PropRecurrenceRule,
-			ical.PropRecurrenceDates, ical.PropExceptionDates} {
+			ical.PropRecurrenceDates, ical.PropExceptionDates, ical.PropRecurrenceID} {
 			k += "|" + propsKey(c, name)
+			for _, p := range c.Props.Values(name) {
+				if id := p.Params.Get(ical.ParamTimezoneID); id != "" {
+					tzids[id] = true
+				}
+			}
 		}
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	return strings.Join(keys, "\n")
+	var zones []string
+	for _, c := range cal.Children {
+		if c.Name == ical.CompTimezone && tzids[propText(c, ical.PropTimezoneID)] {
+			zones = append(zones, compKey(c))
+		}
+	}
+	sort.Strings(zones)
+	return strings.Join(keys, "\n") + "\n--\n" + strings.Join(zones, "\n")
+}
+
+// compKey is a component with its properties, parameters and children in
+// a fixed order.
+func compKey(c *ical.Component) string {
+	var lines []string
+	for name := range c.Props {
+		for _, p := range c.Props.Values(name) {
+			lines = append(lines, name+";"+paramsKey(p.Params)+":"+strings.TrimSpace(p.Value))
+		}
+	}
+	sort.Strings(lines)
+	var kids []string
+	for _, ch := range c.Children {
+		kids = append(kids, compKey(ch))
+	}
+	sort.Strings(kids)
+	return "BEGIN:" + c.Name + "\n" + strings.Join(lines, "\n") + "\n" + strings.Join(kids, "") + "END:" + c.Name + "\n"
 }
 
 // setPartStat sets addr's PARTSTAT in every component that lists them
@@ -189,25 +262,48 @@ func bookingDate(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 U
 // checkBooking decides whether resource m can take the request (in, the
 // resource's copy) of organiser org now: "" when it can, else why not
 // (the COMMENT of the declining answer).
-func (r *Runner) checkBooking(ctx context.Context, dir *directory.Directory, org, m *config.Mailbox, in *ical.Calendar, now time.Time) (string, error) {
+//
+// With conflictsOnly (a holder accepting a booking that waited), only
+// collisions with other bookings and blocked times count, not the rules.
+func (r *Runner) checkBooking(ctx context.Context, dir *directory.Directory, org, m *config.Mailbox, in *ical.Calendar, now time.Time,
+	conflictsOnly bool) (string, error) {
 	p := m.Policy()
 	end := now.AddDate(0, 0, p.WindowDays)
+	shape, err := davobj.ShapeOf(in)
+	if err != nil {
+		return "Declined: the dates cannot be read.", nil
+	}
+	if !conflictsOnly {
+		switch {
+		case shape.Unexpanded:
+			return "Declined: the event repeats more often than once an hour; book a series that repeats daily or less often.", nil
+		case shape.Periods:
+			return "Declined: extra dates with a length of their own cannot be booked; book them as separate dates.", nil
+		case shape.Floating:
+			return "Declined: the times have no time zone; set one in the calendar program.", nil
+		case shape.Longest > time.Duration(p.MaxMinutes)*time.Minute:
+			// Every occurrence counts, also overrides beyond the window.
+			return fmt.Sprintf("Declined: a date is longer than %d minutes.", p.MaxMinutes), nil
+		}
+	}
 	occ, ok := occurrences(in, now, end)
 	if !ok || len(occ) > MaxBookingOccurrences {
+		if conflictsOnly {
+			return "The calendar is too full to be checked.", nil
+		}
 		return fmt.Sprintf("Declined: more than %d dates fall within the next %d days.", MaxBookingOccurrences, p.WindowDays), nil
 	}
 	if len(occ) == 0 {
+		if conflictsOnly {
+			return "", nil
+		}
 		if later, _ := occurrences(in, end, end.AddDate(20, 0, 0)); len(later) > 0 {
 			return fmt.Sprintf("Declined: this can be booked at most %d days ahead.", p.WindowDays), nil
 		}
 		return "Declined: the dates lie in the past.", nil
 	}
-	maxLen := time.Duration(p.MaxMinutes) * time.Minute
 	var mine time.Duration
 	for _, o := range occ {
-		if o.End.Sub(o.Start) > maxLen {
-			return fmt.Sprintf("Declined: %s is longer than %d minutes.", bookingDate(o.Start), p.MaxMinutes), nil
-		}
 		mine += clipped(o, now, end)
 	}
 	colls, err := r.Store.DAVCollections(ctx, m.StorageID, davobj.Calendar)
@@ -252,9 +348,18 @@ func (r *Runner) checkBooking(ctx context.Context, dir *directory.Directory, org
 				// conflicts with itself.
 				continue
 			}
-			busy, ok := davobj.BusyPeriods(cal, now, end, davobj.BusyOptions{Attendance: attendance(own), Budget: &budget.Instances})
+			// Rules that are never expanded are busy for their whole span.
+			busy, ok := davobj.BusyPeriods(cal, now, end, davobj.BusyOptions{Attendance: attendance(own), Budget: &budget.Instances, Unexpanded: true})
 			if !ok {
 				return "Declined: the calendar is too full to be checked.", nil
+			}
+			if s, err := davobj.ShapeOf(cal); err == nil && s.Floating {
+				// A floating time (a blocked time someone entered without a
+				// zone) is read as UTC; it may mean any zone, so it blocks
+				// as widely as the index finds it.
+				for i := range busy {
+					busy[i].Start, busy[i].End = busy[i].Start.Add(-davobj.FloatWiden), busy[i].End.Add(davobj.FloatWiden)
+				}
 			}
 			for _, b := range busy {
 				if sameOrg {
@@ -280,7 +385,7 @@ func (r *Runner) checkBooking(ctx context.Context, dir *directory.Directory, org
 		}
 		return "Declined: already booked on " + strings.Join(names, ", ") + more + ".", nil
 	}
-	if mine > time.Duration(p.MaxBookedMinutes)*time.Minute {
+	if !conflictsOnly && mine > time.Duration(p.MaxBookedMinutes)*time.Minute {
 		return fmt.Sprintf("Declined: one organiser may book at most %d minutes within the next %d days.", p.MaxBookedMinutes, p.WindowDays), nil
 	}
 	return "", nil
@@ -449,7 +554,7 @@ func (r *Runner) bookFor(ctx context.Context, dir *directory.Directory, org *con
 // is the resource's copy so far (nil when none).
 func (r *Runner) decide(ctx context.Context, dir *directory.Directory, org, m *config.Mailbox, job *storage.SchedJob, rc *storage.SchedRecipient, existing *storage.DAVObject, in *ical.Calendar) (string, error) {
 	now := r.now()
-	why, err := r.checkBooking(ctx, dir, org, m, in, now)
+	why, err := r.checkBooking(ctx, dir, org, m, in, now, false)
 	if err != nil {
 		return "", err
 	}
@@ -487,8 +592,21 @@ func (r *Runner) decide(ctx context.Context, dir *directory.Directory, org, m *c
 	}
 	if ps == "NEEDS-ACTION" {
 		if !rc.Notified {
-			r.notifyApprovers(ctx, dir, org, m, in, now)
+			// At most one notice per resource, organiser and event an hour:
+			// recorded before it goes out, so a job resumed after the
+			// inline limit (or a rescheduling burst) does not send again.
+			key := KeyBookingNotice + m.StorageID + ":" + org.StorageID + ":" + job.UID
+			ok, err := r.Store.ReserveMarks(ctx, key, 1, 1, now.Add(-time.Hour), now)
+			if err != nil {
+				return "", err
+			}
 			rc.Notified = true
+			if err := r.progress(ctx, job); err != nil {
+				return "", err
+			}
+			if ok {
+				r.notifyApprovers(ctx, dir, org, m, in, now)
+			}
 		}
 		return StatusDelivered, nil
 	}

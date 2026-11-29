@@ -18,6 +18,9 @@ import (
 // the reader is. Clients filter again on their side.
 const floatWiden = 14 * time.Hour
 
+// FloatWiden is floatWiden for other packages.
+const FloatWiden = floatWiden
+
 // checkText refuses what is not text: invalid UTF-8 and control
 // characters other than tab, CR and LF (they cannot appear in the XML
 // answers that carry the object either). It also checks the nesting of
