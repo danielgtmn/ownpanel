@@ -57,6 +57,7 @@ import (
 	"github.com/danielgtmn/ownpanel/internal/mail/directory"
 	"github.com/danielgtmn/ownpanel/internal/mail/signin"
 	"github.com/danielgtmn/ownpanel/internal/mail/storage"
+	"github.com/danielgtmn/ownpanel/internal/mail/submission"
 	"github.com/danielgtmn/ownpanel/internal/mail/web"
 )
 
@@ -65,6 +66,9 @@ const (
 	// RateLimit requests per mailbox per RateWindow.
 	RateLimit  = 3000
 	RateWindow = 5 * time.Minute
+	// PostLimit free/busy questions (POST to the outbox) per mailbox per
+	// RateWindow: each one may read the calendars of 100 people.
+	PostLimit = 60
 	// maxRateEntries bounds the table of request counts.
 	maxRateEntries = 100_000
 	pruneEvery     = time.Hour
@@ -78,6 +82,8 @@ type Backend interface {
 	Directory() *directory.Directory
 	Store() *storage.Store
 	SignIn() *signin.Checker
+	// Sender sends scheduling messages (G5a); nil sends none.
+	Sender() *submission.Pipeline
 }
 
 // Options configure a Handler.
@@ -100,6 +106,8 @@ type Handler struct {
 
 	rmu   sync.Mutex
 	rates map[string]*rateWindow
+	// posts count free/busy questions per mailbox (PostLimit).
+	posts map[string]*rateWindow
 
 	// lastExpansions is how many recurrences the last calendar query
 	// expanded (tests).
@@ -108,6 +116,11 @@ type Handler struct {
 	dirMu    sync.Mutex
 	dirFor   *directory.Directory
 	dirCache map[string]*dirBook
+
+	// changes are the recent changes that sent mail, per owner (storage
+	// id) and event UID (G5a).
+	cmu     sync.Mutex
+	changes map[string]map[string][]time.Time
 }
 
 type rateWindow struct {
@@ -126,7 +139,8 @@ func New(opts Options) *Handler {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	return &Handler{opts: opts, log: opts.Logger, rates: map[string]*rateWindow{}, dirCache: map[string]*dirBook{}}
+	return &Handler{opts: opts, log: opts.Logger, rates: map[string]*rateWindow{}, dirCache: map[string]*dirBook{},
+		changes: map[string]map[string][]time.Time{}, posts: map[string]*rateWindow{}}
 }
 
 // Run prunes old deletions and request counts now and then until ctx
@@ -157,23 +171,39 @@ func (h *Handler) Prune(ctx context.Context) {
 			delete(h.rates, k)
 		}
 	}
+	for k, w := range h.posts {
+		if now.Sub(w.start) >= RateWindow {
+			delete(h.posts, k)
+		}
+	}
 	h.rmu.Unlock()
+	h.pruneChanges()
 }
 
 // allow counts a request of a mailbox; false when over RateLimit.
 func (h *Handler) allow(storageID string) bool {
+	return h.count(h.rates, storageID, RateLimit)
+}
+
+// allowPost counts a free/busy question of a mailbox; false when over
+// PostLimit.
+func (h *Handler) allowPost(storageID string) bool {
+	return h.count(h.posts, storageID, PostLimit)
+}
+
+func (h *Handler) count(rates map[string]*rateWindow, storageID string, limit int) bool {
 	now := h.opts.Now()
 	h.rmu.Lock()
 	defer h.rmu.Unlock()
-	w := h.rates[storageID]
+	w := rates[storageID]
 	if w == nil || now.Sub(w.start) >= RateWindow {
-		if w == nil && len(h.rates) >= maxRateEntries {
+		if w == nil && len(rates) >= maxRateEntries {
 			return false
 		}
 		w = &rateWindow{start: now}
-		h.rates[storageID] = w
+		rates[storageID] = w
 	}
-	if w.n >= RateLimit {
+	if w.n >= limit {
 		return false
 	}
 	w.n++
@@ -181,10 +211,11 @@ func (h *Handler) allow(storageID string) bool {
 }
 
 // davHeader lists what the server supports. Class 2 (locking) is not
-// offered.
-const davHeader = "1, 3, access-control, calendar-access, addressbook, extended-mkcol"
+// offered. calendar-auto-schedule (RFC 6638): the server sends
+// invitations and replies itself (G5a).
+const davHeader = "1, 3, access-control, calendar-access, calendar-auto-schedule, addressbook, extended-mkcol"
 
-const allowHeader = "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, REPORT, MKCOL, MKCALENDAR"
+const allowHeader = "OPTIONS, GET, HEAD, POST, PUT, DELETE, PROPFIND, PROPPATCH, REPORT, MKCOL, MKCALENDAR"
 
 // request is one authenticated request.
 type request struct {
@@ -192,6 +223,7 @@ type request struct {
 	dir  *directory.Directory
 	st   *storage.Store
 	user *config.Mailbox
+	ip   string // the client's address, for the Received field of mail sent
 }
 
 // ServeHTTP authenticates and dispatches.
@@ -230,6 +262,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rq := &request{ctx: r.Context(), dir: dir, st: h.opts.Backend.Store(), user: user}
+	if ip, ok := web.ClientIP(r); ok {
+		rq.ip = ip.String()
+	}
 	if err := rq.st.EnsureDefaultDAVCollections(rq.ctx, user.StorageID); err != nil {
 		h.fail(w, err)
 		return
@@ -250,6 +285,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.get(w, r, rq, res)
 	case http.MethodPut:
 		h.put(w, r, rq, res)
+	case http.MethodPost:
+		h.post(w, r, rq, res)
 	case http.MethodDelete:
 		h.delete(w, r, rq, res)
 	case "MKCALENDAR", "MKCOL":
@@ -330,18 +367,21 @@ const (
 // signed-in mailbox's URLs (its view); owner is whose storage holds the
 // data.
 type resource struct {
-	typ    resType
-	path   string
-	cpath  string // the collection's URL, for collections and objects
-	owner  *config.Mailbox
-	kind   string // davobj.Calendar or davobj.AddressBook (homes and below)
-	privs  Privileges
-	coll   *storage.DAVCollection
-	view   *View    // the collection as the signed-in mailbox sees it
-	dir    *dirBook // the directory address book
-	name   string   // collection view name for resCollection, object name for resObject
-	obj    *storage.DAVObject
-	card   *dirCard // an object of the directory
+	typ   resType
+	path  string
+	cpath string // the collection's URL, for collections and objects
+	owner *config.Mailbox
+	kind  string // davobj.Calendar or davobj.AddressBook (homes and below)
+	privs Privileges
+	coll  *storage.DAVCollection
+	view  *View    // the collection as the signed-in mailbox sees it
+	dir   *dirBook // the directory address book
+	name  string   // collection view name for resCollection, object name for resObject
+	obj   *storage.DAVObject
+	card  *dirCard // an object of the directory
+	// box is set for the scheduling inbox or outbox (boxInbox, boxOutbox),
+	// collections without a storage collection.
+	box    string
 	exists bool
 }
 
@@ -398,6 +438,10 @@ func (h *Handler) resolve(rq *request, p string) (*resource, error) {
 	if len(segs) == 0 {
 		return &resource{typ: resRoot, path: Prefix, privs: PrivRead, exists: true}, nil
 	}
+	if len(segs) == 1 && segs[0] == "principals" {
+		// The principal collection, where principal-property-search goes.
+		return &resource{typ: resRoot, path: Prefix + "principals/", privs: PrivRead, exists: true}, nil
+	}
 	if len(segs) < 2 {
 		return none, nil
 	}
@@ -430,6 +474,13 @@ func (h *Handler) resolve(rq *request, p string) (*resource, error) {
 	collName := segs[2]
 	cpath := collectionPath(user, kind, collName)
 	res := &resource{typ: resCollection, owner: user, kind: kind, name: collName, path: cpath, cpath: cpath}
+	if kind == davobj.Calendar && (collName == boxInbox || collName == boxOutbox) {
+		if len(segs) != 3 {
+			return none, nil
+		}
+		res.box, res.privs, res.exists = collName, PrivRead, true
+		return res, nil
+	}
 	if kind == davobj.AddressBook && collName == directoryName {
 		res.dir = h.directoryBook(rq.dir, rq.user)
 		res.privs, res.exists = PrivRead, true

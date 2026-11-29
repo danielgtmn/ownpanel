@@ -9,6 +9,8 @@ import { collectionsKey, receivedCollectionsKey } from './queries.ts'
 import { createTestQueryClient, withQuery } from '../shared/query/testing.tsx'
 import { calendarRows, entriesText, importedText, importFileError } from './rules.ts'
 
+const noop = () => undefined
+
 const client: ClientSettings = {
   server: 'mail.example.com',
   imap_port: 993,
@@ -28,11 +30,17 @@ describe('calendars and contacts', () => {
     ])
     expect(calendarRows({ ...client, dav_url: undefined }, 'anna@example.com', false)).toEqual([])
     expect(calendarRows(client, 'anna@example.com', true)[2].value).toBe('An app password')
-    const html = renderToStaticMarkup(withQuery(<CalendarsSection client={client} address="anna@example.com" appPasswordsOnly={false} />))
+    const html = renderToStaticMarkup(withQuery(<CalendarsSection client={client} address="anna@example.com" appPasswordsOnly={false} freeBusyShown onChange={noop} />))
     expect(html).toContain('Calendars and contacts')
     expect(html).toContain('https://mail.example.com/dav/')
-    expect(html).not.toMatch(/CalDAV|CardDAV|WebDAV|vCard|iCalendar/)
-    expect(renderToStaticMarkup(withQuery(<CalendarsSection client={{ ...client, dav_url: undefined }} address="a@b.c" appPasswordsOnly={false} />))).toBe('')
+    expect(html).not.toMatch(/CalDAV|CardDAV|WebDAV|vCard|iCalendar|free\/busy/i)
+    expect(html).toContain('Others in my organisation can see when I’m busy')
+    expect(html).toMatch(/role="switch"[^>]*aria-checked="true"/)
+    const off = renderToStaticMarkup(
+      withQuery(<CalendarsSection client={client} address="anna@example.com" appPasswordsOnly={false} freeBusyShown={false} onChange={noop} />),
+    )
+    expect(off).toMatch(/role="switch"[^>]*aria-checked="false"/)
+    expect(renderToStaticMarkup(withQuery(<CalendarsSection client={{ ...client, dav_url: undefined }} address="a@b.c" appPasswordsOnly={false} freeBusyShown onChange={noop} />))).toBe('')
   })
 
   it('lists the calendars and address books once they are loaded', () => {
@@ -54,7 +62,7 @@ describe('calendars and contacts', () => {
     }
     queries.setQueryData(collectionsKey, loaded)
     const html = renderToStaticMarkup(
-      withQuery(<CalendarsSection client={client} address="anna@example.com" appPasswordsOnly={false} />, queries),
+      withQuery(<CalendarsSection client={client} address="anna@example.com" appPasswordsOnly={false} freeBusyShown onChange={noop} />, queries),
     )
     expect(html).toContain('Home')
     expect(html).toContain('2 entries · Only you')
@@ -82,7 +90,7 @@ describe('calendars and contacts', () => {
     ]
     queries.setQueryData(receivedCollectionsKey, received)
     const html = renderToStaticMarkup(
-      withQuery(<CalendarsSection client={client} address="anna@example.com" appPasswordsOnly={false} />, queries),
+      withQuery(<CalendarsSection client={client} address="anna@example.com" appPasswordsOnly={false} freeBusyShown onChange={noop} />, queries),
     )
     expect(html).toContain('Shared with you')
     expect(html).toContain('Holidays (Ben)')

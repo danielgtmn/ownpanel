@@ -13,6 +13,7 @@ import (
 
 	"github.com/danielgtmn/ownpanel/internal/mail/config"
 	"github.com/danielgtmn/ownpanel/internal/mail/davobj"
+	"github.com/danielgtmn/ownpanel/internal/mail/sched"
 	"github.com/danielgtmn/ownpanel/internal/mail/storage"
 )
 
@@ -86,6 +87,11 @@ var (
 	pEmailAddressSet     = xml.Name{Space: nsCS, Local: "email-address-set"}
 	pCalColor            = xml.Name{Space: nsApple, Local: "calendar-color"}
 	pCalOrder            = xml.Name{Space: nsApple, Local: "calendar-order"}
+	pScheduleInboxURL    = cn("schedule-inbox-URL")
+	pScheduleOutboxURL   = cn("schedule-outbox-URL")
+	pScheduleDefault     = cn("schedule-default-calendar-URL")
+	pScheduleTag         = cn("schedule-tag")
+	pMaxAttendees        = cn("max-attendees-per-instance")
 )
 
 // allprops are the properties allprop returns per kind of resource
@@ -96,10 +102,13 @@ func allprops(res *resource) []xml.Name {
 	case resRoot:
 		return []xml.Name{pResourceType, pCurrentUserPrinc}
 	case resPrincipal:
-		return []xml.Name{pResourceType, pDisplayName, pPrincipalURL, pCalHomeSet, pCardHomeSet, pCalUserAddrSet}
+		return []xml.Name{pResourceType, pDisplayName, pPrincipalURL, pCalHomeSet, pCardHomeSet, pCalUserAddrSet, pScheduleInboxURL, pScheduleOutboxURL}
 	case resHome:
 		return []xml.Name{pResourceType}
 	case resCollection:
+		if res.box != "" {
+			return []xml.Name{pResourceType, pDisplayName}
+		}
 		if res.kind == davobj.Calendar {
 			return []xml.Name{pResourceType, pDisplayName, pCalDescription, pCalColor, pGetCTag, pSyncToken, pSupportedCalComps}
 		}
@@ -169,16 +178,10 @@ func reportSet(names ...xml.Name) string {
 	return b.String()
 }
 
-// userAddresses are the mailbox's own address and the aliases it may send
-// as.
+// userAddresses are the mailbox's calendar user addresses: its own address
+// and the aliases that lead to it alone (sched.Addresses), never a group.
 func userAddresses(rq *request, m *config.Mailbox) []string {
-	out := []string{m.Address}
-	for _, a := range rq.dir.Config().Aliases {
-		if a.Address != m.Address && rq.dir.MaySendAs(m, a.Address) {
-			out = append(out, a.Address)
-		}
-	}
-	return out
+	return sched.Addresses(rq.dir, m)
 }
 
 const httpDate = "Mon, 02 Jan 2006 15:04:05 GMT"
@@ -193,6 +196,9 @@ func (pc *propCtx) prop(res *resource, name xml.Name, data func() ([]byte, error
 	case pPrincipalCollSet:
 		return href(Prefix + "principals/"), http.StatusOK, nil
 	case pCUPrivSet:
+		if res.box != "" {
+			return boxPrivileges(res), http.StatusOK, nil
+		}
 		return privilegeSet(res.privs), http.StatusOK, nil
 	}
 	switch res.typ {
@@ -234,6 +240,10 @@ func (pc *propCtx) prop(res *resource, name xml.Name, data func() ([]byte, error
 			return b.String(), http.StatusOK, nil
 		case pCalUserType:
 			return "INDIVIDUAL", http.StatusOK, nil
+		case pScheduleInboxURL:
+			return href(collectionPath(m, davobj.Calendar, boxInbox)), http.StatusOK, nil
+		case pScheduleOutboxURL:
+			return href(collectionPath(m, davobj.Calendar, boxOutbox)), http.StatusOK, nil
 		case pGroupMembership:
 			return "", http.StatusOK, nil
 		case pSupportedReportSet:
@@ -253,6 +263,9 @@ func (pc *propCtx) prop(res *resource, name xml.Name, data func() ([]byte, error
 	case resCollection:
 		if !res.exists {
 			return "", http.StatusNotFound, nil
+		}
+		if res.box != "" {
+			return pc.boxProp(res, name)
 		}
 		return pc.collectionProp(res, name)
 	case resObject:
@@ -354,8 +367,10 @@ func (pc *propCtx) collectionProp(res *resource, name xml.Name) (string, int, er
 			return `<c:calendar-data content-type="text/calendar" version="2.0"/>`, http.StatusOK, nil
 		case pCalMaxResourceSize:
 			return strconv.Itoa(davobj.MaxObjectBytes), http.StatusOK, nil
+		case pMaxAttendees:
+			return strconv.Itoa(sched.MaxAttendees), http.StatusOK, nil
 		case pSupportedReportSet:
-			return reportSet(cn("calendar-query"), cn("calendar-multiget"), dn("sync-collection")), http.StatusOK, nil
+			return reportSet(cn("calendar-query"), cn("calendar-multiget"), cn("free-busy-query"), dn("sync-collection")), http.StatusOK, nil
 		}
 		return "", http.StatusNotFound, nil
 	}
@@ -398,6 +413,11 @@ func (pc *propCtx) objectProp(res *resource, name xml.Name, data func() ([]byte,
 		return strconv.FormatInt(size, 10), http.StatusOK, nil
 	case pGetLastModified:
 		return escText(mod.UTC().Format(httpDate)), http.StatusOK, nil
+	case pScheduleTag:
+		if res.obj == nil || res.obj.ScheduleTag() == "" {
+			return "", http.StatusNotFound, nil
+		}
+		return escText(`"` + res.obj.ScheduleTag() + `"`), http.StatusOK, nil
 	case pOwner:
 		if !res.own() {
 			return "", http.StatusNotFound, nil
@@ -561,6 +581,13 @@ func (h *Handler) propfindChildren(w http.ResponseWriter, ms *msWriter, pc *prop
 				return err
 			}
 		}
+		if res.kind == davobj.Calendar {
+			for _, b := range []string{boxInbox, boxOutbox} {
+				if err := h.propfindOne(w, ms, pc, boxResource(rq, b), pr); err != nil {
+					return err
+				}
+			}
+		}
 		if res.kind == davobj.AddressBook {
 			cpath := collectionPath(rq.user, res.kind, directoryName)
 			child := &resource{typ: resCollection, path: cpath, cpath: cpath, owner: rq.user, kind: res.kind, privs: PrivRead,
@@ -570,6 +597,9 @@ func (h *Handler) propfindChildren(w http.ResponseWriter, ms *msWriter, pc *prop
 			}
 		}
 	case resCollection:
+		if res.box != "" {
+			return nil
+		}
 		return h.eachObject(rq, res, nil, func(child *resource) error {
 			return h.propfindOne(w, ms, pc, child, pr)
 		})

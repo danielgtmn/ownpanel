@@ -272,6 +272,7 @@ func (s *Store) DeleteMailbox(ctx context.Context, id string) error {
 			func() (int64, error) { return tx.sieveScripts.DeleteWhere(ctx, ablage.Eq("storage_id", id)) },
 			func() (int64, error) { return tx.sieveReplies.DeleteWhere(ctx, ablage.Eq("storage_id", id)) },
 			func() (int64, error) { return tx.sieveDuplicates.DeleteWhere(ctx, ablage.Eq("storage_id", id)) },
+			func() (int64, error) { return tx.accountPrefs.DeleteWhere(ctx, ablage.Eq("id", id)) },
 			func() (int64, error) { return tx.sendLog.DeleteWhere(ctx, ablage.In("key", mailboxSendKeys(id)...)) },
 		} {
 			if _, err := del(); err != nil {

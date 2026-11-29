@@ -40,6 +40,8 @@ export type Me = {
   warning?: string
   // How AI programs set up by hand reach the mailbox, and whether the people who manage it allow it.
   ai_programs: AIPrograms
+  // Others in the organisation can see when the person is busy (only the times, never what).
+  free_busy_shown: boolean
 }
 
 export type AIPrograms = { allowed: boolean; url: string }
@@ -157,6 +159,8 @@ export const setDisplayName = (name: string) =>
 
 export const setAppPasswordsOnly = (on: boolean) =>
   account('/app-passwords-only', { method: 'PUT', body: { app_passwords_only: on } })
+
+export const setFreeBusyShown = (shown: boolean) => account('/free-busy', { method: 'PUT', body: { shown } })
 
 export const createAppPassword = (name: string) =>
   request<NewAppPassword>('/app-passwords', { method: 'POST', body: { name } })

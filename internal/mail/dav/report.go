@@ -26,7 +26,23 @@ func (h *Handler) report(w http.ResponseWriter, r *http.Request, rq *request, re
 		return
 	}
 	pc := h.newPropCtx(rq)
+	if res.box != "" {
+		// The scheduling inbox is empty, the outbox has nothing to list.
+		if root.name == dn("sync-collection") && res.box == boxInbox {
+			tok := strings.TrimSpace(root.child(dn("sync-token")).textOrEmpty())
+			if tok != "" && tok != boxToken {
+				writeError(w, http.StatusForbidden, dn("valid-sync-token"), "")
+				return
+			}
+			newMS(w).end(w, boxToken)
+			return
+		}
+		writeError(w, http.StatusForbidden, dn("supported-report"), "")
+		return
+	}
 	switch root.name {
+	case cn("free-busy-query"):
+		h.freeBusyQuery(w, rq, res, root)
 	case cn("calendar-query"), crn("addressbook-query"):
 		if (root.name == cn("calendar-query")) != (res.kind == davobj.Calendar) || res.typ != resCollection && res.typ != resObject {
 			writeError(w, http.StatusForbidden, dn("supported-report"), "")
@@ -64,15 +80,10 @@ func (h *Handler) report(w http.ResponseWriter, r *http.Request, rq *request, re
 			return
 		}
 		ms.end(w, "")
-	case dn("principal-property-search"), dn("principal-search-property-set"):
-		// Searching other people comes with scheduling (G5).
-		if root.name == dn("principal-search-property-set") {
-			w.Header().Set("Content-Type", "application/xml; charset=utf-8")
-			w.WriteHeader(http.StatusOK)
-			w.Write([]byte(`<?xml version="1.0" encoding="utf-8"?>` + "\n" + `<d:principal-search-property-set xmlns:d="DAV:"/>` + "\n"))
-			return
-		}
-		newMS(w).end(w, "")
+	case dn("principal-search-property-set"):
+		h.principalSearchSet(w)
+	case dn("principal-property-search"):
+		h.principalSearch(w, pc, root)
 	default:
 		writeError(w, http.StatusForbidden, dn("supported-report"), "")
 	}

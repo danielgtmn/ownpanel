@@ -37,6 +37,7 @@ import (
 	"github.com/danielgtmn/ownpanel/internal/mail/config"
 	"github.com/danielgtmn/ownpanel/internal/mail/directory"
 	"github.com/danielgtmn/ownpanel/internal/mail/queue"
+	"github.com/danielgtmn/ownpanel/internal/mail/sched"
 	"github.com/danielgtmn/ownpanel/internal/mail/sieve"
 	"github.com/danielgtmn/ownpanel/internal/mail/storage"
 )
@@ -126,6 +127,12 @@ type Message struct {
 	// mailbox here that signed in). Out-of-office replies go only to such
 	// senders, so forged senders get no backscatter.
 	SenderAuthenticated bool
+	// FromAligned: the header From is one address whose domain is exactly
+	// one SPF or a DKIM signature passed for (no organisational-domain
+	// alignment, as for restricted groups), or the message comes from a
+	// mailbox here (submission checked its From). Only such a message may
+	// change an organiser's event as an attendee's reply (G5a).
+	FromAligned bool
 	// SpamTest and SpamPercent are the spamtest values (SpamValues).
 	SpamTest    string
 	SpamPercent string
@@ -335,6 +342,9 @@ func (p *Pending) Finish(ctx context.Context) {
 				}
 			}
 		}
+	}
+	if p.m.FromAligned {
+		d.calendarReply(ctx, p.m, box)
 	}
 	if p.vac != nil {
 		d.vacation(ctx, p.m, p.r, p.vac)
@@ -617,8 +627,23 @@ func withPrefix(m *Message, prefix []byte) *Message {
 			return io.MultiReader(bytes.NewReader(prefix), r), nil
 		},
 		EnvelopeFrom: m.EnvelopeFrom, SenderVerified: m.SenderVerified,
-		Junk: m.Junk, DMARCFail: m.DMARCFail, AuthFail: m.AuthFail, SenderAuthenticated: m.SenderAuthenticated,
+		Junk: m.Junk, DMARCFail: m.DMARCFail, AuthFail: m.AuthFail, SenderAuthenticated: m.SenderAuthenticated, FromAligned: m.FromAligned,
 		SpamTest: m.SpamTest, SpamPercent: m.SpamPercent,
 		depth: m.depth + 1,
 	}
+}
+
+// calendarReply applies an attendee's reply to an invitation (an iTIP
+// REPLY in the message) to the organiser's event in box's calendars, when
+// it fits (sched.HandleReply). The message is delivered either way.
+func (d *Deliverer) calendarReply(ctx context.Context, m *Message, box *config.Mailbox) {
+	r, err := m.Open()
+	if err != nil {
+		return
+	}
+	cal, from := sched.FindReply(r, m.Size)
+	if cal == nil {
+		return
+	}
+	sched.HandleReply(ctx, d.opts.Store, m.Dir, box, cal, from, m.FromAligned, d.opts.Now(), d.log)
 }

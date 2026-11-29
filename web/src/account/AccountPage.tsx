@@ -415,7 +415,13 @@ export function AccountPage({
           </div>
         </Section>
 
-        <CalendarsSection client={me.client} address={me.address} appPasswordsOnly={me.app_passwords_only} />
+        <CalendarsSection
+          client={me.client}
+          address={me.address}
+          appPasswordsOnly={me.app_passwords_only}
+          freeBusyShown={me.free_busy_shown}
+          onChange={onChange}
+        />
 
         <AIProgramsSection ai={me.ai_programs} />
 
