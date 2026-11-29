@@ -53,6 +53,7 @@ describe('route to selection', () => {
     expect(tileFor('#/sites', 'example.com')).toBe(ALL)
     expect(tileFor('#/redirects', 'example.com')).toBe(ALL)
     expect(tileFor('#/sites/draft', 'shop.de')).toBe(ALL)
+    expect(tileFor('#/', 'shop.de')).toBe(ALL)
   })
 
   it('keeps the open family for pages no column lists', () => {

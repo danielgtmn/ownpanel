@@ -2,11 +2,11 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { createTestQueryClient, withQuery } from '../../shared/query/testing.tsx'
 import { MailHealthList } from './MailSection.tsx'
-import type { MailHealth } from './mailHealth.ts'
+import { mailServiceKey, type MailHealth } from '../../shared/settings/index.ts'
 
 function render(installed: boolean, health?: MailHealth) {
   const client = createTestQueryClient()
-  client.setQueryData(['settings', 'mail-installed'], installed)
+  client.setQueryData(mailServiceKey, { installed })
   if (health) client.setQueryData(['settings', 'mail-health', 'v'], health)
   return renderToStaticMarkup(withQuery(<MailHealthList version="v" />, client))
 }

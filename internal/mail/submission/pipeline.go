@@ -114,7 +114,7 @@ var ErrMessageTooLarge = &smtp.SMTPError{Code: 552, EnhancedCode: smtp.EnhancedC
 func (p *Pipeline) Send(ctx context.Context, me config.Mailbox, env Envelope, msg io.Reader, via Via) error {
 	dir := p.o.Directory()
 	cur, ok := dir.MailboxByStorageID(me.StorageID)
-	if !ok || cur.Shared() {
+	if !ok || cur.NoSignIn() {
 		return errSignInGone
 	}
 	tx := p.begin(dir, cur)
@@ -567,4 +567,24 @@ func (tx *transaction) sign(domain string, body func() (io.Reader, error)) strin
 		return ""
 	}
 	return sig
+}
+
+// ReserveInternal counts a change that delivers into calendars of the
+// organisation against the sending limits of boxes
+// (Limiter.ReserveInternal); without limits it only refuses blocked
+// mailboxes.
+func (p *Pipeline) ReserveInternal(ctx context.Context, dir *directory.Directory, boxes ...config.Mailbox) error {
+	if p.o.Limits != nil {
+		return p.o.Limits.ReserveInternal(ctx, dir, boxes...)
+	}
+	for _, box := range boxes {
+		b, err := p.o.Store.Blocked(ctx, box.StorageID)
+		if err != nil {
+			return errLocal
+		}
+		if b.Blocked {
+			return errBlocked
+		}
+	}
+	return nil
 }

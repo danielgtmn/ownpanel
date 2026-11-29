@@ -223,7 +223,7 @@ func (c *Client) resolve(addr string) (target, *directory.Directory, error) {
 		return target{}, dir, err
 	}
 	t := target{box: m, rights: r}
-	if m.Shared() {
+	if m.NoSignIn() {
 		t.reader = c.own()
 	}
 	return t, dir, nil

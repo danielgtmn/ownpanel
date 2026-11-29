@@ -190,7 +190,7 @@ type FreeBusyTarget struct {
 // address or an alias that leads to it alone, that shows its busy times.
 func ResolveFreeBusy(ctx context.Context, st *storage.Store, dir *directory.Directory, asker *config.Mailbox, addr string) (FreeBusyTarget, error) {
 	m := mailboxOf(dir, addr)
-	if m == nil || m.Shared() {
+	if m == nil || m.NoSignIn() {
 		return FreeBusyTarget{Status: StatusInvalidUser}, nil
 	}
 	o1, ok1 := dir.OrganisationOf(asker.StorageID)

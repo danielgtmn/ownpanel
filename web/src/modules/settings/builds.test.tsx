@@ -1,7 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { BuildsStatus } from './BuildsSection.tsx'
-import { activityText, buildSummary, formatDuration, formatSize, type BuildAvailability } from './builds.ts'
+import { activityText, buildSummary, BuildsStatus, formatDuration, formatSize, type BuildAvailability } from '../../shared/settings/index.ts'
 
 const ready: BuildAvailability = {
   available: true,

@@ -72,8 +72,8 @@ export function SetupScreen() {
           <div className="wizard-intro">
             <h2 id="wizard-heading">Create your administrator account</h2>
             <p className="muted">
-              Whoever installed the panel will find a one-time setup code in a file on the server. The message shown when
-              the panel started says where.
+              The one-time setup code is in the file <code>setup-code</code> in the panel's data folder. On a server set up
+              with the installer, this shows it: <code>sudo cat /var/lib/ownpanel/setup-code</code>
             </p>
           </div>
           <div className="wizard-fields">
@@ -93,7 +93,7 @@ export function SetupScreen() {
               {errors.code ? <FieldError match>{errors.code}</FieldError> : null}
             </Field>
             <Field name="name" invalid={errors.name ? true : undefined}>
-              <FieldLabel>Your name</FieldLabel>
+              <FieldLabel>User name</FieldLabel>
               <Input
                 value={name}
                 autoComplete="username"
@@ -104,7 +104,9 @@ export function SetupScreen() {
                   clear('name')
                 }}
               />
-              <FieldDescription>3 to 32 lowercase letters, numbers, dots, underscores or hyphens.</FieldDescription>
+              <FieldDescription>
+                You sign in with this. 3 to 32 lowercase letters, numbers, dots, underscores or hyphens.
+              </FieldDescription>
               {errors.name ? <FieldError match>{errors.name}</FieldError> : null}
             </Field>
             <PasswordField

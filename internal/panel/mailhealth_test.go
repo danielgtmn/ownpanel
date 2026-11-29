@@ -292,3 +292,45 @@ func TestMailHealthSlowOutboundCheck(t *testing.T) {
 		t.Fatalf("%+v, %d checks", c, hm.calls())
 	}
 }
+
+func TestMailReadiness(t *testing.T) {
+	w := newMailWorld(t)
+	svc := w.svc
+	ctx := context.Background()
+	hm := &healthMail{fakeMail: w.mail, outbound: config.OutboundCheck{OK: false, Target: "x:25", Error: "timed out"}}
+	res := &ptrResolver{fakeResolver: &fakeResolver{answers: map[string][]netip.Addr{}, errs: map[string]error{}},
+		ptr: map[string][]string{serverV4.String(): {"mail.other.test."}}, perr: map[string]error{}}
+	svc.mail, svc.resolver, svc.serverIPs = hm, res, []netip.Addr{serverV4}
+
+	// A name that isn't saved is checked as given, and stays unsaved.
+	h, err := svc.MailReadiness(ctx, admin, "Mail.Other.Test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.MailHost != "mail.other.test" || len(h.Checks) != 2 || h.Checks[0].ID != HealthPTR || h.Checks[1].ID != HealthOutboundPort {
+		t.Fatalf("%+v", h)
+	}
+	if h.Checks[0].State != HealthOK || h.Checks[1].State != HealthError || h.Checks[0].Found == nil {
+		t.Fatalf("%+v", h.Checks)
+	}
+	if svc.MailHost() != testMailHost {
+		t.Fatalf("mail host changed to %q", svc.MailHost())
+	}
+
+	// Without a name, the saved one.
+	h, err = svc.MailReadiness(ctx, admin, "")
+	if err != nil || h.MailHost != testMailHost || h.Checks[0].State != HealthError {
+		t.Fatalf("%+v %v", h, err)
+	}
+
+	for _, bad := range []string{"203.0.113.5", "not a name", "localhost"} {
+		_, err := svc.MailReadiness(ctx, admin, bad)
+		wantKind(t, err, Invalid)
+	}
+	for _, a := range []Actor{bob, bobRead, bobLimited, rootLimited} {
+		_, err := svc.MailReadiness(ctx, a, "mail.other.test")
+		wantKind(t, err, Forbidden)
+	}
+	_, err = svc.MailReadiness(ctx, nobody, "")
+	wantKind(t, err, Unauthenticated)
+}

@@ -2,6 +2,7 @@
 
 ## 2026-11-29
 * **Update**: e-mail setup without dead ends (#217) — `RowActions` with a More menu for list rows, section order by state, links that scroll to a setting; admins point the mail host at the server through their DNS connection (`PointMailHost`) — [UI patterns](/conventions/ui-patterns.md), [Mail service](/subsystems/mail-service.md).
+* **Update**: first run with e-mail and builds/apps steps, no automatic redirect at the end, and a start page at `#/` with a getting-started list (#215) — [UI patterns](/conventions/ui-patterns.md).
 * **Update**: dense pages (#212) and the site page as overview card plus tabs in the address (#213); address changes inside a page keep focus — [UI patterns](/conventions/ui-patterns.md).
 * **Update**: every change refreshes the data on screen by itself (also after a failure) and resolves once it is fresh; the API marks saved-but-not-applied 502s with `not_applied` — [Web UI](/subsystems/web-ui.md).
 * **Update**: re-check of #147 — names read count against a copy's budget, strict tree order, `app-data drop` after a restore — [Apps runtime](/subsystems/apps-runtime.md).

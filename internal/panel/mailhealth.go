@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -162,6 +163,55 @@ func (s *Service) MailHealth(ctx context.Context, a Actor) (MailHealth, error) {
 	run(7, func() MailHealthCheck { return s.healthPostmaster(ctx) })
 	run(8, func() MailHealthCheck { return s.healthBlocklists(s.store.Settings(ctx)) })
 	run(9, func() MailHealthCheck { return s.healthSelfService(host, st) })
+	wg.Wait()
+	return out, nil
+}
+
+// MailReadiness runs only the checks that need the hosting provider
+// (reverse name and outgoing port 25) for a mail server name that may not
+// be saved yet, so the first-run setup can show them while the name is
+// being chosen. An empty host means the saved one. Admins only, like
+// MailHealth; the name is not stored.
+func (s *Service) MailReadiness(ctx context.Context, a Actor, host string) (MailHealth, error) {
+	if err := needAuth(a); err != nil {
+		return MailHealth{}, err
+	}
+	if !a.Admin || a.Sites != nil {
+		return MailHealth{}, errorf(Forbidden, "only admins can see the mail server's health")
+	}
+	if strings.TrimSpace(host) == "" {
+		host = s.MailHost()
+	} else {
+		if _, err := netip.ParseAddr(strings.Trim(strings.TrimSpace(host), "[]")); err == nil {
+			return MailHealth{}, errorf(Invalid, "the mail server needs a name like mail.example.com, not an IP address")
+		}
+		d, err := store.NormalizeDomain(host)
+		if err != nil || !strings.Contains(d, ".") {
+			return MailHealth{}, errorf(Invalid, "%q is not a valid name; enter one like mail.example.com", strings.TrimSpace(host))
+		}
+		host = d
+	}
+	ctx, cancel := context.WithTimeout(ctx, healthTimeout)
+	defer cancel()
+	out := MailHealth{MailHost: host, Checks: make([]MailHealthCheck, 2)}
+	var wg sync.WaitGroup
+	for i, fn := range []func() MailHealthCheck{
+		func() MailHealthCheck { c := s.healthPTR(ctx, host); c.ID = HealthPTR; return c },
+		func() MailHealthCheck { c := s.healthOutbound(ctx); c.ID = HealthOutboundPort; return c },
+	} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c := fn()
+			if c.Found == nil {
+				c.Found = []string{}
+			}
+			if c.Expected == nil {
+				c.Expected = []string{}
+			}
+			out.Checks[i] = c
+		}()
+	}
 	wg.Wait()
 	return out, nil
 }

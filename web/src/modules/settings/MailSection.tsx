@@ -22,12 +22,19 @@ import {
   announceSaved,
   LOCKED_NOTE,
   normalizeDomain,
+  getMailHealth,
+  getMailService,
+  healthLine,
+  mailHealthKey,
+  mailServiceKey,
+  pointMailHost,
   saveSettings,
+  setUpMailHostSPF,
   validateEmail,
+  validateMailHost,
   type PanelSettings,
 } from '../../shared/settings/index.ts'
 import { FormDialog, scrollToSection, Section, StatusBadge } from '../../shared/ui/index.ts'
-import { getMailHealth, healthLine, mailInstalled, pointMailHost, setUpMailHostSPF, validateMailHost } from './mailHealth.ts'
 import {
   JUNK_MAX,
   JUNK_MIN,
@@ -318,21 +325,21 @@ function NotInstalled() {
 }
 
 export function MailHealthList({ version }: { version: string }) {
-  const installed = useQuery({ queryKey: ['settings', 'mail-installed'], queryFn: mailInstalled })
+  const service = useQuery({ queryKey: mailServiceKey, queryFn: ({ signal }) => getMailService(signal) })
   // Looks up the mail server's DNS records: changes don't wait for it.
   const health = useQuery({
-    queryKey: ['settings', 'mail-health', version],
+    queryKey: [...mailHealthKey, version],
     queryFn: getMailHealth,
     meta: { slow: true },
-    enabled: installed.data === true,
+    enabled: service.data?.installed === true,
   })
   const addSPF = useMutation({ mutationFn: setUpMailHostSPF, meta: { errorToast: true } })
   const addAddress = useMutation({ mutationFn: pointMailHost, meta: { errorToast: true } })
-  if (installed.data === false || (installed.status === 'error' && isNotFound(installed.error))) return <NotInstalled />
-  if (installed.status === 'error') {
-    return <p className="muted">Couldn't check the mail server. {errorMessage(installed.error)}</p>
+  if (service.data?.installed === false || (service.status === 'error' && isNotFound(service.error))) return <NotInstalled />
+  if (service.status === 'error') {
+    return <p className="muted">Couldn't check the mail server. {errorMessage(service.error)}</p>
   }
-  if (installed.status === 'pending' || health.status === 'pending') return <p className="muted">Checking the mail server…</p>
+  if (service.status === 'pending' || health.status === 'pending') return <p className="muted">Checking the mail server…</p>
   if (health.status === 'error') {
     if (isNotFound(health.error)) return <NotInstalled />
     return <p className="muted">Couldn't check the mail server. {errorMessage(health.error)}</p>

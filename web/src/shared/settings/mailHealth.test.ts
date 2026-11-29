@@ -46,6 +46,15 @@ describe('healthLine', () => {
     expect(line.hint).toContain('Ask your hosting provider')
     expect(line.hint).toContain('203.0.113.5 to mail.example.com')
     expect(line.hint).toContain('Now: static.5.113.0.203.example.net.')
+    // As the server sends them: address → name.
+    const pairs = healthLine(
+      check('ptr', 'error', {
+        expected: ['203.0.113.5 → mail.example.com', '2001:db8::5 → mail.example.com'],
+        found: ['203.0.113.5 → static.example.net', '2001:db8::5 → (none)'],
+      }),
+      'mail.example.com',
+    )
+    expect(pairs.hint).toContain('of 203.0.113.5, 2001:db8::5 to mail.example.com. Now: 203.0.113.5 → static.example.net.')
   })
 
   it('explains where the mail server name has to point', () => {

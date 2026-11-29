@@ -23,8 +23,12 @@ type Outgoing struct {
 // Plan is what a change of an organiser's event sends.
 type Plan struct {
 	Messages []Outgoing
-	// Added are the attendees new in this change.
-	Added []string
+	// Added are the attendees new in this change, Removed those no longer
+	// in it, Forced those asked again with SCHEDULE-FORCE-SEND=REQUEST.
+	Added, Removed, Forced []string
+	// Everyone: the change reschedules or cancels the event, so it goes to
+	// every attendee.
+	Everyone bool
 	// raise is the SEQUENCE the stored event gets (0: unchanged); force
 	// tells that SCHEDULE-FORCE-SEND goes from it, forced lists those
 	// sent to because of it.
@@ -44,6 +48,22 @@ func (p Plan) Recipients() []string {
 		}
 	}
 	return out
+}
+
+// Keep leaves in the plan's messages only the recipients keep accepts and
+// drops messages left without any (G5b: attendees inside the
+// organisation are not mailed, their copies are kept in step instead).
+func (p *Plan) Keep(keep func(addr string) bool) {
+	msgs := p.Messages[:0]
+	for _, m := range p.Messages {
+		to := slices.DeleteFunc(slices.Clone(m.To), func(a string) bool { return !keep(a) })
+		if len(to) == 0 {
+			continue
+		}
+		m.To = to
+		msgs = append(msgs, m)
+	}
+	p.Messages = msgs
 }
 
 // Changes tells whether Apply changes the stored event.
@@ -213,9 +233,10 @@ func PlanOrganizer(old, cur *ical.Calendar, now time.Time) Plan {
 			}
 		}
 	}
-	p.Added, p.forced = added, forced
+	p.Added, p.Removed, p.forced, p.Forced = added, removed, forced, forced
 	nowCancelled := Cancelled(cur) && (old == nil || !Cancelled(old))
 	everyone := old != nil && changedSignificantly(old, cur) || nowCancelled
+	p.Everyone = everyone
 	if everyone && old != nil && maxSeq(cur) <= maxSeq(old) {
 		p.raise = maxSeq(old) + 1
 	}
@@ -320,6 +341,8 @@ func PlanAttendee(old, cur *ical.Calendar, own func(string) bool, now time.Time)
 		}
 		replies = append(replies, replyComp(mc, me, "DECLINED"))
 	} else {
+		// SCHEDULE-FORCE-SEND=REPLY on the ORGANIZER answers again.
+		force := strings.EqualFold(orgProp.Params.Get(ParamForceSend), MethodReply)
 		prev := map[string]string{}
 		prevSeq := map[string]int{}
 		oldMaster, oldMasterSeq := "", 0
@@ -354,9 +377,14 @@ func PlanAttendee(old, cur *ical.Calendar, own func(string) bool, now time.Time)
 			if old != nil && seqOf(c) > seq {
 				continue
 			}
-			if ps := partStat(at); ps != before && ps != "NEEDS-ACTION" {
+			if ps := partStat(at); force && ps != "NEEDS-ACTION" || ps != before && ps != "NEEDS-ACTION" {
 				replies = append(replies, replyComp(c, me, ps))
 			}
+		}
+		// An occurrence the attendee took out of their copy (a new EXDATE)
+		// is declined (G5b).
+		if old != nil {
+			replies = append(replies, exdateReplies(old, cur, me)...)
 		}
 	}
 	if len(replies) == 0 {
@@ -364,6 +392,61 @@ func PlanAttendee(old, cur *ical.Calendar, own func(string) bool, now time.Time)
 	}
 	cal := newMessage(MethodReply, ref, replies, now)
 	return &Outgoing{Method: MethodReply, To: []string{org}, Cal: cal}, me
+}
+
+// exdateValues are the EXDATE values of a component, each with the
+// parameters of its property.
+func exdateValues(c *ical.Component) map[string]ical.Prop {
+	out := map[string]ical.Prop{}
+	if c == nil {
+		return out
+	}
+	for _, p := range c.Props.Values(ical.PropExceptionDates) {
+		for _, v := range strings.Split(p.Value, ",") {
+			v = strings.TrimSpace(v)
+			if v == "" {
+				continue
+			}
+			key := strings.ToUpper(p.Params.Get(ical.ParamTimezoneID)) + ";" + v
+			out[key] = ical.Prop{Name: p.Name, Params: p.Params, Value: v}
+		}
+	}
+	return out
+}
+
+// exdateReplies are the DECLINED answers for occurrences the attendee me
+// took out of the series (EXDATEs in cur's master that old's has not).
+func exdateReplies(old, cur *ical.Calendar, me string) []*ical.Component {
+	om, cm := master(old), master(cur)
+	if om == nil || cm == nil || om.Props.Get(ical.PropRecurrenceID) != nil || cm.Props.Get(ical.PropRecurrenceID) != nil || attendeeIn(cm, me) == nil {
+		return nil
+	}
+	before := exdateValues(om)
+	now := exdateValues(cm)
+	keys := make([]string, 0, len(now))
+	for k := range now {
+		if _, ok := before[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	var out []*ical.Component
+	for _, k := range keys {
+		ex := now[k]
+		n := replyComp(cm, me, "DECLINED")
+		for _, name := range []string{ical.PropDateTimeStart, ical.PropDateTimeEnd, ical.PropDuration, ical.PropDue} {
+			n.Props.Del(name)
+		}
+		rid := ical.Prop{Name: ical.PropRecurrenceID, Params: ical.Params{}, Value: ex.Value}
+		for _, param := range []string{ical.ParamTimezoneID, ical.ParamValue} {
+			if v := ex.Params.Get(param); v != "" {
+				rid.Params.Set(param, v)
+			}
+		}
+		n.Props.Set(&rid)
+		out = append(out, n)
+	}
+	return out
 }
 
 // replyComp is the part of a REPLY for one component: what identifies the

@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/danielgtmn/ablage"
@@ -72,6 +73,10 @@ type Store struct {
 	// wmu serializes writes, file renames that belong to them and the
 	// change notifications, so watchers see changes in commit order.
 	wmu sync.Mutex
+
+	// jobHook is called after a commit that added scheduling jobs
+	// (SetSchedJobHook).
+	jobHook atomic.Pointer[func()]
 
 	watchMu  sync.Mutex
 	watchers map[string]map[int]func(Change)
@@ -185,6 +190,11 @@ func (s *Store) writeLocked(ctx context.Context, fn func(tx *repos, ch *changes)
 		return err
 	}
 	ch.commit()
+	if ch.jobs {
+		if fn := s.jobHook.Load(); fn != nil {
+			(*fn)()
+		}
+	}
 	origin := ctx.Value(originKey{})
 	for _, c := range ch.list {
 		c.Change.Origin = origin

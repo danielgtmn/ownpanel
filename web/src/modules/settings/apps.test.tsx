@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { AppsList, AppsStatus } from './AppsSection.tsx'
+import { AppsList } from './AppsSection.tsx'
 import {
   appActivityText,
   appStateLabel,
@@ -9,7 +9,8 @@ import {
   type AppAvailability,
   type AppOverview,
   type AppOverviewVersion,
-} from './apps.ts'
+  AppsStatus,
+} from '../../shared/settings/index.ts'
 
 const ready: AppAvailability = {
   available: true,

@@ -55,6 +55,7 @@ import (
 	"github.com/danielgtmn/ownpanel/internal/mail/config"
 	"github.com/danielgtmn/ownpanel/internal/mail/davobj"
 	"github.com/danielgtmn/ownpanel/internal/mail/directory"
+	"github.com/danielgtmn/ownpanel/internal/mail/sched"
 	"github.com/danielgtmn/ownpanel/internal/mail/signin"
 	"github.com/danielgtmn/ownpanel/internal/mail/storage"
 	"github.com/danielgtmn/ownpanel/internal/mail/submission"
@@ -121,6 +122,11 @@ type Handler struct {
 	// id) and event UID (G5a).
 	cmu     sync.Mutex
 	changes map[string]map[string][]time.Time
+
+	// jobs runs scheduling jobs between mailboxes (G5b); wake wakes the
+	// worker after a commit that added jobs.
+	jobs *sched.Runner
+	wake chan struct{}
 }
 
 type rateWindow struct {
@@ -139,13 +145,21 @@ func New(opts Options) *Handler {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	return &Handler{opts: opts, log: opts.Logger, rates: map[string]*rateWindow{}, dirCache: map[string]*dirBook{},
-		changes: map[string]map[string][]time.Time{}, posts: map[string]*rateWindow{}}
+	h := &Handler{opts: opts, log: opts.Logger, rates: map[string]*rateWindow{}, dirCache: map[string]*dirBook{},
+		changes: map[string]map[string][]time.Time{}, posts: map[string]*rateWindow{}, wake: make(chan struct{}, 1)}
+	h.jobs = &sched.Runner{Store: opts.Backend.Store(), Directory: opts.Backend.Directory, Now: opts.Now, Log: opts.Logger}
+	return h
 }
 
-// Run prunes old deletions and request counts now and then until ctx
-// ends.
+// jobPoll is how often the worker looks for scheduling jobs that became
+// due without a wake-up (backoff, refresh delays).
+const jobPoll = 10 * time.Second
+
+// Run runs the scheduling worker and prunes old deletions, jobs and
+// request counts now and then until ctx ends.
 func (h *Handler) Run(ctx context.Context) {
+	h.opts.Backend.Store().SetSchedJobHook(h.wakeJobs)
+	go h.runJobs(ctx)
 	t := time.NewTicker(pruneEvery)
 	defer t.Stop()
 	for {
@@ -178,6 +192,48 @@ func (h *Handler) Prune(ctx context.Context) {
 	}
 	h.rmu.Unlock()
 	h.pruneChanges()
+	if err := h.opts.Backend.Store().PruneSchedJobs(ctx); err != nil && ctx.Err() == nil {
+		h.log.Error("mail: prune calendar scheduling jobs", "err", err)
+	}
+}
+
+func (h *Handler) wakeJobs() {
+	select {
+	case h.wake <- struct{}{}:
+	default:
+	}
+}
+
+// runJobs is the scheduling worker: it runs every job that may run, then
+// waits for a wake-up after a commit or the next poll.
+func (h *Handler) runJobs(ctx context.Context) {
+	t := time.NewTicker(jobPoll)
+	defer t.Stop()
+	for {
+		h.drainJobs(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-h.wake:
+		case <-t.C:
+		}
+	}
+}
+
+// drainJobs runs jobs until none may run now.
+func (h *Handler) drainJobs(ctx context.Context) {
+	for ctx.Err() == nil {
+		ok, err := h.jobs.RunOnce(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				h.log.Error("mail: calendar scheduling jobs", "err", err)
+			}
+			return
+		}
+		if !ok {
+			return
+		}
+	}
 }
 
 // allow counts a request of a mailbox; false when over RateLimit.
