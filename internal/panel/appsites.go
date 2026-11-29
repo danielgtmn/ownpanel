@@ -57,6 +57,10 @@ const (
 	CodeAppRebuild   = "app_rebuild"
 )
 
+// afterAppRollback runs in a switch right after "current" points at the
+// new version (tests interleave other work there).
+var afterAppRollback = func() {}
+
 // Times of the switch and the previews; variables so tests can lower them.
 var (
 	// appDrain is how long an old version keeps running after Caddy was
@@ -479,18 +483,30 @@ func (s *Service) makeAppLive(ctx context.Context, a Actor, site store.Site, ver
 		return &Error{Kind: Conflict, Code: CodeAppUnhealthy, Msg: msg + "; the version that was live keeps serving", Err: err}
 	}
 	s.markApp(ctx, site.Name, version, store.AppVersionReady, "", in.Upstream)
+	// From pointing "current" at the new version until the web server took
+	// it, no other load of the web server may come in between: then, if
+	// this load fails, the web server still has the config from before
+	// (loads are all or nothing) and the new version can go safely.
+	s.syncMu.Lock()
 	if _, err := s.deploys.Rollback(site.Name, version); err != nil {
+		s.syncMu.Unlock()
 		endSwitch()
 		s.letGo(ctx, r, site.Name, version)
 		s.markApp(ctx, site.Name, version, store.AppVersionFailed, "it could not be made live", "")
 		return newError(Internal, err)
 	}
-	if err := s.sync(ctx); err != nil {
-		// Caddy still sends visitors to the old version: put it back.
-		slog.Error("switching the web server to a new app version failed", "site", site.Name, "version", version, "err", err)
+	afterAppRollback()
+	err = s.syncLocked(ctx)
+	if err != nil {
+		// The web server still sends visitors to the old version: put it
+		// back here too.
 		if old != "" {
 			_, _ = s.deploys.Rollback(site.Name, old)
 		}
+	}
+	s.syncMu.Unlock()
+	if err != nil {
+		slog.Error("switching the web server to a new app version failed", "site", site.Name, "version", version, "err", err)
 		endSwitch()
 		s.letGo(ctx, r, site.Name, version)
 		s.markApp(ctx, site.Name, version, store.AppVersionFailed, "the web server could not be switched to it", "")

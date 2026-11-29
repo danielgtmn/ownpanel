@@ -2,6 +2,7 @@ package panel
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -703,5 +704,65 @@ func TestStopPathsSpareTheLiveVersion(t *testing.T) {
 	svc.limitPreviews(ctx, runner, "acme", "other")
 	if !runner.running("acme", v2) {
 		t.Fatal("the live version was stopped")
+	}
+}
+
+// failOnceWeb fails the next load once failNext is set, and keeps the
+// configs it took.
+type failOnceWeb struct {
+	mu       sync.Mutex
+	failNext bool
+	taken    []string
+}
+
+func (w *failOnceWeb) Load(_ context.Context, cfg any) error {
+	b, _ := json.Marshal(cfg)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.failNext {
+		w.failNext = false
+		return errors.New("caddy said no")
+	}
+	w.taken = append(w.taken, string(b))
+	return nil
+}
+
+func (w *failOnceWeb) last() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.taken[len(w.taken)-1]
+}
+
+// M5: the periodic sync runs while a switch has just pointed "current" at
+// the new version, and the switch's own load then fails: the web server
+// must end up on the old version, which still runs.
+func TestSyncDuringSwitch(t *testing.T) {
+	svc, runner, _ := appSiteService(t)
+	ctx := context.Background()
+	v1, _ := buildApp(t, svc, true)
+	v2, _ := buildApp(t, svc, false)
+	web := &failOnceWeb{}
+	svc.web = web
+	synced := make(chan error, 1)
+	afterAppRollback = func() {
+		go func() { synced <- svc.Sync(ctx, System) }()
+		time.Sleep(100 * time.Millisecond) // the periodic sync would load now
+		web.mu.Lock()
+		web.failNext = true
+		web.mu.Unlock()
+	}
+	t.Cleanup(func() { afterAppRollback = func() {} })
+	if _, err := svc.MakeLive(ctx, admin, "acme", v2); err == nil {
+		t.Fatal("switched although the web server refused")
+	}
+	if err := <-synced; err != nil {
+		t.Fatal(err)
+	}
+	row1, _ := svc.store.AppVersion(ctx, "acme", v1)
+	if svc.deploys.Current("acme") != v1 || !runner.running("acme", v1) || runner.running("acme", v2) {
+		t.Fatal("not back on v1")
+	}
+	if !strings.Contains(web.last(), `"dial":"`+row1.Upstream+`"`) {
+		t.Fatalf("the web server was left on another version: %s", web.last())
 	}
 }

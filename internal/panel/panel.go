@@ -811,6 +811,13 @@ func (s *Service) Sync(ctx context.Context, a Actor) error {
 func (s *Service) sync(ctx context.Context) error {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
+	return s.syncLocked(ctx)
+}
+
+// syncLocked is sync for a caller that holds syncMu (an app switch holds it
+// from changing the live version until the web server took it, so no
+// other load can come in between).
+func (s *Service) syncLocked(ctx context.Context) error {
 	all, err := s.store.Sites(ctx)
 	if err != nil {
 		return err
