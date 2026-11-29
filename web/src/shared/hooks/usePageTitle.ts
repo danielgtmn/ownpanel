@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react'
+import { useHash } from '../routing/index.ts'
 
 // The title of the page on screen, also read by the shell for the phone's top bar and the name of
 // the main area. `area` is the first part of the address it was set on: a page that is still
@@ -26,11 +27,14 @@ function subscribe(listener: () => void) {
   }
 }
 
+// Published again on every change of the address, so a page that keeps its title over two
+// addresses (Page not found) is never taken for the one before.
 export function usePageTitle(title: string | null) {
+  const hash = useHash()
   useEffect(() => {
     document.title = title ? `${title} · ownpanel` : 'ownpanel'
     publish(title)
-  }, [title])
+  }, [title, hash])
 }
 
 export function useCurrentPageTitle(): PageTitle {

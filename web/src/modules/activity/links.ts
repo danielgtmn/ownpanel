@@ -13,9 +13,15 @@ export function activityLink({ action, target }: Pick<Activity, 'action' | 'targ
     case 'site':
       return hrefFor('sites', target)
     case 'mail': {
-      const domain = target.includes('@') ? target.slice(target.lastIndexOf('@') + 1) : target
-      if (action.startsWith('mail.organisation.') || !domain) return null
-      return hrefFor('mail', domain)
+      // A mail domain's own entries name the domain.
+      if (action.startsWith('mail.domain.') || action === 'mail.records.set') return hrefFor('mail', target)
+      // Mailbox and forwarding entries name an address, the mail service's reports one when it has it
+      // (else an internal id, which has no page). Others name the mail server or a spam list.
+      const addressed =
+        action.startsWith('mail.mailbox.') || action.startsWith('mail.alias.') || action === 'mail.delivery.not-forwarded'
+      const at = target.lastIndexOf('@')
+      if (!addressed || at < 0 || at === target.length - 1) return null
+      return hrefFor('mail', target.slice(at + 1))
     }
     case 'redirect':
     case 'dns': {

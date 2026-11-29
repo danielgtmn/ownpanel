@@ -3,7 +3,7 @@ type: Convention
 title: Testing and "done means tested"
 description: What has to run before a change counts as done, how CI splits Go tests, and the habits for flaky, concurrent and security-relevant code.
 tags: [testing, ci, quality]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T21:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T22:00:00Z }
 sources:
   - id: contributing
     resource: https://github.com/danielgtmn/ownpanel/blob/main/CONTRIBUTING.md
@@ -24,6 +24,10 @@ sources:
     resource: https://github.com/danielgtmn/ownpanel/blob/main/AGENTS.md
     title: AGENTS.md, Commands and "Done means tested"
     last_modified: 2026-11-28
+  - id: appsettings-test
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/appsettings_test.go
+    title: internal/panel/appsettings_test.go
+    last_modified: 2026-11-29
   - id: go-test-group
     resource: https://github.com/danielgtmn/ownpanel/blob/main/scripts/go-test-group.sh
     title: scripts/go-test-group.sh
@@ -66,6 +70,10 @@ A `changes` job skips jobs whose files did not change.[^ci-yml]
 * Permissions are tested as a table of actor kinds against operations.[^permissions-test]
 * Each area lists its own MCP tools in its own `_test.go` (`expectTools`), so
   parallel PRs do not edit the same lines.[^mcp-test]
+* A test that counts or checks calls to a fake service first stops the
+  panel's own timers from calling it meanwhile: the app service fakes drain
+  replaced copies after 30 ms, so such tests set `appDrain = time.Hour`
+  (#226). Wait for an event instead of sleeping; no retries.[^appsettings-test]
 
 [^agents]: AGENTS.md, Commands and "Done means tested"
 [^go-test-group]: scripts/go-test-group.sh
@@ -74,3 +82,4 @@ A `changes` job skips jobs whose files did not change.[^ci-yml]
 [^gitsource-fuzz]: internal/gitsource/fuzz_test.go
 [^permissions-test]: internal/panel/permissions_test.go
 [^mcp-test]: internal/mcp/mcp_test.go
+[^appsettings-test]: internal/panel/appsettings_test.go
