@@ -39,13 +39,14 @@ type mailDomainInfo struct {
 	CreatedAt      string `json:"created_at" jsonschema:"when e-mail was enabled, RFC 3339 (UTC)"`
 	Organisation   string `json:"organisation,omitempty" jsonschema:"name of the organisation the domain belongs to; empty when it stands alone"`
 	OrganisationID string `json:"organisation_id,omitempty" jsonschema:"id of that organisation"`
+	MayUseAI       bool   `json:"may_use_ai" jsonschema:"whether the domain's mailboxes may be used from AI programs with an app password (set_mail_domain_ai_access); when false no mailbox of the domain may, whatever its own may_use_ai says"`
 }
 
 func mailDomainInfoOf(d panel.MailDomain) mailDomainInfo {
 	v := mailDomainInfo{
 		Domain: d.Domain, Owner: d.Owner, Active: d.Active, Problem: d.Problem, CheckedAt: rfc3339(d.CheckedAt),
 		Mailboxes: d.Mailboxes, Aliases: d.Aliases, DKIMSelector: d.DKIMSelector, DKIMRecord: d.DKIMRecord,
-		CreatedAt: d.CreatedAt.UTC().Format(time.RFC3339),
+		CreatedAt: d.CreatedAt.UTC().Format(time.RFC3339), MayUseAI: d.MayUseAI,
 	}
 	if o := d.Organisation; o != nil {
 		v.Organisation, v.OrganisationID = o.Name, o.ID
@@ -73,6 +74,7 @@ type mailboxInfo struct {
 	AccessTo               []mailboxAccessInfo `json:"access_to" jsonschema:"mailboxes this one has access to and what it may do there"`
 	BackupExcluded         bool                `json:"backup_excluded" jsonschema:"whether its mail, calendars and contacts are left out of backups (set_mailbox_backup_excluded)"`
 	BackupExclusionOffered bool                `json:"backup_exclusion_offered" jsonschema:"whether leaving the mailbox out of backups applies: you may manage it and a backup target backs up mail, or it is left out already"`
+	MayUseAI               bool                `json:"may_use_ai" jsonschema:"whether the mailbox may be used from AI programs with an app password (set_mailbox_ai_access); it also needs may_use_ai of its mail domain"`
 }
 
 type mailboxAccessInfo struct {
@@ -87,7 +89,7 @@ func mailboxInfoOf(m panel.Mailbox) mailboxInfo {
 		ID: m.ID, Address: m.Address, DisplayName: m.DisplayName, AppPasswordsOnly: m.AppPasswordsOnly, Owner: m.Owner, QuotaBytes: m.QuotaBytes, SendPerHour: m.SendPerHour,
 		SendPerDay: m.SendPerDay, CreatedAt: m.CreatedAt.UTC().Format(time.RFC3339),
 		Kind: m.Kind, KeepSentCopy: m.KeepSentCopy, SharedWith: []mailboxAccessInfo{}, AccessTo: []mailboxAccessInfo{},
-		BackupExcluded: m.BackupExcluded, BackupExclusionOffered: m.BackupExclusionOffered,
+		BackupExcluded: m.BackupExcluded, BackupExclusionOffered: m.BackupExclusionOffered, MayUseAI: m.MayUseAI,
 	}
 	for _, g := range m.SharedWith {
 		v.SharedWith = append(v.SharedWith, mailboxAccessInfo{MailboxID: g.MailboxID, Address: g.Address, Rights: g.Rights, Active: g.Active})
