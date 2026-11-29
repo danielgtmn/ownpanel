@@ -56,7 +56,7 @@ export async function getMailService(signal?: AbortSignal): Promise<{ installed:
   return { installed: data.service_set_up === true }
 }
 
-export const setUpMailHostSPF =() => request<unknown>('/mail/host-spf', { method: 'POST' })
+export const setUpMailHostSPF = () => request<unknown>('/mail/host-spf', { method: 'POST' })
 
 // ownDetail: the hint already says what the server's detail says, in plainer words.
 export type HealthLine = {

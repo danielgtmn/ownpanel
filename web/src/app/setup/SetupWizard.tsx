@@ -51,11 +51,12 @@ import {
 } from './wizard.ts'
 import './setup.css'
 
-type Finished = { outcome: 'open' | 'wait'; domain: string; url: string }
+// mailDomain: offered for e-mail only when the mail server has a name and its service runs.
+type Finished = { outcome: 'open' | 'wait'; domain: string; url: string; mailDomain: string }
 
 function FinishedView({ finished }: { finished: Finished }) {
   const headingRef = useRef<HTMLHeadingElement>(null)
-  const mailDomain = registrableDomain(finished.domain)
+  const { mailDomain } = finished
 
   useEffect(() => {
     headingRef.current?.focus()
@@ -71,8 +72,8 @@ function FinishedView({ finished }: { finished: Finished }) {
       ) : (
         <p>
           From now on, this IP address sends you to {finished.domain}. That works once the domain points to this server
-          and its certificate is ready, usually a few minutes after the DNS records are in place. Until then the links
-          below won't open yet; try again a little later.
+          and its certificate is ready, usually a few minutes after the DNS records are in place. Until then {mailDomain ? 'the links below' : 'the link below'}{' '}
+          won't open yet; try again a little later.
         </p>
       )}
       <div className="wizard-done-actions">
@@ -211,7 +212,8 @@ function Wizard({ initial }: { initial: PanelSettings }) {
   }, [step])
 
   const context = { settings, selectedAddresses: selected }
-  const allowed = canContinue(step, context)
+  // The mail step's fields are only shown once it is known whether the mail service runs.
+  const allowed = canContinue(step, context) && !(step === 'mail' && mailInstalled === null)
   const skippable = canSkip(step, settings) && !(step === 'mail' && mailInstalled === false)
   const hint = skippable ? skipNote(step) : continueHint(step, context)
 
@@ -328,7 +330,13 @@ function Wizard({ initial }: { initial: PanelSettings }) {
       return
     }
     const domain = done.result.settings.panel_domain
-    setFinished({ outcome: done.outcome, domain, url: panelUrl(domain, window.location.port) })
+    const offerMail = done.result.settings.mail_host !== '' && mailInstalled === true
+    setFinished({
+      outcome: done.outcome,
+      domain,
+      url: panelUrl(domain, window.location.port),
+      mailDomain: offerMail ? registrableDomain(domain) : '',
+    })
   }
 
   // The panel step is one form, so Enter in a field continues like the Continue button.
