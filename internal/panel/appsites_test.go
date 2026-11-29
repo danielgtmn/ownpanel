@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -569,7 +570,9 @@ func TestAppPreview(t *testing.T) {
 	if err != nil || ans.Pass || ans.Status != 503 || !strings.Contains(ans.Page, "starting") {
 		t.Fatalf("first: %+v %v", ans, err)
 	}
-	waitFor(t, func() bool { return runner.running("acme", v2) && strings.Contains(appConfig(web), "Preview-Upstream\":[\"127.0.0.1:") })
+	waitFor(t, func() bool {
+		return runner.running("acme", v2) && strings.Contains(appConfig(web), "Preview-Upstream\":[\"127.0.0.1:")
+	})
 	in, _ := runner.Get(ctx, "acme", v2)
 	if !strings.Contains(appConfig(web), in.Upstream) {
 		t.Fatal("the preview is not in the config")
@@ -953,5 +956,74 @@ func TestUnknownRunningVersionAddressChecked(t *testing.T) {
 	svc.appSites.mu.Unlock()
 	if p == nil || p.upstream != "" {
 		t.Fatalf("taken over with address %+v", p)
+	}
+}
+
+// Settings changed while a switch runs wait for it and then reach the new
+// live version; nothing runs the old one again.
+func TestAppSettingsDuringSwitch(t *testing.T) {
+	svc, runner, _ := appSiteService(t)
+	ctx := context.Background()
+	v1, _ := buildApp(t, svc, true)
+	v2, _ := buildApp(t, svc, false)
+	done := make(chan error, 1)
+	afterAppRollback = func() {
+		go func() {
+			_, err := svc.SetSiteAppSettings(ctx, admin, "acme", AppSettings{HealthPath: "/ready", HealthTimeoutSeconds: 30})
+			done <- err
+		}()
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Cleanup(func() { afterAppRollback = func() {} })
+	runner.mu.Lock()
+	runner.calls = nil
+	runner.mu.Unlock()
+	if _, err := svc.MakeLive(ctx, admin, "acme", v2); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	set, _ := svc.store.SiteApp(ctx, "acme")
+	if set.HealthPath != "/ready" || svc.deploys.Current("acme") != v2 {
+		t.Fatalf("settings %+v, live %s", set, svc.deploys.Current("acme"))
+	}
+	runner.mu.Lock()
+	calls := slices.Clone(runner.calls)
+	runner.mu.Unlock()
+	if slices.Contains(calls, "run acme/"+v1) || calls[len(calls)-1] != "run acme/"+v2 {
+		t.Fatalf("calls %v", calls)
+	}
+}
+
+// Making room for a new image spares a preview that is starting and a
+// version that drains, as it spares the live one and the one to go back to.
+func TestImageRoomSparesBusyVersions(t *testing.T) {
+	svc, runner, _ := appSiteService(t)
+	appDrain = time.Hour
+	v1, _ := buildApp(t, svc, true)
+	v2, _ := buildApp(t, svc, true) // v1 drains, and is the one to go back to
+	v3, _ := buildApp(t, svc, false)
+	v4, _ := buildApp(t, svc, false)
+	v5, _ := buildApp(t, svc, false)
+	svc.appSites.mu.Lock()
+	svc.appSites.previews["acme/"+v3] = &appPreview{starting: true, lastSeen: time.Now()}
+	svc.appSites.mu.Unlock()
+	runner.mu.Lock()
+	const size = 100 << 20
+	for i, v := range []string{v1, v2, v3, v4, v5} {
+		id := fmt.Sprintf("sha256:%064d", i+1)
+		runner.kept["acme/"+v], runner.sizes[id] = id, size
+	}
+	runner.budget = 5*size + 1 // the next image needs one to go
+	runner.mu.Unlock()
+	buildApp(t, svc, false)
+	for _, v := range []string{v1, v2, v3, v5} {
+		if !runner.keeps("acme", v) {
+			t.Errorf("%s lost its image", v)
+		}
+	}
+	if runner.keeps("acme", v4) {
+		t.Error("the oldest idle version kept its image")
 	}
 }
