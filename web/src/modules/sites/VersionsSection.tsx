@@ -80,7 +80,7 @@ export function VersionsSection({ site, onChanged }: VersionsSectionProps) {
                   <div className="version-main">
                     <time dateTime={releaseTimestamp(version.id)}>{label}</time>
                     <StatusBadge tone={state.tone}>{state.text}</StatusBadge>
-                    {version.app?.state === 'failed' && version.app.message ? (
+                    {!version.live && version.app?.state === 'failed' && version.app.message ? (
                       <span className="muted">{version.app.message}</span>
                     ) : null}
                     {version.app?.image_gone ? (

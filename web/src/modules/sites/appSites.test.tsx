@@ -66,6 +66,13 @@ describe('app sites', () => {
     expect(html).not.toContain('b.preview.example.net')
   })
 
+  it('never shows an old failure next to the live version', () => {
+    const live = { ...site, versions: [{ ...(site.versions ?? [])[2], app: { state: 'failed' as const, message: 'old reason' } }] }
+    const html = renderToStaticMarkup(<VersionsSection site={live} onChanged={noop} />)
+    expect(html).toContain('Live')
+    expect(html).not.toContain('old reason')
+  })
+
   it('shows the settings without technology names', () => {
     const html = renderToStaticMarkup(<AppSettingsSection site={site} onChanged={noop} />)
     expect(html).toContain('Address to check')

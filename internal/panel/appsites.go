@@ -1230,7 +1230,11 @@ func (s *Service) reconcileApp(ctx context.Context, r AppRunner, site string, se
 		if unknown {
 			// Running from before this panel started: give it the idle
 			// time from now.
-			s.appSites.previews[appKey(site, ver)] = &appPreview{lastSeen: now, upstream: running[ver].Upstream}
+			up := running[ver].Upstream
+			if !caddy.ValidAppUpstream(up) || running[ver].State != apps.StateRunning {
+				up = ""
+			}
+			s.appSites.previews[appKey(site, ver)] = &appPreview{lastSeen: now, upstream: up}
 		}
 		hadConfig := p != nil && p.upstream != ""
 		s.appSites.mu.Unlock()

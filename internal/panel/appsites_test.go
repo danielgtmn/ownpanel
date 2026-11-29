@@ -934,3 +934,24 @@ func TestUnknownPreviewLabelsAreCheap(t *testing.T) {
 		t.Fatal("found a removed version")
 	}
 }
+
+// Nit: a version found running when the panel starts keeps an address only
+// when it is a valid one.
+func TestUnknownRunningVersionAddressChecked(t *testing.T) {
+	svc, runner, _ := appSiteService(t)
+	ctx := context.Background()
+	buildApp(t, svc, true)
+	v2, _ := buildApp(t, svc, false)
+	runner.mu.Lock()
+	runner.instances["acme/"+v2] = &apps.Instance{App: "acme", Version: v2, State: apps.StateRunning, Desired: apps.DesiredRunning, Upstream: "10.0.0.1:80"}
+	runner.mu.Unlock()
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	svc.appSites.mu.Lock()
+	p := svc.appSites.previews["acme/"+v2]
+	svc.appSites.mu.Unlock()
+	if p == nil || p.upstream != "" {
+		t.Fatalf("taken over with address %+v", p)
+	}
+}
