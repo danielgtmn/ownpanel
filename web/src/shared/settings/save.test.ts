@@ -22,7 +22,7 @@ describe('saving settings', () => {
 
   it('reads the saved state back when the change is stored but not in effect yet', async () => {
     const saved = settingsFixture({ server_ips: ['203.0.113.5'] })
-    const fetchMock = mockFetch(json({ error: 'saved, but the web server could not be updated yet: down' }, 502), json(saved))
+    const fetchMock = mockFetch(json({ error: 'saved, but the web server could not be updated yet: down', code: 'not_applied' }, 502), json(saved))
     const result = await saveSettings({ server_ips: ['203.0.113.5'] })
     expect(call(fetchMock, 1)[0]).toBe('/api/settings')
     expect(call(fetchMock, 1)[1].method).toBe('GET')

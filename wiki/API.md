@@ -38,7 +38,7 @@ Errors are JSON with a readable sentence:
 | `409` | cannot be done in the current state: name taken, nothing to go back to, last admin, user still owns sites, setup already done, another import of the mailbox running |
 | `413` | a file or part of an upload is too large |
 | `429` | the build service is busy, too many failed sign-in attempts, too many sign-ins at the same moment, Hetzner's or GitHub's request limit was reached, or too many mail imports in an hour |
-| `502` | the change is saved but the web server could not be updated yet (the loop retries), or an outside service such as Hetzner, GitHub or another mail server is unavailable or refused (for an import: its answer, never the password) |
+| `502` | the change is saved but the web server could not be updated yet (the loop retries): then with `"code": "not_applied"`; or, without that code, an outside service such as Hetzner, GitHub or another mail server is unavailable or refused and nothing was changed (for an import: its answer, never the password) |
 | `507` | not enough free disk space on the server (mail import) |
 | `500` | something went wrong on the server; the details are only in the log |
 
@@ -54,7 +54,7 @@ Every id the API returns or takes is a **string**: `"id": "42"`, `"connection_id
 
 **Version:** `{"id", "live": bool, "pending": bool, "preview_url", "pull_request", "restored_from"}`. `restored_from` is the id of the version in a backup this one was restored from (left out for other versions). `pending` is true for a version published without making it live that has not been live since. `preview_url` opens the version (live or not) and works for anyone who has it; `""` without a domain for previews. `pull_request` is the number of the pull request the version is the preview of (left out for other versions); such a version is removed when the pull request is closed, unless it was made live. See [[Sites and Publishing|Sites-and-Publishing#previews-of-pull-requests]]. Versions of apps also have `"app": {"state", "message", "image_gone", "recipe"}`: `state` is `ready`, `switching` (being made live) or `failed` (making it live failed; `message` says why); `image_gone` means it was removed to make room and must be built again before it can go live; `recipe` is `dockerfile` or the preset it was built with.
 
-**Publication** (the answer to publishing): a Site plus `{"published_release", "published_live": bool, "preview_url"}` for the new version. When only the web server could not be updated (`502`), the answer carries the Publication next to `error`: the version exists.
+**Publication** (the answer to publishing): a Site plus `{"published_release", "published_live": bool, "preview_url"}` for the new version. When only the web server could not be updated (`502` with `"code": "not_applied"`), the answer carries the Publication next to `error`: the version exists.
 
 **Build result** (the answer to building a site): `{"status", "reason", "message", "exit_code", "log_tail", "publication"}`. `status` is `succeeded`, `failed`, `cancelled` or `skipped` (a newer build of the site replaced it before it started); `reason` says why it failed: `exit` (the command failed, `exit_code` is set), `timeout`, `memory`, `disk`, `output` (the output folder is missing, holds something that is not a plain file or folder, is too large or cannot be published), `source`, `unprotected` or `internal`. `log_tail` is the end of the build's log with the values of `secrets` replaced by `***`; it is left out when a secret is shorter than 4 characters. `publication` is the Publication after success.
 
@@ -390,7 +390,7 @@ Connecting an account is a browser flow with a stop at GitHub ([[GitHub|GitHub]]
 | `GET` | `/restore` | mail read, own | | the Restore under way or the last one, `null` when there was none since the panel started |
 | `DELETE` | `/restore` | mail write, own | | `204`; stops it (mail put back so far stays). `404` when none runs |
 
-A change that is saved but could not be sent to the mail service answers `502` with "saved, but the mail server could not be updated yet"; the panel keeps retrying. Without a mail service (`-mail-admin` not set) everything is stored, and `GET /api/mail/status` says the service is not set up.
+A change that is saved but could not be sent to the mail service answers `502` with "saved, but the mail server could not be updated yet" and `"code": "not_applied"`; the panel keeps retrying. Without a mail service (`-mail-admin` not set) everything is stored, and `GET /api/mail/status` says the service is not set up.
 
 The panel settings (`GET`/`PUT /api/settings`, admin) carry `preview_domain` (empty: versions have no preview address; see [[Configuration|Configuration]]). `GET /api/settings/checks` includes `preview_dns`: `{"name": "*.<preview domain>", "state", "found", "expected", "zone": null or {"connection_id", "connection_name", "zone", "record_name"}}`; `zone` is set when the record can be written into a zone of your DNS connections with `POST /api/settings/preview-domain/point` (admin; answers `{"changed": [Record set, …]}`).
 

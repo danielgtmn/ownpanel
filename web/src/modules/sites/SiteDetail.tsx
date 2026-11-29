@@ -54,7 +54,7 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
   const redirects = useQuery({ queryKey: ['redirects'], queryFn: listRedirects })
   const pathRedirects = useQuery({ queryKey: ['sites', site.name, 'redirects'], queryFn: () => listSiteRedirects(site.name) })
   const saveSiteDomains = useMutation({ mutationFn: (domains: string[]) => saveSite(site.name, domains) })
-  const removeSite = useMutation({ mutationFn: () => deleteSite(site.name), meta: { errorToast: true, notAppliedWarning: true } })
+  const removeSite = useMutation({ mutationFn: () => deleteSite(site.name), meta: { errorToast: true } })
 
   async function redirectsChanged() {
     await Promise.all([redirects.refetch(), pathRedirects.refetch()])

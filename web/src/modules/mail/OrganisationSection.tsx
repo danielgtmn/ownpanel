@@ -255,7 +255,7 @@ export function OrganisationSection({ mail, onChange }: { mail: MailDomain; onCh
   const changeName = useMutation({
     mutationFn: ({ id, name }: { id: string; name: string }) => renameOrganisation(id, name),
   })
-  const removeOrganisation = useMutation({ mutationFn: deleteOrganisation, meta: { errorToast: true, notAppliedWarning: true } })
+  const removeOrganisation = useMutation({ mutationFn: deleteOrganisation, meta: { errorToast: true } })
   const chooseOrganisation = useMutation({
     mutationFn: ({ domain, organisation }: { domain: string; organisation: string }) =>
       setDomainOrganisation(domain, organisation),

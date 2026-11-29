@@ -34,7 +34,7 @@ export function BackupVersionsSection({ site, excluded, onRestored }: BackupVers
   const [state, setState] = useState<State>({ kind: 'idle' })
   const restoreVersion = useMutation({
     mutationFn: (version: BackupVersion) => restoreBackupVersion(site, version),
-    meta: { errorToast: true, notAppliedWarning: true },
+    meta: { errorToast: true },
   })
 
   async function look() {

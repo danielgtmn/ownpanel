@@ -194,11 +194,11 @@ export function SharedAccessPanel({
   const saveGrant = useMutation({ mutationFn: ({ id, address, rights }: Grant) => setMailboxGrant(id, address, rights) })
   const removeGrant = useMutation({
     mutationFn: ({ id, granteeId }: GrantRemoval) => removeMailboxGrant(id, granteeId),
-    meta: { errorToast: true, notAppliedWarning: true },
+    meta: { errorToast: true },
   })
   const keepSentCopy = useMutation({
     mutationFn: ({ id, keep }: { id: string; keep: boolean }) => setKeepSentCopy(id, keep),
-    meta: { errorToast: true, notAppliedWarning: true },
+    meta: { errorToast: true },
   })
 
   async function grant(address: string, rights: string[]) {
@@ -308,7 +308,7 @@ export function PersonalAccessPanel({
 }) {
   const removeGrant = useMutation({
     mutationFn: ({ id, granteeId }: GrantRemoval) => removeMailboxGrant(id, granteeId),
-    meta: { errorToast: true, notAppliedWarning: true },
+    meta: { errorToast: true },
   })
 
   async function remove(person: MailboxAccessor) {

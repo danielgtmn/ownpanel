@@ -155,8 +155,12 @@ describe('onDataChange', () => {
     expect(listener).not.toHaveBeenCalled()
     mockFetch(json({}))
     await request('/sites/a', { method: 'PUT' })
-    mockFetch(json({ error: 'saved, web server not updated' }, 502))
+    mockFetch(json({ error: 'saved, web server not updated', code: 'not_applied' }, 502))
     await request('/redirects', { method: 'POST' }).catch(() => undefined)
+    expect(listener).toHaveBeenCalledTimes(2)
+    // An outside service that failed: nothing was saved.
+    mockFetch(json({ error: 'Hetzner could not be reached' }, 502))
+    await request('/dns/zones', { method: 'POST' }).catch(() => undefined)
     expect(listener).toHaveBeenCalledTimes(2)
     stop()
     mockFetch(json({}))
@@ -176,7 +180,8 @@ describe('onDataChange', () => {
 
 describe('error helpers', () => {
   it('recognises a saved-but-not-applied response', () => {
-    expect(isSavedButNotApplied(new ApiError(502, 'x'))).toBe(true)
+    expect(isSavedButNotApplied(new ApiError(502, 'x', 'not_applied'))).toBe(true)
+    expect(isSavedButNotApplied(new ApiError(502, 'Hetzner could not be reached'))).toBe(false)
     expect(isSavedButNotApplied(new ApiError(500, 'x'))).toBe(false)
     expect(isSavedButNotApplied(new Error('x'))).toBe(false)
   })

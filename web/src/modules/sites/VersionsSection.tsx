@@ -32,7 +32,7 @@ export function VersionsSection({ site, onChanged }: VersionsSectionProps) {
   const versions = siteVersions(site)
   const app = isApp(site)
   const wait = site.app?.health_timeout_seconds ?? 60
-  const switchVersion = useMutation({ mutationFn: (release: string) => makeLive(site.name, release), meta: { errorToast: true, notAppliedWarning: true } })
+  const switchVersion = useMutation({ mutationFn: (release: string) => makeLive(site.name, release), meta: { errorToast: true } })
 
   async function switchTo(release: string) {
     const label = formatReleaseDate(release)

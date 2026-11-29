@@ -393,7 +393,7 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
   // Making a mailbox shared comes from a confirmation, not a form, so its failure is a toast.
   const makeSharedMailbox = useMutation({
     mutationFn: (id: string) => setMailboxKind(id, 'shared'),
-    meta: { errorToast: true, notAppliedWarning: true },
+    meta: { errorToast: true },
   })
   const changeMailbox = useMutation({
     mutationFn: ({ id, change }: { id: string; change: MailboxChange }) => updateMailbox(id, change),

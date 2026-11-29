@@ -211,7 +211,7 @@ describe('runPlan', () => {
 
   it('goes on when a change is saved but not yet applied', async () => {
     const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
-      if (init?.method === 'DELETE') return json({ error: 'Saved, but the web server was not updated' }, 502)
+      if (init?.method === 'DELETE') return json({ error: 'Saved, but the web server was not updated', code: 'not_applied' }, 502)
       return json({}, 200)
     })
     vi.stubGlobal('fetch', fetchMock)
