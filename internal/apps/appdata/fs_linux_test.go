@@ -232,3 +232,33 @@ func TestRepair(t *testing.T) {
 		t.Error("restore left")
 	}
 }
+
+// Drop takes only what swaps replaced, never a restore being written
+// (#147 re-check M-a); RemoveRestore only that.
+func TestDropLeavesARestoreAlone(t *testing.T) {
+	dir := t.TempDir()
+	for _, d := range []string{"files", "restore", "old-1", "old-2"} {
+		if err := os.MkdirAll(filepath.Join(dir, d, "x"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Drop(dir); err != nil {
+		t.Fatal(err)
+	}
+	ls := func() (out []string) {
+		es, _ := os.ReadDir(dir)
+		for _, e := range es {
+			out = append(out, e.Name())
+		}
+		return out
+	}
+	if got := strings.Join(ls(), " "); got != "files restore" {
+		t.Errorf("after Drop: %s", got)
+	}
+	if err := RemoveRestore(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(ls(), " "); got != "files" {
+		t.Errorf("after RemoveRestore: %s", got)
+	}
+}

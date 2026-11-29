@@ -78,8 +78,12 @@ type Runtime interface {
 	// UnpackData writes the data stream of app from r into dir/restore
 	// (removing what an earlier restore left first).
 	UnpackData(ctx context.Context, dir, app string, idBase int64, r io.Reader) error
-	// SwapData makes dir/restore the app's files/ and removes the old one.
+	// SwapData makes dir/restore the app's files/; the old one becomes
+	// dir/old-<time>.
 	SwapData(ctx context.Context, dir string) error
+	// DropData removes the old-* folders swaps left in dir, never
+	// dir/restore (the next restore may be writing it).
+	DropData(ctx context.Context, dir string) error
 	// RepairData puts dir in order after a restore or swap was cut off
 	// (the service stopped in the middle).
 	RepairData(ctx context.Context, dir string, idBase int64) error

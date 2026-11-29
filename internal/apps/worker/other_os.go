@@ -99,4 +99,7 @@ func (p *Podman) SwapData(context.Context, string) error { return errNotLinux }
 // RepairData implements Runtime.
 func (p *Podman) RepairData(context.Context, string, int64) error { return errNotLinux }
 
+// DropData implements Runtime.
+func (p *Podman) DropData(context.Context, string) error { return errNotLinux }
+
 func checkDataMountPoint(string, string) error { return errNotLinux }

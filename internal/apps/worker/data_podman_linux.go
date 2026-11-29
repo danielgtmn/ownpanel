@@ -41,3 +41,8 @@ func (p *Podman) SwapData(ctx context.Context, dir string) error {
 func (p *Podman) RepairData(ctx context.Context, dir string, idBase int64) error {
 	return p.agent().data(ctx, dataOpRepair, appOfDataDir(dir), idBase, nil, nil)
 }
+
+// DropData implements Runtime.
+func (p *Podman) DropData(ctx context.Context, dir string) error {
+	return p.agent().data(ctx, dataOpDrop, appOfDataDir(dir), 1, nil, nil)
+}

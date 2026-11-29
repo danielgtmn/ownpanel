@@ -482,8 +482,9 @@ func (w *Worker) RestoreData(ctx context.Context, app string, r io.Reader) (apps
 	ended = true
 	// The data the restore replaced goes while the app runs again; a
 	// failure is only a warning (the next start of the service retries).
+	// Only old-*: another restore may already be writing restore/.
 	go func() {
-		if err := w.cfg.Runtime.RepairData(context.WithoutCancel(ctx), w.dataDir(app), idBaseOf(slot)); err != nil {
+		if err := w.cfg.Runtime.DropData(context.WithoutCancel(ctx), w.dataDir(app)); err != nil {
 			w.log.Warn("removing the data a restore replaced", "app", app, "err", err)
 		}
 	}()

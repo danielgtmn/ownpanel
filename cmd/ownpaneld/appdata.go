@@ -17,7 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// runAppData is `ownpaneld app-data prepare|pack|unpack|swap`: the work on
+// runAppData is `ownpaneld app-data prepare|pack|unpack|swap|drop|repair`: the work on
 // an app's data folder (#147), run by the app runtime inside the app
 // user's namespace (podman unshare, see internal/apps/worker/agent_data.go)
 // where it is root over the ids of the apps and nothing else. Never run it
@@ -26,13 +26,14 @@ import (
 //	prepare  give the new folder -dir and its files/ to the app's root
 //	pack     write files/ of -dir as the app's data stream to stdout
 //	unpack   read the app's data stream from stdin into -dir/restore
-//	swap     make -dir/restore the new files/, remove the old one
+//	swap     make -dir/restore the new files/, the old one old-<time>
+//	drop     remove the old-* folders swaps left (never restore/)
 //	repair   put -dir in order after a restore or swap was cut off
 //
 // A failure ends with one line on stderr (the runtime passes it on).
 func runAppData(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: ownpaneld app-data prepare|pack|unpack|swap -dir DIR -app APP -id-base N")
+		return errors.New("usage: ownpaneld app-data prepare|pack|unpack|swap|drop|repair -dir DIR -app APP -id-base N")
 	}
 	op := args[0]
 	fs := flag.NewFlagSet(appworker.AppDataCommand, flag.ContinueOnError)
@@ -74,16 +75,20 @@ func appData(op, dir, app string, base int, o appdata.PackOptions) error {
 		}
 		return w.Flush()
 	case "unpack":
-		if err := appdata.Clean(dir); err != nil {
+		// Only restore/: the data an earlier swap replaced may still be
+		// going (drop) at the same time.
+		if err := appdata.RemoveRestore(dir); err != nil {
 			return fmt.Errorf("removing what an earlier restore left: %v", err)
 		}
 		_, err := appdata.Unpack(bufio.NewReaderSize(os.Stdin, 256<<10), filepath.Join(dir, "restore"), app, base, true)
 		if err != nil {
-			_ = appdata.Clean(dir)
+			_ = appdata.RemoveRestore(dir)
 		}
 		return err
 	case "swap":
 		return appdata.Swap(dir)
+	case "drop":
+		return appdata.Drop(dir)
 	case "repair":
 		return appdata.Repair(dir, base)
 	}

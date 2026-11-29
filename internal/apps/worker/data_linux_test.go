@@ -6,11 +6,13 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
@@ -78,7 +80,7 @@ func TestDataBackupAndRestore(t *testing.T) {
 	waitFor(t, "the replaced data to be removed", func() bool {
 		e.rt.mu.Lock()
 		defer e.rt.mu.Unlock()
-		return slices.Contains(e.rt.repaired, e.w.dataDir("shop"))
+		return slices.Contains(e.rt.dropped, e.w.dataDir("shop"))
 	})
 	waitFor(t, "both versions to run again", func() bool {
 		return e.rt.running(containerName("shop", "v1")) && e.rt.running(containerName("shop", "v2")) && e.rt.startCount() >= starts+2
@@ -100,4 +102,90 @@ func TestDataBackupAndRestore(t *testing.T) {
 	if err := c.DataArchive(ctx, "nope", &bytes.Buffer{}); !apps.IsNotFound(err) {
 		t.Errorf("unknown app: %v", err)
 	}
+}
+
+// Two restores back to back: the data the first one replaced goes while
+// the second is already writing its restore/, and that must neither break
+// the second nor swap in a part of it (#147 re-check M-a).
+func TestTwoRestoresBackToBack(t *testing.T) {
+	e := start(t, t.TempDir(), nil)
+	ctx := context.Background()
+	if _, err := e.w.RunVersion(ctx, "shop", "v1", keyed("k")); err != nil {
+		t.Fatal(err)
+	}
+	files := e.w.dataFiles("shop")
+	copyOf := func(content string) []byte {
+		os.RemoveAll(filepath.Join(files, "db"))
+		os.MkdirAll(filepath.Join(files, "db"), 0o755)
+		for i := range 50 {
+			os.WriteFile(filepath.Join(files, "db", "f"+strings.Repeat("x", i)), []byte(content), 0o600)
+		}
+		var b bytes.Buffer
+		if err := e.w.PackData(ctx, "shop", &b); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	first, second := copyOf("first"), copyOf("second")
+	os.WriteFile(filepath.Join(files, "now"), []byte("now"), 0o600)
+
+	gate := make(chan struct{})
+	e.rt.mu.Lock()
+	e.rt.dropGate = gate
+	e.rt.mu.Unlock()
+	if _, err := e.w.RestoreData(ctx, "shop", bytes.NewReader(first)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the first restore's versions", func() bool { return e.rt.running(containerName("shop", "v1")) })
+	// The second restore lets the first one's removal run halfway through
+	// its own stream, and goes on once it is done.
+	var once sync.Once
+	r := &midReader{r: bytes.NewReader(second), at: len(second) / 2, fn: func() {
+		once.Do(func() {
+			close(gate)
+			waitFor(t, "the first removal", func() bool {
+				e.rt.mu.Lock()
+				defer e.rt.mu.Unlock()
+				return len(e.rt.dropped) >= 1
+			})
+		})
+	}}
+	d, err := e.w.RestoreData(ctx, "shop", r)
+	if err != nil || d.State != apps.DataReady {
+		t.Fatalf("second restore: %+v %v", d, err)
+	}
+	for i := range 50 {
+		if data, _ := os.ReadFile(filepath.Join(files, "db", "f"+strings.Repeat("x", i))); string(data) != "second" {
+			t.Fatalf("file %d after the second restore: %q", i, data)
+		}
+	}
+	waitFor(t, "both removals", func() bool {
+		e.rt.mu.Lock()
+		defer e.rt.mu.Unlock()
+		return len(e.rt.dropped) == 2
+	})
+	left, _ := os.ReadDir(e.w.dataDir("shop"))
+	if len(left) != 1 || left[0].Name() != "files" {
+		t.Errorf("left in the app's folder: %v", left)
+	}
+}
+
+// midReader calls fn once the reading reaches at.
+type midReader struct {
+	r  io.Reader
+	at int
+	n  int
+	fn func()
+}
+
+func (m *midReader) Read(p []byte) (int, error) {
+	if m.n < m.at && m.n+len(p) > m.at {
+		p = p[:m.at-m.n]
+	}
+	if m.n == m.at {
+		m.fn()
+	}
+	n, err := m.r.Read(p)
+	m.n += n
+	return n, err
 }

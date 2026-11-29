@@ -654,7 +654,7 @@ func (u *unpacker) finish() error {
 // Swap puts the restored data in place in the app's folder appDir:
 // restore/ becomes files/, the old files/ becomes old-<time>. It returns
 // right after the renames, however much data there is; the old folder is
-// removed by Clean (or Repair) afterwards, while the app runs again. No
+// removed by Drop (or Repair) afterwards, while the app runs again. No
 // version of the app may run during the swap (its /data is files/ as it
 // was when it started).
 func Swap(appDir string) error {
@@ -674,15 +674,33 @@ func Swap(appDir string) error {
 	return nil
 }
 
-// Clean removes what an earlier restore or swap left in appDir.
+// Clean removes what an earlier restore or swap left in appDir. Only when
+// nothing else works on the folder (Repair, at the start of the service).
 func Clean(appDir string) error {
+	return remove(appDir, func(name string) bool { return name == "restore" || strings.HasPrefix(name, "old-") })
+}
+
+// Drop removes the data swaps replaced (old-*) from appDir, never restore/:
+// it runs while the app runs again, and the next restore may already be
+// writing restore/ (#147 re-check M-a).
+func Drop(appDir string) error {
+	return remove(appDir, func(name string) bool { return strings.HasPrefix(name, "old-") })
+}
+
+// RemoveRestore removes what an earlier restore left in restore/ of appDir
+// (only one restore of an app runs at a time).
+func RemoveRestore(appDir string) error {
+	return remove(appDir, func(name string) bool { return name == "restore" })
+}
+
+func remove(appDir string, which func(string) bool) error {
 	entries, err := os.ReadDir(appDir)
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, e := range entries {
-		if e.Name() == "restore" || strings.HasPrefix(e.Name(), "old-") {
+		if which(e.Name()) {
 			errs = append(errs, os.RemoveAll(path.Join(appDir, e.Name())))
 		}
 	}

@@ -37,6 +37,7 @@ const (
 	dataOpUnpack  = "unpack"
 	dataOpSwap    = "swap"
 	dataOpRepair  = "repair"
+	dataOpDrop    = "drop"
 )
 
 // dataTimeout bounds one operation.
@@ -54,7 +55,7 @@ func (a *Agent) handleData(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch op {
-	case dataOpPrepare, dataOpPack, dataOpUnpack, dataOpSwap, dataOpRepair:
+	case dataOpPrepare, dataOpPack, dataOpUnpack, dataOpSwap, dataOpRepair, dataOpDrop:
 	default:
 		writeError(rw, errorf(statusBadRequest, "unknown operation"))
 		return

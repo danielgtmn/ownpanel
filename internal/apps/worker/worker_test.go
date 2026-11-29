@@ -50,6 +50,10 @@ type fakeRuntime struct {
 	sweeps [][]string
 	// prepared and swaps are the data folders given to apps and swapped.
 	prepared, swaps, repaired []string
+	// dropped are the folders DropData ran on; with dropGate set, DropData
+	// waits for it to close first.
+	dropped  []string
+	dropGate chan struct{}
 }
 
 type fakeContainer struct {
@@ -217,6 +221,20 @@ func (f *fakeRuntime) SwapData(_ context.Context, dir string) error {
 		return errors.New("swapped while a version runs")
 	}
 	return appdata.Swap(dir)
+}
+
+func (f *fakeRuntime) DropData(_ context.Context, dir string) error {
+	f.mu.Lock()
+	gate := f.dropGate
+	f.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	err := appdata.Drop(dir)
+	f.mu.Lock()
+	f.dropped = append(f.dropped, dir)
+	f.mu.Unlock()
+	return err
 }
 
 func (f *fakeRuntime) RepairData(_ context.Context, dir string, _ int64) error {

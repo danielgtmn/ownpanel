@@ -26,3 +26,9 @@ func Prepare(string, int) error { return errLinux }
 
 // Repair is only implemented on Linux.
 func Repair(string, int) error { return errLinux }
+
+// Drop is only implemented on Linux.
+func Drop(string) error { return errLinux }
+
+// RemoveRestore is only implemented on Linux.
+func RemoveRestore(string) error { return errLinux }
