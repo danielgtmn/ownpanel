@@ -17,7 +17,6 @@ const data: AppData = {
   min_limit_bytes: 16 * MB,
   can_restore: true,
 }
-const noop = async () => undefined
 
 describe('stored data of apps', () => {
   it('writes sizes as limits are set', () => {
@@ -47,21 +46,19 @@ describe('stored data of apps', () => {
   })
 
   it('shows use, limit and restore to whoever may', () => {
-    const html = renderToStaticMarkup(withQuery(<AppDataBody site="acme" data={data} onSaved={() => undefined} onRestored={noop} />))
+    const html = renderToStaticMarkup(withQuery(<AppDataBody site="acme" data={data} />))
     expect(html).toContain('12 MB of 1 GB used')
     expect(html).toContain('aria-valuenow="1"')
     expect(html).toContain('Limit in MB')
     expect(html).toContain('Restore from a backup')
     expect(html).toContain('<code>/data</code>')
     const member = renderToStaticMarkup(
-      withQuery(
-        <AppDataBody site="acme" data={{ ...data, can_set_limit: false, can_restore: false }} onSaved={() => undefined} onRestored={noop} />,
-      ),
+      withQuery(<AppDataBody site="acme" data={{ ...data, can_set_limit: false, can_restore: false }} />),
     )
     expect(member).not.toContain('Limit in MB')
     expect(member).not.toContain('Restore from a backup')
     const fresh = renderToStaticMarkup(
-      withQuery(<AppDataBody site="acme" data={{ ...data, state: 'none', used_bytes: 0 }} onSaved={() => undefined} onRestored={noop} />),
+      withQuery(<AppDataBody site="acme" data={{ ...data, state: 'none', used_bytes: 0 }} />),
     )
     expect(fresh).toContain('Nothing stored yet')
   })

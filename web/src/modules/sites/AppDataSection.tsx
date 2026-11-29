@@ -6,7 +6,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
-import { useMutation, useQuery, useQueryClient } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { ErrorState, LoadingState, Section } from '../../shared/ui/index.ts'
 import { usedPercent } from './app.ts'
 import {
@@ -32,7 +32,6 @@ type Props = {
  * (administrators), and getting it back from a backup.
  */
 export function AppDataSection({ site }: Props) {
-  const queryClient = useQueryClient()
   const query = useQuery({
     queryKey: appDataKey(site),
     queryFn: ({ signal }) => getAppData(site, signal),
@@ -48,31 +47,17 @@ export function AppDataSection({ site }: Props) {
       ) : !query.data ? (
         <LoadingState label="Loading the stored data…" />
       ) : (
-        <AppDataBody
-          site={site}
-          data={query.data}
-          onSaved={(d) => queryClient.setQueryData(appDataKey(site), d)}
-          onRestored={async () => {
-            await query.refetch()
-          }}
-        />
+        <AppDataBody site={site} data={query.data} />
       )}
     </Section>
   )
 }
 
-/** What the section shows once the data is known. */
-export function AppDataBody({
-  site,
-  data,
-  onSaved,
-  onRestored,
-}: {
-  site: string
-  data: AppData
-  onSaved: (d: AppData) => void
-  onRestored: () => Promise<void>
-}) {
+/**
+ * What the section shows once the data is known. Changing the limit and
+ * restoring refresh it by themselves (every change does).
+ */
+export function AppDataBody({ site, data }: { site: string; data: AppData }) {
   return (
     <>
       <DataUsage data={data} />
@@ -81,8 +66,8 @@ export function AppDataBody({
           {data.message}
         </p>
       ) : null}
-      {data.can_set_limit ? <LimitForm key={data.limit_bytes} site={site} data={data} onSaved={onSaved} /> : null}
-      {data.can_restore ? <DataBackups site={site} onRestored={onRestored} /> : null}
+      {data.can_set_limit ? <LimitForm key={data.limit_bytes} site={site} data={data} /> : null}
+      {data.can_restore ? <DataBackups site={site} /> : null}
     </>
   )
 }
@@ -138,7 +123,7 @@ function DataUsage({ data }: { data: AppData }) {
   )
 }
 
-function LimitForm({ site, data, onSaved }: { site: string; data: AppData; onSaved: (d: AppData) => void }) {
+function LimitForm({ site, data }: { site: string; data: AppData }) {
   const [text, setText] = useState(String(Math.round(data.limit_bytes / (1 << 20))))
   const [error, setError] = useState<string | null>(null)
   const saveLimit = useMutation({ mutationFn: (bytes: number) => setAppDataLimit(site, bytes) })
@@ -153,7 +138,7 @@ function LimitForm({ site, data, onSaved }: { site: string; data: AppData; onSav
       return
     }
     try {
-      onSaved(await saveLimit.mutateAsync(parsed.bytes))
+      await saveLimit.mutateAsync(parsed.bytes)
       toast.success('The limit of the stored data was changed.')
     } catch (err) {
       setError(errorMessage(err))
@@ -199,7 +184,7 @@ type BackupsState =
   | { kind: 'failed'; message: string }
   | { kind: 'loaded'; data: AppDataBackups }
 
-function DataBackups({ site, onRestored }: { site: string; onRestored: () => Promise<void> }) {
+function DataBackups({ site }: { site: string }) {
   const [state, setState] = useState<BackupsState>({ kind: 'idle' })
   const restore = useMutation({
     mutationFn: (b: AppDataBackup) => restoreAppData(site, b),
@@ -230,7 +215,6 @@ function DataBackups({ site, onRestored }: { site: string; onRestored: () => Pro
     } catch {
       // The toast is already shown (meta.errorToast).
     }
-    await onRestored()
   }
 
   return (
