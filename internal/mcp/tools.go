@@ -36,6 +36,13 @@ type appSettingsInfo struct {
 	HealthPath           string `json:"health_path" jsonschema:"path asked for to see whether a new version answers (any answer from 200 to 399 counts), e.g. / or /health"`
 	HealthTimeoutSeconds int    `json:"health_timeout_seconds" jsonschema:"how long a new version may take to answer before going live is given up and the live version stays (5 to 600)"`
 	Preset               string `json:"preset" jsonschema:"how a source without a Dockerfile is built: astro, nextjs, or empty to recognise it"`
+	Port                 int    `json:"port,omitempty" jsonschema:"port the app listens on; it is also given to the app as PORT. Omit (0) to take the one the app's image declares, else 8080"`
+}
+
+// appSettingsView is appSettingsInfo as shown, with the app's variables.
+type appSettingsView struct {
+	appSettingsInfo
+	Variables []appVariableInfo `json:"variables" jsonschema:"environment variables of the running app (set_site_app_variables); secret values are never shown, only their names"`
 }
 
 type siteInfo struct {
@@ -47,7 +54,7 @@ type siteInfo struct {
 	BackupExcluded         bool             `json:"backup_excluded" jsonschema:"whether the site's versions are left out of backups (set_site_backup_excluded)"`
 	BackupExclusionOffered bool             `json:"backup_exclusion_offered" jsonschema:"whether leaving the site out of backups applies: you may change the site and a backup target backs up sites, or it is left out already"`
 	Kind                   string           `json:"kind" jsonschema:"static (files) or app (a program that keeps running and answers requests)"`
-	App                    *appSettingsInfo `json:"app,omitempty" jsonschema:"settings of an app site"`
+	App                    *appSettingsView `json:"app,omitempty" jsonschema:"settings of an app site"`
 }
 
 type siteOutput struct {
@@ -62,7 +69,9 @@ func siteView(s panel.Site) siteInfo {
 	out := siteInfo{Name: s.Name, Domains: s.Domains, Owner: s.Owner, LiveVersion: s.Current, Versions: []versionInfo{},
 		BackupExcluded: s.BackupExcluded, BackupExclusionOffered: s.BackupExclusionOffered, Kind: s.Kind}
 	if s.App != nil {
-		out.App = &appSettingsInfo{HealthPath: s.App.HealthPath, HealthTimeoutSeconds: s.App.HealthTimeoutSeconds, Preset: s.App.Preset}
+		out.App = &appSettingsView{appSettingsInfo: appSettingsInfo{HealthPath: s.App.HealthPath,
+			HealthTimeoutSeconds: s.App.HealthTimeoutSeconds, Preset: s.App.Preset, Port: s.App.Port},
+			Variables: appVariablesOut(s.App.Variables)}
 	}
 	if out.Domains == nil {
 		out.Domains = []string{}
@@ -153,6 +162,31 @@ type createSiteInput struct {
 	Domains []string         `json:"domains" jsonschema:"domains to serve the site on, e.g. example.com and www.example.com; may be empty. Each domain can belong to only one site and must point at this server through DNS"`
 	Kind    string           `json:"kind,omitempty" jsonschema:"static (default): files are published to it; app: a program built from the site's source (its Dockerfile, or an Astro or Next.js project) that keeps running. Apps exist only when the server can run them"`
 	App     *appSettingsInfo `json:"app,omitempty" jsonschema:"settings of an app site (kind app only); empty fields get their defaults"`
+}
+
+type appVariableInfo struct {
+	Name   string `json:"name"`
+	Value  string `json:"value,omitempty" jsonschema:"empty for secret variables: their values are never shown again"`
+	Secret bool   `json:"secret"`
+}
+
+func appVariablesOut(in []panel.AppVariable) []appVariableInfo {
+	out := make([]appVariableInfo, 0, len(in))
+	for _, v := range in {
+		out = append(out, appVariableInfo{Name: v.Name, Value: v.Value, Secret: v.Secret})
+	}
+	return out
+}
+
+type appVariableInput struct {
+	Name   string  `json:"name" jsonschema:"upper-case letters, digits and _, e.g. API_URL; PORT, HOSTNAME, HOME, PATH and names starting with LD_ or OWNPANEL_ are set by the server"`
+	Value  *string `json:"value,omitempty" jsonschema:"one line of text; omit to keep the value the variable has now (secret values need not be given again); a new variable needs one"`
+	Secret bool    `json:"secret,omitempty" jsonschema:"true: the value is stored encrypted, never shown again and hidden in the app's output (at least 4 characters)"`
+}
+
+type setAppVariablesInput struct {
+	Site      string             `json:"site" jsonschema:"name of an app site"`
+	Variables []appVariableInput `json:"variables" jsonschema:"the complete list: variables left out are removed"`
 }
 
 type appSettingsInput struct {
@@ -299,7 +333,7 @@ func newServer(p *panel.Service, version string) *sdk.Server {
 		case "app":
 			var set panel.AppSettings
 			if in.App != nil {
-				set = panel.AppSettings{HealthPath: in.App.HealthPath, HealthTimeoutSeconds: in.App.HealthTimeoutSeconds, Preset: in.App.Preset}
+				set = panel.AppSettings{HealthPath: in.App.HealthPath, HealthTimeoutSeconds: in.App.HealthTimeoutSeconds, Preset: in.App.Preset, Port: in.App.Port}
 			}
 			site, err := p.CreateAppSite(ctx, c.actor, in.Name, in.Domains, set)
 			return siteOutput{siteView(site)}, err
@@ -314,13 +348,33 @@ func newServer(p *panel.Service, version string) *sdk.Server {
 		Name:  "set_site_app_settings",
 		Title: "Change the settings of an app site",
 		Description: "Set how a site that runs as an app is checked when a new version goes live (health_path, " +
-			"health_timeout_seconds) and how a source without a Dockerfile is built (preset). Every field is " +
-			"replaced; empty ones get their defaults. A new check reaches the running version without a restart. " +
+			"health_timeout_seconds), how a source without a Dockerfile is built (preset) and the port it listens on " +
+			"(port). Every field is replaced; empty ones get their defaults. A new check reaches the running version " +
+			"without a restart. A new port restarts the live version without downtime: it starts again next to the " +
+			"running one and visitors move once it answers; if it does not, nothing is changed and the error says why. " +
 			"Returns the site.",
 		Annotations: annotations("Change the settings of an app site", false, true, true),
 	}, func(ctx context.Context, c call, in appSettingsInput) (siteOutput, error) {
 		site, err := p.SetSiteAppSettings(ctx, c.actor, in.Site, panel.AppSettings{HealthPath: in.HealthPath,
-			HealthTimeoutSeconds: in.HealthTimeoutSeconds, Preset: in.Preset})
+			HealthTimeoutSeconds: in.HealthTimeoutSeconds, Preset: in.Preset, Port: in.Port})
+		return siteOutput{siteView(site)}, err
+	})
+
+	add(s, &sdk.Tool{
+		Name:  "set_site_app_variables",
+		Title: "Change the variables of an app",
+		Description: "Replace the environment variables a site that runs as an app gets while it runs (not those of " +
+			"its build): the complete list, variables left out are removed; omit a value to keep the current one. " +
+			"Secret values are stored encrypted, never shown again and hidden in the app's output. The live version " +
+			"restarts without downtime: it starts again with the new variables next to the running one and visitors " +
+			"move once it answers; if it does not, nothing is changed and the error says why. Returns the site.",
+		Annotations: annotations("Change the variables of an app", false, true, true),
+	}, func(ctx context.Context, c call, in setAppVariablesInput) (siteOutput, error) {
+		vars := make([]panel.AppVariableInput, 0, len(in.Variables))
+		for _, v := range in.Variables {
+			vars = append(vars, panel.AppVariableInput{Name: v.Name, Value: v.Value, Secret: v.Secret})
+		}
+		site, err := p.SetSiteAppVariables(ctx, c.actor, in.Site, vars)
 		return siteOutput{siteView(site)}, err
 	})
 

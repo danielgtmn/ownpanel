@@ -1,0 +1,577 @@
+package panel
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/danielgtmn/ownpanel/internal/apps"
+	"github.com/danielgtmn/ownpanel/internal/store"
+)
+
+// Settings of a running app (#144): the port it listens on and its
+// environment variables, next to the health check of #143. They are not
+// the build's variables (buildsettings.go): these reach the running app
+// only.
+//
+// Variables are stored sealed as a whole (appVariablesPurpose). The values
+// of secret ones are never shown again, to anyone; they are passed to the
+// app service as Spec.Secrets, which blanks them out of the app's log, and
+// they never appear in the panel's log, activity entries, errors or
+// answers.
+//
+// Changing what the app runs with (port or variables) never stops the
+// live version without a healthy replacement: the live version's image is
+// started a second time under a new name in the app service (an instance,
+// appInstanceName) with the new settings, next to the old one, and goes
+// through the same steps as a version going live (makeAppLive): health
+// check, then the web server is switched, then the old one drains and is
+// let go. The new settings are stored only once the new instance serves,
+// in one transaction with its name and address; if it does not become
+// healthy the old settings stay, the old instance keeps serving, and the
+// answer says why. Changing only the health check or the kind of app
+// restarts nothing.
+
+// appVariablesPurpose is the purpose of the sealed variables. It is part
+// of the stored format: never change it.
+const appVariablesPurpose = "ownpanel app variables"
+
+// Limits of an app's variables (within those of apps.Spec).
+const (
+	MaxAppVariables      = 50
+	MaxAppVariableBytes  = apps.MaxEnvValueBytes
+	MaxAppVariablesBytes = 128 << 10
+)
+
+// AppVariable is an environment variable of a running app as shown. Value
+// is empty for secret ones: it is never shown again.
+type AppVariable struct {
+	Name   string `json:"name"`
+	Value  string `json:"value,omitempty"`
+	Secret bool   `json:"secret"`
+}
+
+// AppVariableInput is a variable to save. Value nil keeps the value the
+// variable of the same name has now (so secret values need not be entered
+// again); a new variable needs a value.
+type AppVariableInput struct {
+	Name   string  `json:"name"`
+	Value  *string `json:"value"`
+	Secret bool    `json:"secret"`
+}
+
+// String keeps values out of logs.
+func (v AppVariableInput) String() string { return v.Name }
+
+// GoString is String.
+func (v AppVariableInput) GoString() string { return "AppVariableInput{" + v.Name + "}" }
+
+// appVar is a variable as sealed.
+type appVar struct {
+	Name   string `json:"name"`
+	Value  string `json:"value"`
+	Secret bool   `json:"secret"`
+}
+
+// String keeps values out of logs.
+func (v appVar) String() string { return v.Name }
+
+// GoString is String.
+func (v appVar) GoString() string { return "appVar{" + v.Name + "}" }
+
+// appEnv is what the panel gives a running app on top of its image: the
+// port (0: the image's) and the variables.
+type appEnv struct {
+	Port int
+	Vars []appVar
+}
+
+// String keeps values out of logs.
+func (e appEnv) String() string {
+	return fmt.Sprintf("app env (port %d, %d variables)", e.Port, len(e.Vars))
+}
+
+// GoString is String.
+func (e appEnv) GoString() string { return e.String() }
+
+// maps are the variables as apps.Spec takes them. With a port of its own
+// the app is also told it in PORT (the presets listen on it).
+func (e appEnv) maps() (env, secrets map[string]string) {
+	put := func(m *map[string]string, k, v string) {
+		if *m == nil {
+			*m = map[string]string{}
+		}
+		(*m)[k] = v
+	}
+	for _, v := range e.Vars {
+		if v.Secret {
+			put(&secrets, v.Name, v.Value)
+		} else {
+			put(&env, v.Name, v.Value)
+		}
+	}
+	if e.Port > 0 {
+		put(&env, "PORT", strconv.Itoa(e.Port))
+	}
+	return env, secrets
+}
+
+// secretValues are the values to blank out of anything shown.
+func (e appEnv) secretValues() []string {
+	var out []string
+	for _, v := range e.Vars {
+		if v.Secret {
+			out = append(out, v.Value)
+		}
+	}
+	return out
+}
+
+// sameRun tells whether two envs make the same container.
+func (e appEnv) sameRun(o appEnv) bool {
+	if e.Port != o.Port || len(e.Vars) != len(o.Vars) {
+		return false
+	}
+	a := map[string]appVar{}
+	for _, v := range e.Vars {
+		a[v.Name] = v
+	}
+	for _, v := range o.Vars {
+		if a[v.Name] != v {
+			return false
+		}
+	}
+	return true
+}
+
+// deniedAppEnv are names an app's variable cannot have: PORT is the
+// port setting; HOSTNAME, HOME and container are set by the container
+// runtime; PATH and the dynamic linker's variables would change which
+// program of the image starts, invisibly; OWNPANEL_* is the panel's.
+var (
+	deniedAppEnv         = map[string]bool{"PORT": true, "HOSTNAME": true, "HOME": true, "PATH": true, "container": true, "GCONV_PATH": true}
+	deniedAppEnvPrefixes = []string{"LD_", "OWNPANEL_"}
+)
+
+// appVariableName checks a variable's name: upper-case letters, digits
+// and _, not starting with a digit, not one kept for others.
+func appVariableName(name string) error {
+	if name == "" {
+		return errorf(Invalid, "every variable needs a name")
+	}
+	if len(name) > apps.MaxEnvNameBytes {
+		return errorf(Invalid, "the name of a variable is longer than %d characters", apps.MaxEnvNameBytes)
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c >= 'A' && c <= 'Z', c == '_':
+		case c >= '0' && c <= '9' && i > 0:
+		default:
+			return errorf(Invalid, "%s: a variable's name uses upper-case letters, digits and _ only, not starting with a digit", plainText(name, 64))
+		}
+	}
+	if name == "PORT" {
+		return errorf(Invalid, "PORT is set by the panel: set the port the app listens on in its settings instead")
+	}
+	if deniedAppEnv[name] {
+		return errorf(Invalid, "%s is set by the server for every app and cannot be changed", name)
+	}
+	for _, p := range deniedAppEnvPrefixes {
+		if strings.HasPrefix(name, p) {
+			return errorf(Invalid, "%s: names starting with %s are kept for the server", name, p)
+		}
+	}
+	return nil
+}
+
+// cleanAppVariables checks the variables to save; a variable without a
+// value keeps the value of the stored one of the same name. Messages name
+// variables, never values.
+func cleanAppVariables(in []AppVariableInput, old []appVar) ([]appVar, error) {
+	if len(in) > MaxAppVariables {
+		return nil, errorf(Invalid, "an app can have at most %d variables", MaxAppVariables)
+	}
+	had := map[string]appVar{}
+	for _, v := range old {
+		had[v.Name] = v
+	}
+	seen := map[string]bool{}
+	total := 0
+	out := make([]appVar, 0, len(in))
+	for _, v := range in {
+		if err := appVariableName(v.Name); err != nil {
+			return nil, err
+		}
+		if seen[v.Name] {
+			return nil, errorf(Invalid, "%s is there twice", v.Name)
+		}
+		seen[v.Name] = true
+		av := appVar{Name: v.Name, Secret: v.Secret}
+		switch {
+		case v.Value != nil:
+			av.Value = *v.Value
+		case had[v.Name].Name != "":
+			av.Value = had[v.Name].Value
+		default:
+			return nil, errorf(Invalid, "enter a value for %s", v.Name)
+		}
+		switch {
+		case len(av.Value) > MaxAppVariableBytes:
+			return nil, errorf(Invalid, "the value of %s is longer than %d KB", v.Name, MaxAppVariableBytes>>10)
+		case !utf8.ValidString(av.Value) || strings.ContainsAny(av.Value, "\x00\r\n"):
+			return nil, errorf(Invalid, "the value of %s must be one line of text", v.Name)
+		case av.Secret && len(av.Value) < apps.MinSecretMask:
+			return nil, errorf(Invalid, "%s: a secret value needs at least %d characters", v.Name, apps.MinSecretMask)
+		}
+		total += len(av.Name) + len(av.Value)
+		out = append(out, av)
+	}
+	if total > MaxAppVariablesBytes {
+		return nil, errorf(Invalid, "the variables are larger than %d KB together", MaxAppVariablesBytes>>10)
+	}
+	return out, nil
+}
+
+// appEnvOf unseals what is stored for a site.
+func (s *Service) appEnvOf(row store.AppEnv) (appEnv, error) {
+	out := appEnv{Port: row.Port}
+	if len(row.Variables) == 0 {
+		return out, nil
+	}
+	if s.secrets == nil {
+		return appEnv{}, errorf(Internal, "no secret key configured; the app's variables cannot be read")
+	}
+	raw, err := s.secrets.Open(row.Variables, appVariablesPurpose)
+	if err != nil {
+		return appEnv{}, errorf(Conflict, "the app's variables cannot be read because the server's secret key has changed; enter them again")
+	}
+	if err := json.Unmarshal(raw, &out.Vars); err != nil {
+		return appEnv{}, errorf(Internal, "the app's variables are damaged; enter them again")
+	}
+	return out, nil
+}
+
+// loadAppEnv reads and unseals what a site's versions run with.
+func (s *Service) loadAppEnv(ctx context.Context, site string) (store.AppEnv, appEnv, error) {
+	row, err := s.store.AppEnv(ctx, site)
+	if err != nil {
+		return store.AppEnv{}, appEnv{}, storeError(err)
+	}
+	env, err := s.appEnvOf(row)
+	return row, env, err
+}
+
+// sealAppVars seals variables for the store (nil for none).
+func (s *Service) sealAppVars(vars []appVar) ([]byte, error) {
+	if len(vars) == 0 {
+		return nil, nil
+	}
+	if s.secrets == nil {
+		return nil, errorf(Internal, "no secret key configured; variables cannot be stored")
+	}
+	raw, err := json.Marshal(vars)
+	if err != nil {
+		return nil, newError(Internal, err)
+	}
+	return s.secrets.Seal(raw, appVariablesPurpose), nil
+}
+
+// appVariablesView shows variables: secret values never.
+func appVariablesView(vars []appVar) []AppVariable {
+	out := make([]AppVariable, 0, len(vars))
+	for _, v := range vars {
+		av := AppVariable{Name: v.Name, Secret: v.Secret}
+		if !v.Secret {
+			av.Value = v.Value
+		}
+		out = append(out, av)
+	}
+	return out
+}
+
+// appInstanceSep marks the name of a version started again with new
+// settings: "<version>-s<n>". Release ids of apps end in hex digits
+// (deploy.NewReleaseID), so no version is named like that.
+const appInstanceSep = "-s"
+
+// appInstanceName is the n-th name for running version again.
+func appInstanceName(version string, n int) string {
+	return version + appInstanceSep + strconv.Itoa(n)
+}
+
+// appReleaseOf is the version an instance name runs.
+func appReleaseOf(instance string) string {
+	i := strings.LastIndex(instance, appInstanceSep)
+	if i <= 0 || i+len(appInstanceSep) == len(instance) {
+		return instance
+	}
+	for _, c := range instance[i+len(appInstanceSep):] {
+		if c < '0' || c > '9' {
+			return instance
+		}
+	}
+	return instance[:i]
+}
+
+// liveInstanceOf is the name the live version cur runs under, given the
+// stored instance name.
+func liveInstanceOf(cur, stored string) string {
+	if cur != "" && stored != "" && appReleaseOf(stored) == cur {
+		return stored
+	}
+	return cur
+}
+
+// appLiveInstance is the name the live version of a site runs under in
+// the app service ("" without a live version).
+func (s *Service) appLiveInstance(ctx context.Context, site string) (string, error) {
+	cur := s.deploys.Current(site)
+	if cur == "" {
+		return "", nil
+	}
+	row, err := s.store.AppEnv(ctx, site)
+	if err != nil {
+		return "", err
+	}
+	return liveInstanceOf(cur, row.Instance), nil
+}
+
+// appLiveInstances is appLiveInstance for several sites (one query).
+func (s *Service) appLiveInstances(ctx context.Context, sites []string) map[string]string {
+	out := map[string]string{}
+	rows, err := s.store.AppEnvs(ctx, sites)
+	if err != nil {
+		slog.Warn("reading how apps run", "err", err)
+	}
+	for _, site := range sites {
+		out[site] = liveInstanceOf(s.deploys.Current(site), rows[site].Instance)
+	}
+	return out
+}
+
+// SetSiteAppVariables replaces the variables of an app site's running
+// versions and restarts the live one with them, without downtime (see the
+// top of this file).
+func (s *Service) SetSiteAppVariables(ctx context.Context, a Actor, name string, in []AppVariableInput) (Site, error) {
+	site, err := s.visibleSite(ctx, a, name)
+	if err != nil {
+		return Site{}, err
+	}
+	if err := needWrite(a); err != nil {
+		return Site{}, err
+	}
+	if site.Kind != store.SiteKindApp {
+		return Site{}, errorf(NotFound, "app not found: this site does not run as an app")
+	}
+	set, err := s.store.SiteApp(ctx, site.Name)
+	if err != nil {
+		return Site{}, storeError(err)
+	}
+	if err := s.applyAppSettings(ctx, a, site.Name, set, func(have appEnv) (appEnv, error) {
+		vars, err := cleanAppVariables(in, have.Vars)
+		if err != nil {
+			return appEnv{}, err
+		}
+		return appEnv{Port: have.Port, Vars: vars}, nil
+	}); err != nil {
+		return Site{}, err
+	}
+	return s.Site(ctx, a, site.Name)
+}
+
+// applyAppSettings stores new settings of an app site; next gives the new
+// port and variables from the stored ones. When they change what the live
+// version runs with, it is started again with them first (see the top of
+// this file); nothing is stored when that fails.
+func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, set store.SiteApp, next func(appEnv) (appEnv, error)) error {
+	// Not left half done when the caller goes away.
+	ctx = context.WithoutCancel(ctx)
+	unlock := s.appLock(site)
+	defer unlock()
+	oldSet, err := s.store.SiteApp(ctx, site)
+	if err != nil {
+		return storeError(err)
+	}
+	row, have, err := s.loadAppEnv(ctx, site)
+	if err != nil && KindOf(err) != Conflict {
+		return err
+	}
+	env, err := next(have)
+	if err != nil {
+		return err
+	}
+	sealed, err := s.sealAppVars(env.Vars)
+	if err != nil {
+		return err
+	}
+	change := store.AppSettingsChange{App: &set, Port: env.Port, Variables: sealed, By: a.UserID}
+	detail := appSettingsDetail(set, env)
+	commit := func() error {
+		if err := s.store.CommitAppSettings(ctx, site, change); err != nil {
+			return storeError(err)
+		}
+		s.record(ctx, a, "site.app-settings", site, detail)
+		return nil
+	}
+
+	r := s.appRunner()
+	cur := s.deploys.Current(site)
+	if r == nil || cur == "" {
+		return commit()
+	}
+	inst := liveInstanceOf(cur, row.Instance)
+	v, err := s.store.AppVersion(ctx, site, cur)
+	if err != nil {
+		return commit()
+	}
+	in, err := r.Get(ctx, site, inst)
+	switch {
+	case apps.IsNotFound(err):
+		// The app service does not run it now: the reconcile loop runs it
+		// again with what is stored.
+		return commit()
+	case err != nil && have.sameRun(env):
+		return commit()
+	case err != nil:
+		return errorf(KindOf(appError(err)), "the app could not be started with the new settings, so nothing was changed: %s", errorMessage(appError(err)))
+	case in.Desired == apps.DesiredStopped:
+		// Stopped on purpose: it starts with these settings (RestartApp).
+		return commit()
+	case have.sameRun(env):
+		// Only the health check (or how it is built) changed: no restart.
+		if err := commit(); err != nil {
+			return err
+		}
+		if _, err := r.Run(ctx, site, inst, appSpec(set, v, env)); err != nil {
+			slog.Warn("giving the live version its new health check", "site", site, "err", err)
+		}
+		return nil
+	}
+
+	// Start the live version again with the new settings next to the old
+	// one, then switch, as when a version goes live.
+	n, err := s.store.NextAppRun(ctx, site)
+	if err != nil {
+		return storeError(err)
+	}
+	newInst := appInstanceName(cur, n)
+	s.appSites.mu.Lock()
+	s.appSites.init()
+	s.appSites.switching[site] = newInst
+	s.appSites.mu.Unlock()
+	endSwitch := func() {
+		s.appSites.mu.Lock()
+		if s.appSites.switching[site] == newInst {
+			delete(s.appSites.switching, site)
+		}
+		s.appSites.mu.Unlock()
+	}
+	defer endSwitch()
+	slog.Info("starting the live app version again with new settings", "site", site, "version", cur, "as", newInst)
+	nv := v
+	nv.Version = newInst // the name in the app service
+	started, err := s.startHealthy(ctx, r, site, nv, set, env)
+	if err != nil {
+		endSwitch()
+		s.letGo(ctx, r, site, newInst)
+		msg := apps.MaskSecrets(errorMessage(err), append(env.secretValues(), have.secretValues()...))
+		s.record(ctx, a, "site.app-settings-failed", site, detail)
+		return &Error{Kind: Conflict, Code: CodeAppUnhealthy, Msg: msg + "; the app keeps running with its previous settings, which were kept"}
+	}
+	change.Live, change.Instance, change.Upstream = cur, newInst, started.Upstream
+	s.syncMu.Lock()
+	if err := s.store.CommitAppSettings(ctx, site, change); err != nil {
+		s.syncMu.Unlock()
+		endSwitch()
+		s.letGo(ctx, r, site, newInst)
+		return storeError(err)
+	}
+	err = s.syncLocked(ctx)
+	if err != nil {
+		// The web server still sends visitors to the old instance: put
+		// back what was stored.
+		back := store.AppSettingsChange{App: &oldSet, Port: row.Port, Variables: row.Variables, Live: cur, Instance: row.Instance, Upstream: v.Upstream}
+		if berr := s.store.CommitAppSettings(ctx, site, back); berr != nil {
+			slog.Error("putting back the settings of an app that could not be switched", "site", site, "err", berr)
+		}
+	}
+	s.syncMu.Unlock()
+	if err != nil {
+		slog.Error("switching the web server to an app started with new settings failed", "site", site, "err", err)
+		endSwitch()
+		s.letGo(ctx, r, site, newInst)
+		s.record(ctx, a, "site.app-settings-failed", site, detail)
+		return &Error{Kind: Unavailable, Code: CodeAppUnhealthy, Msg: "the web server could not be switched to the app with the new settings; it keeps running with its previous settings", Err: err}
+	}
+	s.record(ctx, a, "site.app-settings", site, detail)
+	if inst != newInst {
+		s.drain(site, inst)
+	}
+	return nil
+}
+
+// appSettingsDetail is the activity entry of new settings: names, never
+// values.
+func appSettingsDetail(set store.SiteApp, env appEnv) string {
+	port := "from the image"
+	if env.Port > 0 {
+		port = strconv.Itoa(env.Port)
+	}
+	d := fmt.Sprintf("health check %s, wait %d s, kind %s, port %s", set.HealthPath, set.HealthTimeoutSeconds, orAuto(set.Preset), port)
+	var plain, secret []string
+	for _, v := range env.Vars {
+		if v.Secret {
+			secret = append(secret, v.Name)
+		} else {
+			plain = append(plain, v.Name)
+		}
+	}
+	if len(plain) > 0 {
+		d += ", variables " + strings.Join(plain, " ")
+	}
+	if len(secret) > 0 {
+		d += ", secret variables " + strings.Join(secret, " ")
+	}
+	return d
+}
+
+// liveInstanceOrEmpty is appLiveInstance, "" when it cannot be read.
+func (s *Service) liveInstanceOrEmpty(ctx context.Context, site string) string {
+	inst, err := s.appLiveInstance(ctx, site)
+	if err != nil {
+		return ""
+	}
+	return inst
+}
+
+// startLiveWithSettings starts the live version of an app site (stopped
+// by RestartApp) with the settings stored now. Sites that are not app
+// sites of this panel are started as they were.
+func (s *Service) startLiveWithSettings(ctx context.Context, site, inst string) (apps.Instance, error) {
+	r := s.appRunner()
+	st, err := s.store.Site(ctx, site)
+	if r == nil || err != nil || st.Kind != store.SiteKindApp {
+		return s.appControl().Start(ctx, site, inst)
+	}
+	unlock := s.appLock(site)
+	defer unlock()
+	cur := s.deploys.Current(site)
+	set, err := s.store.SiteApp(ctx, site)
+	if err != nil {
+		return apps.Instance{}, storeError(err)
+	}
+	v, err := s.store.AppVersion(ctx, site, cur)
+	if err != nil {
+		return apps.Instance{}, storeError(err)
+	}
+	_, env, err := s.loadAppEnv(ctx, site)
+	if err != nil {
+		return apps.Instance{}, err
+	}
+	return r.Run(ctx, site, inst, appSpec(set, v, env))
+}
