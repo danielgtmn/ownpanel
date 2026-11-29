@@ -342,7 +342,7 @@ func Build(opts Options, sites []Site, redirects ...Redirect) (obj, error) {
 			if !ValidAppUpstream(s.App.Upstream) {
 				return nil, fmt.Errorf("the address %q of the app of site %s is not an app's address", s.App.Upstream, s.Name)
 			}
-			handlers = appHandlers(s.App.Upstream)
+			handlers = appHandlers(s.App.Upstream, false)
 		case s.Live && s.App == nil:
 			handlers = []obj{
 				{"handler": "vars", "root": s.Root},
@@ -615,7 +615,7 @@ func previewHandlers(opts Options, p Preview) []obj {
 			"body":    "This preview is starting. Reload the page in a moment.\n",
 		}}
 	}
-	return append([]obj{gate}, appHandlers(p.App.Upstream)...)
+	return append([]obj{gate}, appHandlers(p.App.Upstream, true)...)
 }
 
 // Limits of requests to apps.
@@ -653,15 +653,25 @@ func orNone(s string) string {
 }
 
 // appHandlers pass a request to an app listening on upstream.
-func appHandlers(upstream string) []obj {
+// With preview, the preview's own cookie (its key) is taken out of the
+// request's cookies, so it reaches neither the app nor its logs; the app's
+// cookies stay.
+func appHandlers(upstream string, preview bool) []obj {
 	p := proxyTo(upstream)
 	t := p["transport"].(obj)
 	t["response_header_timeout"] = AppResponseHeaderTimeout
 	p["stream_close_delay"] = AppStreamCloseDelay
-	p["headers"] = obj{"request": obj{
+	req := obj{
 		"delete": appClientHeaders,
 		"set":    obj{"X-Real-Ip": []string{"{http.request.remote.host}"}},
-	}}
+	}
+	if preview {
+		req["replace"] = obj{"Cookie": []obj{
+			{"search_regexp": `(?:^|;\s*)(?:__Host-)?` + previewCookie + `=[^;]*`, "replace": ""},
+			{"search_regexp": `^;\s*`, "replace": ""},
+		}}
+	}
+	p["headers"] = obj{"request": req}
 	return []obj{
 		{"handler": "request_body", "max_size": AppMaxBody},
 		p,

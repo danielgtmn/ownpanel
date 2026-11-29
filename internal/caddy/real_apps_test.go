@@ -237,6 +237,18 @@ func TestRealCaddyAppPreview(t *testing.T) {
 	if r.Header.Get(AppPreviewKeyHeader) != "" || r.Header.Get(AppPreviewUpstreamHeader) != "" {
 		t.Error("the preview's headers reached the app")
 	}
+	// Only the preview's cookie is taken out of the app's cookies.
+	for sent, want := range map[string]string{
+		"a=1; " + previewCookie + "=" + testKey + "; b=2": "a=1; b=2",
+		previewCookie + "=" + testKey + "; b=2":           "b=2",
+		"a=1; " + previewCookie + "=" + testKey:           "a=1",
+	} {
+		send(t, port, "GET", host, "/", nil, map[string]string{"Cookie": sent})
+		r, _, _ := app.seen()
+		if got := r.Header.Get("Cookie"); got != want {
+			t.Errorf("cookie %q reached the app as %q, want %q", sent, got, want)
+		}
+	}
 	gate.mu.Lock()
 	if gate.body != 0 {
 		t.Errorf("the gate got %d bytes of body", gate.body)
