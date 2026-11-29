@@ -619,8 +619,9 @@ func (pc PutCondition) holds(exists bool, etag, stag string) bool {
 
 // PutDAVObject stores data (checked by the caller, described by info) as
 // the object name of collection c, creating or replacing it. It returns
-// the stored object and whether it was created.
-func (s *Store) PutDAVObject(ctx context.Context, c DAVCollection, name string, data []byte, info davobj.Info, cond PutCondition) (DAVObject, bool, error) {
+// the stored object and whether it was created. jobs (scheduling jobs the
+// change causes, G5b) are written in the same transaction.
+func (s *Store) PutDAVObject(ctx context.Context, c DAVCollection, name string, data []byte, info davobj.Info, cond PutCondition, jobs ...SchedJob) (DAVObject, bool, error) {
 	var obj DAVObject
 	if !ValidDAVName(name) {
 		return obj, false, ErrInvalidDAVName
@@ -731,14 +732,14 @@ func (s *Store) PutDAVObject(ctx context.Context, c DAVCollection, name string, 
 			return err
 		}
 		obj = o.object(epoch)
-		return nil
+		return s.insertSchedJobs(ctx, tx, ch, jobs)
 	})
 	return obj, created, err
 }
 
 // DeleteDAVObject deletes an object (if cond holds) and records the
-// deletion for sync.
-func (s *Store) DeleteDAVObject(ctx context.Context, c DAVCollection, name string, cond PutCondition) error {
+// deletion for sync. jobs are written in the same transaction.
+func (s *Store) DeleteDAVObject(ctx context.Context, c DAVCollection, name string, cond PutCondition, jobs ...SchedJob) error {
 	id := c.StorageID
 	if err := checkID(id); err != nil {
 		return err
@@ -776,6 +777,9 @@ func (s *Store) DeleteDAVObject(ctx context.Context, c DAVCollection, name strin
 			return err
 		}
 		if err := addUsage(ctx, tx, id, -o.Size-DAVObjectOverhead+int64(1-trimmed)*DAVDeletionOverhead, 0); err != nil {
+			return err
+		}
+		if err := s.insertSchedJobs(ctx, tx, ch, jobs); err != nil {
 			return err
 		}
 		return s.trashFile(ch, filepath.Join(s.collectionDir(id, c.ID), o.File), id)

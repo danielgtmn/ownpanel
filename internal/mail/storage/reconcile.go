@@ -273,6 +273,11 @@ func (s *Store) DeleteMailbox(ctx context.Context, id string) error {
 			func() (int64, error) { return tx.sieveReplies.DeleteWhere(ctx, ablage.Eq("storage_id", id)) },
 			func() (int64, error) { return tx.sieveDuplicates.DeleteWhere(ctx, ablage.Eq("storage_id", id)) },
 			func() (int64, error) { return tx.accountPrefs.DeleteWhere(ctx, ablage.Eq("id", id)) },
+			// Scheduling jobs of its events or its answers (G5b); jobs that
+			// only deliver to it find it gone when they run.
+			func() (int64, error) {
+				return tx.schedJobs.DeleteWhere(ctx, ablage.Or(ablage.Eq("organiser_sid", id), ablage.Eq("source_sid", id)))
+			},
 			func() (int64, error) { return tx.sendLog.DeleteWhere(ctx, ablage.In("key", mailboxSendKeys(id)...)) },
 		} {
 			if _, err := del(); err != nil {
