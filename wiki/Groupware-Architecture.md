@@ -1208,6 +1208,89 @@ know MCP; G6's webmail API is meant to use the same package.
 **Not in G7:** calendar and contact tools (a later step on top of G4b's
 authorisation), filters other than the simple settings, IMAP-style push.
 
+**Built (G7a):** how it turned out, and where it differs from the plan:
+
+- **Packages:** `internal/mail/client` (the mail operations, no MCP or
+  HTTP: mailboxes, folders, search, reading with MIME parsing and HTML
+  turned into text, flags, copy/move, delete, drafts with `Draft`/`Build`
+  for composing, out-of-office), `internal/mail/mcpd` (the endpoint and the
+  17 tools), `internal/mail/msgtext` (header reading with its 1 MB cap and
+  text matching, now shared by IMAP SEARCH and the client). Hooks:
+  `web.Options.MCP`, `server.Options.MCPHandler` (wired in
+  `cmd/ownpaneld/mail.go`), `signin.Checker.CheckToken`,
+  `directory.AppPasswordOwner` and `directory.MayUseAI`.
+- **Sign-in:** `CheckToken` looks the mailbox up by the app password's id
+  and then runs `Check` for that address, so throttle, events and timing
+  are those of IMAP. Anything not of the form `op_…` (the main password
+  above all) fails without hashing. Guessed tokens whose id is unknown
+  count per network under one shared key: 5 per 15 minutes, then `429`.
+  App password ids were already unique across mailboxes in
+  `config.Validate`/`DropInvalid`; nothing had to change there.
+  `DropInvalid` has nothing to drop for the two `NoMCP` flags (plain
+  booleans).
+- **Switches:** a mailbox or domain kept from AI programs answers `403` on
+  `/mcp`. Shared and delegated mailboxes switched off (or in a domain
+  switched off) are invisible to the tools of everyone else, as if there
+  were no grant. Panel side: column `no_mcp` on mailboxes and mail domains
+  (ablage adds it), `may_use_ai` in their views, routes
+  `PUT /api/mail/mailboxes/{id}/may-use-ai` and
+  `PUT /api/mail/domains/{domain}/may-use-ai`, panel MCP tools
+  `set_mailbox_ai_access`/`set_mail_domain_ai_access`, activity
+  `mail.mailbox.may-use-ai`/`mail.domain.may-use-ai`.
+- **Routing:** Caddy passes `/mcp` of the mail host (`MailWebMCPPaths`, a
+  list of its own rather than an entry in `MailWebServicePaths`, because it
+  needs its own route for the 32 MB limit) to the web socket;
+  `/mcp/*` stays in `MailWebBlockedPaths`. The web socket gives `/mcp`
+  32 MB (`web.MaxMCPBodyBytes`), everything else keeps 16 MB.
+- **Ids:** the folder id is the folder's name in unpadded URL-safe base64
+  (names can contain `/`; the storage has no folder id visible outside).
+  Ids are parsed from the right, since addresses may contain `/` too. A
+  renamed folder or one created again (new UIDVALIDITY) makes old ids
+  "not found".
+- **Search:** each call lists the index entries of the folders it covers,
+  sorts them newest first (arrival time, then folder, then UID) and reads
+  messages in that order until 50 match or 256 MB / 10 s are spent; the
+  cursor is the last position looked at. Cheap criteria (dates, unread,
+  flagged) come first and cost nothing. `since`/`before` compare the day a
+  message arrived, as IMAP `SINCE` does. `unread`, `flagged` and
+  `has_attachment` only narrow (no "read only" filter). Very large
+  mailboxes pay for listing and sorting all index entries on every call.
+- **Reading:** text parts up to 200 KB, HTML (up to 4 MB) turned into text
+  with links kept; at most 500 parts, 20 levels deep; attachment names are
+  stripped of paths and control characters. `get_attachment` returns text
+  attachments as a text block, everything else as an embedded resource;
+  over 10 MB is refused. `get_thread` reads headers only, in two rounds,
+  within the same budget as a search.
+- **Untrusted content:** the server instructions and every tool returning
+  mail say it is data; `get_message` text and text attachments are fenced
+  in `<mail-content-<random>>` tags the message cannot guess.
+- **Rights:** as IMAP (write for changes, the own read state with read
+  alone in a shared mailbox, copying out with read). The out-of-office of
+  another mailbox needs the manage right (as on the account page) and is
+  recorded as set by the caller; hand-written filters are never replaced
+  from MCP. `get_message` is not annotated read-only because of
+  `mark_read`.
+- **Deviation:** `delete_messages` on messages already in Trash deletes
+  them for good without `confirm` (like a mail program); only
+  `permanent: true` needs it. The tool is annotated destructive.
+- **Drafts:** `From` defaults to the mailbox's address when the caller may
+  send as it, else the caller's own; other addresses must pass
+  `SendMode`. Header fields are built by the server; line breaks in input
+  become spaces.
+- **Limits:** 600 requests per app password, 1200 per mailbox in 5
+  minutes, 4 at once per mailbox (`429` with `Retry-After`), 1000 ids per
+  call, 50 per page. Tables are bounded at 100 000 entries and refuse new
+  keys when full.
+- **Self-service:** a section "AI programs" with the address, the Claude
+  Code command and a settings snippet for other programs (with an
+  `<app password>` placeholder), or a note when it is turned off
+  (`ai_programs` in `GET /account/api/me`). The list of connected programs
+  comes with G7b's grants; until then app passwords are managed in their
+  own section.
+- **Activity:** nothing new in G7a beyond the existing
+  `mailbox.app-password-used` event; `mailbox.mcp-granted`/`-revoked` come with
+  G7b.
+
 ## G6 — Webmail, web calendar and contacts
 
 Planned in [#30](https://github.com/danielgtmn/ownpanel/issues/30). It runs at
