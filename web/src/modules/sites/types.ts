@@ -68,6 +68,11 @@ export type Site = {
 
 export type Version = {
   id: string
+  /**
+   * "static" (files) or "app". A site keeps the versions of the kind it had
+   * before; they can't be made live. Older panels don't send it.
+   */
+  kind?: 'static' | 'app'
   live: boolean
   /** Published without being made live, and not live since. */
   pending: boolean

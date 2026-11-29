@@ -43,6 +43,9 @@ const (
 	NoticeInvited   = "invited"
 	NoticeChanged   = "changed"
 	NoticeCancelled = "cancelled"
+	// NoticeApproval: a booking of a room or equipment waits for the
+	// reader, who has Write on it, to accept or decline it (G5b-2).
+	NoticeApproval = "approval"
 )
 
 // Notice is what a notification mail says.
@@ -62,6 +65,8 @@ type Notice struct {
 	// Last: the limit of these mails is reached; further changes only show
 	// in the calendar for a while.
 	Last bool
+	// Resource names the room or equipment of a NoticeApproval.
+	Resource string
 }
 
 // NotificationMail builds the notification mail of n.
@@ -80,6 +85,8 @@ func NotificationMail(n Notice, now time.Time) []byte {
 		subj = "Updated invitation: " + sum
 	case NoticeCancelled:
 		subj = "Cancelled: " + sum
+	case NoticeApproval:
+		subj = "Booking request for " + oneLine(n.Resource, 100) + ": " + sum
 	}
 	fmt.Fprintf(&b, "Subject: %s\r\n", mime.QEncoding.Encode("utf-8", subj))
 	fmt.Fprintf(&b, "Date: %s\r\n", now.Format(time.RFC1123Z))
@@ -111,6 +118,8 @@ func noticeText(n Notice) string {
 		fmt.Fprintf(&b, "%s has changed \"%s\".\n", who, sum)
 	case NoticeCancelled:
 		fmt.Fprintf(&b, "%s has cancelled \"%s\".\n", who, sum)
+	case NoticeApproval:
+		fmt.Fprintf(&b, "%s asks to book %s for \"%s\".\n", who, oneLine(n.Resource, 100), sum)
 	default:
 		fmt.Fprintf(&b, "%s invited you to \"%s\".\n", who, sum)
 	}
@@ -131,6 +140,8 @@ func noticeText(n Notice) string {
 	switch n.Kind {
 	case NoticeCancelled:
 		b.WriteString("\nYour calendar shows the event as cancelled. You can delete it there.\n")
+	case NoticeApproval:
+		fmt.Fprintf(&b, "\nThe booking waits for approval. Open the calendar of %s and accept or decline it there.\n", oneLine(n.Resource, 100))
 	default:
 		b.WriteString("\nThe event is in your calendar already. Answer there.\n")
 	}

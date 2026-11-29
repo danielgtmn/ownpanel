@@ -54,6 +54,9 @@ type Runner struct {
 	// Notify delivers a notification mail (NotificationMail) to a mailbox
 	// here; nil sends none.
 	Notify func(ctx context.Context, to *config.Mailbox, msg []byte) error
+
+	// locks serialise bookings per resource (book jobs, G5b-2).
+	locks resourceLocks
 }
 
 func (r *Runner) now() time.Time {
@@ -95,7 +98,14 @@ func (r *Runner) RunOnce(ctx context.Context) (ok bool, err error) {
 
 // Run runs a claimed job to its end, or sends it back to wait after a
 // transient error.
-func (r *Runner) Run(ctx context.Context, job storage.SchedJob) {
+func (r *Runner) Run(ctx context.Context, job storage.SchedJob) { r.run(ctx, job, false) }
+
+// RunInline runs a claimed job for the request handler until ctx ends
+// (BookInline); a job not finished by then goes back to wait, with the
+// results so far, for the worker to go on at once.
+func (r *Runner) RunInline(ctx context.Context, job storage.SchedJob) { r.run(ctx, job, true) }
+
+func (r *Runner) run(ctx context.Context, job storage.SchedJob, inline bool) {
 	var err error
 	switch job.Kind {
 	case storage.SchedDeliver:
@@ -104,10 +114,20 @@ func (r *Runner) Run(ctx context.Context, job storage.SchedJob) {
 		err = r.reply(ctx, &job)
 	case storage.SchedRefresh:
 		err = r.refresh(ctx, &job)
+	case storage.SchedBook:
+		err = r.book(ctx, &job)
 	default:
 		err = fmt.Errorf("%w: unknown kind %q", errPermanent, job.Kind)
 	}
 	if ctx.Err() != nil {
+		if inline {
+			job.State, job.NotBefore = storage.JobPending, time.Time{}
+			sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if err := r.Store.SaveSchedJob(sctx, job, r.now()); err != nil {
+				r.log().Error("mail: calendar scheduling job not saved", "job", job.Seq, "err", err)
+			}
+		}
 		// Shutting down: the lease runs out and the job is claimed again.
 		return
 	}
@@ -153,10 +173,10 @@ func (r *Runner) finish(ctx context.Context, job storage.SchedJob) {
 		return
 	}
 	switch job.Kind {
-	case storage.SchedDeliver:
+	case storage.SchedDeliver, storage.SchedBook:
 		statuses := map[string]string{}
 		for _, rc := range job.Recipients {
-			if rc.Result == StatusInvalidUser || rc.Result == StatusNotDelivered {
+			if rc.Result == StatusInvalidUser || rc.Result == StatusNotDelivered || rc.Result == StatusNoAuthority && job.Kind == storage.SchedBook {
 				statuses[rc.Address] = rc.Result
 			}
 		}
@@ -716,7 +736,13 @@ func (r *Runner) applyReply(ctx context.Context, job storage.SchedJob) (string, 
 	if from == "" || !slices.Contains(Addresses(dir, att), from) {
 		return StatusNotDelivered, nil
 	}
-	objs, err := r.Store.DAVObjectsByUID(ctx, org.StorageID, job.UID)
+	return r.applyReplyTo(ctx, dir, org, job.UID, reply, from, job.ID+"-0.ics")
+}
+
+// applyReplyTo applies reply, the answer of attendee address from, to
+// org's copy of event uid (with a refresh of the other attendees).
+func (r *Runner) applyReplyTo(ctx context.Context, dir *directory.Directory, org *config.Mailbox, uid string, reply *ical.Calendar, from, item string) (string, error) {
+	objs, err := r.Store.DAVObjectsByUID(ctx, org.StorageID, uid)
 	if err != nil {
 		return "", err
 	}
@@ -726,7 +752,7 @@ func (r *Runner) applyReply(ctx context.Context, job storage.SchedJob) (string, 
 	now := r.now()
 	for _, o := range objs {
 		var tried *ical.Calendar
-		err := r.rewrite(ctx, org.StorageID, job.UID, o, func(stored *ical.Calendar) (bool, bool, []storage.SchedJob) {
+		err := r.rewrite(ctx, org.StorageID, uid, o, func(stored *ical.Calendar) (bool, bool, []storage.SchedJob) {
 			tried = nil
 			if a, _ := Organizer(stored); a == "" || !slices.Contains(own, a) {
 				return false, false, nil
@@ -742,7 +768,7 @@ func (r *Runner) applyReply(ctx context.Context, job storage.SchedJob) (string, 
 				return false, false, nil
 			}
 			// Only what was applied shows in the organiser's inbox.
-			tried = replyNotice(stored, applied, from, now)
+			tried = replyNotice(stored, applied, from, replyComment(reply), now)
 			setSentBy(stored, reply, from)
 			return true, true, RefreshJob(dir, org, stored, from)
 		})
@@ -765,7 +791,7 @@ func (r *Runner) applyReply(ctx context.Context, job storage.SchedJob) (string, 
 	if !org.NoSignIn() && notice != nil {
 		data := Encode(notice)
 		if info, _, err := davobj.ParseCalendar(data, nil); err == nil {
-			err := r.Store.AddDAVInboxItem(ctx, org.StorageID, job.ID+"-0.ics", data, info)
+			err := r.Store.AddDAVInboxItem(ctx, org.StorageID, item, data, info)
 			if err != nil && !errors.Is(err, storage.ErrOverQuota) {
 				return "", err
 			}
@@ -774,15 +800,31 @@ func (r *Runner) applyReply(ctx context.Context, job storage.SchedJob) (string, 
 	return StatusSuccess, nil
 }
 
+// replyComment is the COMMENT of a reply (a room's reason for declining,
+// G5b-2), "" when it has none. People's replies are reduced to what
+// identifies the answer (replyBody), so only the server's own carry one.
+func replyComment(reply *ical.Calendar) string {
+	for _, c := range events(reply) {
+		if v := propText(c, ical.PropComment); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 // replyNotice is the REPLY of attendee from as the organiser's inbox
 // shows it: per component of the organiser's event (stored) the reply
 // changed (applied, from applyReply), its time and summary with only that
 // attendee and their answer. nil when none.
-func replyNotice(stored *ical.Calendar, applied []*ical.Component, from string, now time.Time) *ical.Calendar {
+func replyNotice(stored *ical.Calendar, applied []*ical.Component, from, comment string, now time.Time) *ical.Calendar {
 	var comps []*ical.Component
 	for _, c := range applied {
 		if at := attendeeIn(c, from); at != nil {
-			comps = append(comps, replyComp(c, from, partStat(at)))
+			n := replyComp(c, from, partStat(at))
+			if comment != "" {
+				n.Props.SetText(ical.PropComment, comment)
+			}
+			comps = append(comps, n)
 		}
 	}
 	if len(comps) == 0 {

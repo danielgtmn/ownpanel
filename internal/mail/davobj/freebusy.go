@@ -30,6 +30,11 @@ type BusyOptions struct {
 	// objects of one request; BusyPeriods counts it down and stops at 0.
 	// nil: no budget beyond MaxInstances per rule.
 	Budget *int
+	// Unexpanded: a rule that is not expanded (unsafeRule) is busy for its
+	// whole span, from its start to its last possible end (for ever without
+	// UNTIL), instead of giving no busy time. Rooms and equipment use it so
+	// such a rule can never hide a booking.
+	Unexpanded bool
 }
 
 // BusyPeriods returns the busy times of the events of a calendar object
@@ -90,7 +95,17 @@ func BusyPeriods(cal *ical.Calendar, qs, qe time.Time, o BusyOptions) (out []Per
 			tentative = tentative || tent
 		}
 		t, err := timingOf(c, tz)
-		if err != nil || t.open || t.unexpanded {
+		if err != nil || t.open {
+			continue
+		}
+		if t.unexpanded {
+			if o.Unexpanded {
+				end := qe
+				if !t.lastStart.IsZero() && t.lastStart.Add(t.duration()).Before(qe) {
+					end = t.lastStart.Add(t.duration())
+				}
+				add(t.start, end, tentative)
+			}
 			continue
 		}
 		if t.recur == nil {
@@ -100,7 +115,6 @@ func BusyPeriods(cal *ical.Calendar, qs, qe time.Time, o BusyOptions) (out []Per
 			add(t.start, t.end, tentative)
 			continue
 		}
-		d := t.duration()
 		next := t.recur.Iterator()
 		for n := 0; n <= MaxInstances; n++ {
 			v, more := next()
@@ -113,10 +127,66 @@ func BusyPeriods(cal *ical.Calendar, qs, qe time.Time, o BusyOptions) (out []Per
 			if overridden[v.Unix()] {
 				continue
 			}
-			add(v, v.Add(d), tentative)
+			add(v, t.endOf(v), tentative)
 		}
 	}
 	return out, true
+}
+
+// Shape is what decides whether a room or equipment can take an event,
+// beyond its occurrences in a window.
+type Shape struct {
+	// Unexpanded: a component has a rule that is not expanded (sub-daily
+	// with BYHOUR/BYMINUTE/BYSECOND, MINUTELY, SECONDLY).
+	Unexpanded bool
+	// Periods: an RDATE is a PERIOD (an occurrence of its own length).
+	Periods bool
+	// Floating: a date-time without time zone (DTSTART, DTEND, RDATE,
+	// EXDATE, RECURRENCE-ID); dates (all-day) do not count.
+	Floating bool
+	// Longest is the longest single occurrence of any component (master,
+	// overrides, PERIOD RDATEs), wherever it falls.
+	Longest time.Duration
+}
+
+// ShapeOf reads the Shape of the events of cal.
+func ShapeOf(cal *ical.Calendar) (Shape, error) {
+	var s Shape
+	tz := newTZ(cal)
+	for _, c := range cal.Children {
+		if c.Name != CompEvent {
+			continue
+		}
+		t, err := timingOf(c, tz)
+		if err != nil {
+			return s, err
+		}
+		s.Unexpanded = s.Unexpanded || t.unexpanded
+		if d := t.duration(); d > s.Longest {
+			s.Longest = d
+		}
+		for k, e := range t.periodEnds {
+			if d := e.Sub(time.Unix(k, 0)); d > s.Longest {
+				s.Longest = d
+			}
+		}
+		for _, name := range []string{ical.PropDateTimeStart, ical.PropDateTimeEnd, ical.PropRecurrenceDates,
+			ical.PropExceptionDates, ical.PropRecurrenceID} {
+			for _, p := range c.Props.Values(name) {
+				if name == ical.PropRecurrenceDates && (strings.EqualFold(p.Params.Get(ical.ParamValue), "PERIOD") || strings.Contains(p.Value, "/")) {
+					s.Periods = true
+				}
+				vt := strings.ToUpper(p.Params.Get(ical.ParamValue))
+				if vt == "DATE" || vt == "" && len(strings.TrimSpace(p.Value)) == len(dateFormat) {
+					continue
+				}
+				if p.Params.Get(ical.ParamTimezoneID) == "" && !strings.HasSuffix(strings.TrimSpace(strings.Split(p.Value, "/")[0]), "Z") {
+					s.Floating = true
+				}
+			}
+		}
+	}
+	return s, nil
 }
 
 func propValue(c *ical.Component, name string) string {

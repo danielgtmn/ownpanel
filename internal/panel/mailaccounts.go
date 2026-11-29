@@ -311,8 +311,8 @@ func (s *Service) SetMailboxAccount(ctx context.Context, a Actor, id string, in 
 	if err := needMailWrite(a); err != nil {
 		return Mailbox{}, err
 	}
-	if in.AppPasswordsOnly != nil && *in.AppPasswordsOnly && m.Kind == config.KindShared {
-		return Mailbox{}, errorf(Invalid, "nobody signs in to a shared mailbox")
+	if in.AppPasswordsOnly != nil && *in.AppPasswordsOnly && store.NoSignInKind(m.Kind) {
+		return Mailbox{}, errorf(Invalid, "nobody signs in to a shared mailbox or a room or equipment")
 	}
 	next := m
 	if in.DisplayName != nil {
@@ -410,8 +410,8 @@ func (s *Service) CreateAppPassword(ctx context.Context, a Actor, mailboxID stri
 	if err := needMailWrite(a); err != nil {
 		return NewAppPassword{}, err
 	}
-	if m.Kind == config.KindShared {
-		return NewAppPassword{}, errorf(Invalid, "nobody signs in to a shared mailbox: people use it with their own mailbox and its app passwords")
+	if store.NoSignInKind(m.Kind) {
+		return NewAppPassword{}, errorf(Invalid, "nobody signs in to a shared mailbox or a room or equipment: people use it with their own mailbox and its app passwords")
 	}
 	n, err := shortName(name, "app password (the device or program it is for)")
 	if err != nil {

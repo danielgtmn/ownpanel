@@ -1256,7 +1256,7 @@ support.
 
 ## G5b — Scheduling between mailboxes, rooms
 
-Status: **G5b-1a and G5b-1b built** (see "Built (G5b-1a)" and "Built (G5b-1b)"), the rest **design**, reviewed twice against the code of G5a as merged
+Status: **G5b-1a, G5b-1b and G5b-2 built** (see "Built (G5b-1a)", "Built (G5b-1b)" and "Built (G5b-2)"), designed after review twice against the code of G5a as merged
 (`internal/mail/sched/{plan,merge,reply,freebusy}.go`,
 `internal/mail/dav/{schedule,outbox,principals,methods}.go`,
 `internal/mail/storage/dav.go`, `internal/mail/submission/{pipeline,limits}.go`,
@@ -1997,6 +1997,116 @@ setting. Details are visible only to grant holders.
 **From outside:** iMIP to a resource address from outside, or from another
 organisation on this server, is delivered as mail into its INBOX and never
 booked or answered. Answering would send backscatter.
+
+**Built (G5b-2):** how it turned out, and where it differs from the plan
+(built on G5b-1a and G5b-1b):
+
+- **Code:** `config/booking.go` (`KindResource`, `BookingPolicy`,
+  `CheckBooking`, `BookerProblem`, `Effective`, the policy part of
+  `DropInvalid`; `Kinds` in `Status`), `sched/booking.go` (`ResourceCopy`,
+  `MayBook`, `KeepOnlyPartStat`, the book job: `book`, `bookFor`, `decide`,
+  `checkBooking`, approver notices, the per-resource lock),
+  `sched/internal.go` (`InternalPlan.Book`: one `book` job per resource,
+  written before the deliver job), `storage.ClaimSchedJobFor` and
+  `SchedRecipient.Notified`, `dav/schedule.go` (`resourcePut`,
+  `bookInline`), `dav/principals.go` (`calUserType`), panel
+  `resources.go` with `store.Mailbox.Booking` (JSON, bookers by panel
+  mailbox id, mapped to storage ids when pushed).
+- **Who may book:** a shared organiser passes through the acting holder only
+  while that holder still has Write on it. A booker since made a resource,
+  deleted, or in a domain not pushed is left out; when no booker is left,
+  the policy waits for approval instead of opening up (panel and
+  `DropInvalid` alike).
+- **When it books again:** for a resource a reschedule is a change of the
+  time data (`DTSTART`, `DTEND`, `DURATION`, `RRULE`, `RDATE`, `EXDATE`,
+  `RECURRENCE-ID`, `STATUS` of any component, and every `VTIMEZONE` they
+  name, compared whole, so a changed offset, `X-LIC-LOCATION` or Windows
+  name books again even though the text of the times is the same) or
+  inviting it again after a cancellation; a raised `SEQUENCE` alone (a new
+  title) only updates the copy and keeps the resource's answer. An
+  organiser program that reset the resource's `PARTSTAT` with such a change
+  gets the earlier answer applied again.
+- **Shapes declined** (security review): `RDATE;VALUE=PERIOD`, rules that
+  are never expanded (sub-daily with `BYHOUR`/`BYMINUTE`/`BYSECOND`,
+  `MINUTELY`, `SECONDLY`), and floating date-times (all-day dates are read
+  as UTC days). The longest booking is checked for every component (master,
+  overrides, periods) wherever it falls, not only inside the window
+  (`davobj.ShapeOf`).
+- **Existing objects in a resource's calendar:** never-expanded rules are
+  busy for their whole span (`BusyOptions.Unexpanded`), floating times are
+  widened by 14 hours each way like the index. Independently of rooms,
+  `BusyPeriods`, calendar queries and the index now give
+  `RDATE;VALUE=PERIOD` occurrences their own length, and an event with
+  `RDATE`s only counts its `DTSTART`.
+- **Declining:** a whole-request decline is a REPLY `DECLINED` with a
+  `COMMENT` ("Declined: already booked on 2026-12-03 09:30 UTC, … and N
+  more."; the other rules have their own sentence) applied straight to the
+  organiser's copy. The organiser's scheduling inbox (G5b-1b) gets the
+  answer as an item with the `COMMENT` (`replyNotice`), named after the
+  book job; a calendar program shows the reason only if it shows inbox
+  items. A request whose dates all lie in the past is declined. An object
+  of another organiser (or a blocked time) with the same UID declines too
+  (rather than `5.1`).
+- **Booked minutes:** counted per organiser mailbox over the resource's
+  calendars, clipped to the window, the request's own dates included;
+  pending (`NEEDS-ACTION`) bookings count.
+- **Approver notices:** G5b-1b's notification mail (`NoticeApproval`):
+  from the organiser, with `Sender` when a holder booked for a team
+  calendar, to each personal Write holder who has not turned these mails
+  off, under G5b-1b's limits per organiser and reader (`mayNotify`). On top,
+  at most one notice per resource, organiser and event an hour
+  (`booknotice:` marks), recorded with the job's `Notified` before it goes
+  out, so neither a reschedule burst nor a job resumed after the 2 s limit
+  sends twice. No inbox item for approvers: the resource's calendar holds
+  the request.
+- **Holders:** a PUT that would create a booking, or turn a blocked time
+  (an event without `ORGANIZER`) into one, is refused with `403`; events
+  without organiser are stored as they are (blocking a time; they count as
+  busy). Answers by holders go as reply jobs with `SENT-BY` (G5b-1a). Every
+  holder PUT on a resource calendar holds the resource's booking lock until
+  it is stored (at most 10 s wait, then `503`); accepting a booking that
+  waited is checked for collisions (rules aside) and refused with `409`
+  when it now collides.
+- **Cancelled bookings** keep the resource's copy with `STATUS:CANCELLED`
+  (G5b-1a's deliver `CANCEL`); it counts as free.
+- **Inline:** the PUT claims the event's first unfinished job only when it
+  is a `book` job (`ClaimSchedJobFor`); a waiting job of the same event from
+  before leaves the booking to the worker. Book jobs are written with
+  `not_before` 2 s ahead, which keeps the worker (woken by the very commit)
+  away while the request runs them; `ClaimSchedJobFor` ignores it for book
+  jobs. When the 2 s run out, the job goes back to pending with its results
+  and no wait, and the worker is woken; a request that dies leaves the job
+  to the worker after the 2 s. A PUT
+  whose booking changed the organiser's copy answers without ETag.
+- **Directory:** resources were listed already; their vCard keeps the
+  display name whole (no given/family split).
+  `principal-property-search` on `calendar-user-type` matches the value
+  exactly.
+- **Panel:** the kind is offered only when the status lists `resource`
+  (`GET /api/mail/mailbox-kinds`, also used by the web interface). Every
+  `Kind == shared` comparison in `internal/panel` and `internal/store` was
+  reviewed: password, app passwords, "app passwords only", self-service
+  grant events and holding grants treat resources like shared mailboxes
+  (`store.NoSignInKind`); copies of sent mail stay shared only; grants on
+  resources are given in the panel like on shared mailboxes.
+- **Not tested:** real calendar programs (all device rows of the matrix;
+  room pickers certainly, also Apple's `calendarserver-principal-search`,
+  which is not built). Tested: Go tests (`config/booking_test.go`,
+  `sched/booking_test.go`, `davobj/period_test.go`,
+  `dav/booking_security_test.go` (zone-only change, declined shapes,
+  never-expanded and floating blocks, holder acceptance refused),
+  `dav/booking_inbox_test.go` (the reason in the organiser's inbox, the
+  approvers' opt-out), `dav/booking_test.go`: conflicts with series,
+  overrides and `EXDATE`, two bookings at once, bookers including a shared
+  organiser through its holder, window and minute rules, the approval flow,
+  a holder unable to move a booking, invitations from another organisation
+  not answered, free/busy for the organisation; panel, API and MCP
+  permissions and kind gating), web tests, the panel dialogs in a browser
+  (light, dark, 375 px), and end to end against a locally run mail service
+  and panel: a resource created and its rules set in the panel, two
+  overlapping bookings PUT over the web socket with curl, the first
+  accepted and the second declined before the PUTs answered, the room's
+  copy without the description.
 
 ### Client test matrix
 

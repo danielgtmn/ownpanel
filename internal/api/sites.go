@@ -24,6 +24,7 @@ func (s *Server) siteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/sites/{name}/backup-versions", s.siteBackupVersions)
 	mux.HandleFunc("POST /api/sites/{name}/backup-versions/restore", s.restoreSiteVersion)
 	mux.HandleFunc("PUT /api/sites/{name}/backup", s.setSiteBackup)
+	mux.HandleFunc("PUT /api/sites/{name}/kind", s.setSiteKind)
 	mux.HandleFunc("GET "+panel.PreviewPermissionPath, s.previewCertificateAllowed)
 	mux.HandleFunc("PUT /api/sites/{name}/app/settings", s.putSiteAppSettings)
 	mux.HandleFunc("PUT /api/sites/{name}/app/variables", s.putSiteAppVariables)
@@ -109,6 +110,18 @@ func (s *Server) setSiteBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v, err := s.Panel.SetSiteBackupExcluded(r.Context(), actorOf(r), r.PathValue("name"), *body.Excluded)
+	answer(w, http.StatusOK, v, err)
+}
+
+// setSiteKind changes a site between files and app (#216).
+func (s *Server) setSiteKind(w http.ResponseWriter, r *http.Request) {
+	var body panel.SiteKindInput
+	if !decodeJSON(w, r, &body, `{"kind": "app"} or {"kind": "static", "delete_data": true}`) {
+		return
+	}
+	// Removing an app's data may take a while.
+	timeouts.Extend(w)
+	v, err := s.Panel.ChangeSiteKind(r.Context(), actorOf(r), r.PathValue("name"), body)
 	answer(w, http.StatusOK, v, err)
 }
 

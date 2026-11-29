@@ -32,10 +32,12 @@ type Mailbox struct {
 	// Usage is what the mail service reports; nil when it could not be
 	// asked (or is not set up).
 	Usage *MailboxUsage `json:"usage"`
-	// Kind is "personal" or "shared". KeepSentCopy: a shared mailbox keeps
-	// a copy of the mail sent for it.
+	// Kind is "personal", "shared" or "resource" (a room or equipment).
+	// KeepSentCopy: a shared mailbox keeps a copy of the mail sent for it.
 	Kind         string `json:"kind"`
 	KeepSentCopy bool   `json:"keep_sent_copy"`
+	// Booking is the booking policy of a resource; null for other kinds.
+	Booking *ResourceBooking `json:"booking"`
 	// SharedWith are the mailboxes that have access to this one; AccessTo
 	// those this one has access to.
 	SharedWith []MailboxGrant  `json:"shared_with"`
@@ -108,7 +110,7 @@ func mailboxView(m store.Mailbox, usage map[string]config.MailboxStatus) Mailbox
 		QuotaBytes: m.QuotaBytes, SendPerHour: m.SendPerHour, SendPerDay: m.SendPerDay, CreatedAt: m.CreatedAt,
 		DisplayName: m.DisplayName, AppPasswordsOnly: m.AppPasswordsOnly,
 		Kind: m.Kind, KeepSentCopy: m.KeepSentCopy, SharedWith: []MailboxGrant{}, AccessTo: []MailboxAccess{},
-		BackupExcluded: m.BackupExcluded, MayUseAI: !m.NoMCP,
+		BackupExcluded: m.BackupExcluded, MayUseAI: !m.NoMCP, Booking: bookingView(m),
 	}
 	if v.Kind == "" {
 		v.Kind = config.KindPersonal
@@ -319,11 +321,11 @@ func (s *Service) CreateMailbox(ctx context.Context, a Actor, domain string, in 
 	if err != nil {
 		return Mailbox{}, err
 	}
-	shared := kind == config.KindShared
+	shared := store.NoSignInKind(kind)
 	switch {
 	case shared && in.Password != "":
-		return Mailbox{}, errorf(Invalid, "a shared mailbox has no password: people use it with their own mailbox")
-	case !shared && in.KeepSentCopy:
+		return Mailbox{}, errorf(Invalid, "a shared mailbox or a room or equipment has no password: people use it with their own mailbox")
+	case kind != config.KindShared && in.KeepSentCopy:
 		return Mailbox{}, errorf(Invalid, "only shared mailboxes keep copies of the mail sent for them")
 	case !shared:
 		if err := validatePassword(in.Password); err != nil {
@@ -347,6 +349,12 @@ func (s *Service) CreateMailbox(ctx context.Context, a Actor, domain string, in 
 	}
 	m.StorageID, m.Domain, m.LocalPart, m.DisplayName = newStorageID(), md.Domain, l, dn
 	m.Kind, m.KeepSentCopy = kind, in.KeepSentCopy
+	if kind == config.KindResource {
+		if err := s.needResourceKind(ctx); err != nil {
+			return Mailbox{}, err
+		}
+		m.Booking = storedBooking{Type: config.ResourceRoom}.encode()
+	}
 	limit := MaxMailboxesPerUser
 	if a.Admin {
 		limit = 0
@@ -356,8 +364,11 @@ func (s *Service) CreateMailbox(ctx context.Context, a Actor, domain string, in 
 		return Mailbox{}, storeError(err)
 	}
 	detail := limitsDetail(saved)
-	if shared {
+	switch kind {
+	case config.KindShared:
 		detail = "shared; " + detail
+	case config.KindResource:
+		detail = "a room or equipment; " + detail
 	}
 	s.record(ctx, a, "mail.mailbox.create", l+"@"+md.Domain, detail)
 	return mailboxView(saved, nil), s.mailChanged(ctx, md.Domain)
@@ -373,8 +384,8 @@ func (s *Service) SetMailboxPassword(ctx context.Context, a Actor, id string, pa
 	if err := needMailWrite(a); err != nil {
 		return err
 	}
-	if m.Kind == config.KindShared {
-		return errorf(Invalid, "a shared mailbox has no password; make it personal to give it one")
+	if store.NoSignInKind(m.Kind) {
+		return errorf(Invalid, "a shared mailbox or a room or equipment has no password; make it personal to give it one")
 	}
 	if err := validatePassword(password); err != nil {
 		return err

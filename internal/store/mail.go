@@ -70,10 +70,13 @@ type Mailbox struct {
 	AdminPasswordAt         time.Time
 	AdminDisplayNameAt      time.Time
 	AdminAppPasswordsOnlyAt time.Time
-	// Kind is "personal" or "shared" (config.Kind*). KeepSentCopy: shared
-	// mailboxes keep a copy of mail sent for them.
+	// Kind is "personal", "shared" or "resource" (config.Kind*).
+	// KeepSentCopy: shared mailboxes keep a copy of mail sent for them.
+	// Booking is a resource's booking policy as JSON (the panel's form,
+	// bookers by mailbox id); empty for other kinds.
 	Kind         string
 	KeepSentCopy bool
+	Booking      string
 	// AdminGrantsAt is when the panel last changed who has access to the
 	// mailbox (zero: never).
 	AdminGrantsAt time.Time
@@ -371,7 +374,7 @@ func mailboxOf(m mailboxRow) Mailbox {
 		DisplayName: m.DisplayName, AppPasswordsOnly: m.AppPasswordsOnly, Revision: m.Revision,
 		AdminPasswordAt: m.AdminPasswordAt, AdminDisplayNameAt: m.AdminDisplayNameAt,
 		AdminAppPasswordsOnlyAt: m.AdminAppPasswordsOnlyAt, Kind: m.Kind, KeepSentCopy: m.KeepSentCopy,
-		AdminGrantsAt: m.AdminGrantsAt, BackupExcluded: m.BackupExcluded, NoMCP: m.NoMCP}
+		AdminGrantsAt: m.AdminGrantsAt, BackupExcluded: m.BackupExcluded, NoMCP: m.NoMCP, Booking: m.Booking}
 }
 
 func findMailbox(ctx context.Context, r repos, where ablage.Cond) (Mailbox, error) {
@@ -394,6 +397,19 @@ func (s *Store) Mailboxes(ctx context.Context, domain string) ([]Mailbox, error)
 		where = ablage.Eq("domain", domain)
 	}
 	rows, err := s.r.mailboxes.Find(ctx, ablage.Query{Where: where, OrderBy: byCreation})
+	if err != nil {
+		return nil, err
+	}
+	return mailboxesOf(ctx, s.r, rows)
+}
+
+// MailboxesByID returns the mailboxes with the given ids that exist, in
+// the order they were created.
+func (s *Store) MailboxesByID(ctx context.Context, ids ...string) ([]Mailbox, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := s.r.mailboxes.Find(ctx, ablage.Query{Where: ablage.In("id", unique(ids)...), OrderBy: byCreation})
 	if err != nil {
 		return nil, err
 	}
@@ -447,7 +463,7 @@ func (s *Store) CreateMailbox(ctx context.Context, m Mailbox, limit int) (Mailbo
 		}
 		row := mailboxRow{StorageID: m.StorageID, Domain: m.Domain, LocalPart: m.LocalPart, PasswordHash: m.PasswordHash,
 			QuotaBytes: m.QuotaBytes, SendPerHour: m.SendPerHour, SendPerDay: m.SendPerDay, CreatedAt: s.now(),
-			DisplayName: m.DisplayName, Kind: kind, KeepSentCopy: m.KeepSentCopy}
+			DisplayName: m.DisplayName, Kind: kind, KeepSentCopy: m.KeepSentCopy, Booking: m.Booking}
 		if err := r.mailboxes.Create(ctx, &row); err != nil {
 			if !errors.Is(err, ablage.ErrDuplicate) {
 				return err

@@ -106,6 +106,12 @@ func (s *Service) buildMailConfig(ctx context.Context) (*config.Config, error) {
 		return nil, err
 	}
 	grantsOf := configGrants(grants)
+	byID := make(map[string]store.Mailbox, len(mailboxes))
+	for _, m := range mailboxes {
+		if active[m.Domain] {
+			byID[m.ID] = m
+		}
+	}
 	for _, m := range mailboxes {
 		if active[m.Domain] {
 			cm := config.Mailbox{
@@ -118,8 +124,12 @@ func (s *Service) buildMailConfig(ctx context.Context) (*config.Config, error) {
 			}
 			// Personal is pushed as "", so configurations without shared
 			// mailboxes stay as they were.
-			if m.Kind == config.KindShared {
+			switch m.Kind {
+			case config.KindShared:
 				cm.Kind, cm.KeepSentCopy = config.KindShared, m.KeepSentCopy
+			case config.KindResource:
+				// Bookers in domains not pushed are left out (policy).
+				cm.Kind, cm.Booking = config.KindResource, parseBooking(m.Booking).policy(byID)
 			}
 			cfg.Mailboxes = append(cfg.Mailboxes, cm)
 		}

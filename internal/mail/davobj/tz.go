@@ -218,7 +218,16 @@ func (s *tzSet) parseValue(v string, params ical.Params) (t time.Time, date, wid
 // parseList reads the comma-separated dates of RDATE or EXDATE; values
 // that cannot be read are left out (a PERIOD counts by its start).
 func (s *tzSet) parseList(p *ical.Prop) []time.Time {
+	out, _ := s.parsePeriods(p)
+	return out
+}
+
+// parsePeriods is parseList with the ends of PERIOD values (RFC 5545
+// section 3.3.9: start/end or start/duration), by start, for those that
+// have a readable end after their start.
+func (s *tzSet) parsePeriods(p *ical.Prop) ([]time.Time, map[int64]time.Time) {
 	var out []time.Time
+	var ends map[int64]time.Time
 	params := p.Params
 	if strings.EqualFold(params.Get(ical.ParamValue), "PERIOD") {
 		params = ical.Params{}
@@ -229,15 +238,36 @@ func (s *tzSet) parseList(p *ical.Prop) []time.Time {
 		}
 	}
 	for _, v := range strings.Split(p.Value, ",") {
+		endText := ""
 		if i := strings.IndexByte(v, '/'); i >= 0 {
-			v = v[:i]
+			v, endText = v[:i], strings.TrimSpace(v[i+1:])
 		}
-		if t, _, _, err := s.parseValue(strings.TrimSpace(v), params); err == nil {
-			out = append(out, t)
+		t, _, _, err := s.parseValue(strings.TrimSpace(v), params)
+		if err != nil {
+			continue
+		}
+		out = append(out, t)
+		if endText != "" {
+			var end time.Time
+			if strings.HasPrefix(endText, "P") || strings.HasPrefix(endText, "+P") {
+				dp := ical.NewProp(ical.PropDuration)
+				dp.Value = strings.TrimPrefix(endText, "+")
+				if d, err := dp.Duration(); err == nil {
+					end = t.Add(d)
+				}
+			} else if e, _, _, err := s.parseValue(endText, params); err == nil {
+				end = e
+			}
+			if end.After(t) {
+				if ends == nil {
+					ends = map[int64]time.Time{}
+				}
+				ends[t.Unix()] = end
+			}
 		}
 		if len(out) >= MaxInstances {
 			break
 		}
 	}
-	return out
+	return out, ends
 }

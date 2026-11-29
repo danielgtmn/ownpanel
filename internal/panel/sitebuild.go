@@ -583,6 +583,9 @@ func (r *buildRun) publish(ctx context.Context) (BuildResult, error) {
 			return r.end(RunCancelled, "", "cancelled", errorf(Conflict, "the build was cancelled"))
 		case errors.Is(err, deploy.ErrBadArchive), errors.Is(err, errOutputTooLarge):
 			return r.fail(build.ReasonOutput, "the output cannot be published: "+err.Error())
+		case errors.Is(err, errRunsAsApp):
+			// The site became an app while it was built (#216).
+			return r.fail(build.ReasonOutput, "the site runs as an app now, so the files were not published")
 		case KindOf(err) == NotFound || KindOf(err) == Forbidden:
 			res, _ := r.fail(build.ReasonOutput, "the site can no longer be published to")
 			return res, err

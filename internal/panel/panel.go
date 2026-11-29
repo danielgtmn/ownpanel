@@ -400,7 +400,10 @@ type Site struct {
 
 // Version is one kept release of a site.
 type Version struct {
-	ID   string `json:"id"`
+	ID string `json:"id"`
+	// Kind is "static" (files) or "app". A site keeps the versions of the
+	// kind it had before (#216); they cannot be made live.
+	Kind string `json:"kind"`
 	Live bool   `json:"live"`
 	// Pending: published without being made live, and not live since.
 	Pending bool `json:"pending"`
@@ -428,7 +431,7 @@ func (s *Service) view(site store.Site) Site {
 		Kind:             siteKind(site),
 		Current:          s.deploys.Current(site.Name),
 		Releases:         s.deploys.Releases(site.Name),
-		Versions:         s.versionsView(site.Name),
+		Versions:         s.versionsView(site),
 		PreviewAddresses: s.previewsServed(),
 		BackupExcluded:   site.BackupExcluded,
 	}
@@ -725,7 +728,7 @@ func (s *Service) publishVersion(ctx context.Context, a Actor, name string, arch
 		return Publication{}, err
 	}
 	if site.Kind == store.SiteKindApp {
-		return Publication{}, errorf(Conflict, "this site runs as an app: its versions are built from its source, not uploaded as files")
+		return Publication{}, errRunsAsApp
 	}
 	first := s.deploys.Current(site.Name) == ""
 	add, action := s.deploys.Deploy, actionLive
@@ -771,7 +774,17 @@ func (s *Service) MakeLive(ctx context.Context, a Actor, name, release string) (
 	if err := needWrite(a); err != nil {
 		return Site{}, err
 	}
-	if site.Kind == store.SiteKindApp {
+	isApp := site.Kind == store.SiteKindApp
+	target := release
+	if target == "" {
+		target = s.deploys.Previous(site.Name)
+	}
+	// Versions of the kind the site had before stay listed but don't go
+	// live (#216).
+	if s.deploys.HasRelease(site.Name, target) && s.deploys.IsApp(site.Name, target) != isApp {
+		return Site{}, errOtherKind(target, isApp)
+	}
+	if isApp {
 		if err := s.makeAppLive(ctx, a, site, release); err != nil {
 			return Site{}, err
 		}
@@ -780,7 +793,7 @@ func (s *Service) MakeLive(ctx context.Context, a Actor, name, release string) (
 		return v, nil
 	}
 	first := s.deploys.Current(site.Name) == ""
-	id, err := s.deploys.Rollback(site.Name, release)
+	id, err := s.deploys.Rollback(site.Name, target)
 	if err != nil {
 		kind := Internal
 		if errors.Is(err, deploy.ErrNoRelease) {
@@ -836,16 +849,12 @@ func (s *Service) syncLocked(ctx context.Context) error {
 	var sites []caddy.Site
 	for _, site := range all {
 		cs := caddy.Site{
-			Name:    site.Name,
-			Domains: site.Domains,
-			Root:    s.deploys.Root(site.Name),
-			Live:    s.deploys.Current(site.Name) != "",
-			App:     s.caddyApp(site, appRows[site.Name]),
-		}
-		if cs.App != nil {
-			cs.Previews = s.caddyAppPreviews(site.Name, appRows[site.Name])
-		} else {
-			cs.Previews = s.caddyPreviews(site.Name)
+			Name:     site.Name,
+			Domains:  site.Domains,
+			Root:     s.deploys.Root(site.Name),
+			Live:     s.deploys.Current(site.Name) != "",
+			App:      s.caddyApp(site, appRows[site.Name]),
+			Previews: s.sitePreviews(site, appRows[site.Name]),
 		}
 		sites = append(sites, cs)
 	}

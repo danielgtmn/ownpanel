@@ -136,6 +136,73 @@ export function parseTargets(text: string): { targets: string[]; error: string |
   return { targets, error: null }
 }
 
+// ---- rooms and equipment ----
+
+export const BOOKERS_MAX = 100
+export const WINDOW_DAYS_MAX = 730
+export const BOOKING_MINUTES_MAX = 366 * 24 * 60
+export const CAPACITY_MAX = 100000
+
+// The addresses that may book; none means everyone of the organisation.
+export function parseBookers(text: string): { bookers: string[]; error: string | null } {
+  const bookers: string[] = []
+  for (const part of text.split(/[\s,;]+/)) {
+    const value = part.trim().toLowerCase()
+    if (!value) continue
+    if (!ADDRESS.test(value)) return { bookers, error: `${part.trim()} is not an e-mail address.` }
+    if (!bookers.includes(value)) bookers.push(value)
+  }
+  if (bookers.length > BOOKERS_MAX) return { bookers, error: `Enter at most ${BOOKERS_MAX} addresses.` }
+  return { bookers, error: null }
+}
+
+export type BookingNumbers = {
+  windowDays: number | null
+  maxMinutes: number | null
+  maxBookedMinutes: number | null
+  capacity: number | null
+}
+export type BookingErrors = { windowDays?: string; maxMinutes?: string; maxBookedMinutes?: string; capacity?: string }
+
+function between(v: number | null, low: number, high: number): boolean {
+  return v !== null && Number.isInteger(v) && v >= low && v <= high
+}
+
+export function validateBookingNumbers(n: BookingNumbers): BookingErrors {
+  const errors: BookingErrors = {}
+  if (!between(n.windowDays, 1, WINDOW_DAYS_MAX)) errors.windowDays = `Enter a number of days from 1 to ${WINDOW_DAYS_MAX}.`
+  if (!between(n.maxMinutes, 1, BOOKING_MINUTES_MAX)) errors.maxMinutes = 'Enter a number of minutes, at least 1.'
+  if (!between(n.maxBookedMinutes, 1, BOOKING_MINUTES_MAX)) errors.maxBookedMinutes = 'Enter a number of minutes, at least 1.'
+  if (n.capacity !== null && !between(n.capacity, 0, CAPACITY_MAX))
+    errors.capacity = `Enter a number of people from 0 to ${CAPACITY_MAX}, or leave it empty.`
+  return errors
+}
+
+// A duration in minutes in words: 90 is "1 hour 30 minutes".
+export function minutesText(minutes: number): string {
+  const h = Math.floor(minutes / 60)
+  const m = minutes % 60
+  const parts: string[] = []
+  if (h > 0) parts.push(h === 1 ? '1 hour' : `${h} hours`)
+  if (m > 0 || h === 0) parts.push(m === 1 ? '1 minute' : `${m} minutes`)
+  return parts.join(' ')
+}
+
+// The facts shown for a room or equipment.
+export function bookingFacts(mailbox: Pick<Mailbox, 'kind' | 'booking'>): string[] {
+  const b = mailbox.booking
+  if (mailbox.kind !== 'resource' || !b) return []
+  const facts = [
+    b.auto === 'manual' ? 'Bookings wait for approval' : 'Free times are booked at once',
+    b.bookers.length === 0
+      ? 'Everyone of the organisation may book it'
+      : `May be booked by ${addressList(b.bookers.map((x) => x.address))}`,
+    `Up to ${b.window_days} days ahead, at most ${minutesText(b.max_minutes)} at a time`,
+  ]
+  if (b.capacity > 0) facts.push(b.capacity === 1 ? 'For 1 person' : `For ${b.capacity} people`)
+  return facts
+}
+
 export function aliasTitle(alias: Pick<MailAlias, 'catch_all' | 'address' | 'domain'>): string {
   return alias.catch_all ? `All other addresses @${alias.domain}` : alias.address
 }
@@ -333,6 +400,10 @@ export function accessFacts(mailbox: Pick<Mailbox, 'kind' | 'shared_with' | 'acc
   const names = (list: { address: string }[]) => addressList(list.map((entry) => entry.address))
   if (mailbox.kind === 'shared') {
     return [mailbox.shared_with.length === 0 ? 'Nobody has access yet' : `Used by ${names(mailbox.shared_with)}`]
+  }
+  if (mailbox.kind === 'resource') {
+    const approvers = mailbox.shared_with.filter((person) => person.rights.includes('write'))
+    return [approvers.length === 0 ? 'Nobody looks after its bookings yet' : `Bookings looked after by ${names(approvers)}`]
   }
   const facts: string[] = []
   if (mailbox.access_to.length > 0) facts.push(`Has access to ${names(mailbox.access_to)}`)

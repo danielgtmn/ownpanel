@@ -65,6 +65,9 @@ describe('whether AI programs may use a mailbox', () => {
   it('says what the switch does, and when the whole domain is off', () => {
     expect(mailboxAIText(mailbox, true)).toContain('read and organise')
     expect(mailboxAIText(mailbox, false)).toBe('Turned off for every mailbox of example.com.')
+    // Nobody signs in to a room either: no app password of its own.
+    expect(mailboxAIText({ ...mailbox, kind: 'resource' }, true)).toContain('of the people with access')
+    expect(mailboxAIText({ ...mailbox, kind: 'resource' }, true)).not.toContain('app password')
   })
 
   it('shows the mailbox switch on, off, and off for the whole domain', () => {

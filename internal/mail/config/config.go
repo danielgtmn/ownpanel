@@ -184,9 +184,13 @@ type Mailbox struct {
 	DisplayNameSetAt      int64 `json:"display_name_set_at,omitempty"`
 	AppPasswordsOnlySetAt int64 `json:"app_passwords_only_set_at,omitempty"`
 
-	// Kind is KindPersonal ("" too) or KindShared. A shared mailbox has no
-	// password (PasswordHash ""), no app passwords and cannot sign in.
+	// Kind is KindPersonal ("" too), KindShared or KindResource. A shared
+	// mailbox or resource has no password (PasswordHash ""), no app
+	// passwords and cannot sign in.
 	Kind string `json:"kind,omitempty"`
+	// Booking (resources only) says who may book it and how its calendar
+	// answers; nil takes the defaults of a room.
+	Booking *BookingPolicy `json:"booking,omitempty"`
 	// Grants give personal mailboxes of the same organisation rights on
 	// this mailbox (at most MaxGrants): set by the panel for a shared
 	// mailbox, by the person (self-service) for a personal one.
@@ -380,6 +384,13 @@ func (c *Config) Validate() error {
 				return fmt.Errorf("mailbox %s: a grant is not valid: %s", m.Address, p)
 			}
 		}
+		if m.Booking != nil {
+			for _, b := range m.Booking.Bookers {
+				if p := BookerProblem(m, b, byStorage, orgs); p != "" {
+					return fmt.Errorf("mailbox %s: a booker is not valid: %s", m.Address, p)
+				}
+			}
+		}
 	}
 	for _, a := range c.Aliases {
 		_, d, _ := SplitAddress(a.Address)
@@ -480,6 +491,9 @@ func validateMailbox(m Mailbox) error {
 		if m.PasswordHash != "" || len(m.AppPasswords) > 0 || m.AppPasswordsOnly {
 			return fmt.Errorf("mailbox %s: a shared mailbox has no password", m.Address)
 		}
+		if m.KeepSentCopy && !m.Shared() {
+			return fmt.Errorf("mailbox %s: only shared mailboxes keep copies of sent mail", m.Address)
+		}
 	} else {
 		if !passwd.WellFormed(m.PasswordHash) {
 			return fmt.Errorf("mailbox %s: password hash is not an argon2id hash", m.Address)
@@ -490,6 +504,14 @@ func validateMailbox(m Mailbox) error {
 	}
 	if err := CheckGrants(m, m.Grants); err != nil {
 		return fmt.Errorf("mailbox %s: %w", m.Address, err)
+	}
+	if m.Booking != nil {
+		if !m.Resource() {
+			return fmt.Errorf("mailbox %s: only rooms and equipment have a booking policy", m.Address)
+		}
+		if err := CheckBooking(*m.Booking); err != nil {
+			return fmt.Errorf("mailbox %s: %w", m.Address, err)
+		}
 	}
 	if m.QuotaBytes < 0 || m.SendPerHour < 0 || m.SendPerDay < 0 || m.Revision < 0 ||
 		m.PasswordSetAt < 0 || m.DisplayNameSetAt < 0 || m.AppPasswordsOnlySetAt < 0 || m.GrantsSetAt < 0 {
@@ -550,6 +572,13 @@ func validateAlias(a Alias) error {
 //     Grants that are not valid on their own, listed twice or beyond
 //     MaxGrants are left out, and so are grants that name a mailbox left
 //     out, a shared mailbox or another organisation (GrantProblem).
+//   - A booking policy on a mailbox that is no resource is removed; on a
+//     resource, invalid fields take their defaults (an invalid type: room),
+//     and bookers that are not valid, listed twice, beyond MaxBookers, or
+//     name a mailbox left out, a resource or another organisation
+//     (BookerProblem) are left out. Leaving a booker out can widen who may
+//     book to the whole organisation when none is left: then the policy
+//     waits for approval instead.
 //   - An alias that is not valid or whose address is used twice is left
 //     out; invalid targets are left out, beyond MaxTargets the last ones.
 //     An invalid sender policy becomes SenderMembers.
@@ -609,6 +638,9 @@ func (c *Config) DropInvalid() []string {
 			note("mailbox %q: keeping copies of sent mail is only for shared mailboxes; turned off", m.Address)
 			m.KeepSentCopy = false
 		}
+		if m.Booking != nil {
+			m.Booking = dropInvalidBooking(m, note)
+		}
 		if len(m.Grants) > 0 {
 			grants := make([]Grant, 0, min(len(m.Grants), MaxGrants))
 			for _, g := range m.Grants {
@@ -657,6 +689,22 @@ func (c *Config) DropInvalid() []string {
 	byStorage, orgs := c.mailboxesByStorage(), c.domainOrganisations()
 	for i := range c.Mailboxes {
 		m := &c.Mailboxes[i]
+		if m.Booking != nil && len(m.Booking.Bookers) > 0 {
+			b := *m.Booking
+			b.Bookers = make([]string, 0, len(m.Booking.Bookers))
+			for _, id := range m.Booking.Bookers {
+				if p := BookerProblem(*m, id, byStorage, orgs); p != "" {
+					note("mailbox %s: booker %s left out: %s", m.Address, id, p)
+					continue
+				}
+				b.Bookers = append(b.Bookers, id)
+			}
+			if len(b.Bookers) == 0 {
+				note("mailbox %s: no booker left; bookings wait for approval", m.Address)
+				b.Auto = BookManual
+			}
+			m.Booking = &b
+		}
 		if len(m.Grants) == 0 {
 			continue
 		}

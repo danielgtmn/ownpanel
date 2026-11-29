@@ -58,8 +58,8 @@ type siteRow struct {
 	// BackupExcluded: the site's files are left out of every backup
 	// (#179).
 	BackupExcluded bool
-	// Kind is "" for a site of files, SiteKindApp for an app (#143). Set
-	// when the site is created, never changed.
+	// Kind is "" for a site of files, SiteKindApp for an app (#143);
+	// changed by MakeAppSite and MakeFilesSite (#216).
 	Kind string
 }
 
@@ -226,6 +226,9 @@ type mailboxRow struct {
 	// NoMCP: the mailbox may not be used from AI programs (G7); false, the
 	// default, allows it.
 	NoMCP bool `db:"no_mcp"`
+	// Booking is the booking policy of a room or equipment (G5b-2) as
+	// JSON; empty for other kinds.
+	Booking string
 }
 
 type mailAliasRow struct {
