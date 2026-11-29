@@ -73,12 +73,17 @@ func TestPackStaysWithinItsBudgets(t *testing.T) {
 
 	// The entry budget: the rest is left out as a whole, said in the
 	// marker, and the stream is complete.
+	// A folder whose names do not fit ends the walk there.
 	many := t.TempDir()
-	for i := range 20 {
+	for i := range 3 {
 		write(t, filepath.Join(many, "f"+strconv.Itoa(i)), "z")
 	}
-	_, st = pack(t, many, PackOptions{MaxEntries: 5, Key: "k"})
-	if st.Files != 5 || !strings.Contains(st.Incomplete, "entries beyond the budget") {
+	os.Mkdir(filepath.Join(many, "z"), 0o755)
+	for i := range 20 {
+		write(t, filepath.Join(many, "z", "f"+strconv.Itoa(i)), "z")
+	}
+	_, st = pack(t, many, PackOptions{MaxEntries: 10, Key: "k"})
+	if st.Files != 3 || !strings.Contains(st.Incomplete, "entries beyond the budget") {
 		t.Errorf("entry budget: %+v", st)
 	}
 }
@@ -127,5 +132,53 @@ func TestPackCrowdedFolderReportsAndOwners(t *testing.T) {
 	}
 	if !strings.Contains(st.Incomplete, "owners of") {
 		t.Errorf("owners: %+v", st)
+	}
+}
+
+// Names read count against the budget whether they are copied or not: a
+// chain of folders, each with many names of one hard-linked file, ends the
+// walk instead of having Pack hold every level's names (#147 re-check M-b).
+func TestPackChargesTheNamesItReads(t *testing.T) {
+	files := t.TempDir()
+	write(t, filepath.Join(files, "real"), "r")
+	dir := files
+	for level := range 3 {
+		dir = filepath.Join(dir, "a"+strconv.Itoa(level))
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for i := range 400 {
+			if err := os.Link(filepath.Join(files, "real"), filepath.Join(dir, "l"+strconv.Itoa(i))); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var b bytes.Buffer
+	p, err := packWith(&b, files, "acme", 0, PackOptions{MaxEntries: 500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.read > 500 || !p.cut {
+		t.Errorf("read %d names (cut %v)", p.read, p.cut)
+	}
+	st, err := Check(bytes.NewReader(b.Bytes()), tar.NewWriter(&bytes.Buffer{}), CheckOptions{From: "acme", To: "acme", KeepSkipped: true})
+	if err != nil || !strings.Contains(st.Incomplete, "entries beyond the budget") {
+		t.Errorf("%+v %v", st, err)
+	}
+
+	// The bytes of the names count too.
+	old := MaxNameBytes
+	t.Cleanup(func() { MaxNameBytes = old })
+	MaxNameBytes = 1000
+	b.Reset()
+	p, err = packWith(&b, files, "acme", 0, PackOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.readBytes > 1000 || !p.cut {
+		t.Errorf("read %d bytes of names (cut %v)", p.readBytes, p.cut)
+	}
+	if _, err := Check(bytes.NewReader(b.Bytes()), tar.NewWriter(&bytes.Buffer{}), CheckOptions{From: "acme", To: "acme", KeepSkipped: true}); err != nil {
+		t.Error(err)
 	}
 }

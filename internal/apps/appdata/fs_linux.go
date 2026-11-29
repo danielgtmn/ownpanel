@@ -30,64 +30,72 @@ import (
 // names of a hard-linked file, folders with too many names, entries beyond
 // the budgets and owners beyond MaxOwnersBytes are left out and reported
 // (one by one up to MaxReports, then counted in the incomplete marker).
+// Every name read counts against the entry budget, so the names Pack
+// holds are bounded too.
 // A file that shrinks while it is copied is padded and withdrawn. Only
 // errors of w or of dir itself end Pack.
 func Pack(w io.Writer, dir, app string, idBase int, o PackOptions) error {
+	_, err := packWith(w, dir, app, idBase, o)
+	return err
+}
+
+// packWith is Pack; it returns the packer (for tests).
+func packWith(w io.Writer, dir, app string, idBase int, o PackOptions) (p *packer, err error) {
 	if !apps.ValidApp(app) || !apps.ValidDataKey(o.Key) {
-		return errors.New("not an app name")
+		return nil, errors.New("not an app name")
 	}
 	if o.MaxEntries <= 0 || o.MaxEntries > MaxEntries {
 		o.MaxEntries = MaxEntries
 	}
 	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return fmt.Errorf("opening the data: %w", err)
+		return p, fmt.Errorf("opening the data: %w", err)
 	}
 	defer unix.Close(fd)
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
-		return err
+		return p, err
 	}
-	p := &packer{tw: tar.NewWriter(w), app: app, base: idBase, dev: st.Dev, o: o, seen: map[inode]bool{}}
+	p = &packer{tw: tar.NewWriter(w), app: app, base: idBase, dev: st.Dev, o: o, seen: map[inode]bool{}}
 	now := time.Now()
 	if err := p.tw.WriteHeader(&tar.Header{Name: Top(app) + "/", Typeflag: tar.TypeDir, Mode: 0o700, ModTime: now, Format: tar.FormatPAX}); err != nil {
-		return err
+		return p, err
 	}
 	if err := p.tw.WriteHeader(&tar.Header{Name: FileName(app, ""), Typeflag: tar.TypeDir, Mode: int64(st.Mode & 0o1777), ModTime: stamp(st.Mtim), Format: tar.FormatPAX}); err != nil {
-		return err
+		return p, err
 	}
-	names, crowded, err := readNames(fd, MaxDirNames)
+	names, crowded, err := p.list(fd)
 	if err != nil {
-		return fmt.Errorf("reading the data: %w", err)
+		return p, fmt.Errorf("reading the data: %w", err)
 	}
 	p.crowdedTop = crowded
 	if err := p.walk(fd, "", names); err != nil {
-		return err
+		return p, err
 	}
 	if err := p.tw.WriteHeader(empty(formatName(app))); err != nil {
-		return err
+		return p, err
 	}
 	if note := p.incomplete(); note != "" {
 		h := empty(incompleteName(app))
 		h.PAXRecords = map[string]string{PAXIncomplete: note}
 		if err := p.tw.WriteHeader(h); err != nil {
-			return err
+			return p, err
 		}
 	}
 	if o.Key != "" {
 		if err := p.tw.WriteHeader(empty(keyName(app, o.Key))); err != nil {
-			return err
+			return p, err
 		}
 	}
 	h := empty(OwnersName(app))
 	h.Size, h.ModTime = int64(p.owners.Len()), now
 	if err := p.tw.WriteHeader(h); err != nil {
-		return err
+		return p, err
 	}
 	if _, err := p.tw.Write(p.owners.Bytes()); err != nil {
-		return err
+		return p, err
 	}
-	return p.tw.Close()
+	return p, p.tw.Close()
 }
 
 type inode struct{ dev, ino uint64 }
@@ -100,8 +108,11 @@ type packer struct {
 	o       PackOptions
 	entries int
 	bytes   int64
-	owners  bytes.Buffer
-	seen    map[inode]bool // hard-linked files copied already
+	// read and readBytes count the names read from folders (and their
+	// bytes), charged against the budgets whether copied or not.
+	read, readBytes int
+	owners          bytes.Buffer
+	seen            map[inode]bool // hard-linked files copied already
 	// reports counts the entries reported one by one; unreported those
 	// left out beyond MaxReports; cut that the entry budget ended the walk;
 	// lostOwners the owners not kept.
@@ -249,12 +260,15 @@ func (p *packer) dir(parent int, name, rel string, st *unix.Stat_t) error {
 	}
 	// A folder with more names than a folder may have is left out whole
 	// (its names are needed sorted, in memory).
-	names, crowded, err := readNames(fd, MaxDirNames)
+	names, crowded, err := p.list(fd)
 	if err != nil {
 		return p.skip(rel, SkipUnread)
 	}
 	if crowded {
 		return p.skip(rel, SkipCrowded)
+	}
+	if p.cut {
+		return nil
 	}
 	uid, gid := p.ids(st)
 	p.owner(rel, uid, gid)
@@ -341,28 +355,76 @@ func (p *packer) link(parent int, name, rel string, st *unix.Stat_t) error {
 		Mode: 0o777, ModTime: stamp(st.Mtim), Uid: uid, Gid: gid, Format: tar.FormatPAX})
 }
 
-// readNames returns the names in the open folder fd, read in batches
-// through a duplicate (fd stays open and at its place); with more than
-// most names it stops and says the folder is crowded.
-func readNames(fd, most int) ([]string, bool, error) {
-	dup, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+// list reads the names of the open folder fd for the walk. Every name
+// read counts against the entry budget and MaxNameBytes, copied or not:
+// the names of every folder the walk is in are held while it descends,
+// and hard links make names that cost no inode (#147 re-check M-b). When
+// the budgets cannot hold a folder's names the walk ends there (cut); a
+// folder with more than MaxDirNames names (within the budgets) is left
+// out and reported (crowded).
+func (p *packer) list(fd int) ([]string, bool, error) {
+	most := max(min(MaxDirNames, p.o.MaxEntries-p.read), 0)
+	names, over, err := readNames(fd, most, max(MaxNameBytes-p.readBytes, 0))
 	if err != nil {
 		return nil, false, err
+	}
+	switch over {
+	case overNames:
+		p.read += most
+		if most < MaxDirNames {
+			p.cut = true
+			return nil, false, nil
+		}
+		return nil, true, nil
+	case overBytes:
+		p.read, p.readBytes = p.read+most, MaxNameBytes
+		p.cut = true
+		return nil, false, nil
+	}
+	p.read += len(names)
+	for _, n := range names {
+		p.readBytes += len(n)
+	}
+	return names, false, nil
+}
+
+// Why readNames stopped.
+const (
+	overNone = iota
+	overNames
+	overBytes
+)
+
+// readNames returns the names in the open folder fd, read in batches
+// through a duplicate (fd stays open and at its place); with more than
+// most names, or more than mostBytes bytes of names, it stops and says
+// which.
+func readNames(fd, most, mostBytes int) ([]string, int, error) {
+	dup, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, overNone, err
 	}
 	f := os.NewFile(uintptr(dup), ".")
 	defer f.Close()
 	var names []string
+	size := 0
 	for {
-		batch, err := f.Readdirnames(4096)
+		batch, err := f.Readdirnames(min(4096, most+1))
 		names = append(names, batch...)
 		if len(names) > most {
-			return nil, true, nil
+			return nil, overNames, nil
+		}
+		for _, n := range batch {
+			size += len(n)
+		}
+		if size > mostBytes {
+			return nil, overBytes, nil
 		}
 		if errors.Is(err, io.EOF) || (err == nil && len(batch) == 0) {
-			return names, false, nil
+			return names, overNone, nil
 		}
 		if err != nil {
-			return nil, false, err
+			return nil, overNone, err
 		}
 	}
 }
@@ -751,7 +813,7 @@ func Repair(appDir string, base int) error {
 	if err := unix.Fstatat(fd, "restore", &st, unix.AT_SYMLINK_NOFOLLOW); err == nil && st.Mode&unix.S_IFMT == unix.S_IFDIR {
 		from = "restore"
 	} else {
-		names, _, err := readNames(fd, MaxDirNames)
+		names, _, err := readNames(fd, MaxDirNames, MaxNameBytes)
 		if err != nil {
 			return err
 		}

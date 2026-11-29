@@ -71,6 +71,9 @@ var (
 	// MaxReports is how many entries are reported one by one; more are
 	// counted in the incomplete marker.
 	MaxReports = 10_000
+	// MaxNameBytes bounds the bytes of all names Pack reads (names are
+	// held while a walk descends; hard links make names cost no inode).
+	MaxNameBytes = 256 << 20
 )
 
 // PAX records of the format. PAXSkipped is internal/backup/repo's (checked
