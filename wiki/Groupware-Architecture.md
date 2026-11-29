@@ -1254,16 +1254,29 @@ authorisation), filters other than the simple settings, IMAP-style push.
   flagged) come first and cost nothing. `since`/`before` compare the day a
   message arrived, as IMAP `SINCE` does. `unread`, `flagged` and
   `has_attachment` only narrow (no "read only" filter). Very large
-  mailboxes pay for listing and sorting all index entries on every call.
-- **Reading:** text parts up to 200 KB, HTML (up to 4 MB) turned into text
-  with links kept; at most 500 parts, 20 levels deep; attachment names are
-  stripped of paths and control characters. `get_attachment` returns text
-  attachments as a text block, everything else as an embedded resource;
-  over 10 MB is refused. `get_thread` reads headers only, in two rounds,
-  within the same budget as a search.
+  mailboxes pay for listing and sorting all index entries on every call;
+  the budget starts before that listing, and every call still looks at
+  one message at least so the cursor always moves on. Words are looked for
+  chunk by chunk (64 KB with an overlap), never by holding a whole part.
+- **Reading:** text parts up to 200 KB, HTML (up to 4 MB, and at most 16
+  times the text wanted, so a snippet reads 64 KB of HTML) turned into
+  text with links kept; at most 500 parts, 20 levels deep; attachment
+  names are stripped of paths and control characters. `get_attachment`
+  returns text attachments as a text block, everything else as an
+  embedded resource; over 10 MB is refused. `get_thread` parses headers
+  only (keeping just the message ids, at most 1000), in two rounds, within
+  a search's budget including the listing, and reads only the messages
+  found (at most 100, the newest) for their summaries.
 - **Untrusted content:** the server instructions and every tool returning
-  mail say it is data; `get_message` text and text attachments are fenced
-  in `<mail-content-<random>>` tags the message cannot guess.
+  mail say it is data. The text content of `search_messages`,
+  `get_message` and `get_thread` (what the model reads) is the whole
+  answer as JSON inside one `<mail-content-<random>>` fence the message
+  cannot guess, so subjects, snippets, sender names, addresses, file names
+  and text are all inside it; in `get_message` the `text` field is fenced
+  once more on its own, and text attachments from `get_attachment` are
+  fenced. The structured content carries the same answer unfenced, for
+  programs that process it rather than read it. `list_mailboxes` and
+  `list_folders` hold nothing senders wrote and are not fenced.
 - **Rights:** as IMAP (write for changes, the own read state with read
   alone in a shared mailbox, copying out with read). The out-of-office of
   another mailbox needs the manage right (as on the account page) and is
@@ -1276,10 +1289,16 @@ authorisation), filters other than the simple settings, IMAP-style push.
 - **Drafts:** `From` defaults to the mailbox's address when the caller may
   send as it, else the caller's own; other addresses must pass
   `SendMode`. Header fields are built by the server; line breaks in input
-  become spaces.
+  become spaces. If the new draft is stored but the replaced one cannot be
+  removed, `save_draft` returns the new id with a `warning`.
 - **Limits:** 600 requests per app password, 1200 per mailbox in 5
   minutes, 4 at once per mailbox (`429` with `Retry-After`), 1000 ids per
-  call, 50 per page. Tables are bounded at 100 000 entries and refuse new
+  call, 50 per page. A request that reaches a shared or delegated mailbox
+  counts against that mailbox's 1200 too (once per request; over the limit
+  the tool answers an error). JSON-RPC batches (older protocol versions)
+  are refused with `400`, and on top each tool call takes one of 4 slots
+  of the signed-in mailbox, so concurrency stays bounded whatever the
+  transport does. Tables are bounded at 100 000 entries and refuse new
   keys when full.
 - **Self-service:** a section "AI programs" with the address, the Claude
   Code command and a settings snippet for other programs (with an

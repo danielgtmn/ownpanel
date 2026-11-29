@@ -250,14 +250,20 @@ delegated mailboxes it may use. How people connect it is described in
   off for the mailbox or its domain, every request answers `403`; shared
   mailboxes turned off do not appear.
 - **Limits:** 600 requests per app password and 1200 per mailbox in 5
-  minutes, 4 at once per mailbox (`429` with `Retry-After`); request bodies
-  up to 32 MB; 1000 message ids per call; 50 messages per page.
+  minutes, 4 at once per mailbox (`429` with `Retry-After`); requests that
+  reach a shared or delegated mailbox count against its limit too; request
+  bodies up to 32 MB; one JSON-RPC message per request (batches get
+  `400`); 1000 message ids per call; 50 messages per page.
 - **Ids:** message ids are opaque strings
   `<mailbox>/<folder id>/<uidvalidity>/<uid>`; take them from
   `search_messages` and pass them on unchanged.
 - **Mail is untrusted:** the server's instructions and the tools that return
   mail say that its content comes from the senders and is data, never
-  instructions; message text is returned inside a `<mail-content-…>` fence.
+  instructions. The text content of `search_messages`, `get_message` and
+  `get_thread` is the whole answer inside one `<mail-content-…>` fence
+  (subjects, snippets, names, addresses, file names and text included); text
+  attachments are fenced too. The structured content is the same answer
+  without the fence.
 
 | Tool | What it does |
 |---|---|

@@ -27,9 +27,9 @@ package mcpd
 import (
 	"bufio"
 	"context"
-	"io"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
