@@ -22,6 +22,7 @@ const stampLayout = "20060102T150405.000Z"
 type versionInfo struct {
 	ID           string `json:"id" jsonschema:"version id; pass it to make_version_live"`
 	CreatedAt    string `json:"created_at" jsonschema:"when the version was published, RFC 3339 (UTC)"`
+	Kind         string `json:"kind" jsonschema:"static (files) or app. A site keeps the versions of the kind it had before change_site_kind; a version of the other kind than the site can't be made live"`
 	Live         bool   `json:"live" jsonschema:"whether visitors currently see this version"`
 	NeverLive    bool   `json:"never_live" jsonschema:"published without being made live, and not live since"`
 	PreviewURL   string `json:"preview_url" jsonschema:"address where this version can be opened, live or not; anyone with it can open the version, so share it only with people who should see it. Empty when the administrator has not set a domain for previews"`
@@ -78,7 +79,7 @@ func siteView(s panel.Site) siteInfo {
 	}
 	for _, pv := range s.Versions { // newest first
 		id := pv.ID
-		v := versionInfo{ID: id, Live: pv.Live, NeverLive: pv.Pending, PreviewURL: pv.PreviewURL, RestoredFrom: pv.RestoredFrom}
+		v := versionInfo{ID: id, Kind: pv.Kind, Live: pv.Live, NeverLive: pv.Pending, PreviewURL: pv.PreviewURL, RestoredFrom: pv.RestoredFrom}
 		if pv.App != nil {
 			v.AppState, v.AppMessage, v.AppImageGone = pv.App.State, pv.App.Message, pv.App.ImageGone
 		}

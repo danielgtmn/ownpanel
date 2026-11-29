@@ -161,7 +161,7 @@ The build of a [site that runs as an app](#sites-that-run-as-an-app) makes a **c
 
 A site can be an **app** instead of files: a server program (for example an Astro site with the Node adapter, a Next.js site, or anything with a `Dockerfile`) that the server keeps running, isolated from the panel and from other apps ([[Security|Security#apps]]). Domains, certificates, versions, previews and "make live" work as for a site of files.
 
-- **Creating:** choose **An app** when creating the site (`PUT /api/sites/{name}` with `"kind": "app"`, MCP `create_site` with `kind: "app"`). The choice is offered only when the server can run apps and build their images (`GET /api/apps/offered`), and it cannot be changed later. Existing sites stay sites of files.
+- **Creating:** choose **An app** when creating the site (`PUT /api/sites/{name}` with `"kind": "app"`, MCP `create_site` with `kind: "app"`). The choice is offered only when the server can run apps and build their images (`GET /api/apps/offered`), and it can be [changed later](#changing-between-website-and-app). Existing sites stay sites of files.
 - **Versions come from builds.** Link the site's source ([below](#source-repository-and-branch)); every push (and **Build now**) builds a new version ([how](#apps-images-built-from-the-source)). An app needs no build settings. Uploading files to an app is refused, and versions of apps are not offered from backups (build them again instead).
 - **Settings** (on the site page under **Settings → Starting new versions**, `PUT /api/sites/{name}/app/settings`, MCP `set_site_app_settings`):
   - **Address to check** (`health_path`, default `/`): the page a new version must answer (any answer from 200 to 399) before it goes live.
@@ -169,6 +169,15 @@ A site can be an **app** instead of files: a server program (for example an Astr
   - **Port** (`port`): the port the app listens on; the app also gets it as `PORT`. Empty: the port its image declares (`EXPOSE`, the first one), or 8080 (the presets listen on `PORT`, 8080 unless set).
   - **Kind of app** (`preset`): Astro or Next.js for a source without a `Dockerfile`; empty to recognise it.
 - **Variables of the running app** (on the site page, `PUT /api/sites/{name}/app/variables`, MCP `set_site_app_variables`): values the app reads while it runs, such as keys of other services or the address mail is sent from. They are not the build's variables (those reach only the build). A variable without a value keeps the value it has, except a secret one that is made plain: that needs its value again, so a stored secret is never shown. A variable can be **secret**: its value is stored encrypted with the server's key, never shown again (only its name), never written to the activity log or an error, and hidden as `***` in the app's output. Names the server sets for every app cannot be used (`PORT`, `HOSTNAME`, `HOME`, `PATH`, `LD_…`, `OWNPANEL_…`); at most 50 variables, each one line of up to 32 KB.
+
+### Changing between website and app
+
+A site's kind can be changed on its page under **Settings → Kind** (`PUT /api/sites/{name}/kind`, MCP `change_site_kind`), by anyone who may change the site. Activity entry `site.kind`.
+
+- **Website → app** (`{"kind": "app"}`): needs a linked repository and a server that can run apps. The app's settings start from the defaults and a build of the linked branch starts at once. Visitors keep seeing the live files **until the first version of the app answers** its address to check; a version that never answers leaves the files online ([going live](#going-live-without-downtime)). From the change on, files can no longer be uploaded.
+- **App → website** (`{"kind": "static", "delete_data": true}`): the app stops and is deleted with its versions' images, its settings, its variables and **all the data it keeps**; the confirmation says how much that is, and the API refuses the change without `delete_data`. Visitors then see the version of files that was live before (the newest such one), else the newest version of files that is not a preview of a pull request (for example one restored from a backup), else "no content yet". If the web server cannot be switched, nothing changes and the app keeps running.
+- **Versions of the other kind** stay in the list but cannot be made live (`409` with `"code": "site_kind"`, also for going back to one); the site page says why. Versions of files keep their previews on both kinds. Versions of an app have previews only while the site is an app; after changing back to an app they must be built again.
+- **Refused while something of the old kind runs:** a build of the site, a version being made live, or a restore of the app's data (`409`, the answer says what to wait for). A build that started before and ends after the change publishes nothing into the new kind; its run fails and says so.
 
 ### Changing what a running app gets
 
@@ -178,7 +187,7 @@ If the stored variables cannot be read any more (the server's secret key was rep
 
 ### Data of an app
 
-Every app has one folder for what it saves, **`/data`** inside the app: uploads, a SQLite database, caches. It is the app's, not a version's: a new version, going back, a restart of the app, the panel or the server keep it, and it is deleted only with the site.
+Every app has one folder for what it saves, **`/data`** inside the app: uploads, a SQLite database, caches. It is the app's, not a version's: a new version, going back, a restart of the app, the panel or the server keep it, and it is deleted only with the site or when the site [becomes a website](#changing-between-website-and-app).
 
 - **Both versions use it during a switch.** While a new version starts next to the live one, and for 10 seconds after the switch, two versions of the app run with the same `/data`; a preview of another version uses it too while it runs. Apps must cope with that: open a database so that two processes may use it (SQLite in WAL mode does), and don't keep a lock file forever.
 - **Limit.** The space it may take is limited (shown on the site page under **Settings → Stored data** as "12 MB of 1 GB used", with the number of files and folders, `GET /api/sites/{name}/app/data`). A new app gets its share of the room for apps' data on this server (at most 1 GB); administrators change it there (`PUT /api/sites/{name}/app/data` with `{"limit_bytes": n}`, at least 16 MB, never below what the app keeps). When it is full, writing fails in the app ("disk quota exceeded"); nothing else is affected. Files and folders are limited too (one per 16 KB of the limit, at least 1000).

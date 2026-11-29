@@ -114,6 +114,10 @@ func (r *buildRun) addAppVersion(ctx context.Context, ai *AppImage) (BuildResult
 		if r.s.appRunner() != nil {
 			_ = r.s.appRunner().Remove(context.WithoutCancel(ctx), site, ver)
 		}
+		if errors.Is(err, errServesFiles) {
+			// The site became a site of files while it was built (#216).
+			return r.fail(build.ReasonImage, "the site serves files now, so the new version of the app was not kept")
+		}
 		slog.Error("recording an app version", "site", site, "version", ver, "err", err)
 		return r.fail(build.ReasonInternal, "the new version could not be recorded")
 	}

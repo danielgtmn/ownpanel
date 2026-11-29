@@ -58,8 +58,8 @@ type siteRow struct {
 	// BackupExcluded: the site's files are left out of every backup
 	// (#179).
 	BackupExcluded bool
-	// Kind is "" for a site of files, SiteKindApp for an app (#143). Set
-	// when the site is created, never changed.
+	// Kind is "" for a site of files, SiteKindApp for an app (#143);
+	// changed by MakeAppSite and MakeFilesSite (#216).
 	Kind string
 }
 

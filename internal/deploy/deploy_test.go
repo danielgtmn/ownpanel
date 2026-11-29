@@ -825,3 +825,51 @@ func TestAppReleasesAndClearCurrent(t *testing.T) {
 		t.Fatalf("remove: %v", err)
 	}
 }
+
+func TestIsAppAndMarkerOnlyUploads(t *testing.T) {
+	m := &Manager{Base: t.TempDir()}
+	id, err := m.NewReleaseID("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.AddApp("acme", id, ""); err != nil {
+		t.Fatal(err)
+	}
+	files, err := m.Add(context.Background(), "acme", archive(t, entry{name: "index.html", body: "x"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.IsApp("acme", id) || m.IsApp("acme", files) || m.IsApp("acme", "nope") {
+		t.Fatal("IsApp tells app versions from files wrongly")
+	}
+	// A release of files with the marker and more is files.
+	mixed, err := m.Add(context.Background(), "acme", archive(t, entry{name: AppMarker, body: "x"}, entry{name: "index.html", body: "x"}))
+	if err != nil || m.IsApp("acme", mixed) {
+		t.Fatalf("mixed: %v", err)
+	}
+	if _, err := m.Add(context.Background(), "acme", archive(t, entry{name: AppMarker, body: "x"})); !errors.Is(err, ErrBadArchive) {
+		t.Fatalf("an upload of nothing but the marker: %v", err)
+	}
+}
+
+func TestRestoreMarkers(t *testing.T) {
+	m := &Manager{Base: t.TempDir()}
+	ctx := context.Background()
+	a, _ := m.Deploy(ctx, "acme", archive(t, entry{name: "index.html", body: "a"}))
+	b, _ := m.AddTagged(ctx, "acme", archive(t, entry{name: "index.html", body: "b"}), "pr-7")
+	if _, err := m.Rollback("acme", b); err != nil || m.Pending("acme", b) || m.Tag("acme", b) != "" {
+		t.Fatalf("live: %v", err)
+	}
+	if err := m.RestoreMarkers("acme", b, true, "pr-7"); err == nil {
+		t.Fatal("markers on the live release")
+	}
+	if _, err := m.Rollback("acme", a); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RestoreMarkers("acme", b, true, "pr-7"); err != nil || !m.Pending("acme", b) || m.Tag("acme", b) != "pr-7" {
+		t.Fatalf("not restored: %v", err)
+	}
+	if err := m.RestoreMarkers("acme", "nope", true, ""); err == nil {
+		t.Fatal("markers for a missing release")
+	}
+}

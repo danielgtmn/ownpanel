@@ -1,5 +1,6 @@
 import { request } from '../../shared/api/index.ts'
 import type { BuildVariableInput } from './builds.ts'
+import type { Run } from './source.ts'
 import type { AppSettings, BackupVersion, BackupVersions, Publication, Site } from './types.ts'
 
 const sitePath = (name: string) => `/sites/${encodeURIComponent(name)}`
@@ -47,6 +48,24 @@ export function publishArchive(name: string, file: Blob, live = true): Promise<P
 
 export function makeLive(name: string, release: string): Promise<Site> {
   return request<Site>(`${sitePath(name)}/rollback`, { method: 'POST', body: { release } })
+}
+
+/** The site after its kind changed; for a new app, the build that started or why none did. */
+export type SiteKindChange = {
+  site: Site
+  build?: Run
+  build_error?: string
+}
+
+/**
+ * Changes a site between files and app. Back to files deletes the app's
+ * data, so it is sent only after the person agreed to that.
+ */
+export function changeSiteKind(name: string, kind: 'static' | 'app'): Promise<SiteKindChange> {
+  return request<SiteKindChange>(`${sitePath(name)}/kind`, {
+    method: 'PUT',
+    body: kind === 'app' ? { kind } : { kind, delete_data: true },
+  })
 }
 
 /** Leaves the site's files out of every backup, or takes them in again. */
