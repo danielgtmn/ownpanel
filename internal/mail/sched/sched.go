@@ -73,7 +73,19 @@ const (
 	// organiser sends to them on purpose (SCHEDULE-FORCE-SEND=REQUEST).
 	paramNotInvited = "X-OWNPANEL-NOT-INVITED"
 	paramPrefixOwn  = "X-OWNPANEL-"
+	// propReplyOverride marks an override of the organiser's copy the
+	// server made for an answer to one occurrence (G5b-1b).
+	propReplyOverride = "X-OWNPANEL-REPLY-OVERRIDE"
 )
+
+// MaxReplyOverrides is the most overrides the server makes in one event
+// for answers to single occurrences; beyond it such answers are not
+// applied.
+const MaxReplyOverrides = 100
+
+// marked tells whether a component is an override the server made for an
+// answer to one occurrence.
+func marked(c *ical.Component) bool { return c.Props.Get(propReplyOverride) != nil }
 
 const stampFormat = "20060102T150405Z"
 
@@ -275,10 +287,14 @@ func SetStatus(cal *ical.Calendar, statuses map[string]string) bool {
 }
 
 // clean leaves out what never leaves the server in a message: the
-// scheduling parameters (RFC 6638 section 7) and the server's own, and the
-// organiser's alarms.
+// scheduling parameters (RFC 6638 section 7), the server's own parameters
+// and properties, and the organiser's alarms.
 func clean(c *ical.Component) {
 	for name, list := range c.Props {
+		if strings.HasPrefix(strings.ToUpper(name), paramPrefixOwn) {
+			delete(c.Props, name)
+			continue
+		}
 		sched := name == ical.PropOrganizer || name == ical.PropAttendee
 		for i := range list {
 			for k := range list[i].Params {
