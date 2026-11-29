@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
+	"github.com/danielgtmn/ownpanel/internal/apps/appdata"
 	"github.com/danielgtmn/ownpanel/internal/sandbox"
 )
 
@@ -45,6 +48,12 @@ type fakeRuntime struct {
 	badVerify map[string]bool
 	// sweeps are the keep lists Sweep was called with.
 	sweeps [][]string
+	// prepared and swaps are the data folders given to apps and swapped.
+	prepared, swaps, repaired []string
+	// dropped are the folders DropData ran on; with dropGate set, DropData
+	// waits for it to close first.
+	dropped  []string
+	dropGate chan struct{}
 }
 
 type fakeContainer struct {
@@ -179,6 +188,62 @@ func (f *fakeRuntime) RemoveTree(_ context.Context, dir string) error {
 	return os.RemoveAll(dir)
 }
 
+func (f *fakeRuntime) PrepareData(_ context.Context, dir string, idBase int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.prepared = append(f.prepared, dir)
+	return nil
+}
+
+func (f *fakeRuntime) PackData(_ context.Context, files, app string, _ int64, o appdata.PackOptions, w io.Writer) error {
+	return appdata.Pack(w, files, app, 0, o)
+}
+
+func (f *fakeRuntime) UnpackData(_ context.Context, dir, app string, _ int64, r io.Reader) error {
+	if err := os.RemoveAll(filepath.Join(dir, "restore")); err != nil {
+		return err
+	}
+	_, err := appdata.Unpack(r, filepath.Join(dir, "restore"), app, 0, false)
+	return err
+}
+
+func (f *fakeRuntime) SwapData(_ context.Context, dir string) error {
+	f.mu.Lock()
+	f.swaps = append(f.swaps, dir)
+	running := 0
+	for _, c := range f.containers {
+		if c.running && c.start.DataDir == filepath.Join(dir, "files") {
+			running++
+		}
+	}
+	f.mu.Unlock()
+	if running > 0 {
+		return errors.New("swapped while a version runs")
+	}
+	return appdata.Swap(dir)
+}
+
+func (f *fakeRuntime) DropData(_ context.Context, dir string) error {
+	f.mu.Lock()
+	gate := f.dropGate
+	f.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	err := appdata.Drop(dir)
+	f.mu.Lock()
+	f.dropped = append(f.dropped, dir)
+	f.mu.Unlock()
+	return err
+}
+
+func (f *fakeRuntime) RepairData(_ context.Context, dir string, _ int64) error {
+	f.mu.Lock()
+	f.repaired = append(f.repaired, dir)
+	f.mu.Unlock()
+	return nil
+}
+
 // crash ends a running container by itself.
 func (f *fakeRuntime) crash(name string, e Ended) {
 	f.mu.Lock()
@@ -206,6 +271,22 @@ type fakeDisk struct {
 	mu       sync.Mutex
 	projects map[string]uint32
 	cfg      *Config
+	// noQuota: root does not set the data limits.
+	noQuota bool
+}
+
+// dirBytes is the size of the files below dir.
+func dirBytes(dir string) int64 {
+	var n int64
+	filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			if fi, err := d.Info(); err == nil {
+				n += fi.Size()
+			}
+		}
+		return nil
+	})
+	return n
 }
 
 func (d *fakeDisk) Check(string) error { return nil }
@@ -228,6 +309,23 @@ func (d *fakeDisk) Usage(dir string) (sandbox.Usage, error) {
 		return sandbox.Usage{TotalBytes: d.cfg.ImagesBytes, FreeBytes: d.cfg.ImagesBytes}, nil
 	case strings.Contains(dir, "/"+dirApps+"/"):
 		return sandbox.Usage{TotalBytes: d.cfg.AppBytes, FreeBytes: d.cfg.AppBytes}, nil
+	case strings.Contains(dir, "/"+dirData+"/"):
+		// As root sets it: the limit of the slot of the folder's project
+		// in the limits file (unless root is "not running").
+		if d.noQuota {
+			return sandbox.Usage{TotalBytes: 100 << 30, FreeBytes: 99 << 30}, nil
+		}
+		slot := int(d.projects[dir]) - projectDataBase
+		data, _ := os.ReadFile(filepath.Join(d.cfg.Work, dirState, dataQuotasFile))
+		for _, line := range strings.Split(string(data), "\n") {
+			var s int
+			var limit int64
+			if n, _ := fmt.Sscan(line, &s, &limit); n == 2 && s == slot {
+				used := dirBytes(filepath.Join(dir, "files"))
+				return sandbox.Usage{TotalBytes: limit, FreeBytes: limit - used, Files: 1000, FreeFiles: 990}, nil
+			}
+		}
+		return sandbox.Usage{TotalBytes: 100 << 30, FreeBytes: 99 << 30}, nil
 	}
 	return sandbox.Usage{TotalBytes: 8 << 30, FreeBytes: 7 << 30}, nil
 }
@@ -295,7 +393,7 @@ func testConfig(t *testing.T, work string) Config {
 		t.Fatal(err)
 	}
 	return Config{
-		Work: work, Resolvers: resolv, MaxApps: 3, AppBytes: 64 << 20, ImagesBytes: 1 << 30,
+		Work: work, Resolvers: resolv, MaxApps: 3, AppBytes: 64 << 20, ImagesBytes: 1 << 30, DataBytes: 2 << 30,
 		FirstPort: 20000, LastPort: 20004,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Every: 5 * time.Millisecond, StartWait: 5 * time.Second,
 		HealthAddr: func(port int) string {
@@ -448,11 +546,24 @@ func TestRunStopStartRemove(t *testing.T) {
 	if _, err := os.Stat(e.w.appDir("shop")); !os.IsNotExist(err) {
 		t.Error("the folder of a removed app is kept")
 	}
+	// The data stays, and with it the slot, until it is removed (#147).
 	e.w.mu.Lock()
 	_, hasSlot := e.w.slots["shop"]
 	e.w.mu.Unlock()
+	if !hasSlot {
+		t.Error("the slot of an app with data is gone")
+	}
+	if err := e.w.RemoveData(ctx, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	e.w.mu.Lock()
+	_, hasSlot = e.w.slots["shop"]
+	e.w.mu.Unlock()
 	if hasSlot {
 		t.Error("the slot of a removed app is kept")
+	}
+	if _, err := os.Stat(e.w.dataDir("shop")); !os.IsNotExist(err) {
+		t.Error("the data of a removed app is kept")
 	}
 }
 

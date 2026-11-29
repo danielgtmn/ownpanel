@@ -1532,8 +1532,9 @@ resource, public clients only, code + PKCE only).
   or one that is not https/loopback is shown in the browser as plain text
   and never redirected to; everything else (no PKCE S256, another
   `response_type`, a wrong `resource`) goes back with an error and `iss`.
-  The request then waits in memory (10 minutes, at most 10 000) and the
-  browser goes to `/?connect=<request>`, the self-service web app; a
+  The request then waits in memory (10 minutes, at most 20 per network and
+  10 000 in all; beyond that the oldest make room) and the browser goes to
+  `/?connect=<request>`, the self-service web app; a
   restart of the mail service makes the person start again.
   **Deviation:** a request without `resource` gets the MCP endpoint (there
   is no other resource); one that names another is refused.
@@ -1549,10 +1550,14 @@ resource, public clients only, code + PKCE only).
   evicted silently).
 - **Grants and tokens:** a grant is created pending with its code at
   consent and becomes active when the code is exchanged; the inbox notice
-  and `mailbox.mcp-granted` come then. A code used twice ends its grant.
-  Refresh: the used token is accepted again for 30 s (another new pair is
-  issued), later a reuse ends the grant (`mailbox.mcp-revoked`, "a refresh
-  token was used twice"). Binding is checked on every `Verify` and refresh
+  and `mailbox.mcp-granted` come then. A code used twice ends its grant;
+  when the authorization request named `redirect_uri`, the token request
+  must name the same. Refresh: the used token is accepted once more within
+  30 s; that second use revokes the tokens the first use issued (tokens
+  record the refresh token they came from), so only one chain lives on. It
+  ends the grant instead when the first chain was refreshed already, and so
+  does a third use, a use after 30 s, or any use of a revoked token
+  (`mailbox.mcp-revoked`). Binding is checked on every `Verify` and refresh
   and by the prune (every 10 minutes): a grant whose mailbox is gone, shared
   or has another password hash is deleted and reported. NoMCP answers `403`
   and keeps the grant. Last use is written at most once a minute. Tokens
@@ -1562,7 +1567,9 @@ resource, public clients only, code + PKCE only).
   at most 1000; a new one evicts the oldest never-authorised one, and
   without one registration answers `503`. Programs not used and not new for
   30 days are pruned (with their grants; their refresh tokens are expired
-  by then). Per network (`config.Network`) and hour: 10 registrations, 30
+  by then). A program with an authorization request in progress is never
+  evicted for a new one. Answering a request takes it out at once, so two
+  answers at the same time create one grant. Per network (`config.Network`) and hour: 10 registrations, 30
   document fetches, 60 authorization requests.
 - **Metadata documents:** the fetch resolves the host itself and refuses it
   when any address is not public (loopback, private, link-local, CGNAT,
@@ -1583,7 +1590,15 @@ resource, public clients only, code + PKCE only).
   or shared, but does not run `signin.Valid` (the caller authenticated).
   The Received line says `with HTTPS (AI program)`. "Outside" is a domain
   not on this server, a domain of another organisation, an unknown local
-  address, or an alias or group that forwards to any outside address. The
+  address, or an alias or group that forwards to any outside address or
+  delivers to a mailbox of another organisation. Filters of a mailbox that
+  redirect its mail elsewhere are not considered. Sending as or on behalf of
+  a mailbox kept from AI programs is "not found", like the mailbox. Without
+  **organise**, sending a draft keeps it and replying or forwarding does not
+  mark the original; the result's `warning` says so. A `message/rfc822`
+  attachment handed in by a program goes as a file
+  (`application/octet-stream`, base64); only the server's own forward
+  attaches a message as it is. The
   daily cap (100 outside recipients per mailbox in a rolling 24 h) lives in
   the existing `send_log` under `aiout:<storage id>`, reserved before
   sending and released when the pipeline refuses. Forward attaches the

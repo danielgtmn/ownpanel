@@ -13,7 +13,8 @@
 //
 //	images/    project 2      the container images (and Podman's containers)
 //	state/     project 3      what should run; a version's variables while its container is made
-//	apps/A/    project 1000+n everything of app A: its logs (and later its data, #147)
+//	apps/A/    project 1000+n everything of app A the service writes: its logs
+//	data/A/    project 2000+n the data of app A (#147, data.go), the app's own
 //
 // A directory gets its project when the service creates it; everything
 // below inherits it, and nothing inside a container can change it. The
@@ -85,6 +86,13 @@ type Config struct {
 	// AppImagesBytes is how much of the images area the images of one
 	// app's versions may take (0: a quarter of it).
 	AppImagesBytes int64
+	// DataBytes is the room for the data of all apps together: their
+	// limits never add up to more (root checks that too).
+	DataBytes int64
+	// DataMount is the app disk mounted once more by root with
+	// nosuid,nodev,noexec; the apps' data folders are mounted into
+	// containers from there. "" uses Work (tests).
+	DataMount string
 	// FirstPort and LastPort are the ports on the server's loopback apps
 	// are published on; the packet filter lets only the web server reach
 	// them.
@@ -118,6 +126,10 @@ func (c Config) Validate() error {
 		return errors.New("the disk space of an app must be at least 16 MB")
 	case c.ImagesBytes < 256<<20:
 		return errors.New("the disk space for images must be at least 256 MB")
+	case c.DataMount != "" && (!filepath.IsAbs(c.DataMount) || filepath.Clean(c.DataMount) != c.DataMount || strings.ContainsAny(c.DataMount, ":,\n")):
+		return errors.New("the mount of the apps' data must be a plain absolute path")
+	case c.DataBytes < 0:
+		return errors.New("the room for the data of apps cannot be negative")
 	case c.FirstPort < 1024 || c.LastPort > 65535 || c.LastPort < c.FirstPort:
 		return errors.New("the port range must be within 1024-65535")
 	case c.Runtime == nil || c.Disk == nil || c.Guard == nil:
@@ -159,22 +171,25 @@ type Worker struct {
 	cfg      Config
 	log      *slog.Logger
 
-	mu        sync.Mutex
-	slots     map[string]int // app → slot (its project and id range)
-	versions  map[key]*version
-	clearing  map[string]bool // apps whose folder is being removed
-	ready     bool
-	down      *Unavailable
-	info      RuntimeInfo
-	defaults  apps.Limits
-	maxima    apps.Limits
-	resolv    []netip.Addr
-	changed   chan struct{} // closed and replaced when a version changes
-	loaded    bool
-	preparing atomic.Bool
-	prepared  atomic.Bool
-	wake      chan struct{}
-	busy      sync.Mutex // one pass of reconcile at a time
+	mu    sync.Mutex
+	slots map[string]int // app → slot (its project and id range)
+	data  map[string]*appData
+	// quotasWritten is the limits file as written last (data.go).
+	quotasWritten []byte
+	versions      map[key]*version
+	clearing      map[string]bool // apps whose folder is being removed
+	ready         bool
+	down          *Unavailable
+	info          RuntimeInfo
+	defaults      apps.Limits
+	maxima        apps.Limits
+	resolv        []netip.Addr
+	changed       chan struct{} // closed and replaced when a version changes
+	loaded        bool
+	preparing     atomic.Bool
+	prepared      atomic.Bool
+	wake          chan struct{}
+	busy          sync.Mutex // one pass of reconcile at a time
 	// logs reads the apps' output (logs.go); usage is what running
 	// versions use (status.go).
 	logs     *logHub
@@ -210,6 +225,7 @@ func New(cfg Config) (*Worker, error) {
 		cfg:      cfg,
 		log:      cfg.Logger,
 		slots:    map[string]int{},
+		data:     map[string]*appData{},
 		versions: map[key]*version{},
 		clearing: map[string]bool{},
 		down:     unavailable(apps.UnavailablePreparing, "the app service is starting"),
@@ -328,6 +344,19 @@ func (w *Worker) prepare(ctx context.Context) error {
 	if err := w.load(); err != nil {
 		return unavailable(apps.UnavailableDisk, "reading what should run: %v", err)
 	}
+	// A restore of an app's data that the service did not finish (it
+	// stopped meanwhile) is put in order before any version starts.
+	if err := w.repairData(ctx); err != nil {
+		return unavailable(apps.UnavailableDisk, "%v", err)
+	}
+	// Root sets the data limits from this file (also after an update that
+	// brought them).
+	w.mu.Lock()
+	err = w.writeDataQuotasLocked()
+	w.mu.Unlock()
+	if err != nil {
+		return unavailable(apps.UnavailableDisk, "writing the limits of the apps' data: %v", err)
+	}
 	cs, err := w.cfg.Runtime.Containers(ctx)
 	if err != nil {
 		return unavailable(apps.UnavailableRuntime, "%v", err)
@@ -368,7 +397,10 @@ func (w *Worker) prepare(ctx context.Context) error {
 			return unavailable(apps.UnavailableDisk, "removing the folder of a removed app: %v", err)
 		}
 		w.mu.Lock()
-		delete(w.slots, app)
+		// An app with data keeps its slot (its data's project and ids).
+		if w.data[app] == nil {
+			delete(w.slots, app)
+		}
 		err := w.saveLocked()
 		w.mu.Unlock()
 		if err != nil {
@@ -406,7 +438,8 @@ func (w *Worker) startLocked(v *version) Start {
 		Image: v.spec.Image, Port: v.spec.Port, HostPort: v.hostPort,
 		IDBase: 1 + int64(slot)*IDsPerApp, Limits: v.spec.Limits, Resolvers: append([]netip.Addr(nil), w.resolv...),
 		LogPath: w.rawLogPath(v.app, v.version), EnvFile: w.envPath(v.app, v.version),
-		Spec: w.wantedHashLocked(v),
+		DataDir: w.dataMountFiles(v.app),
+		Spec:    w.wantedHashLocked(v),
 	}
 }
 
@@ -503,6 +536,11 @@ func (w *Worker) prepareDisk(ctx context.Context) error {
 	for _, dir := range []string{w.path(dirApps), w.path(dirState, "env")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return unavailable(apps.UnavailableDisk, "%v", err)
+		}
+	}
+	if w.cfg.DataMount != "" {
+		if err := checkDataMountPoint(w.cfg.Work, w.cfg.DataMount); err != nil {
+			return unavailable(apps.UnavailableDisk, "the apps' data: %v", err)
 		}
 	}
 	// The quota of the images must be the one the configuration names:
@@ -701,6 +739,7 @@ func (w *Worker) reconcileOne(ctx context.Context, v *version, have map[string]C
 		return // removed meanwhile; the next pass removes its container
 	}
 	desired, replace, gone := v.desired, v.replace, v.gone
+	held := w.heldLocked(v.app)
 	// A container made from something else (an older spec, or not by this
 	// service) is replaced.
 	if exists && !w.cfg.Runtime.Matches(c, w.startLocked(v)) {
@@ -709,6 +748,12 @@ func (w *Worker) reconcileOne(ctx context.Context, v *version, have map[string]C
 	w.mu.Unlock()
 
 	switch {
+	case held && !gone:
+		// Its data is being swapped (RestoreData stops it and starts it
+		// again afterwards).
+		if exists {
+			w.stop(ctx, name)
+		}
 	case gone:
 		// Forgotten (its port and id range free again) only once its
 		// container and every process of it are gone; a stop that fails is
@@ -843,7 +888,27 @@ func (w *Worker) start(ctx context.Context, v *version) {
 		return
 	}
 
+	var limit int64
+	w.mu.Lock()
+	d := w.data[v.app]
+	if d != nil {
+		limit = d.limit
+	}
+	w.mu.Unlock()
 	err := w.ensureAppDir(ctx, v.app, slot)
+	if err == nil && d == nil {
+		// A version saved before apps had data (or whose data was lost
+		// with the state): it gets its data now.
+		w.mu.Lock()
+		if _, err = w.claimDataLocked(v.app, v.spec.DataKey, v.spec.DataSince); err == nil {
+			limit = w.data[v.app].limit
+			err = w.saveLocked()
+		}
+		w.mu.Unlock()
+	}
+	if err == nil {
+		err = w.ensureDataDir(ctx, v.app, slot, limit)
+	}
 	if err == nil {
 		err = writeEnvFile(s.EnvFile, spec)
 	}

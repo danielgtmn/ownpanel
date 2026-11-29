@@ -24,7 +24,9 @@ import {
 } from '../../shared/ui/index.ts'
 import { deleteSite, getSite, saveSite } from './api.ts'
 import { AppSection } from './AppSection.tsx'
+import { AppDataSection } from './AppDataSection.tsx'
 import { AppSettingsSection, AppVariablesSection } from './AppSettingsSection.tsx'
+import { deleteDataText, getAppData } from './appData.ts'
 import { BackupExclusionSection } from './BackupExclusionSection.tsx'
 import { showsSiteBackupSwitch } from './backupExclusion.ts'
 import { BackupVersionsSection } from './BackupVersionsSection.tsx'
@@ -77,9 +79,13 @@ function Loaded({ site }: { site: Site }) {
   }
 
   async function remove() {
+    // An app's stored data goes with it: say how much.
+    const data = app ? await getAppData(site.name).catch(() => null) : null
     const yes = await confirm({
       title: `Delete ${site.name}?`,
-      description: 'The site goes offline and all its files and versions are deleted. This can\'t be undone.',
+      description: app
+        ? `The site goes offline. ${deleteDataText(data)} This can't be undone.`
+        : 'The site goes offline and all its files and versions are deleted. This can\'t be undone.',
       confirmLabel: 'Delete site',
       cancelLabel: 'Cancel',
     })
@@ -106,6 +112,7 @@ function Loaded({ site }: { site: Site }) {
         <PublishSection name={site.name} previewAddresses={site.preview_addresses === true} />
       )}
       <VersionsSection site={site} />
+      {app ? <AppDataSection site={site.name} /> : null}
       {app ? <AppSettingsSection site={site} /> : null}
       {app ? <AppVariablesSection site={site} /> : null}
       {site.backups && !app ? (
@@ -141,7 +148,11 @@ function Loaded({ site }: { site: Site }) {
       {showsSiteBackupSwitch(site) ? <BackupExclusionSection site={site} /> : null}
       <Section
         title="Delete site"
-        description="Takes the site offline and removes its files and all versions."
+        description={
+          app
+            ? 'Takes the site offline and removes the app, all its versions and the data it stores.'
+            : 'Takes the site offline and removes its files and all versions.'
+        }
         tone="danger"
       >
         <Button data-variant="destructive" onClick={remove}>

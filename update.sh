@@ -196,6 +196,7 @@ previous_files() {
   printf '%s\n' "$BIN/ownpaneld" "$BIN/caddy" "$UNITS/ownpaneld.service" "$UNITS/ownpanel-caddy.service" \
     "$UNITS/ownpanel-mail.service" "$UNITS/ownpanel-build.service" "$UNITS/ownpanel-build-setup.service" \
     "$UNITS/ownpanel-apps.service" "$UNITS/ownpanel-apps-runtime.service" "$UNITS/ownpanel-apps-setup.service" \
+    "$UNITS/ownpanel-apps-data.service" "$UNITS/ownpanel-apps-data.path" \
     "$UNITS/ownpanel-backup.service" "$UNITS/ownpanel-backup.path" "$UNITS/ownpanel-backup.timer" \
     "$ETC/caddy-bootstrap.json" "$RELEASE_FILE" "$ENV_FILE"
 }
@@ -222,6 +223,9 @@ do_backup() {
     bin=$UPDATE_ROOT/.ownpaneld-backup
     install -m 0755 -o root -g root "$src/ownpaneld" "$bin"
   fi
+  # The apps' data is not changed by an update and can be large: left out
+  # (by an ownpaneld that knows it).
+  if "$bin" backup -h 2>&1 | grep -q -- '-no-app-data'; then args+=(-no-app-data); fi
   # Caddy's certificates, once they live in their own directory.
   [ -d "$CADDY_DATA/storage" ] && [ ! -L "$CADDY_DATA/storage" ] && args+=(-caddy-storage "$CADDY_DATA/storage")
   file=$BACKUP_DIR/ownpanel-$(date -u +%Y%m%dT%H%M%SZ)-${old_version//[^A-Za-z0-9._-]/_}.tar.gz
@@ -278,6 +282,11 @@ rollback() {
     systemctl disable --now ownpanel-apps-resolvers.path ownpanel-apps ownpanel-apps-runtime ownpanel-apps-setup 2>/dev/null || true
     rm -f -- "${UNITS:?}/ownpanel-apps.service" "${UNITS:?}/ownpanel-apps-runtime.service" "${UNITS:?}/ownpanel-apps-setup.service" "${UNITS:?}/nftables.service.d/ownpanel-apps.conf" \
       "${UNITS:?}/ownpanel-apps-resolvers.path" "${UNITS:?}/ownpanel-apps-resolvers.service"
+  fi
+  # Nor a version from before the apps' data the watch of its limits.
+  if [ ! -f "$UNITS/ownpanel-apps-data.path.previous" ] && [ -f "$UNITS/ownpanel-apps-data.path" ]; then
+    systemctl disable --now ownpanel-apps-data.path 2>/dev/null || true
+    rm -f -- "${UNITS:?}/ownpanel-apps-data.path" "${UNITS:?}/ownpanel-apps-data.service"
   fi
   # Nor a version from before scheduled backups the backup worker.
   if [ ! -f "$UNITS/ownpanel-backup.service.previous" ] && [ -f "$UNITS/ownpanel-backup.service" ]; then

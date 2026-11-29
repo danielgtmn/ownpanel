@@ -13,6 +13,8 @@ sudo ownpaneld backup -data /var/lib/ownpanel -out /root/ownpanel-$(date +%F).ta
 | `-mail-data` | `/var/lib/ownpanel-mail` | data directory of the mail service; skipped if it does not exist |
 | `-caddy-storage` | `/var/lib/ownpanel-caddy/storage` | Caddy's certificates; if it does not exist, `caddy` in the data directory |
 | `-no-mail` | off | leave the stored mail out (it can be large; back it up separately) |
+| `-no-app-data` | off | leave the data of the apps out |
+| `-app-service` | `/run/ownpanel-apps/apps.sock` | the app service, which hands over the apps' data |
 
 The archive is written with mode 0600. It can be made **while everything runs**: the database is copied with SQLite's `VACUUM INTO`, which gives a consistent snapshot. Run it as root so the certificates are readable. Run as root, it copies the database (and the mail data) as the user that owns it, so root leaves no files of its own in those directories.
 
@@ -26,6 +28,9 @@ The archive is written with mode 0600. It can be made **while everything runs**:
 | `caddy/` | Caddy's storage (`/var/lib/ownpanel-caddy/storage`): certificates and their private keys |
 | `mail-tls/` | the mail server's certificate and its account at the certificate authority |
 | `mail/` | the mail service's data: a consistent copy of its index (`mail.db`), every stored message, calendar entry and contact, its last configuration (with mailbox password hashes and DKIM keys) and an empty file `restored` |
+| `app-data/` | the data of every app (what it keeps in `/data`, see [The data of apps](#the-data-of-apps)): `app-data/<site>/` with its files (`files/`), the format, the key of the data and its owners (format 1, see there) |
+
+When apps are set up but the app service does not run, or the data of an app cannot be read, the archive is written without that data, the command says so and ends with an error (add `-no-app-data` to leave the apps' data out on purpose).
 
 Not included: `setup-code` (only exists before the first admin), Caddy's home directory with its saved config (`/var/lib/ownpanel-caddy/home`; ownpaneld pushes the full config again on start), `/etc/ownpanel` (your flags in `ownpaneld.env`), the binaries and the systemd units. Keep a copy of your `ownpaneld.env` yourself.
 
@@ -63,6 +68,7 @@ Notes:
 - Without `secret.key`, restored DNS connections cannot be used; add them again. People with two-factor sign-in cannot sign in either until an admin turns it off for them under **People** (an admin who has it on themselves needs a backup that includes the key).
 - Check that the sites and the panel answer, and sign in with an existing account.
 - A backup made with an older version can be restored into a newer one: the database is brought up to date when ownpaneld starts. The other direction is not supported.
+- The data of the apps (`app-data/`) is not unpacked with the commands above; put it back app by app once the app runs, with `ownpaneld restore-app-data` (see [The data of apps](#the-data-of-apps)).
 - Every update saves a backup first, in `/var/lib/ownpanel-update/backups/` (`/var/lib/ownpanel/backups/` before the version that moved it). Restore one of those the same way.
 
 ## Backup targets
@@ -78,7 +84,7 @@ sudo ownpaneld backup-target check -data /var/lib/ownpanel   # is every backup c
 sudo ownpaneld backup-target forget -data /var/lib/ownpanel <id>  # remove one backup that cannot be read any more
 ```
 
-A backup holds the same parts as `ownpaneld backup`: the database, `secret.key`, `sites/`, Caddy's storage, `mail-tls/` and the mail data. Progress and a summary (files, new data, what was uploaded, how long it took) go to standard error, the id of the new backup to standard output; a failure ends with a non-zero exit code and leaves no half backup on the target.
+A backup holds the same parts as `ownpaneld backup`: the database, `secret.key`, `sites/`, Caddy's storage, `mail-tls/`, the mail data and the data of the apps (`app-data`). Progress and a summary (files, new data, what was uploaded, how long it took) go to standard error, the id of the new backup to standard output; a failure ends with a non-zero exit code and leaves no half backup on the target.
 
 ### Settings
 
@@ -187,8 +193,8 @@ Run as root, like `ownpaneld backup`: the database is copied by a process runnin
 | `-key-file` | `/etc/ownpanel/backup-target.key` | the sealed recovery key |
 | `-data` | `./data` | data directory of the daemon |
 | `-mail-data`, `-caddy-storage`, `-no-mail` | as for `ownpaneld backup` | `run` only |
-| `-parts` | all | `run` only: what to back up, separated by commas: `panel` (the database and `secret.key`, always backed up), `sites`, `mail`, `certificates` (Caddy's storage and `mail-tls`). `-parts mail` backs up the panel and the mail |
-| `-exclude-site` | | `run` only: leave this site's files (`sites/<name>/`) out; repeat it or separate names by commas |
+| `-parts` | all | `run` only: what to back up, separated by commas: `panel` (the database and `secret.key`, always backed up), `sites` (with the data of the apps), `mail`, `certificates` (Caddy's storage and `mail-tls`). `-parts mail` backs up the panel and the mail |
+| `-exclude-site` | | `run` only: leave this site's files (`sites/<name>/`) and, for an app, its data out; repeat it or separate names by commas |
 | `-exclude-mailbox` | | `run` only: leave the messages, calendars and contacts of the mailbox with this storage id out; repeat it or separate ids by commas |
 | `-cache` | `/var/lib/ownpanel-backup/cache` as root | |
 
@@ -250,6 +256,7 @@ What it does:
 - **Never overwrites.** Before it writes anything, it checks from the list of files that none of what the backup holds exists yet: `ownpanel.db`, `secret.key`, `sites` and `mail-tls` in the data directory, the files and folders of Caddy's storage, and those of the mail data. A freshly installed server that ran once has its own database, key, certificates and mail index already, so the restore stops and names them. Remove them yourself, or add `-move-aside`: each one is then renamed to `<name>.before-restore-<UTC time>` next to where it was (a database together with its `-wal` and `-shm` files). Delete those copies once the restored server runs. Other files in these directories stay as they are.
 - **Owners.** Run as root, everything restored belongs to the owner of the directory it goes into (`ownpanel`, `ownpanel-mail`, `caddy`); a directory that does not exist yet is created for that user (mode 0700). Modes and times come from the backup.
 - **Stale journals.** `-wal`, `-shm` and `-journal` files of a database that is no longer there are removed, so SQLite does not apply them to the restored database.
+- **The data of the apps** (`app-data`) is not restored here: the apps need their app service and their place first. Once the panel runs and the apps are live again, restore each app's data on its page (see [The data of apps](#the-data-of-apps)); the command says so when the backup holds some.
 - **Backups that hold only some parts** (a target that backs up only some, see [What is backed up](#what-is-backed-up)) restore what they hold; the parts they lack are not touched. A site left out of backups comes back without its files, a mailbox left out without its mail, calendars and contacts (the mail service drops what its index lists without a file).
 - **Mail.** It leaves the empty file `restored` in the mail data, as the archive restore does: the mail service renumbers its folders at the next start, so mail programs load them again. Mail that arrived after the backup is lost unless the sending servers deliver it again.
 - **Everything from the target is untrusted,** and so is what the `ownpanel-backup` process passes on. Every piece is checked against its encrypted name before it is passed on; root checks every entry again: files are written only below the directory they belong in, never below a link, only into folders the backup created before them, and only under names the list of files promised. Every link is followed as the file system will follow it, through the other links in the backup; one that leads outside its part (outside `sites`, say), through more than 40 links, or to something that was already there is refused, from the list before anything is written. Journals of a database (`-wal`, `-shm`, `-journal`) are never restored, and those next to a database the restore does not replace stay. A stream that ends before the list is complete is an error.
@@ -277,7 +284,7 @@ Each target has its own choice of parts (like its schedule and retention), so on
 | Part | What |
 |---|---|
 | `panel` | the panel's database and `secret.key`; always backed up, it cannot be turned off |
-| `sites` | the files of the sites (`sites/` in the data directory) |
+| `sites` | the files of the sites (`sites/` in the data directory) and the data of the apps (`app-data`) |
 | `mail` | the mail service's data: messages, calendars, contacts and its index |
 | `certificates` | Caddy's certificate storage and the mail host's certificate (`mail-tls`) |
 
@@ -308,6 +315,17 @@ Testing a target, setting it up and listing its backups happen in the panel itse
 Whoever may publish to a site can get back a version of it that is no longer on the server but still in a backup (see [[Sites and Publishing|Sites-and-Publishing#getting-an-older-version-back-from-a-backup]]). It is added as a new version that is not live; nothing on the server is overwritten.
 
 It goes the way listing backups does, never through root: the panel starts the same process that talks to the target (`ownpaneld backup-target-child`), as its own user, with the target's settings and the recovery key on a pipe. To find versions it reads the lists of files of every backup (only the part `sites/<site>/releases/`); to restore one, it writes the version's files as a tar stream to a second pipe. The panel trusts nothing that comes back: ids are checked, and the stream is unpacked like an uploaded archive (only files and folders, names inside the version, the size and file limits of a release) before the version is put in place. A restore runs for at most an hour. It is recorded in the activity log (`site.restore-version`).
+
+### The data of apps
+
+Every app has a folder of its own that it finds at `/data` and that outlives its versions (see [[Sites and Publishing|Sites-and-Publishing#data-of-an-app]]). It is backed up with the sites, by `ownpaneld backup` and to backup targets that back up sites; a site left out of backups leaves its app's data out too.
+
+- **How it is read.** The data belongs to the app, which runs code nobody reviewed. The app service reads it inside the app user's namespace (never as root), without following any link the app placed: links are kept as links, pipes, sockets and devices are left out (and listed as left out on a target), a file that changes while it is read is left out. Root and the panel only pass the stream on, after checking every entry. It is copied while the app runs, like any file backup: an app that keeps a database there should use one that survives that (SQLite in WAL mode, for example) or write a dump there regularly.
+- **The format (version 1).** For each app, in this order (the order a backup target keeps paths in): `app-data/<site>/files/…` the files as they are (folders, files, links, with their modes and times); `app-data/<site>/format-1`, an empty file naming the version; `app-data/<site>/incomplete`, only when something was left out as a whole (what, in the record `OWNPANEL.incomplete`); `app-data/<site>/key-<key>`, an empty file naming whose data it is (the site's app settings, so data of an earlier site of the same name is never restored into a new one); and `app-data/<site>/owners` last: one line `<user id> <group id> <path>` for every entry that does not belong to the app's root, ids as the app sees them (0 to 65535), the path below `files/` with a backslash written `\\` and a line break `\n`. Backup targets do not keep owners; this file does, so the data can be restored on another server, where the app has other ids. The owners file marks a complete copy: if the copy of an app broke off, it is listed as left out, and that copy is never offered for a restore.
+- **What is left out.** Nothing the app puts into its folder can make a backup fail or grow beyond the app's limit (and a quarter): pipes, sockets and devices, sparse files (they would be copied with every hole), further names of a hard-linked file (only the first is copied), folders with more than a million names, files beyond the size of the copy and entries beyond twice the app's file limit are left out and listed (one by one up to 10,000, then counted in `incomplete`). Every name read counts against that budget (and all names together against 256 MB), copied or not: a folder whose names no longer fit ends the copy there, marked in `incomplete`, so the copy's memory stays bounded too; owners beyond 64 MB of the owners file are not kept (counted too). An app whose data cannot be read at all, or whose copy breaks off, is named, and the other apps are backed up all the same.
+- **From the panel.** On the app's page, **Stored data → Restore from a backup** lists the backups of every target that hold this site's data (they name the key of the site, and were made after it was created: in the panel, a new site with the name of a deleted one never gets the deleted one's data) and restores the one you choose. Whoever may change the site can do it (its owner and administrators; not a read-only token). The data is written next to the current data first (so it must fit within the app's limit next to it), then the app's versions stop for a moment, the folders are swapped and the versions start again: everything the app saved since the backup is gone. The activity log says so (`site.app-data-restored`, or `site.app-data-restore-failed`); changing the limit is `site.app-data-limit`. A site owner who is not an administrator sees why a restore failed in plain words; the server's log has the detail.
+- **From an archive.** `sudo ownpaneld restore-app-data -archive ownpanel-2026-01-31.tar.gz -app <site>` puts an app's data back from an archive of `ownpaneld backup`, the same way; `-from <other site>` takes the data of another app in the archive (after renaming a site). It is a tool for root and does not check whose data it is: data of a deleted site with the same name is restored too; it then warns that the data belongs to an earlier site.
+- After a whole-server restore, make each app's live version run (the panel does it by itself once the app service runs), then restore its data as above.
 
 ### Restore one mailbox
 

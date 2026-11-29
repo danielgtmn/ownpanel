@@ -50,6 +50,10 @@ type SendRequest struct {
 	// Answered and Forwarded name a message that is marked answered or
 	// forwarded ($Forwarded) once sent, where the caller may change it.
 	Answered, Forwarded string
+	// NoChanges: send only; leave the draft and the flags of the original
+	// as they are (a program not allowed to organise mail). The result's
+	// warning says so.
+	NoChanges bool
 	// Allow, when set, decides on the recipients before anything is sent:
 	// outside are those outside the signed-in mailbox's organisation (see
 	// Outside). done is called once with whether the message went out.
@@ -99,8 +103,10 @@ func (c *Client) Send(ctx context.Context, req SendRequest) (Sent, error) {
 		if roleOf(l.folder) != RoleDrafts {
 			return Sent{}, invalid("draft_id must name a message in a Drafts folder")
 		}
-		if err := l.t.need(writeRight); err != nil {
-			return Sent{}, err
+		if !req.NoChanges {
+			if err := l.t.need(writeRight); err != nil {
+				return Sent{}, err
+			}
 		}
 		draft = &l
 	}
@@ -163,17 +169,25 @@ func (c *Client) Send(ctx context.Context, req SendRequest) (Sent, error) {
 	} else {
 		out.SentID = id
 	}
-	if draft != nil {
-		if _, err := c.expungeFn(ctx, &group{t: draft.t, folder: draft.folder, uids: []uint32{draft.id.UID}}); err != nil {
-			warnings = append(warnings, "the draft could not be removed; delete it with delete_draft")
+	switch {
+	case req.NoChanges && draft != nil:
+		warnings = append(warnings, "the draft was kept: this program may not organise mail")
+	case req.NoChanges && (req.Answered != "" || req.Forwarded != ""):
+		warnings = append(warnings, "the original was not marked as answered or forwarded: this program may not organise mail")
+	case req.NoChanges:
+	default:
+		if draft != nil {
+			if _, err := c.expungeFn(ctx, &group{t: draft.t, folder: draft.folder, uids: []uint32{draft.id.UID}}); err != nil {
+				warnings = append(warnings, "the draft could not be removed; delete it with delete_draft")
+			}
 		}
-	}
-	yes := true
-	if req.Answered != "" {
-		c.SetFlags(ctx, []string{req.Answered}, FlagChange{Answered: &yes})
-	}
-	if req.Forwarded != "" {
-		c.SetFlags(ctx, []string{req.Forwarded}, FlagChange{AddKeywords: []string{"$Forwarded"}})
+		yes := true
+		if req.Answered != "" {
+			c.SetFlags(ctx, []string{req.Answered}, FlagChange{Answered: &yes})
+		}
+		if req.Forwarded != "" {
+			c.SetFlags(ctx, []string{req.Forwarded}, FlagChange{AddKeywords: []string{"$Forwarded"}})
+		}
 	}
 	out.Warning = strings.Join(warnings, "; ")
 	return out, nil
@@ -238,7 +252,13 @@ func (c *Client) Outside(dir *directory.Directory, recipients []string) []string
 			out = append(out, addr)
 			continue
 		}
-		if route, outcome := dir.Resolve(addr); outcome == directory.Unknown || len(route.External) > 0 {
+		// An alias may lead to a mailbox of another organisation too. Filters
+		// of a mailbox that redirect mail elsewhere are not looked at.
+		route, outcome := dir.Resolve(addr)
+		if outcome == directory.Unknown || len(route.External) > 0 || slices.ContainsFunc(route.Mailboxes, func(m *config.Mailbox) bool {
+			o, ok := dir.OrganisationOf(m.StorageID)
+			return !ok || o != org
+		}) {
 			out = append(out, addr)
 		}
 	}
@@ -364,7 +384,7 @@ func (c *Client) Forward(ctx context.Context, id string) (Draft, OutAttachment, 
 		name = "message"
 	}
 	return Draft{Subject: prefixed("Fwd: ", m.Subject)},
-		OutAttachment{Filename: name + ".eml", ContentType: "message/rfc822", Data: raw}, nil
+		OutAttachment{Filename: name + ".eml", ContentType: "message/rfc822", Data: raw, Verbatim: true}, nil
 }
 
 // DraftContent reads a draft back for sending it: its recipients,

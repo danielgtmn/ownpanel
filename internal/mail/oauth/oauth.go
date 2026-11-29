@@ -82,8 +82,11 @@ const (
 	AuthorizeLimit = 60
 	RateWindow     = time.Hour
 
-	// maxPending bounds the authorization requests waiting for consent.
-	maxPending = 10_000
+	// MaxPendingPerNetwork bounds the authorization requests waiting for
+	// consent per network (config.Network); maxPending all of them, and
+	// the rate buckets. Beyond either, the oldest make room.
+	MaxPendingPerNetwork = 20
+	maxPending           = 10_000
 	// pruneEvery: how often expired state is removed.
 	pruneEvery = 10 * time.Minute
 	// touchEvery: the last use of a grant is written at most this often.
@@ -274,7 +277,13 @@ func (s *Server) allow(kind string, ip netip.Addr, limit int) bool {
 	r := s.rates[key]
 	if r == nil || now.Sub(r.start) >= RateWindow {
 		if r == nil && len(s.rates) >= maxPending {
-			return false
+			oldest := ""
+			for k, o := range s.rates {
+				if oldest == "" || o.start.Before(s.rates[oldest].start) {
+					oldest = k
+				}
+			}
+			delete(s.rates, oldest)
 		}
 		r = &rate{start: now}
 		s.rates[key] = r

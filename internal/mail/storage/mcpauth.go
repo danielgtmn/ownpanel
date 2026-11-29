@@ -67,10 +67,13 @@ type MCPGrant struct {
 	Name         string
 	SelfReported bool
 	Host         string
-	// RedirectURI, Challenge (PKCE S256) and Resource belong to the code.
-	RedirectURI string
-	Challenge   string
-	Resource    string
+	// RedirectURI, Challenge (PKCE S256) and Resource belong to the code;
+	// RedirectGiven: the authorization request named the redirect address
+	// (the token request must then name it too).
+	RedirectURI   string
+	RedirectGiven bool
+	Challenge     string
+	Resource      string
 	// Active: the code was exchanged; until then the grant is pending.
 	Active  bool
 	Created time.Time
@@ -106,6 +109,7 @@ type mcpGrantRec struct {
 	SelfReported bool      `db:"self_reported"`
 	Host         string    `db:"host"`
 	RedirectURI  string    `db:"redirect_uri"`
+	RedirectSet  bool      `db:"redirect_given"`
 	Challenge    string    `db:"challenge"`
 	Resource     string    `db:"resource"`
 	Active       bool      `db:"active"`
@@ -121,6 +125,16 @@ type mcpTokenRec struct {
 	Expires time.Time `db:"expires,index"`
 	// UsedAt: a code or refresh token was used up then (zero: not yet).
 	UsedAt time.Time `db:"used_at"`
+	// Parent is the refresh token (its hash) whose use issued this token
+	// ("" for tokens from a code).
+	Parent string `db:"parent,index"`
+	// GraceUsed: a refresh token was used a second time within the grace;
+	// a third use ends the grant.
+	GraceUsed bool `db:"grace_used"`
+	// Revoked: the token belongs to a chain that lost against a
+	// concurrent refresh; it stays until it expires so that using it
+	// ends the grant.
+	Revoked bool `db:"revoked"`
 }
 
 func (r mcpClientRec) client() MCPClient {
@@ -130,7 +144,7 @@ func (r mcpClientRec) client() MCPClient {
 
 func (r mcpGrantRec) grant() MCPGrant {
 	return MCPGrant{ID: r.ID, ClientID: r.ClientID, StorageID: r.StorageID, Credential: r.Credential, Rights: r.Rights,
-		Name: r.Name, SelfReported: r.SelfReported, Host: r.Host, RedirectURI: r.RedirectURI, Challenge: r.Challenge,
+		Name: r.Name, SelfReported: r.SelfReported, Host: r.Host, RedirectURI: r.RedirectURI, RedirectGiven: r.RedirectSet, Challenge: r.Challenge,
 		Resource: r.Resource, Active: r.Active, Created: utcOrZero(r.Created), Used: utcOrZero(r.Used)}
 }
 
@@ -149,9 +163,10 @@ func (s *Store) MCPClient(ctx context.Context, id string) (MCPClient, bool, erro
 // PutMCPClient stores a new program, or replaces the one with the same id
 // (a metadata document fetched again) keeping when it was created,
 // authorised and used. When a new one would make more than max, the oldest
-// program never authorised is removed first; without one it fails with
-// ErrMCPClientsFull.
-func (s *Store) PutMCPClient(ctx context.Context, c MCPClient, max int) error {
+// program never authorised is removed first, except those protect names
+// (programs with an authorization request in progress); without one it
+// fails with ErrMCPClientsFull.
+func (s *Store) PutMCPClient(ctx context.Context, c MCPClient, max int, protect ...string) error {
 	return s.write(ctx, func(tx *repos, _ *changes) error {
 		old, err := tx.mcpClients.Get(ctx, c.ID)
 		switch {
@@ -166,8 +181,12 @@ func (s *Store) PutMCPClient(ctx context.Context, c MCPClient, max int) error {
 			return err
 		}
 		if int(n) >= max {
+			where := ablage.Eq("authorised", time.Time{})
+			if len(protect) > 0 {
+				where = ablage.And(where, ablage.Not(ablage.In("id", protect...)))
+			}
 			victims, err := tx.mcpClients.Find(ctx, ablage.Query{
-				Where:   ablage.Eq("authorised", time.Time{}),
+				Where:   where,
 				OrderBy: []ablage.Order{ablage.Asc("created")},
 				Limit:   int(n) - max + 1,
 			})
@@ -206,7 +225,7 @@ func (s *Store) CreateMCPGrant(ctx context.Context, g *MCPGrant, codeHash string
 			return ErrMCPGrantsFull
 		}
 		r := mcpGrantRec{ClientID: g.ClientID, StorageID: g.StorageID, Credential: g.Credential, Rights: g.Rights,
-			Name: g.Name, SelfReported: g.SelfReported, Host: g.Host, RedirectURI: g.RedirectURI, Challenge: g.Challenge,
+			Name: g.Name, SelfReported: g.SelfReported, Host: g.Host, RedirectURI: g.RedirectURI, RedirectSet: g.RedirectGiven, Challenge: g.Challenge,
 			Resource: g.Resource, Created: sec(g.Created)}
 		if err := tx.mcpGrants.Create(ctx, &r); err != nil {
 			return err
@@ -260,7 +279,7 @@ func (s *Store) RedeemMCPCode(ctx context.Context, codeHash string, now time.Tim
 		if _, err := tx.mcpClients.UpdateWhere(ctx, ablage.Eq("id", g.ClientID), ablage.Row{"authorised": sec(now), "used": sec(now)}); err != nil {
 			return err
 		}
-		if err := createTokens(ctx, tx, g.ID, t); err != nil {
+		if err := createTokens(ctx, tx, g.ID, "", t); err != nil {
 			return err
 		}
 		g.Active = true
@@ -273,16 +292,20 @@ func (s *Store) RedeemMCPCode(ctx context.Context, codeHash string, now time.Tim
 	return out, fail
 }
 
-func createTokens(ctx context.Context, tx *repos, grant string, t MCPTokens) error {
-	if err := tx.mcpTokens.Create(ctx, &mcpTokenRec{ID: t.Access, Kind: mcpAccess, GrantID: grant, Expires: t.AccessExpires.UTC()}); err != nil {
+func createTokens(ctx context.Context, tx *repos, grant, parent string, t MCPTokens) error {
+	if err := tx.mcpTokens.Create(ctx, &mcpTokenRec{ID: t.Access, Kind: mcpAccess, GrantID: grant, Parent: parent, Expires: t.AccessExpires.UTC()}); err != nil {
 		return err
 	}
-	return tx.mcpTokens.Create(ctx, &mcpTokenRec{ID: t.Refresh, Kind: mcpRefresh, GrantID: grant, Expires: t.RefreshExpires.UTC()})
+	return tx.mcpTokens.Create(ctx, &mcpTokenRec{ID: t.Refresh, Kind: mcpRefresh, GrantID: grant, Parent: parent, Expires: t.RefreshExpires.UTC()})
 }
 
 // RefreshMCPToken exchanges a refresh token for new tokens. Refresh tokens
-// rotate: one used before is accepted again within grace of its first use
-// (programs refresh concurrently); later it ends the grant (ErrMCPReused).
+// rotate: one used before is accepted once more within grace of its first
+// use (programs refresh concurrently, and the answer to the first may have
+// been lost). That second use revokes the tokens the first one issued, so
+// only one chain lives on; it fails instead (ending the grant) when the
+// first chain was refreshed already. A third use, a use after the grace,
+// or any use of a revoked token ends the grant (ErrMCPReused).
 // check sees the grant (client, still valid); when it fails, its error is
 // returned and nothing changes. The grant is returned with ErrMCPReused
 // and check's errors too.
@@ -308,13 +331,37 @@ func (s *Store) RefreshMCPToken(ctx context.Context, refreshHash string, now tim
 			fail = err
 			return nil
 		}
-		if !rt.UsedAt.IsZero() {
-			if now.Sub(rt.UsedAt) > grace {
-				fail = ErrMCPReused
-				return tx.mcpGrants.Delete(ctx, g.ID)
+		reused := func() error {
+			fail = ErrMCPReused
+			return tx.mcpGrants.Delete(ctx, g.ID)
+		}
+		switch {
+		case rt.Revoked:
+			return reused()
+		case rt.UsedAt.IsZero():
+			if err := tx.mcpTokens.Patch(ctx, rt.ID, ablage.Row{"used_at": now.UTC()}); err != nil {
+				return err
 			}
-		} else if err := tx.mcpTokens.Patch(ctx, rt.ID, ablage.Row{"used_at": now.UTC()}); err != nil {
-			return err
+		case rt.GraceUsed || now.Sub(rt.UsedAt) > grace:
+			return reused()
+		default:
+			// The second use within the grace: the first use's tokens lose,
+			// unless their chain went on already.
+			children, err := tx.mcpTokens.Find(ctx, ablage.Query{Where: ablage.Eq("parent", rt.ID)})
+			if err != nil {
+				return err
+			}
+			for _, ch := range children {
+				if ch.Kind == mcpRefresh && !ch.UsedAt.IsZero() {
+					return reused()
+				}
+			}
+			if _, err := tx.mcpTokens.UpdateWhere(ctx, ablage.Eq("parent", rt.ID), ablage.Row{"revoked": true}); err != nil {
+				return err
+			}
+			if err := tx.mcpTokens.Patch(ctx, rt.ID, ablage.Row{"grace_used": true}); err != nil {
+				return err
+			}
 		}
 		if err := tx.mcpGrants.Patch(ctx, g.ID, ablage.Row{"used": sec(now)}); err != nil {
 			return err
@@ -322,7 +369,7 @@ func (s *Store) RefreshMCPToken(ctx context.Context, refreshHash string, now tim
 		if _, err := tx.mcpClients.UpdateWhere(ctx, ablage.Eq("id", g.ClientID), ablage.Row{"used": sec(now)}); err != nil {
 			return err
 		}
-		if err := createTokens(ctx, tx, g.ID, t); err != nil {
+		if err := createTokens(ctx, tx, g.ID, rt.ID, t); err != nil {
 			return err
 		}
 		g.Used = sec(now)
@@ -336,7 +383,8 @@ func (s *Store) RefreshMCPToken(ctx context.Context, refreshHash string, now tim
 }
 
 // MCPAccess returns the active grant of an access token that has not
-// expired.
+// expired. A revoked token (of a chain that lost against a concurrent
+// refresh) ends its grant: the grant is returned with ErrMCPReused.
 func (s *Store) MCPAccess(ctx context.Context, accessHash string, now time.Time) (MCPGrant, bool, error) {
 	t, err := s.r.mcpTokens.Get(ctx, accessHash)
 	if errors.Is(err, ablage.ErrNotFound) || err == nil && (t.Kind != mcpAccess || !now.Before(t.Expires)) {
@@ -351,6 +399,15 @@ func (s *Store) MCPAccess(ctx context.Context, accessHash string, now time.Time)
 	}
 	if err != nil {
 		return MCPGrant{}, false, err
+	}
+	if t.Revoked {
+		if err := s.write(ctx, func(tx *repos, _ *changes) error {
+			_, err := tx.mcpGrants.DeleteWhere(ctx, ablage.Eq("id", g.ID))
+			return err
+		}); err != nil {
+			return MCPGrant{}, false, err
+		}
+		return g.grant(), false, ErrMCPReused
 	}
 	return g.grant(), true, nil
 }

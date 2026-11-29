@@ -135,6 +135,8 @@ func (t *tools) send(ctx context.Context, c call, req client.SendRequest) (sentO
 		from = "[" + c.ip.String() + "]"
 	}
 	req.Via = submission.Via{From: from, With: "HTTPS (AI program)"}
+	// Removing the draft and marking the original are organising.
+	req.NoChanges = !c.rights.Has(oauth.RightOrganise)
 	s, err := c.c.Send(ctx, req)
 	if err != nil {
 		return sentOut{}, err

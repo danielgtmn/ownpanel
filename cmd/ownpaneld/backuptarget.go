@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/danielgtmn/ownpanel/internal/apps"
 	"github.com/danielgtmn/ownpanel/internal/backup"
 	backuprepo "github.com/danielgtmn/ownpanel/internal/backup/repo"
 	"github.com/danielgtmn/ownpanel/internal/backup/target"
@@ -378,6 +379,17 @@ func backupParts(ctx context.Context, dataDir, mailData, caddyStorage string, se
 		parts = append(parts, sourcePart{name: t.name, write: func(w io.Writer) error {
 			return readAsOwner(ctx, w, t.dir, t.dir, t.name, t.except)
 		}})
+	}
+	if sel.has(worker.PartSites) {
+		// The data of the apps (#147), with the sites; the apps' sites
+		// left out of backups leave their data out too.
+		src, err := appDataSource(apps.DefaultSocket)
+		switch {
+		case err != nil:
+			fmt.Fprintf(os.Stderr, "Warning: %v\n", err)
+		case src != nil:
+			parts = append(parts, appDataPart(ctx, src, sel.excludeSites))
+		}
 	}
 	if sel.has(worker.PartMail) {
 		mail, err := mailSource(ctx, mailData, sel.excludeMailboxes)

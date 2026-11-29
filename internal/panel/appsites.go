@@ -345,7 +345,8 @@ func orAuto(p string) string {
 }
 
 // appSpec is the one place that says how a version of an app site runs:
-// with its port and variables from env (#144); #147 adds its data.
+// with its port and variables from env (#144) and the key of its data
+// (#147).
 func appSpec(set store.SiteApp, v store.AppVersion, env appEnv) apps.Spec {
 	timeout := min(max(set.HealthTimeoutSeconds, MinAppHealthTimeout), MaxAppHealthTimeout)
 	port := v.Port
@@ -364,6 +365,10 @@ func appSpec(set store.SiteApp, v store.AppVersion, env appEnv) apps.Spec {
 			// for the first good answer anyway.
 			StartSeconds: timeout,
 		},
+		// The app's data belongs to this app site (#147, appdata.go).
+		DataKey: set.ID,
+		// Data without a key older than this site is an earlier site's.
+		DataSince: unixOrZero(set.CreatedAt),
 	}
 }
 
@@ -519,6 +524,15 @@ func (s *Service) makeAppLive(ctx context.Context, a Actor, site store.Site, ver
 		s.appSites.mu.Unlock()
 	}
 	defer endSwitch()
+	// A version the app service does not know yet needs room for its
+	// copy (after quick changes of settings, copies may still drain). It
+	// is marked as being made live above, so making room never lets it
+	// go; the live copy stays too (letGo).
+	if _, err := r.Get(ctx, site.Name, version); apps.IsNotFound(err) {
+		if err := s.roomForCopy(ctx, r, site.Name, oldInst); err != nil {
+			return err
+		}
+	}
 	if _, err := s.store.UpdateAppVersion(ctx, site.Name, version, func(v *store.AppVersion) {
 		v.State, v.Message = store.AppVersionSwitching, ""
 	}); err != nil {
@@ -1209,6 +1223,7 @@ func (s *Service) reconcileApps(ctx context.Context) error {
 			}
 		}
 	}
+	s.reconcileAppData(ctx, appSites, sets)
 	if changed {
 		return s.syncSaved(ctx)
 	}

@@ -256,7 +256,8 @@ delegated mailboxes it may use. How people connect it is described in
     own page and chooses what the program may do (read, organise, send
     within the organisation, send to anyone). `POST /oauth/token` exchanges
     the code (single use, 60 s) and refresh tokens (30 days, a new one each
-    time; the old one is accepted again for 30 s, later its reuse ends the
+    time; the old one is accepted once more within 30 s, which revokes what
+    its first use issued; any other reuse, or using a revoked token, ends the
     connection); access tokens (`opa_…`) last an hour. `POST /oauth/revoke`
     (RFC 7009) ends a connection from the program's side. The `scope` is
     always `mail`: what a program may do is chosen on the page, not by
@@ -275,7 +276,11 @@ delegated mailboxes it may use. How people connect it is described in
   again. Sending to an address outside the mailbox's organisation (another
   domain, another organisation on this server, an alias that forwards out)
   needs **send to anyone**; otherwise the whole message is refused before
-  anything goes out.
+  anything goes out. An alias of the organisation that delivers to another
+  organisation's mailbox counts as outside; filters of a mailbox that
+  redirect its mail elsewhere are not considered. Without **organise**,
+  sending a draft keeps it and replies and forwards do not mark the
+  original (the answer's `warning` says so).
 - **Turned off:** when the people who manage the domain turned AI programs
   off for the mailbox or its domain, every request answers `403`; shared
   mailboxes turned off do not appear.

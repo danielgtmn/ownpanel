@@ -91,8 +91,9 @@ APPS_BASE=/var/lib/ownpanel-apps
 APPS_HOME=$APPS_BASE/home
 APPS_ENV=$ETC/apps.env
 APPS_STATE=$ETC/apps
-APPS_UNITS=(ownpanel-apps-setup.service ownpanel-apps-runtime.service ownpanel-apps.service ownpanel-apps-resolvers.service ownpanel-apps-resolvers.path)
-APPS_ENABLE=(ownpanel-apps-setup.service ownpanel-apps-runtime.service ownpanel-apps.service ownpanel-apps-resolvers.path)
+APPS_UNITS=(ownpanel-apps-setup.service ownpanel-apps-runtime.service ownpanel-apps.service ownpanel-apps-resolvers.service ownpanel-apps-resolvers.path
+  ownpanel-apps-data.service ownpanel-apps-data.path)
+APPS_ENABLE=(ownpanel-apps-setup.service ownpanel-apps-runtime.service ownpanel-apps.service ownpanel-apps-resolvers.path ownpanel-apps-data.path)
 NFT_APPS_DROPIN=$NFT_DROPIN_DIR/ownpanel-apps.conf
 # Every app gets 65536 ids of its own; the most apps the service allows.
 APPS_MAX_LIMIT=200
@@ -112,7 +113,8 @@ RELEASE_FILES=(ownpaneld caddy VERSION install.sh update.sh
   deploy/ownpanel-build-setup deploy/ownpanel-build-setup.service deploy/ownpanel-build.service
   deploy/ownpanel-build-resolvers.service deploy/ownpanel-build-resolvers.path deploy/nftables-ownpanel-build.conf
   deploy/ownpanel-apps-setup deploy/ownpanel-apps-setup.service deploy/ownpanel-apps-runtime.service deploy/ownpanel-apps.service
-  deploy/ownpanel-apps-resolvers.service deploy/ownpanel-apps-resolvers.path deploy/nftables-ownpanel-apps.conf)
+  deploy/ownpanel-apps-resolvers.service deploy/ownpanel-apps-resolvers.path deploy/nftables-ownpanel-apps.conf
+  deploy/ownpanel-apps-data.service deploy/ownpanel-apps-data.path)
 
 usage() {
   cat <<'EOF'
@@ -1403,13 +1405,15 @@ apps_unavailable() {
 }
 
 # apps_sizes <disk in GB>: the quotas of an app disk of that size: 20 apps
-# of 128 MB, 64 MB for the state, the rest (less 3 % for the file system)
-# for images. Sets ad_max, ad_app and ad_images (MB).
+# of 128 MB (their logs), 64 MB for the state, a quarter of the disk for
+# the apps' data, the rest (less 3 % for the file system) for images. Sets
+# ad_max, ad_app, ad_data and ad_images (MB).
 apps_sizes() {
   local disk_mb=$(($1 * 1024))
   ad_max=20
   ad_app=128
-  ad_images=$((disk_mb * 97 / 100 - ad_max * ad_app - 64))
+  ad_data=$((disk_mb / 4))
+  ad_images=$((disk_mb * 97 / 100 - ad_max * ad_app - 64 - ad_data))
 }
 
 # apps_defaults: the settings of a new app disk, from the disk of this
@@ -1444,13 +1448,15 @@ apps_env_content() {
 # wiki. install.sh keeps this file on upgrades. Apply a change with:
 #   systemctl restart ownpanel-apps-setup ownpanel-apps
 # OWNPANEL_APPS_DISK_SIZE can grow (the disk keeps its content), not shrink.
-# The images, the state (64M) and OWNPANEL_APPS_MAX apps of OWNPANEL_APP_SIZE
-# must fit on the disk together.
+# The images, the state (64M), OWNPANEL_APPS_MAX apps of OWNPANEL_APP_SIZE
+# (their logs) and the room for the apps' data (OWNPANEL_APPS_DATA_SIZE, the
+# limits of every app's data together) must fit on the disk together.
 OWNPANEL_APPS=on
 OWNPANEL_APPS_DISK_SIZE=$ad_disk
 OWNPANEL_APPS_MAX=$ad_max
 OWNPANEL_APP_SIZE=${ad_app}M
 OWNPANEL_APPS_IMAGES_SIZE=${ad_images}M
+OWNPANEL_APPS_DATA_SIZE=${ad_data}M
 OWNPANEL_APPS_PORTS=20000-20999
 END
 }
@@ -1477,11 +1483,45 @@ grow_apps_disk() {
     return 0
   fi
   [ "$new_g" -gt "$cur_g" ] || return 0
-  if [ "$(sed -n 's/^OWNPANEL_APPS_MAX=//p' "$APPS_ENV")" = 20 ] && [ "$(sed -n 's/^OWNPANEL_APP_SIZE=//p' "$APPS_ENV")" = 128M ]; then
+  if apps_default_sizes; then
     apps_sizes "$new_g"
     set_apps_env_value OWNPANEL_APPS_IMAGES_SIZE "${ad_images}M"
+    set_apps_env_value OWNPANEL_APPS_DATA_SIZE "${ad_data}M"
   fi
   set_apps_env_value OWNPANEL_APPS_DISK_SIZE "${new_g}G"
+}
+
+# apps_default_sizes: the number and size of apps in $APPS_ENV are the
+# defaults (the images and the data then follow the size of the disk).
+apps_default_sizes() {
+  [ "$(sed -n 's/^OWNPANEL_APPS_MAX=//p' "$APPS_ENV")" = 20 ] && [ "$(sed -n 's/^OWNPANEL_APP_SIZE=//p' "$APPS_ENV")" = 128M ]
+}
+
+# add_apps_data_size: settings from before the apps' data had room of their
+# own (#147) get it. With the default sizes the disk is split again (a
+# quarter for data, the images get less); otherwise the data gets 1 GB,
+# taken from the images while they keep at least 256 MB. Returns 1 with
+# apps_detail set when there is no room.
+add_apps_data_size() {
+  local disk cur_g images
+  grep -q '^OWNPANEL_APPS_DATA_SIZE=' "$APPS_ENV" && return 0
+  disk=$(sed -n 's/^OWNPANEL_APPS_DISK_SIZE=//p' "$APPS_ENV")
+  case $disk in *T) cur_g=$((${disk%T} * 1024)) ;; *G) cur_g=${disk%G} ;; *) cur_g=0 ;; esac
+  if apps_default_sizes && [ "$cur_g" -ge 4 ]; then
+    apps_sizes "$cur_g"
+    set_apps_env_value OWNPANEL_APPS_IMAGES_SIZE "${ad_images}M"
+    set_apps_env_value OWNPANEL_APPS_DATA_SIZE "${ad_data}M"
+    say "Apps' data: ${ad_data} MB of the app disk (the images keep ${ad_images} MB)."
+    return 0
+  fi
+  images=$(sed -n 's/^OWNPANEL_APPS_IMAGES_SIZE=\([0-9]*\)M$/\1/p' "$APPS_ENV")
+  if [ -z "$images" ] || [ "$images" -lt $((1024 + 256)) ]; then
+    apps_detail="the app disk has no room for the apps' data: set OWNPANEL_APPS_DATA_SIZE in $APPS_ENV (and lower OWNPANEL_APPS_IMAGES_SIZE or raise OWNPANEL_APPS_DISK_SIZE), then run install.sh again"
+    return 1
+  fi
+  set_apps_env_value OWNPANEL_APPS_IMAGES_SIZE "$((images - 1024))M"
+  set_apps_env_value OWNPANEL_APPS_DATA_SIZE 1024M
+  say "Apps' data: 1024 MB, taken from the images (now $((images - 1024)) MB)."
 }
 
 # setup_apps: packages, user, settings, units; then the app disk and the
@@ -1499,7 +1539,7 @@ setup_apps() {
       "$LIB/ownpanel-apps-setup" teardown || true
     fi
     local s
-    for s in ownpanel-apps-resolvers.path ownpanel-apps-setup.service; do
+    for s in ownpanel-apps-data.path ownpanel-apps-resolvers.path ownpanel-apps-setup.service; do
       if [ -f "$UNITS/$s" ]; then
         systemctl disable --now "$s" 2>&1 | grep -v '^Removed' || true
       fi
@@ -1529,6 +1569,10 @@ setup_apps() {
     apps_env_content >"$APPS_ENV.new" && chmod 0644 "$APPS_ENV.new" && mv -f "$APPS_ENV.new" "$APPS_ENV"
   else
     set_apps_env_value OWNPANEL_APPS on
+    if ! add_apps_data_size; then
+      apps_unavailable disk "$apps_detail"
+      return 0
+    fi
     if [ -n "$opt_apps_disk" ]; then grow_apps_disk; fi
   fi
 
@@ -1579,6 +1623,8 @@ setup_apps() {
     return 0
   fi
   systemctl restart ownpanel-apps-resolvers.path || warn "ownpanel-apps-resolvers.path did not start: changed name servers of this server reach apps only after a restart of ownpanel-apps-setup"
+  systemctl restart ownpanel-apps-data.path || warn "ownpanel-apps-data.path did not start: new limits of the apps' data are set only at the next start of ownpanel-apps-setup"
+  systemctl start ownpanel-apps-data.service || warn "the limits of the apps' data could not be set (journalctl -u ownpanel-apps-data)"
   write_apps_state ready
   say "Apps: up to $(sed -n 's/^OWNPANEL_APPS_MAX=//p' "$APPS_ENV"), $(sed -n 's/^OWNPANEL_APPS_DISK_SIZE=//p' "$APPS_ENV") of disk reserved (Podman $podman_version)."
 }
@@ -1617,7 +1663,7 @@ remove_apps() {
   if [ -x "$LIB/ownpanel-apps-setup" ]; then
     "$LIB/ownpanel-apps-setup" teardown || warn "stopping every app did not finish; see above"
   fi
-  for s in ownpanel-apps-resolvers.path ownpanel-apps-resolvers.service ownpanel-apps.service ownpanel-apps-runtime.service ownpanel-apps-setup.service; do
+  for s in ownpanel-apps-data.path ownpanel-apps-data.service ownpanel-apps-resolvers.path ownpanel-apps-resolvers.service ownpanel-apps.service ownpanel-apps-runtime.service ownpanel-apps-setup.service; do
     if [ -f "$UNITS/$s" ]; then
       systemctl disable --now "$s" 2>&1 | grep -v '^Removed' || true
       rm -f -- "${UNITS:?}/${s:?}"
@@ -1629,6 +1675,7 @@ remove_apps() {
     rmdir "$NFT_DROPIN_DIR" 2>/dev/null || true
   fi
   if command -v nft >/dev/null; then nft delete table inet ownpanel_apps 2>/dev/null || true; fi
+  if mountpoint -q "$APPS_BASE/data" 2>/dev/null; then umount "$APPS_BASE/data" || umount -l "$APPS_BASE/data" || true; fi
   if mountpoint -q "$APPS_BASE/work" 2>/dev/null; then umount "$APPS_BASE/work" || umount -l "$APPS_BASE/work" || true; fi
   # The setup's folder in /run outlives the unit (RuntimeDirectoryPreserve).
   rm -rf -- /run/ownpanel-apps-setup
@@ -1657,7 +1704,7 @@ do_install() {
       systemctl start ownpanel-build-setup.service ownpanel-build.service ownpanel-build-resolvers.path 2>/dev/null || true
     fi
     if [ "$apps_ok" = 1 ] && [ -f "$UNITS/ownpanel-apps.service" ]; then
-      systemctl start ownpanel-apps-setup.service ownpanel-apps-runtime.service ownpanel-apps.service ownpanel-apps-resolvers.path 2>/dev/null || true
+      systemctl start ownpanel-apps-setup.service ownpanel-apps-runtime.service ownpanel-apps.service ownpanel-apps-resolvers.path ownpanel-apps-data.path 2>/dev/null || true
     fi
     wait_ready
     print_result
@@ -1757,8 +1804,8 @@ do_uninstall() {
       userdel "$BACKUP_USER" && say "Removed user $BACKUP_USER"
     fi
     if getent group "$BACKUP_USER" >/dev/null; then groupdel "$BACKUP_USER" 2>/dev/null || true; fi
-    if mountpoint -q "$APPS_BASE/work" 2>/dev/null; then
-      warn "$APPS_BASE/work is still mounted; $APPS_BASE was kept"
+    if mountpoint -q "$APPS_BASE/work" 2>/dev/null || mountpoint -q "$APPS_BASE/data" 2>/dev/null; then
+      warn "the app disk is still mounted ($APPS_BASE/work or $APPS_BASE/data); $APPS_BASE was kept"
     elif [ -d "$APPS_BASE" ]; then
       rm -rf -- "${APPS_BASE:?}" && say "Deleted $APPS_BASE (the app disk)"
     fi

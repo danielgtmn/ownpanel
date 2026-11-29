@@ -68,7 +68,7 @@ func (s *Server) client(ctx context.Context, id string, ip netip.Addr) (storage.
 	now := s.o.Now()
 	c = storage.MCPClient{ID: id, Kind: storage.MCPClientMetadata, Name: cleanName(doc.ClientName), RedirectURIs: doc.RedirectURIs,
 		Created: now, Fetched: now}
-	if err := st.PutMCPClient(ctx, c, MaxClients); errors.Is(err, storage.ErrMCPClientsFull) {
+	if err := st.PutMCPClient(ctx, c, MaxClients, s.pendingClients()...); errors.Is(err, storage.ErrMCPClientsFull) {
 		return storage.MCPClient{}, errClientsFull
 	} else if err != nil {
 		return storage.MCPClient{}, err
@@ -266,7 +266,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	now := s.o.Now()
 	c := storage.MCPClient{ID: newSecret("opk_")[:36], Kind: storage.MCPClientRegistered, Name: cleanName(in.ClientName),
 		RedirectURIs: in.RedirectURIs, Created: now}
-	err := s.o.Backend.Store().PutMCPClient(r.Context(), c, MaxClients)
+	err := s.o.Backend.Store().PutMCPClient(r.Context(), c, MaxClients, s.pendingClients()...)
 	if errors.Is(err, storage.ErrMCPClientsFull) {
 		w.Header().Set("Retry-After", "3600")
 		oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", string(errClientsFull))

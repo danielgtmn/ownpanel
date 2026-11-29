@@ -72,6 +72,9 @@ type siteAppRow struct {
 	HealthTimeoutSeconds int
 	Preset               string
 	UpdatedAt            time.Time
+	// CreatedAt is when the app site was made (#147: data without a key
+	// that is older is an earlier site's); zero for sites from before.
+	CreatedAt time.Time
 }
 
 // appVersionRow is a version of an app site (#143): the release of
