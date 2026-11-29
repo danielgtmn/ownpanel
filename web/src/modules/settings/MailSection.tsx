@@ -21,12 +21,16 @@ import {
   announceSaved,
   LOCKED_NOTE,
   normalizeDomain,
+  getMailHealth,
+  healthLine,
+  mailHealthKey,
   saveSettings,
+  setUpMailHostSPF,
   validateEmail,
+  validateMailHost,
   type PanelSettings,
 } from '../../shared/settings/index.ts'
 import { FormDialog, Section, StatusBadge } from '../../shared/ui/index.ts'
-import { getMailHealth, healthLine, setUpMailHostSPF, validateMailHost } from './mailHealth.ts'
 import {
   JUNK_MAX,
   JUNK_MIN,
@@ -308,7 +312,7 @@ function SpamChecksForm({ settings, onSaved, onDone }: DialogFormProps) {
 
 function MailHealthList({ version }: { version: string }) {
   // Looks up the mail server's DNS records: changes don't wait for it.
-  const health = useQuery({ queryKey: ['settings', 'mail-health', version], queryFn: getMailHealth, meta: { slow: true } })
+  const health = useQuery({ queryKey: [...mailHealthKey, version], queryFn: getMailHealth, meta: { slow: true } })
   const addSPF = useMutation({ mutationFn: setUpMailHostSPF, meta: { errorToast: true } })
   if (health.status === 'pending') return <p className="muted">Checking the mail server…</p>
   if (health.status === 'error') {

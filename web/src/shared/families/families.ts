@@ -178,6 +178,7 @@ export function overviewSummary(sources: DomainSources, families: Family[]): str
     plural(families.length, 'domain', 'domains'),
     plural(sources.sites.length, 'site', 'sites'),
     plural(sources.redirects.length, 'redirect', 'redirects'),
+    ...(sources.mailDomains ? [`e-mail on ${plural(sources.mailDomains.length, 'domain', 'domains')}`] : []),
   ].join(' · ')
 }
 

@@ -46,7 +46,7 @@ export function overviewRows(modules: PanelModule[], counts: (module: PanelModul
   })
 }
 
-// Which rail tile a route belongs to. A family page names its tile; any other page goes to the
+// Which rail tile a route belongs to. A family page names its tile, the start page is "All"; any other page goes to the
 // family that has a row for it, preferring the one already open, else to "All". Pages no column
 // lists, like Settings, keep the open tile.
 export function selectTile(
@@ -58,6 +58,7 @@ export function selectTile(
 ): string {
   const named = familyFromRoute(route)
   if (named) return named
+  if (route.segments.length === 0) return ALL
   const owns = (family: Family) => rowsOf(family).some((row) => row.isCurrent(route))
   const kept = families.find((family) => family.domain === previous)
   if (kept && owns(kept)) return kept.domain

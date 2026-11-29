@@ -1,4 +1,4 @@
-import { request } from '../../shared/api/index.ts'
+import { request } from '../api/index.ts'
 
 // Whether this server can build sites (GET /api/builds/status, administrators only).
 export type BuildAvailability = {

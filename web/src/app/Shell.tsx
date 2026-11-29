@@ -8,16 +8,17 @@ import {
   findFamily,
   overviewSummary,
   type Family,
+  type FamilyRow,
 } from '../shared/families/index.ts'
 import { useMediaQuery } from '../shared/hooks/index.ts'
-import { hrefFor, navigate, useRoute } from '../shared/routing/index.ts'
+import { hrefFor, useRoute } from '../shared/routing/index.ts'
 import { useSession } from '../shared/session/index.ts'
 import { EmptyState, MenuIcon } from '../shared/ui/index.ts'
 import { ChangePasswordDialog } from './ChangePasswordDialog.tsx'
 import { EmailAddressDialog } from './EmailAddressDialog.tsx'
 import { TwoFactorDialog } from './TwoFactorDialog.tsx'
 import { ProgramsDialog } from './oauth/ProgramsDialog.tsx'
-import { defaultModule, moduleFor, visibleModules } from './modules.ts'
+import { moduleFor, visibleModules } from './modules.ts'
 import { lazyPage } from './lazyPage.ts'
 import { ModulePage, PageFrame } from './ModulePage.tsx'
 import {
@@ -36,6 +37,10 @@ import { useDomainData, type DomainData } from './sidebar/useDomainData.ts'
 // The overview of one domain family is a page of its own, loaded when it's opened.
 const FamilyPage = lazyPage<{ domain: string; data: DomainData; allHref: string }>(() =>
   import('./sidebar/FamilyPage.tsx').then((page) => page.FamilyPage),
+)
+// The start page at #/: counts, problems and the first steps.
+const StartPage = lazyPage<{ data: DomainData; rows: FamilyRow[] }>(() =>
+  import('./start/StartPage.tsx').then((page) => page.StartPage),
 )
 
 export function Shell() {
@@ -56,8 +61,7 @@ export function Shell() {
   const familyDomain = familyFromRoute(route)
   const match = familyDomain ? null : moduleFor(available, segments)
   const routeKey = segments.join('/') + '?' + route.query.toString()
-  const first = defaultModule(available)
-  const allHref = first ? hrefFor(first.basePath.replace(/^\//, '')) : hrefFor()
+  const allHref = hrefFor()
 
   const families = useMemo(() => (data.status === 'ready' ? data.families : []), [data])
   const sources = data.status === 'ready' ? data.sources : null
@@ -80,10 +84,6 @@ export function Shell() {
     void checkRecoveryKeyOnce()
     return resetRecoveryKeyCheck
   }, [isAdmin])
-
-  useEffect(() => {
-    if (!match && !familyDomain && segments.length === 0 && first) navigate(first.basePath.replace(/^\//, ''))
-  })
 
   useEffect(() => {
     if (firstRender.current) {
@@ -134,13 +134,17 @@ export function Shell() {
     </PageFrame>
   ) : match ? (
     <ModulePage key={match.module.id} module={match.module} segments={match.rest} />
-  ) : segments.length > 0 ? (
+  ) : segments.length === 0 ? (
+    <PageFrame key="start">
+      <StartPage data={data} rows={overview} />
+    </PageFrame>
+  ) : (
     <EmptyState
       title="Page not found"
       description="This page doesn't exist."
       action={<a href={allHref}>Go to the start page</a>}
     />
-  ) : null
+  )
 
   return (
     <div className="shell" data-layout={phone ? 'phone' : 'wide'}>

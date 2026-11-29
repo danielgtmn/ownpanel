@@ -43,7 +43,7 @@ search `node_modules/@ui-sdk/react/docs/core.md` by heading, and read
   in the first download: keep it light and never import a page there
   statically, or the page lands back in the main bundle. Other parts that
   only some people see use `lazyPage()` inside `PageFrame` the same way
-  (the domain overview, the first-run wizard).
+  (the domain overview, the start page at `#/`, the first-run wizard).
 - `vite.config.ts` puts React and the parts of ui-sdk the first screen needs
   into their own files so they stay cached across updates.
 
