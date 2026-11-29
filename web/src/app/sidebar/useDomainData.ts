@@ -15,7 +15,13 @@ const noStates: PointStates = {}
 // The sidebar's data. It loads again after every change (see shared/query) and when the tab is shown
 // again, since something may have changed elsewhere in the meantime.
 export function useDomainData(): DomainData {
-  const sourcesQuery = useQuery({ queryKey: domainSourcesKey, queryFn: loadSources, refetchOnWindowFocus: true })
+  // Slow: the zones come from the DNS providers, and the sidebar is always there, so changes don't wait for it.
+  const sourcesQuery = useQuery({
+    queryKey: domainSourcesKey,
+    queryFn: loadSources,
+    refetchOnWindowFocus: true,
+    meta: { slow: true },
+  })
   const sources = sourcesQuery.data
   // The dots depend only on which domains are looked up, so the key holds just those.
   const looked = useMemo(

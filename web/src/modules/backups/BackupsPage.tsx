@@ -65,7 +65,15 @@ export function BackupsPage() {
     mutationFn: ({ id, change }: { id: string; change: TargetChange }) => updateTarget(id, change),
     gcTime: 0,
   })
-  const createTarget = useMutation({ mutationFn: addTarget, gcTime: 0 })
+  // The recovery key of a new place is shown as soon as the answer is there, before the refresh after
+  // the change loads a state that asks for it again.
+  const createTarget = useMutation({
+    mutationFn: addTarget,
+    gcTime: 0,
+    onSuccess: (added) => {
+      if (added.recovery_key) showRecoveryKey(added.recovery_key)
+    },
+  })
   const startBackup = useMutation({
     mutationFn: runNow,
     meta: {
@@ -162,9 +170,8 @@ export function BackupsPage() {
       // brings its recovery key back.
       const added = await createTarget.mutateAsync({ name: request.name, settings: request.settings, parts: request.parts })
       setDialogOpen(false)
-      // Shown above the pages, so it survives this page being left meanwhile.
-      if (added.recovery_key) showRecoveryKey(added.recovery_key)
-      else toast.success(`${request.name} is set up. The first backup runs at the next scheduled time.`)
+      // The recovery key is shown above the pages (createTarget), so it survives this page being left.
+      if (!added.recovery_key) toast.success(`${request.name} is set up. The first backup runs at the next scheduled time.`)
     }
   }
 

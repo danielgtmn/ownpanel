@@ -761,8 +761,18 @@ function DeleteForm({ domain, onDelete }: { domain: string; onDelete: (confirm: 
 
 function DangerSection({ mail }: { mail: MailDomain }) {
   const [open, setOpen] = useState(false)
+  // Leaves the page as soon as e-mail is gone here, before the refresh after the change would load the
+  // domain again and find nothing. Saved but not applied yet: it is gone anyway.
+  const leave = () => {
+    setOpen(false)
+    navigate('mail')
+  }
   const deleteDomain = useMutation({
     mutationFn: ({ domain, confirm }: { domain: string; confirm: string }) => deleteMailDomain(domain, confirm),
+    onSuccess: leave,
+    onError: (error) => {
+      if (isSavedButNotApplied(error)) leave()
+    },
   })
 
   async function remove(typed: string) {
@@ -773,8 +783,6 @@ function DangerSection({ mail }: { mail: MailDomain }) {
       if (!isSavedButNotApplied(error)) throw error
       toast.warning(errorMessage(error))
     }
-    setOpen(false)
-    navigate('mail')
   }
 
   return (

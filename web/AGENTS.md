@@ -93,7 +93,8 @@ as outdated and `mutateAsync` resolves once what is on screen has loaded
 again. So don't refetch after a change. Exceptions:
 
 - `meta: { slow: true }` on a query looked up outside the panel (DNS
-  answers, a provider's records, mail health, panel address checks): it
+  answers, a provider's zones and records, mail health, panel address
+  checks; the sidebar, which lists the zones): it
   loads again, but changes don't wait for it; await its `refetch()` where
   the fresh value must show right after a change.
 - `meta: { refreshAfterChanges: false }` on data that is slow to look at and
