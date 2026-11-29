@@ -10,6 +10,7 @@ func (s *Server) mailRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/mail/status", s.mailStatus)
 	mux.HandleFunc("POST /api/mail/checks/outbound", s.mailOutbound)
 	mux.HandleFunc("GET /api/mail/health", s.mailHealth)
+	mux.HandleFunc("GET /api/mail/readiness", s.mailReadiness)
 	mux.HandleFunc("POST /api/mail/host-spf", s.setUpMailHostSPF)
 	mux.HandleFunc("GET /api/mail/domains", s.listMailDomains)
 	mux.HandleFunc("POST /api/mail/domains", s.enableMailDomain)
@@ -63,6 +64,11 @@ func (s *Server) mailOutbound(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) mailHealth(w http.ResponseWriter, r *http.Request) {
 	v, err := s.Panel.MailHealth(r.Context(), actorOf(r))
+	answer(w, http.StatusOK, v, err)
+}
+
+func (s *Server) mailReadiness(w http.ResponseWriter, r *http.Request) {
+	v, err := s.Panel.MailReadiness(r.Context(), actorOf(r), r.URL.Query().Get("host"))
 	answer(w, http.StatusOK, v, err)
 }
 
