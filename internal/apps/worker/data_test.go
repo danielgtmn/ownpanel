@@ -50,12 +50,12 @@ func TestDataFolderOfAnApp(t *testing.T) {
 	if len(prepared) != 1 || prepared[0] != filepath.Join(work, "data", "shop") {
 		t.Errorf("prepared %v", prepared)
 	}
-	// Default: a quarter of the room (2 GB), at most 1 GB.
-	if got := quotas(t, work); got != "0 536870912\n" {
+	// Default: the room (2 GB) shared by the 3 apps there may be, at most 1 GB.
+	if got := quotas(t, work); got != "0 715128832\n" {
 		t.Errorf("limits file %q", got)
 	}
 	d, err := e.w.DataOf("shop")
-	if err != nil || d.LimitBytes != 512<<20 || d.State != apps.DataReady || d.Key != "k1" {
+	if err != nil || d.LimitBytes != 682<<20 || d.State != apps.DataReady || d.Key != "k1" {
 		t.Fatalf("%+v %v", d, err)
 	}
 	if fi, err := os.Stat(filepath.Join(work, "data")); err != nil || fi.Mode().Perm() != 0o711 {
@@ -87,7 +87,7 @@ func TestDataFolderOfAnApp(t *testing.T) {
 	e.close()
 	e2 := start(t, work, e.rt)
 	d, err = e2.w.DataOf("shop")
-	if err != nil || d.LimitBytes != 512<<20 || d.Key != "k1" {
+	if err != nil || d.LimitBytes != 682<<20 || d.Key != "k1" {
 		t.Fatalf("after restart: %+v %v", d, err)
 	}
 	if _, err := os.Stat(filepath.Join(want, "kept")); err != nil {

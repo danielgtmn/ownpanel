@@ -185,6 +185,10 @@ func (w *Worker) RunVersion(ctx context.Context, app, ver string, spec apps.Spec
 		w.mu.Unlock()
 		return apps.Instance{}, errorf(statusConflict, "the app %s is being removed; try again in a moment", app)
 	}
+	if _, ok := w.slots[app]; !ok && w.freeSlotLocked() < 0 {
+		w.mu.Unlock()
+		return apps.Instance{}, errorf(statusTooMany, "this server runs at most %d apps", w.cfg.MaxApps)
+	}
 	created, err := w.claimDataLocked(app, spec.DataKey)
 	if err != nil {
 		w.mu.Unlock()

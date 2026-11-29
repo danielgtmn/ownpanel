@@ -85,12 +85,14 @@ func (w *Worker) dataAssignedLocked(skip string) int64 {
 	return n
 }
 
-// newDataLimitLocked is the limit of a new app's data: DefaultDataBytes,
-// at most a quarter of the room and what is left of it; 0 when less than
-// MinDataBytes is left.
+// newDataLimitLocked is the limit of a new app's data: its share of the
+// room (the room divided by the number of apps there may be, so every app
+// that may exist gets its share), at most DefaultDataBytes; less when
+// administrators gave others more, but at least MinDataBytes; 0 when not
+// even that is left.
 func (w *Worker) newDataLimitLocked() int64 {
 	left := w.cfg.DataBytes - w.dataAssignedLocked("")
-	limit := min(apps.DefaultDataBytes, w.cfg.DataBytes/4, left) &^ (1<<20 - 1)
+	limit := min(apps.DefaultDataBytes, w.cfg.DataBytes/int64(w.cfg.MaxApps), left) &^ (1<<20 - 1)
 	if limit < apps.MinDataBytes {
 		if left >= apps.MinDataBytes {
 			return apps.MinDataBytes
@@ -444,10 +446,15 @@ func (w *Worker) RestoreData(ctx context.Context, app string, r io.Reader) (apps
 		}
 	}
 	w.mu.Unlock()
+	// All at once: each may take its 10 seconds to end.
 	w.busy.Lock()
-	var stopErr error
+	errs := make(chan error, len(names))
 	for _, name := range names {
-		if err := w.cfg.Runtime.Stop(context.WithoutCancel(ctx), name); err != nil {
+		go func() { errs <- w.cfg.Runtime.Stop(context.WithoutCancel(ctx), name) }()
+	}
+	var stopErr error
+	for range names {
+		if err := <-errs; err != nil {
 			stopErr = err
 		}
 	}
