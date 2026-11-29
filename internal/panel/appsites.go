@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -88,6 +87,27 @@ type AppSettings struct {
 	// Preset is how a source without a Dockerfile is built: "" to
 	// recognise it, "astro" or "nextjs".
 	Preset string `json:"preset"`
+	// Port is the port the app listens on (it is also told it in PORT); 0
+	// takes the one its image declares, else 8080 (#144).
+	Port int `json:"port"`
+	// Variables are the environment variables of the running app, in
+	// answers only (SetSiteAppVariables changes them); secret values are
+	// never shown (#144).
+	Variables []AppVariable `json:"variables,omitempty"`
+	// VariablesUnreadable: the stored variables cannot be read (the
+	// server's secret key changed); new versions, previews and other
+	// changes wait until they are entered again (#144).
+	VariablesUnreadable bool `json:"variables_unreadable,omitempty"`
+}
+
+// AppSettingsInput changes the settings of an app site
+// (SetSiteAppSettings). Empty fields get their defaults; Port nil keeps
+// the port the app has, 0 takes the one its image declares.
+type AppSettingsInput struct {
+	HealthPath           string `json:"health_path"`
+	HealthTimeoutSeconds int    `json:"health_timeout_seconds"`
+	Preset               string `json:"preset"`
+	Port                 *int   `json:"port"`
 }
 
 // AppVersionState is what a version of an app site is, next to Version.
@@ -143,6 +163,8 @@ type appSites struct {
 	// started is when this panel started: previews it finds running are
 	// let go after appPreviewIdle from then.
 	started time.Time
+	// warned: site → the last state warned about (warnOnce).
+	warned map[string]string
 }
 
 type appPreview struct {
@@ -217,6 +239,10 @@ func cleanAppSettings(in AppSettings) (AppSettings, error) {
 	if out.HealthTimeoutSeconds < MinAppHealthTimeout || out.HealthTimeoutSeconds > MaxAppHealthTimeout {
 		return AppSettings{}, errorf(Invalid, "the time to wait for a new version must be between %d and %d seconds", MinAppHealthTimeout, MaxAppHealthTimeout)
 	}
+	if out.Port < 0 || out.Port > 65535 {
+		return AppSettings{}, errorf(Invalid, "the port must be between 1 and 65535, or empty to take the one the app declares")
+	}
+	out.Variables, out.VariablesUnreadable = nil, false
 	if !build.ValidPreset(out.Preset) {
 		return AppSettings{}, errorf(Invalid, "the kind of app must be one of %s, or empty to recognise it", strings.Join(build.Presets, ", "))
 	}
@@ -277,8 +303,9 @@ func (s *Service) CreateAppSite(ctx context.Context, a Actor, name string, domai
 }
 
 // SetSiteAppSettings changes the settings of an app site. A new health
-// check reaches the running version at once (it restarts nothing).
-func (s *Service) SetSiteAppSettings(ctx context.Context, a Actor, name string, settings AppSettings) (Site, error) {
+// check reaches the running version at once (it restarts nothing); a new
+// port restarts the live version without downtime (applyAppSettings).
+func (s *Service) SetSiteAppSettings(ctx context.Context, a Actor, name string, in AppSettingsInput) (Site, error) {
 	site, err := s.visibleSite(ctx, a, name)
 	if err != nil {
 		return Site{}, err
@@ -289,29 +316,23 @@ func (s *Service) SetSiteAppSettings(ctx context.Context, a Actor, name string, 
 	if site.Kind != store.SiteKindApp {
 		return Site{}, errorf(NotFound, "app not found: this site does not run as an app")
 	}
+	settings := AppSettings{HealthPath: in.HealthPath, HealthTimeoutSeconds: in.HealthTimeoutSeconds, Preset: in.Preset}
+	if in.Port != nil {
+		settings.Port = *in.Port
+	}
 	clean, err := cleanAppSettings(settings)
 	if err != nil {
 		return Site{}, err
 	}
-	set, err := s.store.PutSiteApp(ctx, store.SiteApp{Site: site.Name, HealthPath: clean.HealthPath,
-		HealthTimeoutSeconds: clean.HealthTimeoutSeconds, Preset: clean.Preset})
-	if err != nil {
-		return Site{}, storeError(err)
-	}
-	s.record(ctx, a, "site.app-settings", site.Name, fmt.Sprintf("health check %s, wait %d s, kind %s",
-		set.HealthPath, set.HealthTimeoutSeconds, orAuto(set.Preset)))
-	if r := s.appRunner(); r != nil {
-		unlock := s.appLock(site.Name)
-		if cur := s.deploys.Current(site.Name); cur != "" {
-			if v, err := s.store.AppVersion(ctx, site.Name, cur); err == nil {
-				if in, err := r.Get(ctx, site.Name, cur); err == nil && in.Desired == apps.DesiredRunning {
-					if _, err := r.Run(ctx, site.Name, cur, appSpec(set, v)); err != nil {
-						slog.Warn("giving the live version its new health check", "site", site.Name, "err", err)
-					}
-				}
-			}
+	set := store.SiteApp{Site: site.Name, HealthPath: clean.HealthPath, HealthTimeoutSeconds: clean.HealthTimeoutSeconds, Preset: clean.Preset}
+	if err := s.applyAppSettings(ctx, a, site.Name, set, false, func(have appEnv) (appEnv, error) {
+		port := have.Port // left out: the port stays
+		if in.Port != nil {
+			port = clean.Port
 		}
-		unlock()
+		return appEnv{Port: port, Vars: have.Vars}, nil
+	}); err != nil {
+		return Site{}, err
 	}
 	return s.Site(ctx, a, site.Name)
 }
@@ -323,13 +344,21 @@ func orAuto(p string) string {
 	return p
 }
 
-// appSpec is the one place that says how a version of an app site runs.
-// #144 adds its variables, secrets and port here; #147 the key of its data.
-func appSpec(set store.SiteApp, v store.AppVersion) apps.Spec {
+// appSpec is the one place that says how a version of an app site runs:
+// with its port and variables from env (#144) and the key of its data
+// (#147).
+func appSpec(set store.SiteApp, v store.AppVersion, env appEnv) apps.Spec {
 	timeout := min(max(set.HealthTimeoutSeconds, MinAppHealthTimeout), MaxAppHealthTimeout)
+	port := v.Port
+	if env.Port > 0 {
+		port = env.Port
+	}
+	vars, secrets := env.maps()
 	return apps.Spec{
-		Image: v.Image,
-		Port:  v.Port,
+		Image:   v.Image,
+		Port:    port,
+		Env:     vars,
+		Secrets: secrets,
 		Health: &apps.HealthCheck{
 			Path: set.HealthPath, IntervalSeconds: 5, TimeoutSeconds: 3,
 			// Failures while it starts do not count; going live waits
@@ -362,12 +391,27 @@ func (s *Service) withApp(ctx context.Context, views ...*Site) {
 		slog.Error("reading the versions of apps", "err", err)
 		return
 	}
+	envs, err := s.store.AppEnvs(ctx, names)
+	if err != nil {
+		slog.Error("reading how apps run", "err", err)
+		return
+	}
 	for _, v := range views {
 		set, ok := sets[v.Name]
 		if !ok {
 			continue
 		}
 		as := appSettingsOf(set)
+		as.Port = envs[v.Name].Port
+		if env, err := s.appEnvOf(envs[v.Name]); err == nil {
+			as.Variables = appVariablesView(env.Vars)
+		} else {
+			// Shown in the answer; nothing to log on every view.
+			as.VariablesUnreadable = true
+		}
+		if as.Variables == nil {
+			as.Variables = []AppVariable{}
+		}
 		v.App = &as
 		for i := range v.Versions {
 			av, ok := versions[v.Name][v.Versions[i].ID]
@@ -433,6 +477,12 @@ func (s *Service) makeAppLive(ctx context.Context, a Actor, site store.Site, ver
 	unlock := s.appLock(site.Name)
 	defer unlock()
 	old := s.deploys.Current(site.Name)
+	envRow, env, err := s.loadAppEnv(ctx, site.Name)
+	if err != nil {
+		return err
+	}
+	// oldInst is the name the live version runs under (#144).
+	oldInst := liveInstanceOf(old, envRow.Instance)
 	if version == "" {
 		version = s.deploys.Previous(site.Name)
 		if version == "" {
@@ -455,7 +505,7 @@ func (s *Service) makeAppLive(ctx context.Context, a Actor, site store.Site, ver
 	}
 	if version == old {
 		// Live already: make sure it runs.
-		if in, err := r.Get(ctx, site.Name, version); err == nil && in.Desired == apps.DesiredRunning {
+		if in, err := r.Get(ctx, site.Name, oldInst); err == nil && in.Desired == apps.DesiredRunning {
 			return nil
 		}
 	}
@@ -479,13 +529,13 @@ func (s *Service) makeAppLive(ctx context.Context, a Actor, site store.Site, ver
 	}
 	slog.Info("making an app version live", "site", site.Name, "version", version, "from", old)
 
-	in, err := s.startHealthy(ctx, r, site.Name, v, set)
+	in, err := s.startHealthy(ctx, r, site.Name, v, set, env)
 	if err != nil {
 		endSwitch()
-		if version != old {
+		if version != oldInst {
 			s.letGo(ctx, r, site.Name, version)
 		}
-		msg := errorMessage(err)
+		msg := apps.MaskSecrets(errorMessage(err), env.secretValues())
 		s.markApp(ctx, site.Name, version, store.AppVersionFailed, msg, "")
 		s.record(ctx, a, "site.make-live-failed", site.Name, version)
 		return &Error{Kind: Conflict, Code: CodeAppUnhealthy, Msg: msg + "; the version that was live keeps serving", Err: err}
@@ -503,9 +553,25 @@ func (s *Service) makeAppLive(ctx context.Context, a Actor, site store.Site, ver
 		s.markApp(ctx, site.Name, version, store.AppVersionFailed, "it could not be made live", "")
 		return newError(Internal, err)
 	}
+	// The version runs under its own name now (#144). "current" is a file
+	// of internal/deploy, so this cannot share a transaction with it; it
+	// comes after it on purpose: a name left from another release is
+	// ignored (liveInstanceOf), while one cleared before "current" moved
+	// would make the reconcile loop run the old release again under its
+	// own id and let its serving copy go.
+	if envRow.Instance != "" {
+		if err := s.store.SetAppInstance(ctx, site.Name, ""); err != nil {
+			slog.Error("recording the name of a live app version", "site", site.Name, "err", err)
+		}
+	}
 	afterAppRollback()
 	err = s.syncLocked(ctx)
 	if err != nil {
+		if envRow.Instance != "" {
+			if err := s.store.SetAppInstance(ctx, site.Name, envRow.Instance); err != nil {
+				slog.Error("recording the name of a live app version", "site", site.Name, "err", err)
+			}
+		}
 		// The web server still sends visitors to the old version: put it
 		// back here too.
 		if old != "" {
@@ -528,8 +594,8 @@ func (s *Service) makeAppLive(ctx context.Context, a Actor, site store.Site, ver
 		return &Error{Kind: Unavailable, Code: CodeAppUnhealthy, Msg: "the web server could not be switched to the new version; the version that was live keeps serving", Err: err}
 	}
 	s.record(ctx, a, "site.make-live", site.Name, version)
-	if old != "" && old != version {
-		s.drain(site.Name, old)
+	if oldInst != "" && oldInst != version {
+		s.drain(site.Name, oldInst)
 	}
 	return nil
 }
@@ -537,12 +603,12 @@ func (s *Service) makeAppLive(ctx context.Context, a Actor, site store.Site, ver
 // startHealthy runs a version and waits until it answers its health
 // check, it gives up (crash loop, cannot start, stopped) or the site's
 // time to wait has passed.
-func (s *Service) startHealthy(ctx context.Context, r AppRunner, site string, v store.AppVersion, set store.SiteApp) (apps.Instance, error) {
+func (s *Service) startHealthy(ctx context.Context, r AppRunner, site string, v store.AppVersion, set store.SiteApp, env appEnv) (apps.Instance, error) {
 	wait := time.Duration(min(max(set.HealthTimeoutSeconds, MinAppHealthTimeout), MaxAppHealthTimeout)) * time.Second
 	deadline := time.Now().Add(wait)
 	rctx, cancel := context.WithTimeout(ctx, wait+2*time.Minute)
 	defer cancel()
-	in, err := r.Run(rctx, site, v.Version, appSpec(set, v))
+	in, err := r.Run(rctx, site, v.Version, appSpec(set, v, env))
 	if err != nil {
 		return apps.Instance{}, appError(err)
 	}
@@ -597,8 +663,10 @@ func (s *Service) markApp(ctx context.Context, site, version, state, msg, upstre
 // image. The caller holds the site's lock and made sure it is not live.
 func (s *Service) letGo(ctx context.Context, r AppRunner, site, version string) bool {
 	// The one place of the rule: what serves the site, what is being
-	// made live and what drains is never stopped, whoever asks.
-	if s.deploys.Current(site) == version {
+	// made live and what drains is never stopped, whoever asks. What
+	// serves is the name the live version runs under (#144); when that
+	// cannot be read, nothing is stopped.
+	if live, err := s.appLiveInstance(ctx, site); err != nil || live == version {
 		return false
 	}
 	s.appSites.mu.Lock()
@@ -645,7 +713,10 @@ func (s *Service) drain(site, old string) {
 		}
 		delete(s.appSites.draining, appKey(site, old))
 		s.appSites.mu.Unlock()
-		if r == nil || s.deploys.Current(site) == old || s.appBusy(site, old, time.Now()) {
+		if r == nil || s.appBusy(site, old, time.Now()) {
+			return
+		}
+		if live, err := s.appLiveInstance(context.Background(), site); err != nil || live == old {
 			return
 		}
 		s.letGo(context.Background(), r, site, old)
@@ -690,7 +761,7 @@ func (s *Service) makeRoomForImage(ctx context.Context, site string, size int64)
 	running := map[string]bool{}
 	for _, in := range list {
 		if in.App == site {
-			running[in.Version] = true
+			running[appReleaseOf(in.Version)] = true
 			if _, kept := keptBy[in.Version]; !kept {
 				users[in.Image]++
 			}
@@ -959,12 +1030,18 @@ func (s *Service) startPreview(site, version string) {
 		fail("the site does not run as an app")
 		return
 	}
+	_, env, err := s.loadAppEnv(ctx, site)
+	if err != nil {
+		unlock()
+		fail(errorMessage(err))
+		return
+	}
 	limited := s.limitPreviews(ctx, r, site, version)
-	in, err := s.startHealthy(ctx, r, site, v, set)
+	in, err := s.startHealthy(ctx, r, site, v, set, env)
 	if err != nil {
 		s.letGo(ctx, r, site, version)
 		unlock()
-		fail(errorMessage(err))
+		fail(apps.MaskSecrets(errorMessage(err), env.secretValues()))
 		if limited {
 			if err := s.syncSaved(ctx); err != nil {
 				slog.Warn("taking a stopped preview out of the web server's config", "site", site, "err", err)
@@ -1177,6 +1254,12 @@ func (s *Service) reconcileApp(ctx context.Context, r AppRunner, site string, se
 	switching := s.appSites.switching[site]
 	s.appSites.mu.Unlock()
 	cur := s.deploys.Current(site)
+	envRow, err := s.store.AppEnv(ctx, site)
+	if err != nil {
+		return false, err
+	}
+	// inst is the name the live version runs under (#144).
+	inst := liveInstanceOf(cur, envRow.Instance)
 	for ver, row := range rows {
 		switch {
 		case !s.deploys.HasRelease(site, ver) && !s.appBusy(site, ver, now):
@@ -1192,12 +1275,18 @@ func (s *Service) reconcileApp(ctx context.Context, r AppRunner, site string, se
 	}
 	if cur != "" {
 		row, ok := rows[cur]
-		in, known := running[cur]
+		in, known := running[inst]
 		switch {
 		case !ok:
 		case !known && !row.ImageGone:
 			// The app service lost it (or never had it): run it again.
-			started, err := r.Run(ctx, site, cur, appSpec(set, row))
+			env, err := s.appEnvOf(envRow)
+			if err != nil {
+				s.warnOnce(site, "unreadable variables", "the live version of an app cannot run again until its variables are entered again", "site", site, "version", cur)
+				break
+			}
+			s.warnOnce(site, "", "")
+			started, err := r.Run(ctx, site, inst, appSpec(set, row, env))
 			if err != nil {
 				slog.Warn("running the live version of an app again", "site", site, "version", cur, "err", err)
 				break
@@ -1224,12 +1313,14 @@ func (s *Service) reconcileApp(ctx context.Context, r AppRunner, site string, se
 		}
 	}
 	for ver := range running {
-		if ver == cur || s.appBusy(site, ver, now) {
+		if ver == inst || s.appBusy(site, ver, now) {
 			continue
 		}
 		s.appSites.mu.Lock()
 		p := s.appSites.previews[appKey(site, ver)]
-		unknown := p == nil && now.Sub(s.appSites.started) < appPreviewIdle
+		// A version started again with new settings (#144) that is not
+		// live is never a preview: it goes at once.
+		unknown := p == nil && now.Sub(s.appSites.started) < appPreviewIdle && appReleaseOf(ver) == ver
 		if unknown {
 			// Running from before this panel started: give it the idle
 			// time from now.

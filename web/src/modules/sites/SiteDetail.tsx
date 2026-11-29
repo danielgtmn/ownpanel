@@ -24,7 +24,7 @@ import {
 import { deleteSite, getSite, saveSite } from './api.ts'
 import { AppSection } from './AppSection.tsx'
 import { AppDataSection } from './AppDataSection.tsx'
-import { AppSettingsSection } from './AppSettingsSection.tsx'
+import { AppSettingsSection, AppVariablesSection } from './AppSettingsSection.tsx'
 import { deleteDataText, getAppData } from './appData.ts'
 import { BackupExclusionSection } from './BackupExclusionSection.tsx'
 import { showsSiteBackupSwitch } from './backupExclusion.ts'
@@ -123,7 +123,8 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
       )}
       <VersionsSection site={site} onChanged={reload} />
       {app ? <AppDataSection site={site.name} /> : null}
-      {app ? <AppSettingsSection key={JSON.stringify(site.app)} site={site} onChanged={reload} /> : null}
+      {app ? <AppSettingsSection site={site} onChanged={reload} /> : null}
+      {app ? <AppVariablesSection site={site} onChanged={reload} /> : null}
       {site.backups && !app ? (
         <BackupVersionsSection
           key={site.backup_excluded ? 'left-out' : 'backed-up'}

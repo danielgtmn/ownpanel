@@ -20,7 +20,7 @@ import (
 // Podman is only implemented on Linux.
 type Podman struct {
 	Agent, Work, DataMount string
-	Log         *slog.Logger
+	Log                    *slog.Logger
 }
 
 var errNotLinux = unavailable(apps.UnavailableSystem, "apps only run on Linux")

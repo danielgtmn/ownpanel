@@ -25,6 +25,7 @@ type dataRunner struct {
 	dmu      sync.Mutex
 	data     map[string]apps.Data
 	keys     map[string]string // app → key of the last Run
+	runs     []string          // "version key" of every Run
 	restored map[string][]byte // app → the stream restored
 	removed  []string
 }
@@ -36,6 +37,7 @@ func newDataRunner(r *fakeRunner) *dataRunner {
 func (d *dataRunner) Run(ctx context.Context, app, version string, spec apps.Spec) (apps.Instance, error) {
 	d.dmu.Lock()
 	d.keys[app] = spec.DataKey
+	d.runs = append(d.runs, version+" "+spec.DataKey)
 	if _, ok := d.data[app]; !ok {
 		d.data[app] = apps.Data{App: app, Key: spec.DataKey, LimitBytes: 1 << 30, UsedBytes: 5 << 20, State: apps.DataReady}
 	}
@@ -105,6 +107,15 @@ func dataService(t *testing.T) (*Service, *dataRunner) {
 	svc, runner, _ := appSiteService(t)
 	dr := newDataRunner(runner)
 	svc.apps = dr
+	if svc.secrets == nil {
+		key := make([]byte, panzerschrank.KeySize)
+		rand.Read(key)
+		box, err := panzerschrank.New(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc.secrets = box
+	}
 	return svc, dr
 }
 
@@ -128,6 +139,25 @@ func TestAppData(t *testing.T) {
 		t.Errorf("run with key %q, want %q", key, set.ID)
 	}
 
+	// A settings copy (#144, "<version>-s<n>") runs with the same data.
+	val := "1"
+	if _, err := svc.SetSiteAppVariables(ctx, admin, "acme", []AppVariableInput{{Name: "MODE", Value: &val}}); err != nil {
+		t.Fatal(err)
+	}
+	dr.dmu.Lock()
+	runs := slices.Clone(dr.runs)
+	dr.dmu.Unlock()
+	copied := false
+	for _, r := range runs {
+		v, k, _ := strings.Cut(r, " ")
+		if k != set.ID {
+			t.Errorf("run %s with key %q", v, k)
+		}
+		copied = copied || strings.Contains(v, "-s")
+	}
+	if !copied {
+		t.Errorf("no settings copy ran: %v", runs)
+	}
 	d, err := svc.SiteAppData(ctx, admin, "acme")
 	if err != nil || d.State != apps.DataReady || d.LimitBytes != 1<<30 || !d.CanSetLimit || d.MaxLimitBytes != 4<<30 || d.Path != "/data" || d.CanRestore {
 		t.Fatalf("%+v %v", d, err)

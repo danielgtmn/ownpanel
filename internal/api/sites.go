@@ -26,6 +26,7 @@ func (s *Server) siteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/sites/{name}/backup", s.setSiteBackup)
 	mux.HandleFunc("GET "+panel.PreviewPermissionPath, s.previewCertificateAllowed)
 	mux.HandleFunc("PUT /api/sites/{name}/app/settings", s.putSiteAppSettings)
+	mux.HandleFunc("PUT /api/sites/{name}/app/variables", s.putSiteAppVariables)
 	mux.HandleFunc("GET /api/apps/offered", s.appsOffered)
 }
 
@@ -66,11 +67,24 @@ func (s *Server) appPreview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) putSiteAppSettings(w http.ResponseWriter, r *http.Request) {
-	var body panel.AppSettings
-	if !decodeJSON(w, r, &body, `{"health_path": "/", "health_timeout_seconds": 60, "preset": ""}`) {
+	var body panel.AppSettingsInput
+	if !decodeJSON(w, r, &body, `{"health_path": "/", "health_timeout_seconds": 60, "preset": "", "port": 0}`) {
 		return
 	}
 	site, err := s.Panel.SetSiteAppSettings(r.Context(), actorOf(r), r.PathValue("name"), body)
+	answer(w, http.StatusOK, site, err)
+}
+
+// putSiteAppVariables replaces the variables of a running app; secret
+// values are never in an answer.
+func (s *Server) putSiteAppVariables(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Variables []panel.AppVariableInput `json:"variables"`
+	}
+	if !decodeJSON(w, r, &body, `{"variables": [{"name": "API_URL", "value": "https://api.example.com"}, {"name": "API_KEY", "value": "…", "secret": true}]}`) {
+		return
+	}
+	site, err := s.Panel.SetSiteAppVariables(r.Context(), actorOf(r), r.PathValue("name"), body.Variables)
 	answer(w, http.StatusOK, site, err)
 }
 

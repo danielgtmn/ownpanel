@@ -79,6 +79,8 @@ describe('build settings', () => {
       { name: 'API_KEY', secret: true },
     ])
     expect(variablesInput([{ ...rows[1], value: 'new-secret' }])).toEqual([{ name: 'API_KEY', value: 'new-secret', secret: true }])
+    // A plain value that was cleared is saved empty, not kept.
+    expect(variablesInput([{ ...rows[0], value: '' }])).toEqual([{ name: 'MODE', value: '', secret: false }])
   })
 
   it('uses a suggestion that recognised the site or proposes a command', () => {

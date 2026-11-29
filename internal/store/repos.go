@@ -588,6 +588,7 @@ type repos struct {
 	backupKeys   *ablage.Repository[backupKeyRow]
 	siteApps     *ablage.Repository[siteAppRow]
 	appVersions  *ablage.Repository[appVersionRow]
+	appEnvs      *ablage.Repository[appEnvRow]
 	format       *ablage.Repository[formatRow]
 }
 
@@ -668,6 +669,8 @@ func newRepos(st ablage.Store) (repos, error) {
 	add(err)
 	r.appVersions, err = ablage.NewRepository[appVersionRow](st, "app_versions")
 	add(err)
+	r.appEnvs, err = ablage.NewRepository[appEnvRow](st, "app_envs")
+	add(err)
 	r.format, err = ablage.NewRepository[formatRow](st, "store_format")
 	add(err)
 	return r, errors.Join(errs...)
@@ -710,6 +713,7 @@ func (r repos) with(tx ablage.Store) repos {
 		backupKeys:   r.backupKeys.With(tx),
 		siteApps:     r.siteApps.With(tx),
 		appVersions:  r.appVersions.With(tx),
+		appEnvs:      r.appEnvs.With(tx),
 		format:       r.format.With(tx),
 	}
 }

@@ -106,6 +106,13 @@ func TestSiteBuildTools(t *testing.T) {
 		t.Fatalf("settings: %+v", settings)
 	}
 	refused(t, call_(t, rcs, "set_site_build_settings", map[string]any{"site": "blog", "output": "."}), "can only read")
+	// Making the secret plain without sending its value would show it.
+	res := call_(t, wcs, "set_site_build_settings", map[string]any{"site": "blog", "command": prop.Command, "output": prop.Output,
+		"image": prop.Image, "variables": []map[string]any{{"name": "API_KEY"}}})
+	refused(t, res, "to make it a variable that is not secret")
+	if strings.Contains(text(res), secret) {
+		t.Fatal("secret in the refusal")
+	}
 	ok(t, call_(t, rcs, "get_site_build_settings", map[string]any{"site": "blog"}), &settings)
 
 	// Build now, follow the run, read its log.
