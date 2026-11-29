@@ -260,6 +260,20 @@ func TestBackupJobTooLarge(t *testing.T) {
 	if _, err := w.svc.SetSiteBackupExcluded(ctx, bob, "bobsite", true); err != nil {
 		t.Fatal(err)
 	}
+
+	// A job that is too large already can still be made smaller: taking
+	// the site in again goes through even though the job stays too large.
+	grown, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	maxJobSize = len(grown) - 100
+	if _, err := w.svc.SetSiteBackupExcluded(ctx, bob, "bobsite", false); err != nil {
+		t.Fatal(err)
+	}
+	if site, _ := w.svc.store.Site(ctx, "bobsite"); site.BackupExcluded {
+		t.Fatal("still left out")
+	}
 }
 
 // The same for a mailbox left out of backups.

@@ -1492,7 +1492,8 @@ var maxJobSize = worker.MaxJobSize
 // backupJobFits refuses a change the backup service could not take: the
 // job as it would be after change (applied to the job built from what is
 // stored now) is sealed and measured against what the backup service
-// reads. Called with backups.mu held and before the change is stored, so
+// reads; a change that does not make it larger always goes through.
+// Called with backups.mu held and before the change is stored, so
 // what is stored and what the backup service has never part. A job that
 // can't be built now is not the change's doing: writeBackupJobLocked
 // reports that after the change, as before.
@@ -1504,12 +1505,19 @@ func (s *Service) backupJobFits(ctx context.Context, change func(*worker.Job)) e
 	if err != nil {
 		return nil
 	}
+	now, err := worker.SealJob(s.secrets, job)
+	if err != nil {
+		return nil
+	}
 	change(&job)
 	sealed, err := worker.SealJob(s.secrets, job)
 	if err != nil {
 		return nil
 	}
-	if len(sealed) > maxJobSize {
+	// A job too large already (written before this check existed) must
+	// still be made smaller, so only a change that makes it larger is
+	// refused.
+	if len(sealed) > maxJobSize && len(sealed) > len(now) {
 		return errorf(Conflict, "the backup settings would grow too large for the backup service; leave fewer sites or mailboxes out of backups, or remove a backup target, first")
 	}
 	return nil
