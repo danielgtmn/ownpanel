@@ -38,6 +38,11 @@ type AppDataStats struct {
 	// could not be had (FailedErr says why for the first).
 	Left, Failed []string
 	FailedErr    error
+	// Warned are apps whose data is in the backup whole (Check accepted
+	// all of it) but whose copy ended with an error afterwards
+	// (WarnedErr for the first).
+	Warned    []string
+	WarnedErr error
 }
 
 // WriteAppData writes the data of every app (but those in except) to tw
@@ -68,6 +73,14 @@ func WriteAppData(ctx context.Context, tw *tar.Writer, src AppDataSource, stream
 			continue
 		}
 		cs, err := copyAppData(ctx, tw, src, app, stream)
+		var late *lateError
+		if errors.As(err, &late) {
+			st.Warned = append(st.Warned, app)
+			if st.WarnedErr == nil {
+				st.WarnedErr = fmt.Errorf("%s: %w", app, late.err)
+			}
+			err = nil
+		}
 		if err != nil {
 			var early *earlyError
 			if errors.As(err, &early) {
@@ -77,8 +90,8 @@ func WriteAppData(ctx context.Context, tw *tar.Writer, src AppDataSource, stream
 				}
 				continue
 			}
-			// Not broken off: nothing of it was written (Check says
-			// ErrBrokeOff once it wrote an entry).
+			// Check says ErrBrokeOff once it wrote an entry; any other
+			// error of Check comes before it wrote anything.
 			if errors.Is(err, appdata.ErrBrokeOff) {
 				if merr := appdata.MarkBrokeOff(tw, app); merr != nil {
 					return st, merr
@@ -103,6 +116,13 @@ type earlyError struct{ err error }
 
 func (e *earlyError) Error() string { return e.err.Error() }
 
+// lateError: the stream was whole (Check accepted it to its owners file),
+// the copy failed only afterwards (its helper's exit): the data in the
+// backup is complete, and the error a warning.
+type lateError struct{ err error }
+
+func (e *lateError) Error() string { return e.err.Error() }
+
 func copyAppData(ctx context.Context, tw *tar.Writer, src AppDataSource, app string, stream bool) (appdata.Stats, error) {
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
@@ -126,7 +146,7 @@ func copyAppData(ctx context.Context, tw *tar.Writer, src AppDataSource, app str
 		return st, err
 	}
 	if werr != nil && !errors.Is(werr, errStreamRead) && !errors.Is(werr, io.ErrClosedPipe) {
-		return st, werr
+		return st, &lateError{werr}
 	}
 	return st, nil
 }

@@ -56,10 +56,13 @@ func TestWriteAppData(t *testing.T) {
 		"cut":  broken,
 		// Claims to be another app's data.
 		"evil": dataStream("acme"),
+		// Whole, but its helper ends with an error (#147 re-check L-d).
+		// (without the tar's end, which Check does not read).
+		"late": dataStream("late")[:len(dataStream("late"))-1024],
 	}
 	src := AppDataSource{
 		Apps: func(context.Context) ([]string, error) {
-			return []string{"blog", "acme", "down", "../x", "evil", "cut", "skip"}, nil
+			return []string{"blog", "acme", "down", "../x", "evil", "cut", "skip", "late"}, nil
 		},
 		Write: func(_ context.Context, app string, w io.Writer) error {
 			if app == "down" {
@@ -71,6 +74,9 @@ func TestWriteAppData(t *testing.T) {
 			if app == "cut" {
 				return errors.New("the app service went away")
 			}
+			if app == "late" {
+				return errors.New("exit status 1")
+			}
 			return nil
 		},
 	}
@@ -81,7 +87,8 @@ func TestWriteAppData(t *testing.T) {
 		t.Fatal(err)
 	}
 	tw.Close()
-	if st.Apps != 2 || st.Files != 2 || len(st.Left) != 1 || strings.Join(st.Failed, ",") != "cut,down,evil" {
+	if st.Apps != 3 || st.Files != 3 || len(st.Left) != 1 || strings.Join(st.Failed, ",") != "cut,down,evil" ||
+		strings.Join(st.Warned, ",") != "late" || st.WarnedErr == nil {
 		t.Errorf("%+v", st)
 	}
 	got := strings.Join(entryNames(t, out.Bytes()), ",")
@@ -89,6 +96,7 @@ func TestWriteAppData(t *testing.T) {
 		"app-data/,app-data/acme/,app-data/acme/files/,app-data/acme/files/f,app-data/acme/format-1,app-data/acme/owners,",
 		"app-data/blog/owners",
 		"app-data/cut/files/f,app-data/cut/owners (skipped)",
+		"app-data/late/format-1,app-data/late/owners",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %s", want, got)

@@ -104,6 +104,9 @@ func reportAppData(st backup.AppDataStats) {
 	if len(st.Failed) > 0 {
 		fmt.Fprintf(os.Stderr, "Warning: the data of %d apps could not be backed up (%s): %v\n", len(st.Failed), strings.Join(st.Failed, ", "), st.FailedErr)
 	}
+	if len(st.Warned) > 0 {
+		fmt.Fprintf(os.Stderr, "Warning: the data of %d apps is backed up whole, but copying it ended with an error (%s): %v\n", len(st.Warned), strings.Join(st.Warned, ", "), st.WarnedErr)
+	}
 }
 
 // runRestoreAppData is `ownpaneld restore-app-data`: the data of one app
