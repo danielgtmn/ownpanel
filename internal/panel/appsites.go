@@ -557,7 +557,12 @@ func (s *Service) makeAppLive(ctx context.Context, a Actor, site store.Site, ver
 		s.markApp(ctx, site.Name, version, store.AppVersionFailed, "it could not be made live", "")
 		return newError(Internal, err)
 	}
-	// The version runs under its own name now (#144).
+	// The version runs under its own name now (#144). "current" is a file
+	// of internal/deploy, so this cannot share a transaction with it; it
+	// comes after it on purpose: a name left from another release is
+	// ignored (liveInstanceOf), while one cleared before "current" moved
+	// would make the reconcile loop run the old release again under its
+	// own id and let its serving copy go.
 	if envRow.Instance != "" {
 		if err := s.store.SetAppInstance(ctx, site.Name, ""); err != nil {
 			slog.Error("recording the name of a live app version", "site", site.Name, "err", err)

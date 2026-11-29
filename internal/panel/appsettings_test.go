@@ -798,3 +798,51 @@ func TestAppSettingsMakeRoomForTheirCopy(t *testing.T) {
 		t.Fatalf("no room: %v", err)
 	}
 }
+
+// A switch interrupted between moving "current" and forgetting the old
+// copy's name leaves nothing wrong: the stored name belongs to another
+// release and is ignored, so the new version serves and the old copy goes.
+func TestInterruptedSwitchLeavesNoStaleName(t *testing.T) {
+	svc, runner, web, v1 := appSettingsService(t)
+	ctx := context.Background()
+	if _, err := svc.SetSiteAppVariables(ctx, admin, "acme", []AppVariableInput{{Name: "A", Value: ptr("1")}}); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := svc.appLiveInstance(ctx, "acme")
+	v2, _ := buildApp(t, svc, false)
+	// What makeAppLive did before it was interrupted.
+	row, _ := svc.store.AppVersion(ctx, "acme", v2)
+	set, _ := svc.store.SiteApp(ctx, "acme")
+	_, env, _ := svc.loadAppEnv(ctx, "acme")
+	in, err := runner.Run(ctx, "acme", v2, appSpec(set, row, env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.markApp(ctx, "acme", v2, store.AppVersionReady, "", in.Upstream)
+	if _, err := svc.deploys.Rollback("acme", v2); err != nil {
+		t.Fatal(err)
+	}
+	// The panel restarts.
+	svc.appSites.mu.Lock()
+	svc.appSites.previews, svc.appSites.draining, svc.appSites.started = map[string]*appPreview{}, map[string]time.Time{}, time.Now()
+	svc.appSites.mu.Unlock()
+	if got, _ := svc.appLiveInstance(ctx, "acme"); got != v2 {
+		t.Fatalf("live %s", got)
+	}
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Sync(ctx, System); err != nil { // as at the start of the panel
+		t.Fatal(err)
+	}
+	if !runner.running("acme", v2) || runner.running("acme", old) || !strings.Contains(appConfig(web), in.Upstream) {
+		t.Fatalf("v2 %v, old copy %v", runner.running("acme", v2), runner.running("acme", old))
+	}
+	// Going back to v1 runs it under its own name.
+	if _, err := svc.MakeLive(ctx, admin, "acme", v1); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := svc.appLiveInstance(ctx, "acme"); got != v1 || !runner.running("acme", v1) {
+		t.Fatalf("live %s", got)
+	}
+}
