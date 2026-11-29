@@ -27,6 +27,7 @@ type tools struct {
 	// rights are those of the server being built: tools that need more
 	// are left out of it (see toolRights).
 	rights oauth.Rights
+	o      Options
 }
 
 // toolRights is the right each tool needs (wiki/Groupware-Architecture.md,
@@ -125,11 +126,17 @@ func (e plainError) Error() string { return string(e) }
 func (t *tools) readable(tool string, err error) error {
 	var ie *client.InvalidError
 	var pe plainError
+	var se *client.SendError
 	switch {
 	case errors.As(err, &ie):
 		return errors.New(sentence(ie.Msg))
 	case errors.As(err, &pe):
 		return errors.New(sentence(string(pe)))
+	case errors.As(err, &se):
+		if se.Temporary {
+			return errors.New(sentence(se.Msg) + " Nothing was sent; try again later.")
+		}
+		return errors.New(sentence(se.Msg) + " Nothing was sent.")
 	case errors.Is(err, client.ErrNotFound):
 		return errors.New("Not found: the mailbox, folder or message does not exist, is gone, or you may not use it.")
 	case errors.Is(err, client.ErrForbidden), errors.Is(err, client.ErrNotManage), errors.Is(err, client.ErrOverQuota),
@@ -257,14 +264,15 @@ type idsInput struct {
 }
 
 func (t *tools) register(s *sdk.Server) {
+	t.registerSend(s)
 	type mailboxOut struct {
 		Address      string   `json:"address"`
 		DisplayName  string   `json:"display_name,omitempty"`
 		Own          bool     `json:"own" jsonschema:"your own mailbox"`
 		Shared       bool     `json:"shared" jsonschema:"a shared mailbox: read state is yours alone"`
 		Rights       []string `json:"rights" jsonschema:"read, write (flags, moving, deleting, folders, drafts), manage (out-of-office), send-as, send-on-behalf"`
-		SendAs       []string `json:"send_as" jsonschema:"addresses you may send as from this mailbox (sending is not available through these tools yet)"`
-		SendOnBehalf []string `json:"send_on_behalf"`
+		SendAs       []string `json:"send_as" jsonschema:"addresses you may send as from this mailbox (the from of send_message)"`
+		SendOnBehalf []string `json:"send_on_behalf" jsonschema:"addresses you may send on behalf of: the message shows them as sender and you as the one who sent it"`
 	}
 	type mailboxesOut struct {
 		Mailboxes []mailboxOut `json:"mailboxes"`
