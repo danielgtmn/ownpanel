@@ -72,12 +72,22 @@ comment there); `#/d/<family>` opens its overview. The sidebar reloads after
 every request that changed something, like all data on screen (see Data).
 Pages can be opened with a query that starts an action: `#/sites?new=1`,
 `#/redirects?new=1`, `#/dns?add=1` (with `&domain=` to fill it in),
-`#/settings?connect=1`, `#/settings?mail=1` (scroll to E-mail; `mail=name`
-also opens the mail server's name), `#/sites/<name>/settings?link=1` (link a source);
-`#/redirects?family=example.com` filters the list. A page with tabs keeps
-the tab in the address as a segment (`#/sites/<name>/domains`); the first
-tab is the plain address. Read them with `useSearchParams()` and call `clearQuery()` once
-such a query is used up.
+`#/settings/services?connect=1`, `#/settings/mail?mail=1` (`mail=name`
+also opens the mail server's name), `#/settings?panel=1` (the panel
+address), `#/sites/<name>/settings?link=1` (link a source);
+`#/redirects?family=example.com` filters the list. A page with tabs or
+sub-pages keeps them in the address as a segment (`#/sites/<name>/domains`,
+`#/settings/sites`); the first is the plain address. Build links to Settings
+with `settingsHref()` from `src/shared/routing`; Settings still sends old
+links that carry only a query (`#/settings?mail=1`, `?connect=1`,
+`?github=…`) to the right sub-page. Read queries with `useSearchParams()`
+and call `clearQuery()` once such a query is used up.
+
+What uses a domain (`used_by` of zones and domains, the names in a refused
+delete) is shown with `UsedBy` from `src/shared/dns`, which reads the
+server's fixed phrases back into links (`parseUse()`); keep it in step with
+`domainUses` in `internal/panel/dnszones.go`. Row actions use `RowActions`
+from `src/shared/ui`: the common action as a button, the rest in More.
 
 ## Data
 

@@ -7,7 +7,7 @@
 | **Admin** | see and manage all sites; manage users; read the activity log; plus everything a member can |
 | **Member** | create sites and see and manage only the sites they created; change their own password and e-mail address; create access tokens; connect their own DNS accounts |
 
-The first admin is created during setup. Admins add further people under **People** (`POST /api/users`) with a name, an optional e-mail address, a password and a role. Admins can change a person's role, e-mail address or password, turn off their two-factor sign-in, and delete a person.
+The first admin is created during setup. Admins add further people under **People** (`POST /api/users`) with a name, an optional e-mail address, a password and a role. Admins can change a person's role, e-mail address or password, turn off their two-factor sign-in, and delete a person. Each person's row has **Set new password** as a button; the other actions (e-mail address, role, turning off two-factor sign-in, **Remove**) are in its **More** menu.
 
 Refused by design:
 

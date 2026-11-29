@@ -3,7 +3,7 @@ type: Convention
 title: UI patterns
 description: Pages show state and dialogs change it; UI text describes the effect for the person, never the technology.
 tags: [web, ui, copy]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T20:30:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T21:00:00Z }
 sources:
   - id: commit-settings-dialogs
     resource: https://github.com/danielgtmn/ownpanel/commit/c62ee85
@@ -44,6 +44,15 @@ sources:
   - id: site-page
     resource: https://github.com/danielgtmn/ownpanel/blob/main/web/src/modules/sites/sitePage.ts
     title: web/src/modules/sites/sitePage.ts (tabs, actions and status of a site)
+  - id: issue-214
+    resource: https://github.com/danielgtmn/ownpanel/issues/214
+    title: "Issue #214: Split Settings, group the mailbox page, link DNS to what uses it"
+  - id: settings-pages
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/web/src/modules/settings/pages.ts
+    title: web/src/modules/settings/pages.ts (the Settings sub-pages and where old links go)
+  - id: used-by
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/web/src/shared/dns/uses.ts
+    title: web/src/shared/dns/uses.ts (what uses a domain, read back into links)
   - id: agents
     resource: https://github.com/danielgtmn/ownpanel/blob/main/AGENTS.md
     title: AGENTS.md
@@ -83,15 +92,36 @@ having a version.[^issue-213] [^site-page]
 List rows follow the same rule: `RowActions` (`web/src/shared/ui`) shows the
 one or two actions people use most as buttons and puts the rest in a "More"
 menu, destructive ones last. Mailboxes use it first (Set password and
-Connect a device; the other ten in More).[^issue-217] [^row-actions]
+Connect a device; the other ten in More); People keep Set new password and
+put e-mail address, role, two-factor and Remove in More.[^issue-217] [^row-actions] [^issue-214]
 
 A page's order follows the state of what it shows: a mail domain that waits
 for its records shows them right after its status; once it receives mail,
 mailboxes and the settings for mail programs come first and the records move
-down. A setting another page needs is linked with a query that scrolls to it
-and, where it helps, opens its dialog (`#/settings?mail=name`). A button
-that can't succeed in the current state (checking records while the mail
-server has no name) isn't shown.[^issue-217]
+down. A setting another page needs is linked to its sub-page with a query
+that, where it helps, opens its dialog (`#/settings/mail?mail=name`). A
+button that can't succeed in the current state (checking records while the
+mail server has no name) isn't shown; a destructive one that can't work
+(deleting a read-only or used DNS zone) stays visible but disabled, with
+the reason next to it.[^issue-217] [^issue-214]
+
+Settings for administrators is split into sub-pages with a side list, each
+in the address: Server and addresses (`#/settings`), Connected services,
+E-mail, Sites (previews, builds, apps), Updates. The list becomes a row
+that scrolls sideways on narrow screens. `settingsHref()` builds links, and
+old links that carry only a query (`?mail=`, `?connect=`, GitHub's
+`?github=`) are sent to the right sub-page, so nothing that was linked
+before breaks. The mailbox self-service page is one long page grouped into
+Mail, Sign-in and devices, Sharing and Rules, with a sticky row of in-page
+links; sections inside a group get the next heading level
+(`SectionLevel`).[^issue-214] [^settings-pages]
+
+Things that belong together link to each other: what uses a domain (sites,
+redirects, e-mail, the panel address) is one shared `UsedBy` component on
+the DNS list, a zone's page, the domain overview and a refused delete. The
+server only sends phrases (`used_by`), so `parseUse()` reads its fixed
+wording back into links and leaves anything unknown, and things of other
+people, as plain text.[^issue-214] [^used-by]
 
 Changing the address inside a page leaves focus where it is (the shell only
 moves focus to the page when the focused element went away), so keyboard
@@ -142,5 +172,8 @@ one dialog.[^commit-address-dialog]
 [^site-page]: web/src/modules/sites/sitePage.ts (tabs, actions and status of a site)
 [^issue-217]: Issue #217: Setting up e-mail without dead ends
 [^row-actions]: web/src/shared/ui/RowActions.tsx (actions of a list row with a More menu)
+[^issue-214]: Issue #214: Split Settings, group the mailbox page, link DNS to what uses it
+[^settings-pages]: web/src/modules/settings/pages.ts (the Settings sub-pages and where old links go)
+[^used-by]: web/src/shared/dns/uses.ts (what uses a domain, read back into links)
 [^commit-sidebar]: Commit b824a6a: feat(web): keep the sidebar's top and bottom in place while the domains scroll
 [^commit-address-dialog]: Commit ad0723b: feat(web): set up a domain's addresses in a dialog
