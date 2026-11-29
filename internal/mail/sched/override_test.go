@@ -87,17 +87,17 @@ func TestReplyOverrideLimit(t *testing.T) {
 	start := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	for i := 1; i <= MaxReplyOverrides; i++ {
 		rid := start.AddDate(0, 0, i).Format(stampFormat)
-		if changed, refused := applyReply(stored, parse(t, occurrenceReply(rid, "DECLINED", "20261202T000000Z")), "bob@example.org", later); !changed || refused {
+		if changed, refused := applyReply(stored, parse(t, occurrenceReply(rid, "DECLINED", "20261202T000000Z")), "bob@example.org", later); len(changed) == 0 || refused {
 			t.Fatalf("override %d not made", i)
 		}
 	}
 	rid := start.AddDate(0, 0, MaxReplyOverrides+1).Format(stampFormat)
-	if changed, refused := applyReply(stored, parse(t, occurrenceReply(rid, "DECLINED", "20261202T000000Z")), "bob@example.org", later); changed || !refused {
+	if changed, refused := applyReply(stored, parse(t, occurrenceReply(rid, "DECLINED", "20261202T000000Z")), "bob@example.org", later); len(changed) > 0 || !refused {
 		t.Fatal("more overrides than allowed")
 	}
 	// An override that exists still takes answers.
 	if changed, refused := applyReply(stored, parse(t, occurrenceReply(start.AddDate(0, 0, 1).Format(stampFormat), "ACCEPTED", "20261203T000000Z")),
-		"bob@example.org", later); !changed || refused {
+		"bob@example.org", later); len(changed) == 0 || refused {
 		t.Fatal("answer to an existing override")
 	}
 }

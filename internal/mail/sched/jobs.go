@@ -500,15 +500,53 @@ func (r *Runner) announce(ctx context.Context, dir *directory.Directory, job *st
 	if err := r.progress(ctx, job); err != nil {
 		return err
 	}
+	allowed, last, err := r.mayNotify(ctx, org.StorageID, m.StorageID)
+	if err != nil || !allowed {
+		// Past the limits only the notice in the inbox remains.
+		return err
+	}
 	view := msg
 	if d.copy != nil {
 		view = d.copy
 	}
-	mail := NotificationMail(Notice{Kind: kind, FromName: org.DisplayName, From: from, To: rc.Address, Cal: view, Host: dir.Hostname()}, r.now())
+	n := Notice{Kind: kind, FromName: org.DisplayName, From: from, To: rc.Address, Cal: view, Host: dir.Hostname(), Last: last}
+	if job.ActorSID != "" && job.ActorSID != job.OrganiserSID {
+		// A holder of the organiser's calendar made the change.
+		if actor, ok := dir.MailboxByStorageID(job.ActorSID); ok {
+			n.Sender = actor.Address
+		}
+	}
+	mail := NotificationMail(n, r.now())
 	if err := r.Notify(ctx, m, mail); err != nil {
 		r.log().Info("mail: calendar notification not delivered", "storage_id", m.StorageID, "err", err)
 	}
 	return nil
+}
+
+// mayNotify counts a notification mail from organiser org to mailbox
+// rcpt against its limits (MaxNoticeMailsPerHour and MaxNoticeMailsPerDay
+// per pair, MaxNoticeMailsPerOrganiser per organiser and hour); ok is false
+// beyond them. last tells that this mail uses up a pair's limit, so it says
+// that further changes only show in the calendar for a while.
+func (r *Runner) mayNotify(ctx context.Context, org, rcpt string) (ok, last bool, err error) {
+	now := r.now()
+	pair, own := KeyNoticeMails+org+":"+rcpt, KeyNoticeMails+org
+	hour, day := now.Add(-time.Hour), now.Add(-24*time.Hour)
+	inHour, err := r.Store.CountMarks(ctx, pair, hour)
+	if err != nil || inHour >= MaxNoticeMailsPerHour {
+		return false, false, err
+	}
+	inDay, err := r.Store.CountMarks(ctx, pair, day)
+	if err != nil || inDay >= MaxNoticeMailsPerDay {
+		return false, false, err
+	}
+	if ok, err := r.Store.ReserveMarks(ctx, own, 1, MaxNoticeMailsPerOrganiser, hour, now); err != nil || !ok {
+		return false, false, err
+	}
+	if _, err := r.Store.ReserveMarks(ctx, pair, 1, MaxNoticeMailsPerDay, day, now); err != nil {
+		return false, false, err
+	}
+	return true, inHour+1 == MaxNoticeMailsPerHour || inDay+1 == MaxNoticeMailsPerDay, nil
 }
 
 // create stores a new copy in the recipient's default calendar. The new
@@ -687,7 +725,9 @@ func (r *Runner) applyReply(ctx context.Context, job storage.SchedJob) (string, 
 	var notice *ical.Calendar
 	now := r.now()
 	for _, o := range objs {
+		var tried *ical.Calendar
 		err := r.rewrite(ctx, org.StorageID, job.UID, o, func(stored *ical.Calendar) (bool, bool, []storage.SchedJob) {
+			tried = nil
 			if a, _ := Organizer(stored); a == "" || !slices.Contains(own, a) {
 				return false, false, nil
 			}
@@ -696,14 +736,13 @@ func (r *Runner) applyReply(ctx context.Context, job storage.SchedJob) (string, 
 					found = true
 				}
 			}
-			changed, no := applyReply(stored, reply, from, now)
+			applied, no := applyReply(stored, reply, from, now)
 			refused = refused || no
-			if notice == nil {
-				notice = replyNotice(stored, reply, from, now)
-			}
-			if !changed {
+			if len(applied) == 0 {
 				return false, false, nil
 			}
+			// Only what was applied shows in the organiser's inbox.
+			tried = replyNotice(stored, applied, from, now)
 			setSentBy(stored, reply, from)
 			return true, true, RefreshJob(dir, org, stored, from)
 		})
@@ -713,8 +752,13 @@ func (r *Runner) applyReply(ctx context.Context, job storage.SchedJob) (string, 
 		if err != nil {
 			return "", err
 		}
+		if tried != nil && notice == nil {
+			notice = tried
+		}
 	}
-	if !found || refused {
+	// A reply applied in part is a success (2.0); 5.1 only when nothing
+	// of it could be applied because of the limits of overrides.
+	if !found || refused && notice == nil {
 		return StatusNotDelivered, nil
 	}
 	// The organiser's scheduling inbox shows the answer (G5b-1b).
@@ -731,25 +775,15 @@ func (r *Runner) applyReply(ctx context.Context, job storage.SchedJob) (string, 
 }
 
 // replyNotice is the REPLY of attendee from as the organiser's inbox
-// shows it: per answered component of the organiser's event (stored, the
-// reply applied), its time and summary with only that attendee and their
-// answer. nil when no component of stored was answered.
-func replyNotice(stored, reply *ical.Calendar, from string, now time.Time) *ical.Calendar {
-	byKey := map[string]*ical.Component{}
-	for _, c := range events(stored) {
-		byKey[davobj.RecurrenceKey(stored, c)] = c
-	}
+// shows it: per component of the organiser's event (stored) the reply
+// changed (applied, from applyReply), its time and summary with only that
+// attendee and their answer. nil when none.
+func replyNotice(stored *ical.Calendar, applied []*ical.Component, from string, now time.Time) *ical.Calendar {
 	var comps []*ical.Component
-	for _, rc := range events(reply) {
-		c := byKey[davobj.RecurrenceKey(reply, rc)]
-		if c == nil || attendeeIn(c, from) == nil {
-			continue
+	for _, c := range applied {
+		if at := attendeeIn(c, from); at != nil {
+			comps = append(comps, replyComp(c, from, partStat(at)))
 		}
-		ats := rc.Props.Values(ical.PropAttendee)
-		if len(ats) != 1 {
-			continue
-		}
-		comps = append(comps, replyComp(c, from, partStat(&ats[0])))
 	}
 	if len(comps) == 0 {
 		return nil

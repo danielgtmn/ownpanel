@@ -23,6 +23,21 @@ import (
 // offer to accept it and write a second copy of the event. It is
 // delivered locally, marked Auto-Submitted, and counts against no limit.
 
+// Limits of notification mail: per organiser and recipient mailbox at most
+// MaxNoticeMailsPerHour an hour and MaxNoticeMailsPerDay a day, per
+// organiser MaxNoticeMailsPerOrganiser an hour (an organiser cannot get
+// around the per-event limit of changes by spreading them over many
+// events). Beyond them only the notice in the scheduling inbox is written.
+const (
+	MaxNoticeMailsPerHour      = 10
+	MaxNoticeMailsPerDay       = 50
+	MaxNoticeMailsPerOrganiser = 500
+)
+
+// KeyNoticeMails + organiser storage id (+ ":" + recipient storage id):
+// one send log entry per notification mail.
+const KeyNoticeMails = "schednotice:"
+
 // Kinds of notices.
 const (
 	NoticeInvited   = "invited"
@@ -41,6 +56,12 @@ type Notice struct {
 	Cal *ical.Calendar
 	// Host names the server (Message-ID).
 	Host string
+	// Sender is the address of someone who changed the organiser's
+	// calendar for them (a holder of a team calendar), "" for the organiser.
+	Sender string
+	// Last: the limit of these mails is reached; further changes only show
+	// in the calendar for a while.
+	Last bool
 }
 
 // NotificationMail builds the notification mail of n.
@@ -48,6 +69,9 @@ func NotificationMail(n Notice, now time.Time) []byte {
 	var b bytes.Buffer
 	from := mail.Address{Name: oneLine(n.FromName, 100), Address: n.From}
 	fmt.Fprintf(&b, "From: %s\r\n", from.String())
+	if n.Sender != "" && n.Sender != n.From {
+		fmt.Fprintf(&b, "Sender: %s\r\n", (&mail.Address{Address: n.Sender}).String())
+	}
 	fmt.Fprintf(&b, "To: %s\r\n", (&mail.Address{Address: n.To}).String())
 	sum := summary(n.Cal)
 	subj := "Invitation: " + sum
@@ -109,6 +133,9 @@ func noticeText(n Notice) string {
 		b.WriteString("\nYour calendar shows the event as cancelled. You can delete it there.\n")
 	default:
 		b.WriteString("\nThe event is in your calendar already. Answer there.\n")
+	}
+	if n.Last {
+		fmt.Fprintf(&b, "\nThis is the last message about events from %s for a while: further changes only show in your calendar.\n", who)
 	}
 	b.WriteString("\nYou can turn off these messages in your account, under \"Calendars and contacts\".\n")
 	return b.String()

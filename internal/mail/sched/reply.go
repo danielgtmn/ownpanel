@@ -39,23 +39,27 @@ import (
 // the future (now), changes nothing either.
 //
 // An answer to one occurrence the stored event has no override for makes
-// the server create one (G5b-1b): the master copied for that occurrence,
-// marked as the server's (propReplyOverride), with only the attendee's
-// answer changed; only when the occurrence exists, the answer differs
-// from the attendee's answer to the whole series, and the event has fewer
-// than MaxReplyOverrides such overrides.
+// the server create one (G5b-1b): a slim copy of the master for that
+// occurrence (what identifies it, its time, summary, place, status and
+// the attendees; no description, attachments or alarms), marked as the
+// server's (propReplyOverride), with only the attendee's answer changed;
+// only when the occurrence exists, the answer differs from the attendee's
+// answer to the whole series, the event has fewer than MaxReplyOverrides
+// such overrides, and the event with it stays within MaxCopyBytes.
 func ApplyReply(stored, reply *ical.Calendar, from string, now time.Time) bool {
-	changed, _ := applyReply(stored, reply, from, now)
-	return changed
+	applied, _ := applyReply(stored, reply, from, now)
+	return len(applied) > 0
 }
 
-// applyReply is ApplyReply; refused tells that an answer to an occurrence
-// was not applied because the event has MaxReplyOverrides overrides the
-// server made already.
-func applyReply(stored, reply *ical.Calendar, from string, now time.Time) (changed, refused bool) {
+// applyReply is ApplyReply; applied are the components of stored the
+// reply changed; refused tells that an answer to an occurrence was not
+// applied because the event has MaxReplyOverrides overrides the server
+// made already or would grow past MaxCopyBytes.
+func applyReply(stored, reply *ical.Calendar, from string, now time.Time) (applied []*ical.Component, refused bool) {
 	if !strings.EqualFold(propText(reply.Component, ical.PropMethod), MethodReply) || UID(reply) == "" || UID(reply) != UID(stored) {
-		return false, false
+		return nil, false
 	}
+	size := -1
 	byKey := map[string]*ical.Component{}
 	made := 0
 	for _, c := range events(stored) {
@@ -121,7 +125,18 @@ func applyReply(stored, reply *ical.Calendar, from string, now time.Time) (chang
 			if !ok {
 				continue
 			}
-			target = replyOverride(base, start, dur)
+			ov := replyOverride(base, start, dur)
+			if size < 0 {
+				size = len(Encode(stored))
+			}
+			grow := len(davobj.EncodeCalendar(&ical.Calendar{Component: ov}))
+			if size+grow > MaxCopyBytes {
+				// The event could no longer be passed on to the attendees.
+				refused = true
+				continue
+			}
+			size += grow
+			target = ov
 			stored.Children = append(stored.Children, target)
 			byKey[key] = target
 			made++
@@ -131,23 +146,29 @@ func applyReply(stored, reply *ical.Calendar, from string, now time.Time) (chang
 			at.Params.Set(ParamPartStat, ps)
 			at.Params.Set(ParamScheduleStatus, StatusSuccess)
 			at.Params.Set(paramReplyStamp, stamp)
-			changed = true
+			applied = append(applied, target)
 		}
 	}
-	return changed, refused
+	return applied, refused
 }
+
+// overrideProps are what a server-made override takes from the master:
+// what identifies the event, what shows for the occurrence and who takes
+// part.
+var overrideProps = []string{ical.PropUID, ical.PropDateTimeStamp, ical.PropSequence, ical.PropSummary, ical.PropLocation, ical.PropStatus,
+	ical.PropClass, ical.PropTransparency, ical.PropOrganizer, ical.PropAttendee}
 
 // replyOverride is the override the server makes of master m for the
 // occurrence starting at start (written as m's DTSTART) lasting dur.
 func replyOverride(m *ical.Component, start ical.Prop, dur time.Duration) *ical.Component {
-	n := cloneComp(m)
-	for _, name := range []string{ical.PropRecurrenceRule, ical.PropRecurrenceDates, ical.PropExceptionDates, ical.PropDateTimeEnd,
-		ical.PropDuration, ical.PropDue, "EXRULE"} {
-		n.Props.Del(name)
+	n := ical.NewComponent(m.Name)
+	for _, name := range overrideProps {
+		if list := m.Props[name]; len(list) > 0 {
+			n.Props[name] = cloneProps(list)
+		}
 	}
 	n.Props.Set(&start)
-	rid := ical.Prop{Name: ical.PropRecurrenceID, Params: start.Params, Value: start.Value}
-	rid.Params = ical.Params{}
+	rid := ical.Prop{Name: ical.PropRecurrenceID, Params: ical.Params{}, Value: start.Value}
 	for k, v := range start.Params {
 		rid.Params[k] = append([]string(nil), v...)
 	}
