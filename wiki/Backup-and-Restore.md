@@ -300,7 +300,7 @@ The panel runs without root and never backs up itself. Like updates, it leaves f
 
 | File | Written by | What |
 |---|---|---|
-| `job` | the panel, mode 0600 | the targets with their settings and credentials, the schedules, the retention rules, the parts they back up, the names of the sites and the storage ids of the mailboxes left out of backups, and the recovery key, **sealed** with the panel's `secret.key`; written again on every change and when the panel starts |
+| `job` | the panel, mode 0600 | the targets with their settings and credentials, the schedules, the retention rules, the parts they back up, the names of the sites and the storage ids of the mailboxes left out of backups, and the recovery key, **sealed** with the panel's `secret.key`; written again on every change and when the panel starts; at most 1 MiB, and a change that would make it larger is refused before it is saved |
 | `request.json` | the panel | "back up now": exactly `{"id":"<32 hex>","target":"<id>"}` |
 | `status.json` | the worker, mode 0640 | the backup under way with its progress (written at most every two seconds) and the results of the last 50 runs with the size of each part, which the panel takes into its database |
 

@@ -8,6 +8,7 @@ import {
   connectionHealth,
   createConnection,
   deleteConnection,
+  dnsConnectionsKey,
   isOwnConnection,
   listConnections,
   providerLabel,
@@ -16,8 +17,8 @@ import {
   type NewConnection,
 } from '../../shared/dns/index.ts'
 import { formatDate, formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
-import { addDomainHref, clearQuery, useQuery } from '../../shared/routing/index.ts'
+import { addDomainHref, clearQuery, useSearchParams } from '../../shared/routing/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { EmptyState, ErrorState, LoadingState, Section } from '../../shared/ui/index.ts'
 import { ConnectDialog } from './ConnectDialog.tsx'
@@ -70,8 +71,8 @@ function AccountRow({ connection, own, onCheck, onRemove }: RowProps) {
 /** The accounts at DNS providers. Connecting one only gives access; its domains are chosen under DNS. */
 export function ConnectedAccountsSection() {
   const { user } = useSession()
-  const connections = useResource(listConnections, 'dns-connections')
-  const wantsConnect = useQuery().has('connect')
+  const connections = useQuery({ queryKey: dnsConnectionsKey, queryFn: listConnections })
+  const wantsConnect = useSearchParams().has('connect')
   const [connecting, setConnecting] = useState(false)
 
   async function create(connection: NewConnection) {
@@ -81,7 +82,6 @@ export function ConnectedAccountsSection() {
     toast.success(`${created.name} is connected. Choose under DNS which of its domains to manage here.`, {
       action: { label: 'Choose domains', onAction: () => (window.location.hash = addDomainHref()) },
     })
-    await connections.reload()
   }
 
   async function check(connection: Connection) {
@@ -92,7 +92,8 @@ export function ConnectedAccountsSection() {
     } catch (error) {
       toast.error(errorMessage(error))
     }
-    await connections.reload()
+    // Keep the button busy until the new state shows.
+    await connections.refetch()
   }
 
   async function remove(connection: Connection) {
@@ -110,7 +111,7 @@ export function ConnectedAccountsSection() {
     } catch (error) {
       toast.error(errorMessage(error))
     }
-    await connections.reload()
+    await connections.refetch()
   }
 
   const connectButton = (
@@ -123,17 +124,17 @@ export function ConnectedAccountsSection() {
     <Section
       title="Connected accounts"
       description="Accounts at the company that manages your domains. Connecting one gives the panel access; you choose under DNS which of its domains to manage here."
-      actions={connections.status === 'ready' && connections.data.length > 0 ? connectButton : null}
+      actions={connections.status === 'success' && connections.data.length > 0 ? connectButton : null}
     >
-      {connections.status === 'loading' ? <LoadingState label="Loading your connected accounts…" /> : null}
+      {connections.status === 'pending' ? <LoadingState label="Loading your connected accounts…" /> : null}
       {connections.status === 'error' ? (
         <ErrorState
           title="Couldn't load your connected accounts"
           message={errorMessage(connections.error)}
-          onRetry={connections.retry}
+          onRetry={() => connections.refetch()}
         />
       ) : null}
-      {connections.status === 'ready' && connections.data.length === 0 ? (
+      {connections.status === 'success' && connections.data.length === 0 ? (
         <EmptyState
           inSection
           title="No account connected yet"
@@ -141,7 +142,7 @@ export function ConnectedAccountsSection() {
           action={connectButton}
         />
       ) : null}
-      {connections.status === 'ready' && connections.data.length > 0 ? (
+      {connections.status === 'success' && connections.data.length > 0 ? (
         <ul className="record-list" aria-label="Connected accounts">
           {connections.data.map((connection) => (
             <AccountRow

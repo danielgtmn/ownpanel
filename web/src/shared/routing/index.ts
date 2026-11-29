@@ -9,7 +9,7 @@ export {
   replaceHash,
   useHash,
   usePathSegments,
-  useQuery,
+  useSearchParams,
   useRoute,
   type Route,
 } from './routing.ts'

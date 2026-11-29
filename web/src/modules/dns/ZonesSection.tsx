@@ -1,5 +1,5 @@
 import { errorMessage } from '../../shared/api/index.ts'
-import type { Resource } from '../../shared/hooks/index.ts'
+import type { UseQueryResult } from '../../shared/query/index.ts'
 import { hrefFor } from '../../shared/routing/index.ts'
 import { Button } from '@ui-sdk/react/button'
 import { connectAccountHref } from '../../shared/routing/index.ts'
@@ -7,18 +7,18 @@ import { EmptyState, ErrorState, LoadingState, Section } from '../../shared/ui/i
 import type { ZoneList } from './types.ts'
 import { describeZones } from './zones.ts'
 
-type Props = { zones: Resource<ZoneList>; hasAccounts: boolean; onAdd: () => void }
+type Props = { zones: UseQueryResult<ZoneList>; hasAccounts: boolean; onAdd: () => void }
 
 export function ZonesSection({ zones, hasAccounts, onAdd }: Props) {
-  const view = zones.status === 'ready' ? describeZones(zones.data) : null
+  const view = zones.status === 'success' ? describeZones(zones.data) : null
   return (
     <Section
       title="Domains"
       description="The domains you manage here, and those your sites, redirects or e-mail use. Pick one to see and change its DNS records."
     >
-      {zones.status === 'loading' ? <LoadingState label="Loading your domains…" /> : null}
+      {zones.status === 'pending' ? <LoadingState label="Loading your domains…" /> : null}
       {zones.status === 'error' ? (
-        <ErrorState title="Couldn't load your domains" message={errorMessage(zones.error)} onRetry={zones.retry} />
+        <ErrorState title="Couldn't load your domains" message={errorMessage(zones.error)} onRetry={() => zones.refetch()} />
       ) : null}
       {view
         ? view.notices.map((notice) => (

@@ -7,6 +7,7 @@ import { AccountFilters, FiltersSection, ForwardingSection, OutOfOfficeSection }
 import { managedMailboxes } from './filters.ts'
 import type { Filters, Me } from './api.ts'
 import { SignInForm } from './SignInForm.tsx'
+import { withQuery } from '../shared/query/testing.tsx'
 
 const noop = () => undefined
 
@@ -80,7 +81,7 @@ describe('account area', () => {
   })
 
   it('shows the account with storage, app passwords, settings and the note about resets', () => {
-    const html = renderToStaticMarkup(<AccountPage host="mail.example.com" me={me} onChange={noop} onSignedOut={noop} />)
+    const html = renderToStaticMarkup(withQuery(<AccountPage host="mail.example.com" me={me} onChange={noop} onSignedOut={noop} />))
     expect(html).toContain('anna@example.com')
     expect(html).toContain('100 MB of 1 GB used')
     expect(html).toContain('Phone')
@@ -92,7 +93,7 @@ describe('account area', () => {
   })
 
   it('shows nobody sharing and no other mailboxes plainly', () => {
-    const html = renderToStaticMarkup(<AccountPage host="mail.example.com" me={me} onChange={noop} onSignedOut={noop} />)
+    const html = renderToStaticMarkup(withQuery(<AccountPage host="mail.example.com" me={me} onChange={noop} onSignedOut={noop} />))
     expect(html).toContain('Your mailbox is shared with')
     expect(html).toContain('Nobody. Only you can use your mailbox.')
     expect(html).toContain('Share with someone')
@@ -101,9 +102,7 @@ describe('account area', () => {
   })
 
   it('lists who the mailbox is shared with and the mailboxes the person may use', () => {
-    const html = renderToStaticMarkup(
-      <AccountPage host="mail.example.com" me={sharing} onChange={noop} onSignedOut={noop} />,
-    )
+    const html = renderToStaticMarkup(withQuery(<AccountPage host="mail.example.com" me={sharing} onChange={noop} onSignedOut={noop} />))
     expect(html).toContain('ben@example.com')
     expect(html).toContain('Ben Assistant')
     expect(html).toContain('Read and write, Send on behalf')
@@ -151,8 +150,8 @@ describe('account area', () => {
       },
     ]
     expect(managedMailboxes(access).map((entry) => entry.address)).toEqual(['team@example.com'])
-    expect(renderToStaticMarkup(<AccountFilters managed={[]} />)).not.toContain('of other mailboxes')
-    const html = renderToStaticMarkup(<AccountFilters managed={managedMailboxes(access)} />)
+    expect(renderToStaticMarkup(withQuery(<AccountFilters managed={[]} />))).not.toContain('of other mailboxes')
+    const html = renderToStaticMarkup(withQuery(<AccountFilters managed={managedMailboxes(access)} />))
     expect(html).toContain('Out-of-office and filters of other mailboxes')
     expect(html).toContain('Your mailbox')
     expect(html).toContain('team@example.com')

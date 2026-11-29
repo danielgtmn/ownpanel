@@ -7,7 +7,7 @@ import { Radio, RadioGroup, RadioIndicator } from '@ui-sdk/react/radio'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ui-sdk/react/select'
 import { useState, type FormEvent } from 'react'
 import { errorMessage, listSiteNames } from '../../shared/api/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { FormDialog } from '../../shared/ui/index.ts'
 import {
   DEFAULT_EXPIRY,
@@ -23,7 +23,7 @@ import type { NewToken, TokenAccess } from './types.ts'
 type FormErrors = TokenDraftErrors & { form?: string }
 
 function TokenForm({ onSubmit }: { onSubmit: (token: NewToken) => Promise<void> }) {
-  const sites = useResource(listSiteNames, 'site-names')
+  const sites = useQuery({ queryKey: ['site-names'], queryFn: listSiteNames })
   const [name, setName] = useState('')
   const [access, setAccess] = useState<TokenAccess>('read')
   const [scope, setScope] = useState<SiteScope>('all')
@@ -31,7 +31,7 @@ function TokenForm({ onSubmit }: { onSubmit: (token: NewToken) => Promise<void> 
   const [expiry, setExpiry] = useState<TokenExpiry>(DEFAULT_EXPIRY)
   const [errors, setErrors] = useState<FormErrors>({})
   const [busy, setBusy] = useState(false)
-  const siteNames = sites.status === 'ready' ? sites.data : []
+  const siteNames = sites.status === 'success' ? sites.data : []
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -130,9 +130,9 @@ function TokenForm({ onSubmit }: { onSubmit: (token: NewToken) => Promise<void> 
       {scope === 'specific' ? (
         <Field invalid={errors.sites ? true : undefined}>
           <FieldLabel>Sites this token may reach</FieldLabel>
-          {sites.status === 'loading' ? <p className="muted">Loading your sites…</p> : null}
+          {sites.status === 'pending' ? <p className="muted">Loading your sites…</p> : null}
           {sites.status === 'error' ? <p className="form-error">{errorMessage(sites.error)}</p> : null}
-          {sites.status === 'ready' && siteNames.length === 0 ? (
+          {sites.status === 'success' && siteNames.length === 0 ? (
             <p className="muted">You don't have any sites yet.</p>
           ) : null}
           {siteNames.length > 0 ? (

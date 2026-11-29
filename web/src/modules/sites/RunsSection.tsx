@@ -4,8 +4,8 @@ import { toast } from '@ui-sdk/react/toast'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
-import { clearQuery, useQuery } from '../../shared/routing/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
+import { clearQuery, useSearchParams } from '../../shared/routing/index.ts'
 import { ErrorState, ExternalIcon, FormDialog, LoadingState, Section, StatusBadge } from '../../shared/ui/index.ts'
 import {
   ACTIVE_REFRESH_MS,
@@ -338,22 +338,6 @@ function RunDialog({
   )
 }
 
-/** Looks for new pushes now and then while the page is visible, more often while a build waits or runs. */
-function useRefresh(reload: () => Promise<void>, active: boolean, every: number) {
-  useEffect(() => {
-    if (!active) return
-    const tick = () => {
-      if (document.visibilityState === 'visible') void reload()
-    }
-    const timer = window.setInterval(tick, every)
-    document.addEventListener('visibilitychange', tick)
-    return () => {
-      window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', tick)
-    }
-  }, [reload, active, every])
-}
-
 /** "Build now" and the build settings, above the list. */
 function BuildControls({
   site,
@@ -421,12 +405,20 @@ function BuildControls({
 }
 
 export function RunsSection({ site, app = false }: { site: string; app?: boolean }) {
-  const runs = useResource(() => getSiteRuns(site), `runs:${site}`)
-  const settings = useResource(() => getBuildSettings(site), `build-settings:${site}`)
-  const query = useQuery()
+  const runs = useQuery({
+    queryKey: ['sites', site, 'runs'],
+    queryFn: () => getSiteRuns(site),
+    // Looks for new pushes now and then while the page is visible, more often while a build waits or runs,
+    // and again when the page is shown.
+    refetchInterval: (query) => {
+      if (query.state.status !== 'success' || !query.state.data) return false
+      return query.state.data.runs.some(runActive) ? ACTIVE_REFRESH_MS : RUNS_REFRESH_MS
+    },
+    refetchOnWindowFocus: true,
+  })
+  const settings = useQuery({ queryKey: ['sites', site, 'build-settings'], queryFn: () => getBuildSettings(site) })
+  const query = useSearchParams()
   const [openId, setOpenId] = useState<string | null>(null)
-  const anyActive = runs.status === 'ready' && runs.data.runs.some(runActive)
-  useRefresh(runs.reload, runs.status === 'ready', anyActive ? ACTIVE_REFRESH_MS : RUNS_REFRESH_MS)
   // A link to a run (from GitHub) opens it once.
   const fromQuery = runFromQuery(query)
   const [linked, setLinked] = useState<string | null>(null)
@@ -445,10 +437,10 @@ export function RunsSection({ site, app = false }: { site: string; app?: boolean
     } catch (error) {
       toast.error(errorMessage(error))
     }
-    await runs.reload()
+    await runs.refetch()
   }
 
-  if (runs.status === 'loading') {
+  if (runs.status === 'pending') {
     return (
       <Section title={title} description={descriptionWaiting}>
         <LoadingState label="Loading the builds…" />
@@ -458,7 +450,7 @@ export function RunsSection({ site, app = false }: { site: string; app?: boolean
   if (runs.status === 'error') {
     return (
       <Section title={title} description={descriptionWaiting}>
-        <ErrorState title="Couldn't load the builds" message={errorMessage(runs.error)} onRetry={runs.retry} />
+        <ErrorState title="Couldn't load the builds" message={errorMessage(runs.error)} onRetry={() => runs.refetch()} />
       </Section>
     )
   }
@@ -471,14 +463,16 @@ export function RunsSection({ site, app = false }: { site: string; app?: boolean
       title={title}
       description={`${publishingAvailable ? description : descriptionWaiting} The last ${kept} are kept.`}
     >
-      {publishingAvailable && settings.status === 'ready' ? (
+      {publishingAvailable && settings.status === 'success' ? (
         <BuildControls
           site={site}
           app={app}
           settings={settings.data}
-          onChanged={settings.reload}
+          onChanged={async () => {
+            await settings.refetch()
+          }}
           onStarted={async (run) => {
-            await runs.reload()
+            await runs.refetch()
             setOpenId(run.id)
           }}
         />

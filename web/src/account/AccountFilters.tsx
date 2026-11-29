@@ -6,7 +6,7 @@ import { Radio, RadioGroup, RadioIndicator } from '@ui-sdk/react/radio'
 import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent } from 'react'
 import { formatDateTime } from '../shared/format/index.ts'
-import { useResource } from '../shared/hooks/index.ts'
+import { useQuery } from '../shared/query/index.ts'
 import {
   formatDay,
   forwardingBody,
@@ -37,6 +37,7 @@ import {
   type Filters,
   type MailboxAccess,
 } from './api.ts'
+import { filtersKey } from './queries.ts'
 import { FilterRuleDialog } from './FilterRuleDialog.tsx'
 import {
   describeRule,
@@ -410,10 +411,16 @@ export function AccountFilters({ managed = [] }: { managed?: MailboxAccess[] }) 
 }
 
 function MailboxFilters({ mailbox }: { mailbox?: string }) {
-  const resource = useResource(() => loadFilters(mailbox), `filters:${mailbox ?? ''}`)
+  const resource = useQuery({
+    queryKey: filtersKey(mailbox),
+    queryFn: () => loadFilters(mailbox),
+    // The forms take their first values from the answer, so a page opened again asks afresh instead of
+    // starting from an older answer.
+    gcTime: 0,
+  })
   const [latest, setLatest] = useState<Filters | null>(null)
   const [replace, setReplace] = useState(false)
-  const data = latest ?? (resource.status === 'ready' ? resource.data : null)
+  const data = latest ?? (resource.status === 'success' ? resource.data : null)
 
   if (!data) {
     if (resource.status === 'error') {
@@ -423,7 +430,7 @@ function MailboxFilters({ mailbox }: { mailbox?: string }) {
           <ErrorState
             title="Couldn't load your filters"
             message={accountErrorMessage(resource.error)}
-            onRetry={resource.retry}
+            onRetry={() => resource.refetch()}
           />
         </Section>
       )

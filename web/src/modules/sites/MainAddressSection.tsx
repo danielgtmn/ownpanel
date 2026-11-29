@@ -7,7 +7,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage, type Redirect } from '../../shared/api/index.ts'
 import { DomainCheck } from '../../shared/domains/index.ts'
-import type { Resource } from '../../shared/hooks/index.ts'
+import type { UseQueryResult } from '../../shared/query/index.ts'
 import { ErrorState, FormDialog, LoadingState, Section } from '../../shared/ui/index.ts'
 import {
   addressPairs,
@@ -231,7 +231,7 @@ function PairRow({ site, pair, redirects, pathRedirects, showHeading, result, on
 
 type Props = {
   site: Site
-  redirects: Resource<Redirect[]>
+  redirects: UseQueryResult<Redirect[]>
   pathRedirects: Redirect[]
   onChanged: () => Promise<void>
 }
@@ -245,11 +245,11 @@ export function MainAddressSection({ site, redirects, pathRedirects, onChanged }
       title="Main address"
       description="The address visitors end up on."
     >
-      {redirects.status === 'loading' ? <LoadingState label="Loading redirects…" /> : null}
+      {redirects.status === 'pending' ? <LoadingState label="Loading redirects…" /> : null}
       {redirects.status === 'error' ? (
-        <ErrorState title="Couldn't load the redirects" message={errorMessage(redirects.error)} onRetry={redirects.retry} />
+        <ErrorState title="Couldn't load the redirects" message={errorMessage(redirects.error)} onRetry={() => redirects.refetch()} />
       ) : null}
-      {redirects.status === 'ready'
+      {redirects.status === 'success'
         ? pairs.map((pair) => (
             <PairRow
               key={pair.bare}

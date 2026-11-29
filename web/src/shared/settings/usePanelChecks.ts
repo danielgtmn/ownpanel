@@ -1,40 +1,28 @@
-import { useEffect, useState } from 'react'
-import { getPanelChecks, type PanelChecks } from './api.ts'
-import { startPolling } from './poller.ts'
+import { useQuery } from '../query/index.ts'
+import { getPanelChecks } from './api.ts'
 import { checksSettled } from './rules.ts'
+import { settingsKey } from './queries.ts'
 
 export const CHECK_INTERVAL = 5000
 
-export type ChecksState =
-  | { status: 'idle' }
-  | { status: 'loading' }
-  | { status: 'ready'; checks: PanelChecks }
-  | { status: 'error'; error: unknown; checks: PanelChecks | null }
+/** `getPanelChecks()`: whether the panel's domain (and the one for previews) points here and has a certificate. */
+export const panelChecksKey = [...settingsKey, 'checks'] as const
 
-function lastChecks(state: ChecksState): PanelChecks | null {
-  return state.status === 'ready' || state.status === 'error' ? state.checks : null
+// `about` names what the checks are looked at for; when it changes they start over (shown as "checking").
+export function panelChecksQuery(...about: string[]) {
+  return {
+    queryKey: [...panelChecksKey, ...about],
+    queryFn: ({ signal }: { signal: AbortSignal }) => getPanelChecks(signal),
+  }
 }
 
-// Polls while `key` is non-empty (the panel domain and the addresses it should point to); a new key starts over.
-export function usePanelChecks(key: string): ChecksState {
-  const [state, setState] = useState<{ key: string; value: ChecksState }>({ key: '', value: { status: 'idle' } })
-
-  useEffect(() => {
-    if (!key) return
-    return startPolling({
-      load: getPanelChecks,
-      interval: CHECK_INTERVAL,
-      isDone: checksSettled,
-      onResult: (checks) => setState({ key, value: { status: 'ready', checks } }),
-      onError: (error) =>
-        setState((current) => ({
-          key,
-          value: { status: 'error', error, checks: current.key === key ? lastChecks(current.value) : null },
-        })),
-    })
-  }, [key])
-
-  if (!key) return { status: 'idle' }
-  if (state.key !== key) return { status: 'loading' }
-  return state.value
+// Checks again every few seconds while `domain` is set, until the domain points here and the certificate is
+// there; failed checks are tried again too. New addresses or a new domain start over.
+export function usePanelChecks(domain: string, ips: string[]) {
+  return useQuery({
+    ...panelChecksQuery(domain, ips.join(',')),
+    enabled: domain !== '',
+    refetchInterval: (query) =>
+      query.state.status === 'success' && query.state.data && checksSettled(query.state.data) ? false : CHECK_INTERVAL,
+  })
 }

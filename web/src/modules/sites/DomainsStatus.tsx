@@ -9,13 +9,13 @@ import {
   statusText,
   statusTone,
 } from '../../shared/domains/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { StatusBadge } from '../../shared/ui/index.ts'
 
 type RowProps = {
   siteName: string
   status: DomainStatus
-  onPointed: () => Promise<void>
+  onPointed: () => Promise<unknown>
 }
 
 function DomainRow({ siteName, status, onPointed }: RowProps) {
@@ -52,9 +52,13 @@ function DomainRow({ siteName, status, onPointed }: RowProps) {
 }
 
 export function DomainsStatus({ siteName, domains }: { siteName: string; domains: string[] }) {
-  const statuses = useResource(() => getDomainStatuses(siteName), `domain-status:${siteName}:${domains.join(',')}`)
+  // The domains are part of the key so a changed list is checked from scratch instead of showing the old rows.
+  const statuses = useQuery({
+    queryKey: ['sites', siteName, 'domain-status', domains.join(',')],
+    queryFn: () => getDomainStatuses(siteName),
+  })
 
-  if (statuses.status === 'loading') {
+  if (statuses.status === 'pending') {
     return (
       <>
         <ul className="chip-list" aria-label="Site domains">
@@ -76,7 +80,7 @@ export function DomainsStatus({ siteName, domains }: { siteName: string; domains
         </ul>
         <p className="muted domain-status-note">
           Couldn't check where your domains point. {errorMessage(statuses.error)}{' '}
-          <Button onClick={statuses.retry}>Try again</Button>
+          <Button onClick={() => statuses.refetch()}>Try again</Button>
         </p>
       </>
     )
@@ -87,7 +91,7 @@ export function DomainsStatus({ siteName, domains }: { siteName: string; domains
     <>
       <ul className="domain-status-list" aria-label="Site domains">
         {statuses.data.map((status) => (
-          <DomainRow key={status.domain} siteName={siteName} status={status} onPointed={statuses.reload} />
+          <DomainRow key={status.domain} siteName={siteName} status={status} onPointed={() => statuses.refetch()} />
         ))}
       </ul>
       {canPoint ? (

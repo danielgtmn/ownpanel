@@ -19,7 +19,7 @@ search `node_modules/@ui-sdk/react/docs/core.md` by heading, and read
   loads the panel's session and talks only to `/account/api/` of the mail
   service. It is loaded on demand like a page.
 - `src/shared/` holds code every module may use: `api/` (API client, shared
-  lookups), `session/` (signed-in person, `useSession()`, name and password
+  lookups), `query/` (data loading, see below), `session/` (signed-in person, `useSession()`, name and password
   rules), `format/` (dates), `routing/`, `hooks/`, `ui/` (small UI pieces and
   the inline icons; there is no icon library), `families/` (domain families,
   their status and the row type of the sidebar), `dns/` (connected accounts
@@ -69,11 +69,30 @@ into it only through optional fields on `PanelModule`:
 Row order follows `registry.ts`. A family is a registrable domain
 (`registrableDomain()` in `src/shared/families/suffix.ts`, a heuristic, see the
 comment there); `#/d/<family>` opens its overview. The sidebar reloads after
-every request that changed something (`onDataChange` in `src/shared/api`).
+every request that changed something, like all data on screen (see Data).
 Pages can be opened with a query that starts an action: `#/sites?new=1`,
 `#/redirects?new=1`, `#/dns?add=1` (with `&domain=` to fill it in),
 `#/settings?connect=1`; `#/redirects?family=example.com` filters
-the list. Call `clearQuery()` once such a query is used up.
+the list. Read them with `useSearchParams()` and call `clearQuery()` once
+such a query is used up.
+
+## Data
+
+Pages load server data with `useQuery` from `src/shared/query` (never import
+`@tanstack/react-query` directly). Every request through `request()` that
+changed something (`onDataChange` in `src/shared/api`) marks all queries as
+outdated, so what is on screen loads again by itself; await the query's
+`refetch()` only where the code needs the fresh data before going on (closing
+a dialog, a toast that reads it). Data that is slow to look at and can't
+change by a change in the panel opts out with
+`meta: { refreshAfterChanges: false }`. Poll with `refetchInterval`, not
+timers. Keys are arrays starting with the area (`['sites', name, 'runs']`);
+one key always means the same loader, so put shared keys next to the loader.
+Failures are not retried: show `ErrorState` with
+`onRetry={() => query.refetch()}`. The account area's `request()` doesn't
+trigger the refresh; refresh its queries yourself. Secrets shown once (new
+tokens, recovery keys) stay out of queries. In tests, wrap with `withQuery()`
+from `src/shared/query/testing.tsx` and fill in answers with `setQueryData`.
 
 ## Rules
 

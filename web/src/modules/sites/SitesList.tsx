@@ -2,8 +2,9 @@ import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
-import { usePageTitle, useResource } from '../../shared/hooks/index.ts'
-import { clearQuery, hrefFor, navigate, prefilledDomain, useQuery } from '../../shared/routing/index.ts'
+import { usePageTitle } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
+import { clearQuery, hrefFor, navigate, prefilledDomain, useSearchParams } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge } from '../../shared/ui/index.ts'
 import { appsOffered, createAppSite, listSites, saveSite } from './api.ts'
@@ -44,11 +45,11 @@ function SiteRow({ site, showOwner }: { site: Site; showOwner: boolean }) {
 }
 
 export function SitesList() {
-  const sites = useResource(listSites, 'sites')
-  const offer = useResource(() => appsOffered().catch(() => false), 'apps-offered')
+  const sites = useQuery({ queryKey: ['sites'], queryFn: listSites })
+  const offer = useQuery({ queryKey: ['apps-offered'], queryFn: () => appsOffered().catch(() => false) })
   const { isAdmin } = useSession()
   const [creating, setCreating] = useState(false)
-  const query = useQuery()
+  const query = useSearchParams()
   const wantsNew = query.has('new')
   const domain = prefilledDomain(query)
   usePageTitle('Sites')
@@ -76,20 +77,20 @@ export function SitesList() {
       <PageHeader
         title="Sites"
         description={isAdmin ? 'Every site on this server.' : 'Everything you publish on this server.'}
-        actions={sites.status === 'ready' && sites.data.length > 0 ? newSiteButton : null}
+        actions={sites.status === 'success' && sites.data.length > 0 ? newSiteButton : null}
       />
-      {sites.status === 'loading' ? <LoadingState label="Loading your sites…" /> : null}
+      {sites.status === 'pending' ? <LoadingState label="Loading your sites…" /> : null}
       {sites.status === 'error' ? (
-        <ErrorState title="Couldn't load your sites" message={errorMessage(sites.error)} onRetry={sites.retry} />
+        <ErrorState title="Couldn't load your sites" message={errorMessage(sites.error)} onRetry={() => sites.refetch()} />
       ) : null}
-      {sites.status === 'ready' && sites.data.length === 0 ? (
+      {sites.status === 'success' && sites.data.length === 0 ? (
         <EmptyState
           title="No sites yet"
           description="Create your first site, then upload its files to put it online."
           action={newSiteButton}
         />
       ) : null}
-      {sites.status === 'ready' && sites.data.length > 0 ? (
+      {sites.status === 'success' && sites.data.length > 0 ? (
         <ul className="site-list" aria-label="Your sites">
           {sites.data.map((site) => (
             <SiteRow key={site.name} site={site} showOwner={isAdmin} />
@@ -104,8 +105,8 @@ export function SitesList() {
         }}
         mode="create"
         initialDomains={wantsNew && domain ? [domain] : undefined}
-        takenNames={sites.status === 'ready' ? sites.data.map((site) => site.name) : []}
-        offerApps={offer.status === 'ready' && offer.data}
+        takenNames={sites.status === 'success' ? sites.data.map((site) => site.name) : []}
+        offerApps={offer.status === 'success' && offer.data}
         onSubmit={create}
       />
     </>

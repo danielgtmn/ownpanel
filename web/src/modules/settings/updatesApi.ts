@@ -38,6 +38,9 @@ export type UpdateInfo = {
 
 export type UpdateTarget = { channel: Channel; allow_downgrade?: boolean }
 
+/** `getUpdates()`: the installed version, the newest releases and a running update. */
+export const updatesKey = ['settings', 'updates'] as const
+
 export function getUpdates(signal?: AbortSignal): Promise<UpdateInfo> {
   return request<UpdateInfo>('/updates', { signal })
 }

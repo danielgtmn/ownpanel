@@ -4,8 +4,9 @@ import { Progress as Bar, ProgressIndicator, ProgressLabel, ProgressTrack, Progr
 import { useEffect, useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
+import { keepPreviousData, useQuery } from '../../shared/query/index.ts'
 import { StatusBadge } from '../../shared/ui/index.ts'
-import { listRuns, listSnapshots, type BackupRun, type BackupTarget, type Snapshot } from './api.ts'
+import { listRuns, listSnapshots, type BackupRun, type BackupTarget } from './api.ts'
 import {
   chosenPartsText,
   excludedText,
@@ -198,33 +199,21 @@ export function RunRow({ run }: { run: BackupRun }) {
 }
 
 function Runs({ target }: { target: BackupTarget }) {
-  const [runs, setRuns] = useState<BackupRun[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [attempt, setAttempt] = useState(0)
+  // Loaded again when a newer backup finished; the list so far stays meanwhile.
   const lastRun = target.last_run?.id ?? ''
-
-  useEffect(() => {
-    let live = true
-    listRuns(target.id)
-      .then((next) => {
-        if (live) {
-          setRuns(next)
-          setError(null)
-        }
-      })
-      .catch((caught: unknown) => {
-        if (live) setError(errorMessage(caught))
-      })
-    return () => {
-      live = false
-    }
-  }, [target.id, lastRun, attempt])
+  const query = useQuery({
+    queryKey: ['backups', target.id, 'runs', lastRun],
+    queryFn: () => listRuns(target.id),
+    placeholderData: keepPreviousData,
+  })
+  const runs = query.data ?? null
+  const error = query.isError ? errorMessage(query.error) : null
 
   if (error) {
     return (
       <div className="backup-run-error">
         <p className="form-error">{error}</p>
-        <Button onClick={() => { setError(null); setRuns(null); setAttempt((n) => n + 1) }}>Try again</Button>
+        <Button onClick={() => query.refetch()}>Try again</Button>
       </div>
     )
   }
@@ -240,34 +229,24 @@ function Runs({ target }: { target: BackupTarget }) {
 }
 
 function Snapshots({ target }: { target: BackupTarget }) {
-  const [snapshots, setSnapshots] = useState<Snapshot[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [attempt, setAttempt] = useState(0)
+  // Looked at again when a newer backup succeeded, not after every change in the panel (looking at
+  // the storage is slow); the list so far stays meanwhile.
   const lastSuccess = target.last_success?.id ?? ''
-
-  useEffect(() => {
-    let live = true
-    listSnapshots(target.id)
-      .then((next) => {
-        if (live) {
-          setSnapshots(next)
-          setError(null)
-        }
-      })
-      .catch((caught: unknown) => {
-        if (live) setError(errorMessage(caught))
-      })
-    return () => {
-      live = false
-    }
-  }, [target.id, lastSuccess, attempt])
+  const query = useQuery({
+    queryKey: ['backups', target.id, 'snapshots', lastSuccess],
+    queryFn: () => listSnapshots(target.id),
+    placeholderData: keepPreviousData,
+    meta: { refreshAfterChanges: false },
+  })
+  const snapshots = query.data ?? null
+  const error = query.isError ? errorMessage(query.error) : null
 
   if (error) {
     return (
       <div className="backup-run-error">
         <p className="muted">Couldn't look at the storage.</p>
         <ErrorText error={error} />
-        <Button onClick={() => { setError(null); setSnapshots(null); setAttempt((n) => n + 1) }}>Try again</Button>
+        <Button onClick={() => query.refetch()}>Try again</Button>
       </div>
     )
   }

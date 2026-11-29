@@ -2,21 +2,23 @@ import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
-import { usePageTitle, useResource } from '../../shared/hooks/index.ts'
-import { clearQuery, hrefFor, navigate, prefilledDomain, useQuery } from '../../shared/routing/index.ts'
+import { usePageTitle } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
+import { clearQuery, hrefFor, navigate, prefilledDomain, useSearchParams } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { EmptyState, ErrorState, LoadingState, PageHeader, Section, StatusBadge } from '../../shared/ui/index.ts'
 import { enableMailDomain, listMailDomains } from './api.ts'
 import { EnableMailDialog } from './EnableMailDialog.tsx'
+import { mailKeys } from './queries.ts'
 import { domainState } from './rules.ts'
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
 export function MailDomainsList() {
-  const domains = useResource(listMailDomains, 'mail-domains')
+  const domains = useQuery({ queryKey: mailKeys.domains, queryFn: listMailDomains })
   const { isAdmin } = useSession()
   const [open, setOpen] = useState(false)
-  const query = useQuery()
+  const query = useSearchParams()
   const wantsNew = query.has('new')
   const prefilled = wantsNew ? prefilledDomain(query) : undefined
   usePageTitle('E-mail')
@@ -39,7 +41,7 @@ export function MailDomainsList() {
       Turn on e-mail
     </Button>
   )
-  const list = domains.status === 'ready' ? domains.data : []
+  const list = domains.status === 'success' ? domains.data : []
 
   return (
     <>
@@ -49,11 +51,11 @@ export function MailDomainsList() {
         actions={list.length > 0 ? addButton : null}
       />
       <Section title="Domains with e-mail">
-        {domains.status === 'loading' ? <LoadingState label="Loading e-mail…" /> : null}
+        {domains.status === 'pending' ? <LoadingState label="Loading e-mail…" /> : null}
         {domains.status === 'error' ? (
-          <ErrorState title="Couldn't load e-mail" message={errorMessage(domains.error)} onRetry={domains.retry} />
+          <ErrorState title="Couldn't load e-mail" message={errorMessage(domains.error)} onRetry={() => domains.refetch()} />
         ) : null}
-        {domains.status === 'ready' && list.length === 0 ? (
+        {domains.status === 'success' && list.length === 0 ? (
           <EmptyState
             inSection
             title="No e-mail yet"

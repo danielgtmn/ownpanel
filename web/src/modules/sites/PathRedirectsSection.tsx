@@ -11,14 +11,14 @@ import {
   type Redirect,
   type RedirectInput,
 } from '../../shared/api/index.ts'
-import type { Resource } from '../../shared/hooks/index.ts'
+import type { UseQueryResult } from '../../shared/query/index.ts'
 import { redirectFrom, RedirectDialog, RedirectSummary, sortRedirects } from '../../shared/redirects/index.ts'
 import { EmptyState, ErrorState, LoadingState, Section } from '../../shared/ui/index.ts'
 import type { Site } from './types.ts'
 
 type Props = {
   site: Site
-  redirects: Resource<Redirect[]>
+  redirects: UseQueryResult<Redirect[]>
   onChanged: () => Promise<void>
 }
 
@@ -67,13 +67,13 @@ export function PathRedirectsSection({ site, redirects, onChanged }: Props) {
     <Section
       title="Redirects"
       description="Send visitors who open one path, like /old, to another path or address."
-      actions={redirects.status === 'ready' && redirects.data.length > 0 ? addButton : null}
+      actions={redirects.status === 'success' && redirects.data.length > 0 ? addButton : null}
     >
-      {redirects.status === 'loading' ? <LoadingState label="Loading redirects…" /> : null}
+      {redirects.status === 'pending' ? <LoadingState label="Loading redirects…" /> : null}
       {redirects.status === 'error' ? (
-        <ErrorState title="Couldn't load the redirects" message={errorMessage(redirects.error)} onRetry={redirects.retry} />
+        <ErrorState title="Couldn't load the redirects" message={errorMessage(redirects.error)} onRetry={() => redirects.refetch()} />
       ) : null}
-      {redirects.status === 'ready' && redirects.data.length === 0 ? (
+      {redirects.status === 'success' && redirects.data.length === 0 ? (
         hasDomains ? (
           <EmptyState
             inSection
@@ -85,7 +85,7 @@ export function PathRedirectsSection({ site, redirects, onChanged }: Props) {
           <p className="muted">Add a domain first. Redirects work on the site's domains.</p>
         )
       ) : null}
-      {redirects.status === 'ready' && redirects.data.length > 0 ? (
+      {redirects.status === 'success' && redirects.data.length > 0 ? (
         <ul className="record-list" aria-label={`Redirects of ${site.name}`}>
           {sortRedirects(redirects.data).map((redirect) => (
             <li className="record-row" key={redirect.id}>

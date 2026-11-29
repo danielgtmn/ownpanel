@@ -14,9 +14,10 @@ import {
 } from '../../shared/api/index.ts'
 import { DomainCheck } from '../../shared/domains/index.ts'
 import { registrableDomain } from '../../shared/families/index.ts'
-import { usePageTitle, useResource } from '../../shared/hooks/index.ts'
+import { usePageTitle } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { domainRedirects, RedirectDialog, RedirectSummary, sortRedirects } from '../../shared/redirects/index.ts'
-import { clearQuery, hrefFor, prefilledDomain, useQuery } from '../../shared/routing/index.ts'
+import { clearQuery, hrefFor, prefilledDomain, useSearchParams } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { EmptyState, ErrorState, LoadingState, PageHeader, Section } from '../../shared/ui/index.ts'
 
@@ -48,10 +49,10 @@ function RedirectRow({ redirect, showOwner, onEdit, onDelete }: RowProps) {
 }
 
 export function RedirectsPage() {
-  const redirects = useResource(listRedirects, 'redirects')
+  const redirects = useQuery({ queryKey: ['redirects'], queryFn: listRedirects })
   const { isAdmin } = useSession()
   const [dialog, setDialog] = useState<{ open: boolean; existing: Redirect | null }>({ open: false, existing: null })
-  const query = useQuery()
+  const query = useSearchParams()
   const family = query.get('family')
   const wantsNew = query.has('new')
   const prefilled = wantsNew ? prefilledDomain(query) : undefined
@@ -69,7 +70,7 @@ export function RedirectsPage() {
     }
     setDialog((current) => ({ ...current, open: false }))
     clearQuery()
-    await redirects.reload()
+    await redirects.refetch()
   }
 
   async function remove(redirect: Redirect) {
@@ -87,7 +88,7 @@ export function RedirectsPage() {
       if (isSavedButNotApplied(error)) toast.warning(errorMessage(error))
       else toast.error(errorMessage(error))
     }
-    await redirects.reload()
+    await redirects.refetch()
   }
 
   const addButton = (
@@ -95,7 +96,7 @@ export function RedirectsPage() {
       Add redirect
     </Button>
   )
-  const all = redirects.status === 'ready' ? sortRedirects(domainRedirects(redirects.data)) : []
+  const all = redirects.status === 'success' ? sortRedirects(domainRedirects(redirects.data)) : []
   const list = family ? all.filter((redirect) => registrableDomain(redirect.source_domain) === family) : all
 
   return (
@@ -114,14 +115,14 @@ export function RedirectsPage() {
         title="Domain redirects"
         description="The domain has to point to this server. Redirects for single paths of a site are on the site's page."
       >
-        {redirects.status === 'loading' ? <LoadingState label="Loading redirects…" /> : null}
+        {redirects.status === 'pending' ? <LoadingState label="Loading redirects…" /> : null}
         {redirects.status === 'error' ? (
-          <ErrorState title="Couldn't load the redirects" message={errorMessage(redirects.error)} onRetry={redirects.retry} />
+          <ErrorState title="Couldn't load the redirects" message={errorMessage(redirects.error)} onRetry={() => redirects.refetch()} />
         ) : null}
-        {redirects.status === 'ready' && family && all.length > 0 && list.length === 0 ? (
+        {redirects.status === 'success' && family && all.length > 0 && list.length === 0 ? (
           <EmptyState inSection title={`No redirects on ${family}`} description="None of its domains redirects yet." action={addButton} />
         ) : null}
-        {redirects.status === 'ready' && all.length === 0 ? (
+        {redirects.status === 'success' && all.length === 0 ? (
           <EmptyState
             inSection
             title="No redirects yet"

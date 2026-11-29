@@ -1,6 +1,6 @@
 import { Button } from '@ui-sdk/react/button'
 import { errorMessage } from '../../shared/api/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { LoadingState, Section, StatusBadge } from '../../shared/ui/index.ts'
 import { activityText, buildSummary, getBuildAvailability, type BuildAvailability } from './builds.ts'
 
@@ -20,17 +20,19 @@ export function BuildsStatus({ info }: { info: BuildAvailability }) {
 }
 
 export function BuildsSection() {
-  const status = useResource(() => getBuildAvailability(), 'build status')
+  const status = useQuery({ queryKey: ['settings', 'builds', 'availability'], queryFn: ({ signal }) => getBuildAvailability(signal) })
   return (
     <Section title={TITLE} description={DESCRIPTION}>
-      {status.status === 'loading' ? <LoadingState label="Checking…" /> : null}
+      {status.status === 'pending' ? <LoadingState label="Checking…" /> : null}
       {status.status === 'error' ? (
         <div className="notice update-check-failed">
           <span>{errorMessage(status.error)}</span>
-          <Button onClick={status.retry}>Try again</Button>
+          <Button pendingAnnouncement="Loading" onClick={() => status.refetch()}>
+            Try again
+          </Button>
         </div>
       ) : null}
-      {status.status === 'ready' ? <BuildsStatus info={status.data} /> : null}
+      {status.status === 'success' ? <BuildsStatus info={status.data} /> : null}
     </Section>
   )
 }

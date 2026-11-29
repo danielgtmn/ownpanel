@@ -14,8 +14,8 @@ import {
 } from '@ui-sdk/react/select'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
-import { groupByAccount, zoneKey, zonesNamed, type Connection, type Zone, type ZoneList } from '../../shared/dns/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
+import { dnsAvailableZonesKey, groupByAccount, zoneKey, zonesNamed, type Connection, type Zone, type ZoneList } from '../../shared/dns/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { connectAccountHref } from '../../shared/routing/index.ts'
 import { ErrorState, FormDialog, LoadingState } from '../../shared/ui/index.ts'
 import { listAvailableZones } from './api.ts'
@@ -285,11 +285,11 @@ function Body(props: Omit<FormProps, 'available'>) {
 }
 
 function WithAvailable({ accounts, domain, onAdopt, onCreate, onElsewhere }: Omit<FormProps, 'available'>) {
-  const available = useResource(listAvailableZones, 'dns-available-zones')
-  if (available.status === 'loading') return <LoadingState label="Loading the domains of your accounts…" />
+  const available = useQuery({ queryKey: dnsAvailableZonesKey, queryFn: listAvailableZones })
+  if (available.status === 'pending') return <LoadingState label="Loading the domains of your accounts…" />
   if (available.status === 'error') {
     return (
-      <ErrorState title="Couldn't load your domains" message={errorMessage(available.error)} onRetry={available.retry} />
+      <ErrorState title="Couldn't load your domains" message={errorMessage(available.error)} onRetry={() => available.refetch()} />
     )
   }
   return (

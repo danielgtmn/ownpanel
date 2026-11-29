@@ -4,7 +4,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent } from 'react'
 import { ApiError, errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime } from '../../shared/format/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import {
   formatDay,
   forwardingBody,
@@ -23,6 +23,7 @@ import {
 } from '../../shared/mailrules/index.ts'
 import { ErrorState, LoadingState } from '../../shared/ui/index.ts'
 import { getMailboxRules, setMailboxForwarding, setMailboxMayForward, setMailboxOutOfOffice } from './api.ts'
+import { mailKeys } from './queries.ts'
 import { forwardingStatus, outOfOfficeStatus } from './rules.ts'
 import type { Mailbox, MailboxRules } from './types.ts'
 
@@ -275,9 +276,15 @@ export function MailboxRulesForms({
 
 // The out-of-office reply and forwarding of a mailbox, for the domain owner (opened below its actions).
 export function MailboxRulesPanel({ mailbox, onChanged }: { mailbox: Mailbox; onChanged: () => void }) {
-  const resource = useResource(() => getMailboxRules(mailbox.id), `mailbox-rules:${mailbox.id}`)
+  const resource = useQuery({
+    queryKey: mailKeys.rules(mailbox.id),
+    queryFn: () => getMailboxRules(mailbox.id),
+    // The forms take their first values from the answer, so a panel opened again asks afresh instead of
+    // starting from an older answer.
+    gcTime: 0,
+  })
   const [latest, setLatest] = useState<MailboxRules | null>(null)
-  const rules = latest ?? (resource.status === 'ready' ? resource.data : null)
+  const rules = latest ?? (resource.status === 'success' ? resource.data : null)
 
   if (!rules) {
     if (resource.status === 'error') {
@@ -285,7 +292,7 @@ export function MailboxRulesPanel({ mailbox, onChanged }: { mailbox: Mailbox; on
         <ErrorState
           title="Couldn't load the out-of-office reply and forwarding"
           message={errorMessage(resource.error)}
-          onRetry={resource.retry}
+          onRetry={() => resource.refetch()}
         />
       )
     }

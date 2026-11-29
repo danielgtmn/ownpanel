@@ -8,7 +8,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useEffect, useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDate, formatDateTime } from '../../shared/format/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
+import { useQuery, useQueryClient } from '../../shared/query/index.ts'
 import { startPolling } from '../../shared/settings/index.ts'
 import { ExternalIcon, FormDialog, LoadingState, Section, StatusBadge } from '../../shared/ui/index.ts'
 import {
@@ -28,7 +28,7 @@ import {
   updateQuestion,
   windowProblem,
 } from './updates.ts'
-import { checkForUpdates, getUpdates, requestUpdate, setAutoUpdate, type Channel, type UpdateInfo } from './updatesApi.ts'
+import { checkForUpdates, getUpdates, requestUpdate, setAutoUpdate, type Channel, type UpdateInfo, updatesKey } from './updatesApi.ts'
 
 const TITLE = 'Updates'
 const DESCRIPTION = 'New versions of the panel and the web server that serves your sites.'
@@ -276,24 +276,29 @@ export function InstalledVersion({ info, busy, now, onCheck }: InstalledProps) {
   )
 }
 
-function Loaded({ initial }: { initial: UpdateInfo }) {
-  const [info, setInfo] = useState(initial)
-  const [watching, setWatching] = useState(() => isBusy(initial.status))
+function Loaded({ info }: { info: UpdateInfo }) {
+  const queryClient = useQueryClient()
+  const setInfo = (next: UpdateInfo) => queryClient.setQueryData(updatesKey, next)
+  const [watching, setWatching] = useState(() => isBusy(info.status))
   const [unreachable, setUnreachable] = useState(false)
   const now = useNow()
+  // Also when an update turns up that was started elsewhere (the answer loads again in the background).
+  const polling = watching || isBusy(info.status)
 
   useEffect(() => {
-    if (loadedVersion === null) loadedVersion = initial.installed.version
-  }, [initial])
+    if (loadedVersion === null) loadedVersion = info.installed.version
+  }, [info])
 
+  // Not a query: while the panel restarts, requests are expected to fail for a while, and the page has to
+  // reload once the new version answers. Each answer goes into the cached data the page shows.
   useEffect(() => {
-    if (!watching) return
+    if (!polling) return
     return startPolling({
       load: (signal) => getUpdates(signal),
       interval: POLL_INTERVAL,
       onResult: (next) => {
         setUnreachable(false)
-        setInfo(next)
+        queryClient.setQueryData(updatesKey, next)
         if (needsReload(loadedVersion, next)) {
           window.location.reload()
           return
@@ -304,7 +309,7 @@ function Loaded({ initial }: { initial: UpdateInfo }) {
       onError: () => setUnreachable(true),
       isDone: (next) => !isBusy(next.status),
     })
-  }, [watching])
+  }, [polling, queryClient])
 
   async function install(channel: Channel) {
     const current = await latestBeforeInstall(info, checkForUpdates)
@@ -335,7 +340,7 @@ function Loaded({ initial }: { initial: UpdateInfo }) {
     }
   }
 
-  const busy = watching || isBusy(info.status)
+  const busy = polling
 
   return (
     <Section title={TITLE} description={DESCRIPTION}>
@@ -368,23 +373,24 @@ function Loaded({ initial }: { initial: UpdateInfo }) {
 }
 
 export function UpdatesSection() {
-  const updates = useResource(() => getUpdates(), 'updates')
-  if (updates.status === 'loading') {
+  const updates = useQuery({ queryKey: updatesKey, queryFn: ({ signal }) => getUpdates(signal) })
+  // Once loaded, failed loads in the background (like while the panel restarts) keep the last answer.
+  if (updates.data) return <Loaded info={updates.data} />
+  if (updates.status === 'pending') {
     return (
       <Section title={TITLE} description={DESCRIPTION}>
         <LoadingState label="Looking for new versions…" />
       </Section>
     )
   }
-  if (updates.status === 'error') {
-    return (
-      <Section title={TITLE} description={DESCRIPTION}>
-        <div className="notice update-check-failed">
-          <span>{errorMessage(updates.error)}</span>
-          <Button onClick={updates.retry}>Try again</Button>
-        </div>
-      </Section>
-    )
-  }
-  return <Loaded initial={updates.data} />
+  return (
+    <Section title={TITLE} description={DESCRIPTION}>
+      <div className="notice update-check-failed">
+        <span>{errorMessage(updates.error)}</span>
+        <Button pendingAnnouncement="Loading" onClick={() => updates.refetch()}>
+          Try again
+        </Button>
+      </div>
+    </Section>
+  )
 }

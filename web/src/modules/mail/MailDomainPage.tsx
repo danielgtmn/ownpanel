@@ -8,7 +8,8 @@ import { toast } from '@ui-sdk/react/toast'
 import { useId, useState, type FormEvent } from 'react'
 import { errorMessage, isNotFound, isSavedButNotApplied } from '../../shared/api/index.ts'
 import { formatDateTime } from '../../shared/format/index.ts'
-import { usePageTitle, useResource } from '../../shared/hooks/index.ts'
+import { usePageTitle } from '../../shared/hooks/index.ts'
+import { useQuery, useQueryClient } from '../../shared/query/index.ts'
 import { hrefFor, navigate } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import {
@@ -63,6 +64,7 @@ import { MailboxRestore } from './MailboxRestore.tsx'
 import { RestoreDialog } from './RestoreDialog.tsx'
 import { MailboxRulesPanel } from './MailboxRulesPanel.tsx'
 import { OrganisationSection } from './OrganisationSection.tsx'
+import { mailKeys } from './queries.ts'
 import { RecordsSection } from './RecordsSection.tsx'
 import {
   accessFacts,
@@ -167,9 +169,6 @@ function StatusSection({
 function MailboxRow({
   mailbox,
   isAdmin,
-  importsVersion,
-  restoreVersion,
-  appsVersion,
   onPassword,
   onDisplayName,
   onLimits,
@@ -188,9 +187,6 @@ function MailboxRow({
 }: {
   mailbox: Mailbox
   isAdmin: boolean
-  importsVersion: number
-  restoreVersion: number
-  appsVersion: number
   onPassword: (mailbox: Mailbox) => void
   onDisplayName: (mailbox: Mailbox) => void
   onLimits: (mailbox: Mailbox) => void
@@ -346,7 +342,6 @@ function MailboxRow({
           <h4>App passwords</h4>
           <MailboxAppPasswords
             mailbox={mailbox}
-            refreshKey={appsVersion}
             onCreate={onCreateAppPassword}
             onMailboxChanged={onMailboxChanged}
           />
@@ -360,11 +355,10 @@ function MailboxRow({
       ) : null}
       <MailboxImports
         target={mailbox}
-        refreshKey={importsVersion}
         onChoose={(job) => onChooseFolders(mailbox, job)}
         onSettled={onImportsSettled}
       />
-      <MailboxRestore target={mailbox} refreshKey={restoreVersion} onSettled={onRestoreSettled} />
+      <MailboxRestore target={mailbox} onSettled={onRestoreSettled} />
     </li>
   )
 }
@@ -380,7 +374,8 @@ function startDownload(href: string) {
 }
 
 function MailboxesSection({ domain, onChange }: { domain: string; onChange: () => void }) {
-  const mailboxes = useResource(() => listMailboxes(domain), `mailboxes:${domain}`)
+  const mailboxes = useQuery({ queryKey: mailKeys.mailboxes(domain), queryFn: () => listMailboxes(domain) })
+  const queryClient = useQueryClient()
   const { isAdmin } = useSession()
   const [creating, setCreating] = useState(false)
   const [passwordFor, setPasswordFor] = useState<Mailbox | null>(null)
@@ -390,16 +385,19 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
   const [appFor, setAppFor] = useState<Mailbox | null>(null)
   // The new app password, shown once; dropped when its dialog closes.
   const [newApp, setNewApp] = useState<{ address: string; name: string; password: string } | null>(null)
-  const [appsVersion, setAppsVersion] = useState(0)
   const [importInto, setImportInto] = useState<{ mailbox: Mailbox; ready: MailImport | null } | null>(null)
   const [importOpen, setImportOpen] = useState(false)
-  const [importsVersion, setImportsVersion] = useState(0)
   const [restoreFor, setRestoreFor] = useState<Mailbox | null>(null)
-  const [restoreVersion, setRestoreVersion] = useState(0)
 
   function openImport(mailbox: Mailbox, ready: MailImport | null) {
     setImportInto({ mailbox, ready })
     setImportOpen(true)
+  }
+
+  // An upload that ended without a change of the panel's data (the file arrived, the dialog closed) is
+  // shown in the mailbox's imports only after asking again.
+  function refreshImports(mailbox: Mailbox) {
+    void queryClient.invalidateQueries({ queryKey: mailKeys.imports(mailbox) })
   }
 
   async function download(mailbox: Mailbox) {
@@ -414,7 +412,7 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
   }
 
   async function refresh() {
-    await mailboxes.reload()
+    await mailboxes.refetch()
     onChange()
   }
 
@@ -470,7 +468,6 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
     const created = await createAppPassword(mailbox.id, name)
     setAppFor(null)
     setNewApp({ address: mailbox.address, name: created.name, password: created.password })
-    setAppsVersion((n) => n + 1)
   }
 
   async function setPassword(password: string) {
@@ -510,15 +507,15 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
       Create mailbox
     </Button>
   )
-  const list = mailboxes.status === 'ready' ? mailboxes.data : []
+  const list = mailboxes.status === 'success' ? mailboxes.data : []
 
   return (
     <Section title="Mailboxes" description="Each mailbox keeps the mail of one address." actions={list.length > 0 ? addButton : null}>
-      {mailboxes.status === 'loading' ? <LoadingState label="Loading mailboxes…" /> : null}
+      {mailboxes.status === 'pending' ? <LoadingState label="Loading mailboxes…" /> : null}
       {mailboxes.status === 'error' ? (
-        <ErrorState title="Couldn't load the mailboxes" message={errorMessage(mailboxes.error)} onRetry={mailboxes.retry} />
+        <ErrorState title="Couldn't load the mailboxes" message={errorMessage(mailboxes.error)} onRetry={() => mailboxes.refetch()} />
       ) : null}
-      {mailboxes.status === 'ready' && list.length === 0 ? (
+      {mailboxes.status === 'success' && list.length === 0 ? (
         <EmptyState inSection title="No mailboxes yet" description={`Create one, like info@${domain}.`} action={addButton} />
       ) : null}
       {list.length > 0 ? (
@@ -528,9 +525,6 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
               key={mailbox.id}
               mailbox={mailbox}
               isAdmin={isAdmin}
-              importsVersion={importsVersion}
-              restoreVersion={restoreVersion}
-              appsVersion={appsVersion}
               onPassword={setPasswordFor}
               onDisplayName={setNameFor}
               onLimits={setLimitsFor}
@@ -538,11 +532,11 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
               onMailboxChanged={refresh}
               onImport={(box) => openImport(box, null)}
               onChooseFolders={openImport}
-              onImportsSettled={() => void mailboxes.reload()}
+              onImportsSettled={() => void mailboxes.refetch()}
               onRestore={setRestoreFor}
               onRestoreSettled={() => {
-                setImportsVersion((n) => n + 1)
-                void mailboxes.reload()
+                refreshImports(mailbox)
+                void mailboxes.refetch()
               }}
               onDownload={download}
               onUnblock={unblock}
@@ -566,7 +560,6 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
         onStarted={() => {
           const address = restoreFor?.address
           setRestoreFor(null)
-          setRestoreVersion((n) => n + 1)
           toast.success(`Restoring mail of ${address} has started. It goes on if you leave this page.`)
         }}
       />
@@ -577,9 +570,8 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
         open={importOpen}
         onOpenChange={(open) => {
           setImportOpen(open)
-          if (!open) setImportsVersion((n) => n + 1)
+          if (!open && importInto) refreshImports(importInto.mailbox)
         }}
-        onStarted={() => setImportsVersion((n) => n + 1)}
       />
     </Section>
   )
@@ -588,11 +580,11 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
 // ---- forwarding ----
 
 function AliasesSection({ domain, onChange }: { domain: string; onChange: () => void }) {
-  const aliases = useResource(() => listAliases(domain), `aliases:${domain}`)
+  const aliases = useQuery({ queryKey: mailKeys.aliases(domain), queryFn: () => listAliases(domain) })
   const [dialog, setDialog] = useState<{ open: boolean; existing: MailAlias | null }>({ open: false, existing: null })
 
   async function refresh() {
-    await aliases.reload()
+    await aliases.refetch()
     onChange()
   }
 
@@ -623,7 +615,7 @@ function AliasesSection({ domain, onChange }: { domain: string; onChange: () => 
   }
 
   const addButton = <Button onClick={() => setDialog({ open: true, existing: null })}>Add forwarding</Button>
-  const list = aliases.status === 'ready' ? sortAliases(aliases.data) : []
+  const list = aliases.status === 'success' ? sortAliases(aliases.data) : []
 
   return (
     <Section
@@ -631,11 +623,11 @@ function AliasesSection({ domain, onChange }: { domain: string; onChange: () => 
       description="Addresses without a mailbox that pass mail on to other addresses."
       actions={list.length > 0 ? addButton : null}
     >
-      {aliases.status === 'loading' ? <LoadingState label="Loading forwarding…" /> : null}
+      {aliases.status === 'pending' ? <LoadingState label="Loading forwarding…" /> : null}
       {aliases.status === 'error' ? (
-        <ErrorState title="Couldn't load the forwarding" message={errorMessage(aliases.error)} onRetry={aliases.retry} />
+        <ErrorState title="Couldn't load the forwarding" message={errorMessage(aliases.error)} onRetry={() => aliases.refetch()} />
       ) : null}
-      {aliases.status === 'ready' && list.length === 0 ? (
+      {aliases.status === 'success' && list.length === 0 ? (
         <EmptyState
           inSection
           title="No forwarding yet"
@@ -810,8 +802,8 @@ function DangerSection({ mail }: { mail: MailDomain }) {
 
 export function MailDomainPage({ domain }: { domain: string }) {
   const { isAdmin } = useSession()
-  const resource = useResource(() => getMailDomain(domain), `mail-domain:${domain}`)
-  const status = useResource(getMailStatus, 'mail-status')
+  const resource = useQuery({ queryKey: mailKeys.domain(domain), queryFn: () => getMailDomain(domain) })
+  const status = useQuery({ queryKey: mailKeys.status, queryFn: getMailStatus })
   const [checked, setChecked] = useState<MailDomain | null>(null)
   usePageTitle(`E-mail of ${domain}`)
 
@@ -822,7 +814,7 @@ export function MailDomainPage({ domain }: { domain: string }) {
     </a>
   )
 
-  if (resource.status === 'loading') return <LoadingState label="Loading e-mail…" />
+  if (resource.status === 'pending') return <LoadingState label="Loading e-mail…" />
   if (resource.status === 'error') {
     if (isNotFound(resource.error)) {
       return (
@@ -833,16 +825,16 @@ export function MailDomainPage({ domain }: { domain: string }) {
         />
       )
     }
-    return <ErrorState title="Couldn't load the e-mail" message={errorMessage(resource.error)} onRetry={resource.retry} />
+    return <ErrorState title="Couldn't load the e-mail" message={errorMessage(resource.error)} onRetry={() => resource.refetch()} />
   }
 
   const mail = checked && checked.domain === resource.data.domain && !resource.data.active ? checked : resource.data
   // Until the status is known, assume the server has a name rather than flashing a warning.
-  const serverNamed = status.status !== 'ready' || Boolean(status.data.client.server)
+  const serverNamed = status.status !== 'success' || Boolean(status.data.client.server)
   const state = domainState(mail)
   const reload = () => {
     setChecked(null)
-    void resource.reload()
+    void resource.refetch()
   }
 
   return (
@@ -875,7 +867,7 @@ export function MailDomainPage({ domain }: { domain: string }) {
       <AliasesSection domain={mail.domain} onChange={reload} />
       <OrganisationSection mail={mail} onChange={reload} />
       {serverNamed ? <RecordsSection domain={mail.domain} onApplied={reload} /> : null}
-      {status.status === 'ready' ? <ClientSection data={status.data} /> : null}
+      {status.status === 'success' ? <ClientSection data={status.data} /> : null}
       <DangerSection mail={mail} />
     </>
   )

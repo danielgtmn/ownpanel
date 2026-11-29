@@ -4,7 +4,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDate, isoTimestamp } from '../../shared/format/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { ErrorState, ExternalIcon, LoadingState, Section } from '../../shared/ui/index.ts'
 import { GitSourceDetails, NotifySecretDialog, type ShownSecret } from './GitSourceDetails.tsx'
@@ -81,16 +81,20 @@ function SourceRow({ site, source, publishingAvailable, onChange, onSecret }: Ro
 
 export function SourceSection({ site }: { site: string }) {
   const { isAdmin } = useSession()
-  const state = useResource(() => getSiteSource(site), `source:${site}`)
+  const state = useQuery({ queryKey: ['sites', site, 'source'], queryFn: () => getSiteSource(site) })
   const [editing, setEditing] = useState(false)
   // A notification secret just made: shown once, dropped when its dialog closes.
   const [secret, setSecret] = useState<ShownSecret | null>(null)
   const [previews, setPreviews] = useState(false)
 
+  async function reload() {
+    await state.refetch()
+  }
+
   async function previewsSaved() {
     setPreviews(false)
     toast.success(`Saved which pull requests are built as previews of ${site}.`)
-    await state.reload()
+    await reload()
   }
 
   async function linked(next: SiteSourceState) {
@@ -99,7 +103,7 @@ export function SourceSection({ site }: { site: string }) {
     if (next.source && next.notify_secret) {
       setSecret({ secret: next.notify_secret, url: next.source.notify_url ?? '', server: next.source.server })
     }
-    await state.reload()
+    await reload()
   }
 
   async function unlink(source: SiteSource) {
@@ -116,10 +120,10 @@ export function SourceSection({ site }: { site: string }) {
     } catch (error) {
       toast.error(errorMessage(error))
     }
-    await state.reload()
+    await reload()
   }
 
-  if (state.status === 'loading') {
+  if (state.status === 'pending') {
     return (
       <Section title="Source" description={description}>
         <LoadingState label="Loading the source…" />
@@ -129,7 +133,7 @@ export function SourceSection({ site }: { site: string }) {
   if (state.status === 'error') {
     return (
       <Section title="Source" description={description}>
-        <ErrorState title="Couldn't load the source" message={errorMessage(state.error)} onRetry={state.retry} />
+        <ErrorState title="Couldn't load the source" message={errorMessage(state.error)} onRetry={() => state.refetch()} />
       </Section>
     )
   }
@@ -165,7 +169,7 @@ export function SourceSection({ site }: { site: string }) {
           site={site}
           source={source}
           publishingAvailable={publishingAvailable}
-          onChange={state.reload}
+          onChange={reload}
           onSecret={setSecret}
         />
       ) : (

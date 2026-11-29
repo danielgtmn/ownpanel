@@ -72,8 +72,9 @@ export function DnsRecords({ domain, ips }: { domain: string; ips: string[] }) {
 }
 
 export function PanelStatus({ domain, ips }: { domain: string; ips: string[] }) {
-  const checks = usePanelChecks(domain ? `${domain}|${ips.join(',')}` : '')
-  const current = checks.status === 'ready' || checks.status === 'error' ? checks.checks : null
+  const checks = usePanelChecks(domain, ips)
+  // After a failed check the last answer stays visible.
+  const current = checks.data ?? null
 
   return (
     <div className="panel-status">
@@ -102,7 +103,7 @@ export function PanelStatus({ domain, ips }: { domain: string; ips: string[] }) 
           </dd>
         </div>
       </dl>
-      {checks.status === 'error' ? (
+      {checks.isError ? (
         <p className="muted">Couldn't check right now. {errorMessage(checks.error)} Trying again in a few seconds.</p>
       ) : null}
       <p className="muted">

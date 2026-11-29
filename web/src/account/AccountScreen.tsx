@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useQueryClient } from '../shared/query/index.ts'
 import { ErrorState, LoadingState } from '../shared/ui/index.ts'
 import { AccountPage } from './AccountPage.tsx'
 import { accountErrorMessage, isSessionEnded, loadMe, onSessionEnded, SESSION_ENDED, type Me } from './api.ts'
@@ -16,6 +17,14 @@ type State =
 // only to the mail server's own API, never to the panel's.
 export function AccountScreen({ host }: { host: string }) {
   const [state, setState] = useState<State>({ status: 'loading' })
+  const queryClient = useQueryClient()
+
+  // Signing out or an ended session forgets the loaded data, so the next mailbox signing in on this
+  // page never sees the previous one's.
+  const signedOut = state.status === 'signedOut'
+  useEffect(() => {
+    if (signedOut) queryClient.clear()
+  }, [signedOut, queryClient])
 
   const load = useCallback(
     () =>
