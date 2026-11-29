@@ -459,7 +459,7 @@ func TestDNSZoneCreateAndDelete(t *testing.T) {
 	}
 	want := DNSZone{ConnectionID: w.bobConn, ConnectionName: "bob-main", Name: "fresh.com",
 		Nameservers: []string{"hydrogen.ns.hetzner.com", "oxygen.ns.hetzner.com", "helium.ns.hetzner.de"},
-		Adopted:     true, UsedBy: []string{}}
+		Adopted:     true, UsedBy: []string{}, Uses: []DomainUse{}}
 	if !reflect.DeepEqual(z, want) {
 		t.Fatalf("created %+v", z)
 	}

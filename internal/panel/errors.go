@@ -76,6 +76,9 @@ type Error struct {
 	// Code, when set, tells programs what happened independent of Msg
 	// (the API answers it as "code").
 	Code string
+	// Uses lists what still uses a domain, with CodeInUse (the API answers
+	// it as "uses").
+	Uses []DomainUse
 }
 
 // Error codes (Error.Code).
@@ -87,7 +90,19 @@ const (
 	// tell "saved, the web or mail server catches up" from an outside service
 	// that failed (Unavailable), which shares the HTTP status 502.
 	CodeNotApplied = "not_applied"
+	// CodeInUse: a domain can't be deleted or taken out of the panel while
+	// something uses it; Error.Uses says what.
+	CodeInUse = "in_use"
 )
+
+// UsesOf returns what still uses a domain when err is a CodeInUse error.
+func UsesOf(err error) []DomainUse {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Uses
+	}
+	return nil
+}
 
 // CodeOf returns the code of err, or "".
 func CodeOf(err error) string {

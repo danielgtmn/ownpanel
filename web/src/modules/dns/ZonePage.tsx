@@ -228,9 +228,9 @@ function Loaded({ connectionId, zoneInfo, records }: LoadedProps) {
           This domain is read only at {provider}, so its records can't be changed here.
         </p>
       ) : null}
-      {zoneInfo.used_by.length > 0 ? (
+      {zoneInfo.uses.length > 0 ? (
         <Section title="Used by" description={`What of yours has an address in ${zone}.`}>
-          <UsedBy uses={zoneInfo.used_by} label={`What uses ${zone}`} />
+          <UsedBy uses={zoneInfo.uses} label={`What uses ${zone}`} />
         </Section>
       ) : null}
       <Section title="Records" description="These records tell the internet where your domain's sites and email live.">
@@ -261,11 +261,11 @@ function Loaded({ connectionId, zoneInfo, records }: LoadedProps) {
       <Section
         title="Manage here"
         description={
-          zoneInfo.used_by.length > 0
+          zoneInfo.uses.length > 0
             ? `${zone} stays here while something uses it (see Used by).`
             : `Takes ${zone} out of the panel. It stays at ${zoneInfo.connection_name} with all its records.`
         }
-        actions={zoneInfo.used_by.length > 0 ? null : <Button onClick={stopManaging}>Stop managing here</Button>}
+        actions={zoneInfo.uses.length > 0 ? null : <Button onClick={stopManaging}>Stop managing here</Button>}
       >
         {null}
       </Section>

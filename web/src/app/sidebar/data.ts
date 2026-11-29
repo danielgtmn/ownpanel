@@ -1,9 +1,10 @@
 import { listRecordNames, request, type DomainStatus } from '../../shared/api/index.ts'
+import { usesOf } from '../../shared/dns/uses.ts'
 import type { DomainSources, PointStates, SourceZone, ZoneRecords } from '../../shared/families/index.ts'
 
 type SiteData = { name: string; domains: string[] | null; current_release: string; kind?: string }
 type ZoneData = {
-  zones?: { connection_id: string; connection_name: string; name: string; used_by?: string[] | null }[] | null
+  zones?: { connection_id: string; connection_name: string; name: string; uses?: unknown }[] | null
 }
 type RedirectData = { id: string; source_domain: string; source_path: string; target: string }
 type MailDomainData = { domain: string; active: boolean }
@@ -40,7 +41,7 @@ export async function loadSources(): Promise<DomainSources> {
       connectionId: zone.connection_id,
       connectionName: zone.connection_name,
       name: zone.name,
-      usedBy: zone.used_by ?? [],
+      uses: usesOf(zone.uses),
     })),
     redirects: (redirects ?? [])
       .filter((redirect) => redirect.source_path === '')

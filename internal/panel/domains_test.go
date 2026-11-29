@@ -108,6 +108,12 @@ func TestDomainsWithDNSElsewhere(t *testing.T) {
 		[]string{"the site bobother (bobother.example.com)", "the site bobsite (bobsite.example.com)"}) {
 		t.Fatalf("example.com used by: %v", used)
 	}
+	if uses := list[1].Uses; !reflect.DeepEqual(uses, []DomainUse{
+		{Kind: "site", Name: "bobother", Domains: []string{"bobother.example.com"}},
+		{Kind: "site", Name: "bobsite", Domains: []string{"bobsite.example.com"}},
+	}) {
+		t.Fatalf("example.com uses: %+v", uses)
+	}
 	// Per person: root sees none of bob's entries.
 	if got := names(admin); len(got) != 0 {
 		t.Fatalf("root sees: %v", got)
@@ -116,7 +122,7 @@ func TestDomainsWithDNSElsewhere(t *testing.T) {
 	// Removing an entry that is still used succeeds and says what keeps it.
 	removed, err := w.svc.RemoveDomain(ctx, bob, "EXAMPLE.com")
 	if err != nil || removed.Name != "example.com" || len(removed.UsedBy) != 2 ||
-		!strings.Contains(removed.UsedBy[0], "the site bobother") {
+		!strings.Contains(removed.UsedBy[0], "the site bobother") || len(removed.Uses) != 2 || removed.Uses[1].Name != "bobsite" {
 		t.Fatalf("remove used: %+v %v", removed, err)
 	}
 	removed, err = w.svc.RemoveDomain(ctx, bob, "elsewhere.org")

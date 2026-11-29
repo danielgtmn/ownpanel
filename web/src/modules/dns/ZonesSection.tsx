@@ -56,9 +56,9 @@ export function ZonesSection({ zones, hasAccounts, onAdd }: Props) {
                 <ul className="record-facts">
                   <li>{row.connectionName}</li>
                   {row.readOnly ? <li>Read only</li> : null}
-                  {row.usedBy.length > 0 ? (
+                  {row.uses.length > 0 ? (
                     <li>
-                      Used by <UsedBy uses={row.usedBy} variant="inline" />
+                      Used by <UsedBy uses={row.uses} variant="inline" />
                     </li>
                   ) : null}
                 </ul>

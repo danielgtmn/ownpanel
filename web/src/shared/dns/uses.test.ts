@@ -1,54 +1,57 @@
 import { describe, expect, it } from 'vitest'
-import { staysBecause } from './zones.ts'
-import { parseUse, usesFromMessage } from './uses.ts'
+import { ApiError } from '../api/index.ts'
+import { linkFor, usesFromError, usesOf } from './uses.ts'
 
-// The phrases come from domainUses in internal/panel/dnszones.go.
 describe('what uses a domain', () => {
-  it('turns each phrase of the server into a link', () => {
-    expect(parseUse('the site blog (example.com, www.example.com)')).toEqual({
-      kind: 'site',
+  it('links each use to where it is opened', () => {
+    expect(linkFor({ kind: 'site', name: 'blog', domains: ['example.com', 'www.example.com'] })).toEqual({
       label: 'Site blog',
       href: '#/sites/blog',
       detail: 'example.com, www.example.com',
     })
-    expect(parseUse('the redirect of go.shop.example.co.uk')).toEqual({
-      kind: 'redirect',
+    expect(linkFor({ kind: 'redirect', name: 'go.shop.example.co.uk', domains: ['go.shop.example.co.uk'] })).toEqual({
       label: 'Redirect of go.shop.example.co.uk',
       href: '#/redirects?family=example.co.uk',
     })
-    expect(parseUse('e-mail for example.com')).toEqual({ kind: 'mail', label: 'E-mail for example.com', href: '#/mail/example.com' })
-    expect(parseUse('the panel itself (panel.example.com)')).toEqual({
-      kind: 'panel',
+    expect(linkFor({ kind: 'mail', name: 'example.com', domains: ['example.com'] })).toEqual({
+      label: 'E-mail for example.com',
+      href: '#/mail/example.com',
+    })
+    expect(linkFor({ kind: 'panel', name: 'panel.example.com', domains: ['panel.example.com'] })).toEqual({
       label: 'Panel address',
       href: '#/settings',
       detail: 'panel.example.com',
     })
   })
 
-  it('leaves things of other people and unknown phrases as text', () => {
-    expect(parseUse('a site of another person (shop.example.com)')).toEqual({
-      kind: 'other',
-      label: 'A site of another person (shop.example.com)',
+  it('names things of other people without a link', () => {
+    expect(linkFor({ kind: 'site', name: '', domains: ['shop.example.com'] })).toEqual({
+      label: 'A site of another person',
+      detail: 'shop.example.com',
     })
-    expect(parseUse('e-mail of another person (example.com)').href).toBeUndefined()
+    expect(linkFor({ kind: 'mail', name: '', domains: ['example.com'] }).href).toBeUndefined()
   })
 
-  it('reads the uses out of the answer to deleting a domain', () => {
-    const message =
-      'The domain example.com is still in use by the site blog (example.com, www.example.com), the redirect of go.example.com, a site of another person (shop.example.com), the panel itself (panel.example.com); remove those first'
-    expect(usesFromMessage(message)).toEqual([
-      'the site blog (example.com, www.example.com)',
-      'the redirect of go.example.com',
-      'a site of another person (shop.example.com)',
-      'the panel itself (panel.example.com)',
+  it('keeps only well-formed uses from the server', () => {
+    expect(usesOf(null)).toEqual([])
+    expect(
+      usesOf([
+        { kind: 'site', name: 'blog', domains: ['a.com', 7] },
+        { kind: 'printer', name: 'x', domains: [] },
+        { kind: 'mail', name: 3 },
+        'nope',
+        { kind: 'redirect', name: 'go.a.com' },
+      ]),
+    ).toEqual([
+      { kind: 'site', name: 'blog', domains: ['a.com'] },
+      { kind: 'redirect', name: 'go.a.com', domains: [] },
     ])
-    expect(usesFromMessage('Not deleted: type the domain name example.com exactly to confirm')).toEqual([])
   })
 
-  it('names the uses that keep a domain in the panel', () => {
-    expect(staysBecause({ name: 'example.com', used_by: [] })).toBeNull()
-    expect(staysBecause({ name: 'example.com', used_by: ['the site blog (example.com)', 'e-mail for example.com'] })).toBe(
-      'example.com stays here while it is used by: Site blog (example.com), E-mail for example.com.',
-    )
+  it('reads the uses out of a refused delete', () => {
+    const uses = [{ kind: 'site', name: 'blog', domains: ['example.com'] }]
+    expect(usesFromError(new ApiError(409, 'The domain example.com is still in use', 'in_use', { uses }))).toEqual(uses)
+    expect(usesFromError(new ApiError(409, 'Protected', '', { uses }))).toEqual([])
+    expect(usesFromError(new Error('x'))).toEqual([])
   })
 })

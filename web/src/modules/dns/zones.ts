@@ -1,3 +1,4 @@
+import type { DomainUse } from '../../shared/dns/index.ts'
 import type { Zone, ZoneList, ZoneProblem } from './types.ts'
 
 export function problemMessage(problem: ZoneProblem): string {
@@ -12,7 +13,7 @@ export type ZoneRow = {
   connectionName: string
   name: string
   readOnly: boolean
-  usedBy: string[]
+  uses: DomainUse[]
 }
 
 export type ZonesView = {
@@ -29,7 +30,7 @@ export function describeZones(list: ZoneList): ZonesView {
       connectionName: zone.connection_name,
       name: zone.name,
       readOnly: zone.read_only,
-      usedBy: zone.used_by,
+      uses: zone.uses,
     }))
   const notices = list.problems.map((problem) => ({ key: problem.connection_id, text: problemMessage(problem) }))
   return { rows, notices }
@@ -50,12 +51,12 @@ export function normalizeZoneName(value: string): string {
 // Why the domain can't be deleted from here, or null when it can (other people's things that use it are only known
 // when the server answers).
 export function deleteBlocked(
-  zone: Pick<Zone, 'read_only' | 'used_by'>,
+  zone: Pick<Zone, 'read_only' | 'uses'>,
   account: { name: string; provider: string; canWrite: boolean | null },
 ): string | null {
   if (zone.read_only) return `It is read only at ${account.provider}, so it can't be deleted here.`
   if (account.canWrite === false) return `The account ${account.name} may only read, so the domain can't be deleted here.`
-  if (zone.used_by.length > 0) return 'Remove what uses it first (see Used by).'
+  if (zone.uses.length > 0) return 'Remove what uses it first (see Used by).'
   return null
 }
 

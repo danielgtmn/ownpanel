@@ -1,10 +1,11 @@
+import type { DomainUse } from '../dns/uses.ts'
 import type { DomainState } from '../api/index.ts'
 import { normalizeHost, registrableDomain } from './suffix.ts'
 
 // release is the live version's id, when known.
 export type SourceSite = { name: string; domains: string[]; live: boolean; release?: string; app?: boolean }
-// usedBy: what uses the domain, as the server describes it (see UsedBy in shared/dns).
-export type SourceZone = { connectionId: string; connectionName: string; name: string; usedBy?: string[] }
+// uses: what uses the domain (see UsedBy in shared/dns).
+export type SourceZone = { connectionId: string; connectionName: string; name: string; uses?: DomainUse[] }
 export type SourceRedirect = { id: string; source: string; target: string }
 // A domain with e-mail turned on. active: its mail records point to this server, so it receives mail.
 export type SourceMailDomain = { domain: string; active: boolean }

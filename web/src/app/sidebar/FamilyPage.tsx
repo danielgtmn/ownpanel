@@ -226,9 +226,9 @@ function FamilyContent({ family, sources, states, allHref }: ContentProps) {
                   </a>
                   <span className="muted">{zone.connectionName}</span>
                 </div>
-                {zone.usedBy && zone.usedBy.length > 0 ? (
+                {zone.uses && zone.uses.length > 0 ? (
                   <p className="muted">
-                    Used by <UsedBy uses={zone.usedBy} variant="inline" />
+                    Used by <UsedBy uses={zone.uses} variant="inline" />
                   </p>
                 ) : null}
               </li>

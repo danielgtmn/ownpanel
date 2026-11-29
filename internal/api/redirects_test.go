@@ -144,10 +144,10 @@ func TestDNSZoneRoutes(t *testing.T) {
 
 	rec := d.root("POST", zones, `{"name":"fresh.com"}`)
 	if rec.Code != 201 || rec.Body.String() != `{"connection_id":"`+id+`","connection_name":"main","name":"fresh.com","read_only":false,`+
-		`"nameservers":["hydrogen.ns.hetzner.com","oxygen.ns.hetzner.com","helium.ns.hetzner.de"],"adopted":true,"used_by":[]}`+"\n" {
+		`"nameservers":["hydrogen.ns.hetzner.com","oxygen.ns.hetzner.com","helium.ns.hetzner.de"],"adopted":true,"used_by":[],"uses":[]}`+"\n" {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body)
 	}
-	wantKeys(t, rec.Body.Bytes(), "name", "connection_id", "connection_name", "read_only", "nameservers", "adopted", "used_by")
+	wantKeys(t, rec.Body.Bytes(), "name", "connection_id", "connection_name", "read_only", "nameservers", "adopted", "used_by", "uses")
 	rec = d.root("GET", "/api/dns/zones", "")
 	if !strings.Contains(rec.Body.String(), `"name":"fresh.com","read_only":false,"nameservers":["hydrogen.ns.hetzner.com"`) {
 		t.Fatalf("zone list: %s", rec.Body)
@@ -170,7 +170,13 @@ func TestDNSZoneRoutes(t *testing.T) {
 	wantStatus(t, d.root("DELETE", zones+"/fresh.com", ``), 400, "JSON")
 	wantStatus(t, d.root("PUT", "/api/sites/blog", `{"domains":["blog.fresh.com"]}`), 200, "")
 	wantStatus(t, d.root("POST", "/api/redirects", `{"source_domain":"www.fresh.com","target":"https://blog.fresh.com","code":301}`), 201, "")
-	wantStatus(t, d.root("DELETE", zones+"/fresh.com", `{"confirm":"fresh.com"}`), 409, "still in use by the site blog (blog.fresh.com), the redirect of www.fresh.com")
+	rec = d.root("DELETE", zones+"/fresh.com", `{"confirm":"fresh.com"}`)
+	wantStatus(t, rec, 409, "still in use by the site blog (blog.fresh.com), the redirect of www.fresh.com")
+	wantKeys(t, rec.Body.Bytes(), "error", "code", "uses")
+	if !strings.Contains(rec.Body.String(), `"code":"in_use"`) || !strings.Contains(rec.Body.String(), `"uses":[{"kind":"site","name":"blog","domains":["blog.fresh.com"]},`+
+		`{"kind":"redirect","name":"www.fresh.com","domains":["www.fresh.com"]}]`) {
+		t.Fatalf("refused delete: %s", rec.Body)
+	}
 	wantStatus(t, d.root("DELETE", "/api/sites/blog", ""), 204, "")
 	rec = d.root("GET", "/api/redirects", "")
 	rid := decode[[]redirectJSON](t, rec)[0].ID

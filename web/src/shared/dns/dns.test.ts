@@ -29,7 +29,7 @@ function connection(overrides: Partial<Connection> = {}): Connection {
 }
 
 function zone(connection_id: string, connection_name: string, name: string, overrides: Partial<Zone> = {}): Zone {
-  return { connection_id, connection_name, name, read_only: false, nameservers: [], adopted: false, used_by: [], ...overrides }
+  return { connection_id, connection_name, name, read_only: false, nameservers: [], adopted: false, used_by: [], uses: [], ...overrides }
 }
 
 const json = (body: unknown, status = 200) =>
@@ -87,7 +87,7 @@ describe('choosing domains', () => {
 
   it('says why a used domain stays', () => {
     expect(staysBecause(zone('1', 'A', 'example.com'))).toBeNull()
-    expect(staysBecause(zone('1', 'A', 'example.com', { used_by: ['the site blog (blog.example.com)', 'e-mail for example.com'] }))).toBe(
+    expect(staysBecause(zone('1', 'A', 'example.com', { uses: [{ kind: 'site', name: 'blog', domains: ['blog.example.com'] }, { kind: 'mail', name: 'example.com', domains: ['example.com'] }] }))).toBe(
       'example.com stays here while it is used by: Site blog (blog.example.com), E-mail for example.com.',
     )
   })
@@ -119,7 +119,7 @@ describe('domain requests', () => {
     )
     vi.stubGlobal('fetch', fetchMock)
     const adopted = await adoptZone('4', 'example.com')
-    expect(adopted).toMatchObject({ adopted: true, used_by: [], nameservers: [] })
+    expect(adopted).toMatchObject({ adopted: true, used_by: [], uses: [], nameservers: [] })
     await releaseZone('4', 'example.com')
     await createZone('4', 'example.com')
     expect(fetchMock.mock.calls.map(([url, init]) => `${init?.method} ${url}`)).toEqual([
@@ -131,7 +131,7 @@ describe('domain requests', () => {
 
   it('adds, lists and removes domains whose DNS is managed elsewhere', async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === 'DELETE') return json({ name: 'example.com', used_by: ['the site blog (blog.example.com)'] })
+      if (init?.method === 'DELETE') return json({ name: 'example.com', used_by: ['the site blog (blog.example.com)'], uses: [{ kind: 'site', name: 'blog', domains: ['blog.example.com'] }] })
       if (init?.method === 'POST') return json({ name: 'example.com', created_at: '2026-01-01T00:00:00Z', used_by: null })
       return url === '/api/domains' ? json(null) : json({ error: 'not found' }, 404)
     })
@@ -141,6 +141,7 @@ describe('domain requests', () => {
       name: 'example.com',
       created_at: '2026-01-01T00:00:00Z',
       used_by: [],
+      uses: [],
     })
     const removed = await removeAddedDomain('example.com')
     expect(staysBecause(removed)).toBe('example.com stays here while it is used by: Site blog (blog.example.com).')

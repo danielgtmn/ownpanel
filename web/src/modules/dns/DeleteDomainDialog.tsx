@@ -4,7 +4,7 @@ import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
 import { Input } from '@ui-sdk/react/input'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
-import { UsedBy, usesFromMessage } from '../../shared/dns/index.ts'
+import { UsedBy, usesFromError, type DomainUse } from '../../shared/dns/index.ts'
 import { FormDialog } from '../../shared/ui/index.ts'
 import { canConfirmDelete } from './zones.ts'
 
@@ -13,7 +13,7 @@ export function DeleteDomainForm({ zone, onDelete }: { zone: string; onDelete: (
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const matches = canConfirmDelete(typed, zone)
-  const uses = error ? usesFromMessage(error) : []
+  const [uses, setUses] = useState<DomainUse[]>([])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -24,6 +24,7 @@ export function DeleteDomainForm({ zone, onDelete }: { zone: string; onDelete: (
       await onDelete(typed.trim())
     } catch (caught) {
       setError(errorMessage(caught))
+      setUses(usesFromError(caught))
       setBusy(false)
     }
   }
