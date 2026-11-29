@@ -6,8 +6,6 @@ github.com/danielgtmn/depot v0.2.0 h1:fJtKEyjJq0eitXH6bBIJnQc2CG8M35Zhm4J+fLmahg
 github.com/danielgtmn/depot v0.2.0/go.mod h1:2c6laHmTuYiw5E8PboZJoUYsOG5O/q/tgi1P+hYrxms=
 github.com/danielgtmn/panzerschrank v0.1.0 h1:wjhmu0ljHldHYAMA6lpPYPbDPvK12hV/4K4SUhbxekY=
 github.com/danielgtmn/panzerschrank v0.1.0/go.mod h1:dMqO7KAGZQPlbTtIdvK39Dw7Yj8tbJQcUFQH763aXgg=
-github.com/danielgtmn/sesam/v2 v2.2.0 h1:8cll4cg49qiXcj60f8FQ36AkzhjHMTq78Hf69iaqYZ0=
-github.com/danielgtmn/sesam/v2 v2.2.0/go.mod h1:uAOSVzIit+gbeWDTXyRuDuExdduzFNRhxrB3ybu6K8Q=
 github.com/danielgtmn/sesam/v2 v2.3.0 h1:B/vUzX8BXUJTY2/Suh5RmfxsSBw5HW1/U4ZuAudS6Wc=
 github.com/danielgtmn/sesam/v2 v2.3.0/go.mod h1:uAOSVzIit+gbeWDTXyRuDuExdduzFNRhxrB3ybu6K8Q=
 github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=

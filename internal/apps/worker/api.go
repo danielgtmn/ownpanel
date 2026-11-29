@@ -49,7 +49,9 @@ func (w *Worker) Status() apps.Status {
 		AppBytes:       w.cfg.AppBytes,
 		ImagesBytes:    w.cfg.ImagesBytes,
 		AppImagesBytes: w.cfg.AppImagesBytes,
+		DataBytes:      w.cfg.DataBytes,
 	}
+	st.DataAssignedBytes = w.dataAssignedLocked("")
 	for _, v := range w.versions {
 		switch v.state {
 		case apps.StateRunning:
@@ -183,10 +185,21 @@ func (w *Worker) RunVersion(ctx context.Context, app, ver string, spec apps.Spec
 		w.mu.Unlock()
 		return apps.Instance{}, errorf(statusConflict, "the app %s is being removed; try again in a moment", app)
 	}
+	created, err := w.claimDataLocked(app, spec.DataKey)
+	if err != nil {
+		w.mu.Unlock()
+		return apps.Instance{}, err
+	}
+	undo := func() {
+		if created {
+			delete(w.data, app)
+		}
+		w.mu.Unlock()
+	}
 	v := w.versions[key{app, ver}]
 	switch {
 	case v != nil && v.gone:
-		w.mu.Unlock()
+		undo()
 		return apps.Instance{}, errorf(statusConflict, "version %s of %s is being removed; try again in a moment", ver, app)
 	case v != nil && v.desired == apps.DesiredRunning && sameSpec(v.spec, spec):
 		// Asked for what runs (or is being started) already.
@@ -216,20 +229,20 @@ func (w *Worker) RunVersion(ctx context.Context, app, ver string, spec apps.Spec
 		w.resetLocked(v)
 	default:
 		if n := w.countVersionsLocked(app); n >= apps.MaxVersionsPerApp {
-			w.mu.Unlock()
+			undo()
 			return apps.Instance{}, errorf(statusTooMany, "the app %s has %d versions already; remove one first", app, n)
 		}
 		if _, ok := w.slots[app]; !ok {
 			slot := w.freeSlotLocked()
 			if slot < 0 {
-				w.mu.Unlock()
+				undo()
 				return apps.Instance{}, errorf(statusTooMany, "this server runs at most %d apps", w.cfg.MaxApps)
 			}
 			w.slots[app] = slot
 		}
 		port := w.freePortLocked()
 		if port < 0 {
-			w.mu.Unlock()
+			undo()
 			return apps.Instance{}, errorf(statusTooMany, "all %d ports for apps are taken", w.cfg.LastPort-w.cfg.FirstPort+1)
 		}
 		v = &version{app: app, version: ver, spec: spec, desired: apps.DesiredRunning, hostPort: port}
@@ -575,7 +588,7 @@ func (w *Worker) removeVersion(ctx context.Context, app, ver string, keepImage b
 	if err != nil {
 		return err
 	}
-	if w.countVersionsLocked(app) == 0 {
+	if w.countVersionsLocked(app) == 0 && w.data[app] == nil {
 		delete(w.slots, app)
 		return w.saveLocked()
 	}

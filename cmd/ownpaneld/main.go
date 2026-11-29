@@ -7,9 +7,11 @@
 //	                                             back up to S3, SFTP or a directory
 //	ownpaneld backup-worker [flags]              scheduled backups set in the panel (root, run by systemd)
 //	ownpaneld restore -target <t> -snapshot <id> restore a server from a backup target (or -list)
+//	ownpaneld restore-app-data -archive F -app A the data of one app from an archive of ownpaneld backup
 //	ownpaneld mail [flags]                       run the mail service
 //	ownpaneld build-worker [flags]               run the build service
 //	ownpaneld app-service [flags]                run the app service
+//	ownpaneld apps-data-quotas [flags]           the limits of the apps' data for setquota (root)
 //	ownpaneld seccomp-profile -out FILE          write the system call filter of builds and apps (root)
 //	ownpaneld version                            print the version
 package main
@@ -31,6 +33,7 @@ import (
 
 	"github.com/danielgtmn/ownpanel/internal/api"
 	"github.com/danielgtmn/ownpanel/internal/apps"
+	appworker "github.com/danielgtmn/ownpanel/internal/apps/worker"
 	"github.com/danielgtmn/ownpanel/internal/backup"
 	"github.com/danielgtmn/ownpanel/internal/build"
 	"github.com/danielgtmn/ownpanel/internal/build/worker"
@@ -97,6 +100,13 @@ func main() {
 		err = worker.Isolate(args)
 	case "app-service":
 		err = runAppService(args)
+	case appworker.AppDataCommand:
+		// Run by the app runtime inside podman unshare (#147).
+		err = runAppData(args)
+	case "apps-data-quotas":
+		err = runAppsDataQuotas(args)
+	case "restore-app-data":
+		err = runRestoreAppData(args)
 	case "seccomp-profile":
 		err = runSeccompProfile(args)
 	case "version":
@@ -116,6 +126,8 @@ func runBackup(args []string) error {
 	mailData := fs.String("mail-data", "/var/lib/ownpanel-mail", "data directory of the mail service (skipped if it does not exist)")
 	caddyStorage := fs.String("caddy-storage", defaultCaddyStorage, "Caddy's certificate storage; if it does not exist, caddy in the data directory")
 	noMail := fs.Bool("no-mail", false, "leave the stored mail out of the archive")
+	noAppData := fs.Bool("no-app-data", false, "leave the data of the apps out of the archive")
+	appService := fs.String("app-service", apps.DefaultSocket, "socket of the app service (the apps' data comes from it)")
 	out := fs.String("out", "", "archive to write (.tar.gz); must not exist")
 	fs.Parse(args)
 	if *out == "" {
@@ -135,6 +147,12 @@ func runBackup(args []string) error {
 		if src.Mail, err = mailSource(ctx, *mailData, nil); err != nil {
 			return err
 		}
+	}
+	if !*noAppData {
+		if src.AppData, err = appDataSource(*appService); err != nil {
+			return fmt.Errorf("%w (-no-app-data)", err)
+		}
+		src.AppDataDone = reportAppData
 	}
 	if err := backup.CreateFrom(*dataDir, *out, src); err != nil {
 		return err

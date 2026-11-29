@@ -52,7 +52,7 @@ import (
 // update replaces the runtime's code in place (it re-executes itself on
 // systemctl reload), so both sides speak the same one afterwards; the app
 // service refuses to work with a runtime that speaks another.
-const AgentProtocol = 3
+const AgentProtocol = 4
 
 // AgentInfo is what the agent says about itself.
 type AgentInfo struct {
@@ -140,6 +140,8 @@ type Agent struct {
 	// Seccomp is the system call filter of containers, root's (written by
 	// ownpanel-apps-setup).
 	Seccomp string
+	// Work is the app disk (the apps' data folders are below it).
+	Work string
 }
 
 // Handler is the agent's side of its socket.
@@ -284,6 +286,7 @@ func (a *Agent) Handler() http.Handler {
 		}
 		writeJSON(rw, struct{}{})
 	})
+	a.dataRoutes(mux)
 	return mux
 }
 

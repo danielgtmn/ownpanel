@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
@@ -262,7 +263,7 @@ type inspected struct {
 		Pid     int  `json:"Pid"`
 		Running bool `json:"Running"`
 	} `json:"State"`
-	Mounts []json.RawMessage `json:"Mounts"`
+	Mounts []inspectedMount `json:"Mounts"`
 	Config struct {
 		Healthcheck *healthcheck `json:"Healthcheck"`
 	} `json:"Config"`
@@ -294,6 +295,15 @@ type inspected struct {
 			Hard int64  `json:"Hard"`
 		} `json:"Ulimits"`
 	} `json:"HostConfig"`
+}
+
+// inspectedMount is a mount as `podman inspect` lists it.
+type inspectedMount struct {
+	Type        string   `json:"Type"`
+	Source      string   `json:"Source"`
+	Destination string   `json:"Destination"`
+	RW          bool     `json:"RW"`
+	Options     []string `json:"Options"`
 }
 
 // Verify implements Runtime.
@@ -328,7 +338,7 @@ func (p *Podman) Verify(ctx context.Context, c Container, s Start) error {
 		{len(hc.PortBindings) == 1 && len(binding) == 1 && binding[0].HostIP == "127.0.0.1" && binding[0].HostPort == strconv.Itoa(s.HostPort), "another port"},
 		{hc.CgroupParent == p.parent+"/"+s.Name, "another control group"},
 		{len(hc.Tmpfs) == 1 && hc.Tmpfs["/tmp"] != "", "other memory file systems"},
-		{len(hc.Binds) == 0 && len(in.Mounts) == 0, "mounts"},
+		{dataMountOK(in.Mounts, hc.Binds, s.DataDir), "mounts other than its data"},
 		{len(hc.CapAdd) == 0 && !hc.Privileged && containsAll(hc.CapDrop, defaultCapabilities), "capabilities"},
 		// Podman 4.3 calls a private IPC namespace "shareable": still the
 		// container's own, never the server's or another container's.
@@ -346,6 +356,11 @@ func (p *Podman) Verify(ctx context.Context, c Container, s Start) error {
 	// What the kernel says about its first process: no capabilities at
 	// all, no way to gain privileges, and a system call filter.
 	if err := checkProcess(in.State.Pid); err != nil {
+		return err
+	}
+	// What the kernel mounted at its /data: the app's own folder of the
+	// app disk, nothing else, with no set-user-ID, devices or programs.
+	if err := p.checkDataMount(in.State.Pid, s); err != nil {
 		return err
 	}
 	// Its user ids on the server: the app's own range.
@@ -559,4 +574,92 @@ func (p *Podman) LoadImage(ctx context.Context, file string) (string, error) {
 	out, err := p.podman(ctx, 30*time.Minute, "load", "--quiet", "--input", file)
 	p.tighten()
 	return strings.TrimSpace(string(out)), err
+}
+
+// dataMountOK: the container has exactly one mount, its data folder at
+// apps.DataPath, writable, with nosuid, nodev and noexec.
+func dataMountOK(mounts []inspectedMount, binds []string, dataDir string) bool {
+	if len(mounts) != 1 || len(binds) != 1 || dataDir == "" {
+		return false
+	}
+	m := mounts[0]
+	if m.Type != "bind" || m.Source != dataDir || m.Destination != apps.DataPath || !m.RW {
+		return false
+	}
+	src, rest, ok := strings.Cut(binds[0], ":")
+	if !ok || src != dataDir || !strings.HasPrefix(rest, apps.DataPath+":") {
+		return false
+	}
+	opts := strings.Split(strings.TrimPrefix(rest, apps.DataPath+":"), ",")
+	return containsAll(opts, []string{"nosuid", "nodev", "noexec"}) && !slices.Contains(opts, "ro")
+}
+
+// checkDataMount reads the mounts of the container's first process: the
+// one at apps.DataPath must be the app's data folder (its path on the app
+// disk, on the app disk's device), writable, with nosuid, nodev and
+// noexec, and nothing may be mounted below it.
+func (p *Podman) checkDataMount(pid int, s Start) error {
+	var st syscall.Stat_t
+	if err := syscall.Stat(p.Work, &st); err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(p.Work, s.DataDir)
+	if err != nil || !filepath.IsLocal(rel) {
+		return errors.New("the data folder is not on the app disk")
+	}
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/mountinfo", pid))
+	if err != nil {
+		return err
+	}
+	dev := fmt.Sprintf("%d:%d", unixMajor(uint64(st.Dev)), unixMinor(uint64(st.Dev)))
+	return checkMountinfo(string(data), dev, "/"+rel)
+}
+
+func unixMajor(dev uint64) uint64 { return ((dev >> 8) & 0xfff) | ((dev >> 32) &^ 0xfff) }
+func unixMinor(dev uint64) uint64 { return (dev & 0xff) | ((dev >> 12) &^ 0xff) }
+
+// checkMountinfo checks the mounts of a container (mountinfo) at and
+// below apps.DataPath: exactly one, of device dev, of the folder root of
+// it, with rw, nosuid, nodev and noexec.
+func checkMountinfo(mountinfo, dev, root string) error {
+	found := 0
+	for _, line := range strings.Split(mountinfo, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 10 {
+			continue
+		}
+		point := unescapeMountinfo(f[4])
+		if point != apps.DataPath && !strings.HasPrefix(point, apps.DataPath+"/") {
+			continue
+		}
+		found++
+		opts := strings.Split(f[5], ",")
+		if point != apps.DataPath || f[2] != dev || unescapeMountinfo(f[3]) != root ||
+			!containsAll(opts, []string{"rw", "nosuid", "nodev", "noexec"}) {
+			return fmt.Errorf("the container has %s mounted from %s %s with %s", point, f[2], f[3], f[5])
+		}
+	}
+	if found != 1 {
+		return fmt.Errorf("the container has %d mounts at %s instead of one", found, apps.DataPath)
+	}
+	return nil
+}
+
+// unescapeMountinfo undoes the octal escapes of mountinfo.
+func unescapeMountinfo(s string) string {
+	if !strings.Contains(s, "\\") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) {
+			if v, err := strconv.ParseUint(s[i+1:i+4], 8, 8); err == nil {
+				b.WriteByte(byte(v))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }

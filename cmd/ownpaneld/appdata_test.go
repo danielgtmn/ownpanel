@@ -1,0 +1,63 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestParseDataQuotas(t *testing.T) {
+	got, err := parseDataQuotas([]byte("0 16777216\n2 33554432\n"), 3, 64<<20)
+	if err != nil || got[0] != 16<<20 || got[2] != 32<<20 || len(got) != 2 {
+		t.Fatalf("%v %v", got, err)
+	}
+	if got, err := parseDataQuotas(nil, 3, 64<<20); err != nil || len(got) != 0 {
+		t.Fatalf("empty: %v %v", got, err)
+	}
+	for _, bad := range []string{
+		"3 16777216\n",                      // slot beyond the apps
+		"-1 16777216\n",                     // negative
+		"0 1024\n",                          // below the least
+		"0 33554432\n1 33554432\n",          // more than the room together
+		"0 16777216\n0 16777216\n",          // twice
+		"0 16777216 1\n",                    // extra field
+		"0 16777216; touch /x\n",            // not a number
+		"0 99999999999999999999999999999\n", // overflow
+	} {
+		if _, err := parseDataQuotas([]byte(bad), 3, 48<<20); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+// The limits file is read without following a link.
+func TestReadAppsQuotaFile(t *testing.T) {
+	work := t.TempDir()
+	os.Mkdir(filepath.Join(work, "state"), 0o700)
+	if data, err := readAppsQuotaFile(work); err != nil || data != nil {
+		t.Fatalf("missing: %q %v", data, err)
+	}
+	f := filepath.Join(work, "state", "data-quotas")
+	os.WriteFile(f, []byte("0 16777216\n"), 0o600)
+	if data, err := readAppsQuotaFile(work); err != nil || string(data) != "0 16777216\n" {
+		t.Fatalf("%q %v", data, err)
+	}
+	other := filepath.Join(t.TempDir(), "secret")
+	os.WriteFile(other, []byte("0 1\n"), 0o600)
+	os.Remove(f)
+	os.Symlink(other, f)
+	if _, err := readAppsQuotaFile(work); err == nil {
+		t.Error("a link was followed")
+	}
+	os.Remove(f)
+	os.WriteFile(f, make([]byte, 70<<10), 0o600)
+	if _, err := readAppsQuotaFile(work); err == nil {
+		t.Error("a large file was read")
+	}
+	os.Remove(f)
+	os.RemoveAll(filepath.Join(work, "state"))
+	os.Symlink(t.TempDir(), filepath.Join(work, "state"))
+	if _, err := readAppsQuotaFile(work); err == nil {
+		t.Error("a linked folder was followed")
+	}
+}

@@ -5,6 +5,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net/netip"
 	"os"
@@ -77,3 +78,19 @@ func (FilterGuard) Protected() error { return errors.New("apps only run on Linux
 
 // NewDisk returns the app disk.
 func NewDisk() Disk { return sandbox.QuotaDisk{Name: "app disk"} }
+
+// PrepareData implements Runtime.
+func (p *Podman) PrepareData(context.Context, string, int64) error { return errNotLinux }
+
+// PackData implements Runtime.
+func (p *Podman) PackData(context.Context, string, string, int64, io.Writer) error {
+	return errNotLinux
+}
+
+// UnpackData implements Runtime.
+func (p *Podman) UnpackData(context.Context, string, string, int64, io.Reader) error {
+	return errNotLinux
+}
+
+// SwapData implements Runtime.
+func (p *Podman) SwapData(context.Context, string) error { return errNotLinux }

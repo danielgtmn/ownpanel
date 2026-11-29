@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -62,6 +63,21 @@ type Runtime interface {
 	// belong to other users inside its containers. dir is always one of
 	// the service's own folders.
 	RemoveTree(ctx context.Context, dir string) error
+
+	// The data of an app (data.go); dir is its folder data/<app>, files
+	// its files/ in it. Each runs in the app user's namespace, never as
+	// root, and never follows a link the app placed.
+	//
+	// PrepareData gives the new folder dir and its files/ to the app's
+	// root (idBase).
+	PrepareData(ctx context.Context, dir string, idBase int64) error
+	// PackData writes files as the data stream of app to w.
+	PackData(ctx context.Context, files, app string, idBase int64, w io.Writer) error
+	// UnpackData writes the data stream of app from r into dir/restore
+	// (removing what an earlier restore left first).
+	UnpackData(ctx context.Context, dir, app string, idBase int64, r io.Reader) error
+	// SwapData makes dir/restore the app's files/ and removes the old one.
+	SwapData(ctx context.Context, dir string) error
 }
 
 // RuntimeInfo describes the machine and the runtime.
@@ -126,6 +142,9 @@ type Start struct {
 	// the file with its variables, read when the container is made.
 	LogPath string
 	EnvFile string
+	// DataDir is the app's data folder (data/<app>/files on the app
+	// disk), mounted at apps.DataPath.
+	DataDir string
 	// Spec is specHash of the version, kept as a label of the container.
 	Spec string
 }
@@ -136,6 +155,10 @@ const (
 	labelVersion = "ownpanel.version"
 	labelSpec    = "ownpanel.spec"
 )
+
+// dataMountOptions are the options of the data mount (Verify checks the
+// kernel has them).
+const dataMountOptions = "rw,nosuid,nodev,noexec,rprivate"
 
 // IDsPerApp is the size of the user and group id range of one app.
 const IDsPerApp = 65536
@@ -190,6 +213,11 @@ func runArgs(s Start, cgroupParent, seccomp string) []string {
 		"--image-volume", "tmpfs",
 		// /tmp is memory, counted against the memory limit.
 		"--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777,size="+strconv.FormatInt(l.MemoryBytes, 10),
+		// The app's data (#147): its own folder only, on the app disk
+		// with the quota of its project; nothing in it can be run, no
+		// set-user-ID and no devices. Every version of the app has the
+		// same one.
+		"--volume", s.DataDir+":"+apps.DataPath+":"+dataMountOptions,
 		"--ipc", "private",
 		"--pid", "private",
 		"--uts", "private",

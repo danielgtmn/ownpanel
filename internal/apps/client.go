@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -92,14 +91,17 @@ func (c *Client) request(ctx context.Context, method, path string, in any) (*htt
 	}
 	if resp.StatusCode >= 300 {
 		defer resp.Body.Close()
-		text, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-		msg := strings.TrimSpace(strings.Map(printable, strings.ToValidUTF8(string(text), "?")))
-		if msg == "" {
-			msg = "the app service answered " + resp.Status
-		}
-		return nil, &Error{Status: resp.StatusCode, Message: msg}
+		return nil, answerError(resp)
 	}
 	return resp, nil
+}
+
+// decodeAnswer reads a JSON answer of limited size into out.
+func decodeAnswer(body io.Reader, out any) error {
+	if err := json.NewDecoder(io.LimitReader(body, maxAnswerBytes)).Decode(out); err != nil {
+		return fmt.Errorf("app service: unreadable answer: %w", err)
+	}
+	return nil
 }
 
 // printable keeps an error text of the service to one line of plain text.
@@ -122,10 +124,7 @@ func (c *Client) json(ctx context.Context, method, path string, in, out any) err
 	if out == nil {
 		return nil
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxAnswerBytes)).Decode(out); err != nil {
-		return fmt.Errorf("app service: unreadable answer: %w", err)
-	}
-	return nil
+	return decodeAnswer(resp.Body, out)
 }
 
 func versionPath(app, version, rest string) (string, error) {
