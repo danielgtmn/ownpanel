@@ -118,7 +118,7 @@ func (h *Handler) setCollectionShares(w http.ResponseWriter, r *http.Request, s 
 		case !kept && org != ownOrg:
 			noMailbox(addr)
 			return
-		case !kept && other.Shared():
+		case !kept && other.NoSignIn():
 			writeError(w, http.StatusBadRequest, addr+" is a shared mailbox; share with the people who use it instead.")
 			return
 		case !kept && !dir.MayShareCollection(s.mailbox.StorageID, other.StorageID):

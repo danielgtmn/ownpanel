@@ -72,8 +72,10 @@ comment there); `#/d/<family>` opens its overview. The sidebar reloads after
 every request that changed something, like all data on screen (see Data).
 Pages can be opened with a query that starts an action: `#/sites?new=1`,
 `#/redirects?new=1`, `#/dns?add=1` (with `&domain=` to fill it in),
-`#/settings?connect=1`; `#/redirects?family=example.com` filters
-the list. Read them with `useSearchParams()` and call `clearQuery()` once
+`#/settings?connect=1`, `#/sites/<name>/settings?link=1` (link a source);
+`#/redirects?family=example.com` filters the list. A page with tabs keeps
+the tab in the address as a segment (`#/sites/<name>/domains`); the first
+tab is the plain address. Read them with `useSearchParams()` and call `clearQuery()` once
 such a query is used up.
 
 ## Data

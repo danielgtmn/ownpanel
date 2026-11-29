@@ -6,7 +6,7 @@ Pushes are built and published like pushes through a GitHub connection: the pane
 
 ## Linking a site
 
-On the site page, **Source → Link repository** (or **Change**), then **Other Git host**:
+On the site page, **Settings → Source → Link a repository** (or **Change**), then **Other Git host**:
 
 1. **Enter the address** you would clone the repository with:
    - `git@codeberg.org:owner/site.git` or `ssh://git@git.example.org:2222/owner/site.git` for a private (or any) repository, read with the deploy key;
@@ -25,7 +25,7 @@ Changing the branch, the folder or "publish on push" later keeps the deploy key 
 
 ## On the site page
 
-The Source section shows, for a repository linked by address:
+**Settings → Source** shows, for a repository linked by address:
 
 - the server, the branch, whether a push publishes, and who linked it;
 - the **deploy key** to copy, and **Make a new key**: the old key stops working for the site at once; add the new one at the Git host and remove the old one there;

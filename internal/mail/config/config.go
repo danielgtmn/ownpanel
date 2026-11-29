@@ -476,7 +476,7 @@ func validateMailbox(m Mailbox) error {
 	if !validKind(m.Kind) {
 		return fmt.Errorf("mailbox %s: unknown kind %q", m.Address, m.Kind)
 	}
-	if m.Shared() {
+	if m.NoSignIn() {
 		if m.PasswordHash != "" || len(m.AppPasswords) > 0 || m.AppPasswordsOnly {
 			return fmt.Errorf("mailbox %s: a shared mailbox has no password", m.Address)
 		}
@@ -599,7 +599,7 @@ func (c *Config) DropInvalid() []string {
 			note("mailbox %q: display name not valid; removed", m.Address)
 			m.DisplayName = ""
 		}
-		if m.Shared() && (m.PasswordHash != "" || len(m.AppPasswords) > 0 || m.AppPasswordsOnly) {
+		if m.NoSignIn() && (m.PasswordHash != "" || len(m.AppPasswords) > 0 || m.AppPasswordsOnly) {
 			// Nobody signs in to a shared mailbox: what would let someone is
 			// removed, the mailbox stays (it still receives mail).
 			note("mailbox %q: a shared mailbox has no password or app passwords; removed", m.Address)

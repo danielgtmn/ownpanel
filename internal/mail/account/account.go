@@ -268,7 +268,7 @@ func fingerprint(passwordHash string) string {
 func current(dir *directory.Directory, a storage.AccountSession) (*config.Mailbox, bool) {
 	m, ok := dir.MailboxByStorageID(a.StorageID)
 	// A mailbox made shared has no password: its sessions end.
-	if !ok || m.Shared() || m.Address != a.Address || fingerprint(m.PasswordHash) != a.Credential {
+	if !ok || m.NoSignIn() || m.Address != a.Address || fingerprint(m.PasswordHash) != a.Credential {
 		return nil, false
 	}
 	return m, true
@@ -734,7 +734,7 @@ func (h *Handler) setDelegations(w http.ResponseWriter, r *http.Request, s *sess
 		case !ok || org != ownOrg:
 			writeError(w, http.StatusBadRequest, "There is no mailbox "+addr+" in your organisation.")
 			return
-		case other.Shared():
+		case other.NoSignIn():
 			writeError(w, http.StatusBadRequest, addr+" is a shared mailbox; share with the people who use it instead.")
 			return
 		}

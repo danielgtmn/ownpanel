@@ -125,8 +125,15 @@ func ValidSenderPolicy(p string) bool {
 	return p == "" || p == SenderAnyone || p == SenderOrganisation || p == SenderMembers
 }
 
-// Shared tells whether the mailbox is a shared mailbox.
+// Shared tells whether the mailbox is of kind shared. Ask NoSignIn for
+// what follows from nobody signing in to a mailbox.
 func (m *Mailbox) Shared() bool { return m.Kind == KindShared }
+
+// NoSignIn tells whether nobody signs in to the mailbox: it has no
+// password or app passwords, its sessions end, it holds no grants (people
+// use it through grants with their own mailbox) and the read state of its
+// messages belongs to each reader. Today that is a shared mailbox.
+func (m *Mailbox) NoSignIn() bool { return m.Kind == KindShared }
 
 // validKind tells whether k is a mailbox kind this version knows.
 func validKind(k string) bool { return k == "" || k == KindPersonal || k == KindShared }
@@ -164,7 +171,7 @@ func GrantProblem(owner Mailbox, g Grant, byStorage map[string]*Mailbox, orgs ma
 	if !ok {
 		return "the mailbox it names does not exist"
 	}
-	if grantee.Shared() {
+	if grantee.NoSignIn() {
 		return "it is given to a shared mailbox"
 	}
 	_, od, _ := SplitAddress(owner.Address)

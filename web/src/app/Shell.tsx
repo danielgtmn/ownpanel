@@ -90,6 +90,10 @@ export function Shell() {
       firstRender.current = false
       return
     }
+    // A change of the address within a page (a tab, a query used up) leaves
+    // focus where it is: the control that changed it is still there.
+    const active = document.activeElement
+    if (active && active !== mainRef.current && mainRef.current?.contains(active)) return
     mainRef.current?.focus()
   }, [routeKey])
 

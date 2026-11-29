@@ -6,40 +6,56 @@ import { usePageTitle } from '../../shared/hooks/index.ts'
 import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { clearQuery, hrefFor, navigate, prefilledDomain, useSearchParams } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
-import { EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge } from '../../shared/ui/index.ts'
+import { EmptyState, ErrorState, ExternalIcon, LoadingState, PageHeader, StatusBadge } from '../../shared/ui/index.ts'
 import { appsOffered, createAppSite, listSites, saveSite } from './api.ts'
-import { DEFAULT_APP_SETTINGS, formatReleaseDate, hasContent, isApp, releaseTimestamp } from './releases.ts'
+import { useSiteApp } from './useSiteApp.ts'
+import { DEFAULT_APP_SETTINGS, hasContent, isApp, releaseTimestamp } from './releases.ts'
+import { appVersionsOf, kindText, mainAddress, publishedText, siteStatus } from './sitePage.ts'
 import { SiteFormDialog, type SiteKind } from './SiteFormDialog.tsx'
 import type { Site } from './types.ts'
 
 function SiteRow({ site, showOwner }: { site: Site; showOwner: boolean }) {
-  const live = hasContent(site)
+  const app = isApp(site)
+  const appState = useSiteApp(site.name, { enabled: app && hasContent(site), poll: false })
+  const status = siteStatus(
+    site,
+    app ? appVersionsOf(appState) : undefined,
+  )
+  const address = mainAddress(site.domains)
+  const published = publishedText(site)
   return (
     <li className="site-row">
+      <div className="site-row-status">
+        <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+      </div>
       <div className="site-row-main">
         <a className="site-row-name" href={hrefFor('sites', site.name)}>
           {site.name}
         </a>
-        {isApp(site) ? <span className="muted">App</span> : null}
-        {showOwner ? <span className="muted">Owner: {site.owner}</span> : null}
-        {site.domains.length > 0 ? (
-          <ul className="chip-list" aria-label={`Domains of ${site.name}`}>
-            {site.domains.map((domain) => (
-              <li key={domain}>{domain}</li>
-            ))}
-          </ul>
+        {address ? (
+          <a className="inline-link site-row-address" href={address} target="_blank" rel="noreferrer noopener">
+            {site.domains[0]}
+            {site.domains.length > 1 ? <span className="muted"> +{site.domains.length - 1}</span> : null}
+            <span className="visually-hidden"> (opens in a new tab)</span>
+            <ExternalIcon />
+          </a>
         ) : (
-          <span className="muted">No domains yet</span>
+          <span className="muted site-row-address">No domain yet</span>
         )}
       </div>
-      <div className="site-row-status">
-        <StatusBadge tone={live ? 'positive' : 'neutral'}>{live ? 'Live' : 'No content yet'}</StatusBadge>
-        {live ? (
-          <span className="muted">
-            Published <time dateTime={releaseTimestamp(site.current_release)}>{formatReleaseDate(site.current_release)}</time>
-          </span>
-        ) : null}
-      </div>
+      <ul className="site-row-facts">
+        <li>{kindText(site)}</li>
+        {showOwner ? <li>Owner: {site.owner}</li> : null}
+        <li>
+          {published ? (
+            <>
+              Published <time dateTime={releaseTimestamp(site.current_release)}>{published}</time>
+            </>
+          ) : (
+            'Nothing published yet'
+          )}
+        </li>
+      </ul>
     </li>
   )
 }

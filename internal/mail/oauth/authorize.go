@@ -291,7 +291,7 @@ func (s *Server) Decide(ctx context.Context, id string, m *config.Mailbox, accep
 		return withQuery(p.redirectURI, url.Values{"error": {"access_denied"}, "error_description": {"the person did not allow it"},
 			"state": {p.state}, "iss": {iss}}), nil
 	}
-	if m.Shared() || m.PasswordHash == "" || !dir.MayUseAI(m) {
+	if m.NoSignIn() || m.PasswordHash == "" || !dir.MayUseAI(m) {
 		putBack()
 		return "", ErrNotAllowed
 	}

@@ -81,7 +81,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
   http://127.0.0.1:8600/api/sites/demo/deployments
 ```
 
-In the web interface, the same is a file upload on the site's page.
+In the web interface, the same is **Upload files** on the site's page.
 
 Because the demo domain does not exist in DNS, pin it to your machine when fetching:
 

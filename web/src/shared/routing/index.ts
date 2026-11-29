@@ -3,6 +3,7 @@ export {
   hrefFor,
   hrefWithQuery,
   navigate,
+  navigateTo,
   parseHash,
   parseQuery,
   parseRoute,
