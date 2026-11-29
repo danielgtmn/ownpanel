@@ -107,8 +107,10 @@ func TestInternalInvitation(t *testing.T) {
 	if mine.hdr.Get("Schedule-Tag") != bobTag {
 		t.Error("the status of the answer changed the attendee's Schedule-Tag")
 	}
-	if len(e.inbox('a')) != 0 || len(e.inbox('b')) != 0 || len(e.queued()) != 1 {
-		t.Error("mail sent inside the organisation")
+	// Bob got a notice of the invitation, not the invitation by mail;
+	// Alice got nothing by mail for his answer.
+	if len(e.inbox('a')) != 0 || len(e.inbox('b')) != 1 || len(e.queued()) != 1 || strings.Contains(e.inbox('b')[0], "text/calendar") {
+		t.Error("invitation mailed inside the organisation")
 	}
 }
 

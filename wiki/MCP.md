@@ -343,6 +343,6 @@ Connecting, checking and removing DNS provider accounts is not possible through 
 
 Applying a record template is possible (`apply_dns_record_template`): it writes only after a preview the user agreed to.
 
-Connecting a GitHub account or removing one is not possible through MCP: GitHub asks the person to confirm in the browser, so it happens in the web interface (Settings → GitHub, see [[GitHub|GitHub]]). `get_github_status` and `list_github_repositories` only look.
+Connecting a GitHub account or removing one is not possible through MCP: GitHub asks the person to confirm in the browser, so it happens in the web interface (Settings → Connected services → GitHub, see [[GitHub|GitHub]]). `get_github_status` and `list_github_repositories` only look.
 
 Mailboxes cannot be created or made personal again, and their passwords cannot be set, through MCP, on purpose: mailbox passwords should never pass through an AI agent. The same holds for app passwords: no tool creates, shows or revokes them, and "mail programs only with app passwords" is changed only in the web interface or the API. For the same reason imports of mail cannot be started (they take another account's password) and mailboxes cannot be downloaded (it reads all their mail); use the web interface or the [[API|API]]. Use the web interface or the [[API|API]] (`POST /api/mail/domains/{domain}/mailboxes`, `POST /api/mail/mailboxes/{id}/password`).

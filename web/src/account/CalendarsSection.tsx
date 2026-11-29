@@ -17,6 +17,7 @@ import {
   removeReceivedCollection,
   setCollectionShares,
   setFreeBusyShown,
+  setInvitationMail,
   type ClientSettings,
   type Collection,
   type Collections,
@@ -29,19 +30,22 @@ import { collectionsKey, receivedCollectionsKey, sharePeopleKey } from './querie
 import { calendarRows, entriesText, importedText, importFileError } from './rules.ts'
 
 // Calendars and address books: the settings for calendar and contacts programs, whether others in the
-// organisation see when the person is busy, the upload and download of each calendar and address book, who each
-// one is shared with, and those others shared with the person.
+// organisation see when the person is busy, whether invitations from the organisation also come by mail, the
+// upload and download of each calendar and address book, who each one is shared with, and those others shared
+// with the person.
 export function CalendarsSection({
   client,
   address,
   appPasswordsOnly,
   freeBusyShown,
+  notifyInvitations,
   onChange,
 }: {
   client: ClientSettings
   address: string
   appPasswordsOnly: boolean
   freeBusyShown: boolean
+  notifyInvitations: boolean
   onChange: (me: Me) => void
 }) {
   const collections = useQuery({ queryKey: collectionsKey, queryFn: loadCollections })
@@ -68,6 +72,10 @@ export function CalendarsSection({
   // A switch: its failure is a toast (a session that ended leads back to signing in).
   const busyTimes = useMutation({
     mutationFn: setFreeBusyShown,
+    meta: { errorToast: (err) => (isSessionEnded(err) ? null : accountErrorMessage(err)) },
+  })
+  const invitationMail = useMutation({
+    mutationFn: setInvitationMail,
     meta: { errorToast: (err) => (isSessionEnded(err) ? null : accountErrorMessage(err)) },
   })
   const removeReceived = useMutation({
@@ -121,6 +129,17 @@ export function CalendarsSection({
       next
         ? 'Others in your organisation can see when you’re busy again.'
         : 'Others in your organisation no longer see when you’re busy.',
+    )
+  }
+
+  async function mailInvitations(next: boolean) {
+    const saving = invitationMail.mutateAsync(next)
+    if (!(await wentThrough(saving))) return
+    onChange(await saving)
+    toast.success(
+      next
+        ? 'You’ll get a message again when an invitation reaches your calendar.'
+        : 'Invitations now only appear in your calendar, without a message.',
     )
   }
 
@@ -179,6 +198,22 @@ export function CalendarsSection({
           <FieldDescription>
             When they invite you, their calendar program shows the times you’re busy, never what you’re doing. Turn it
             off to keep even the times to yourself.
+          </FieldDescription>
+        </div>
+      </Field>
+      <Field className="account-choice account-invitation-mail">
+        <Switch
+          checked={notifyInvitations}
+          disabled={invitationMail.isPending}
+          onCheckedChange={(next) => void mailInvitations(next === true)}
+        >
+          <SwitchThumb />
+        </Switch>
+        <div className="choice-text">
+          <FieldLabel>Tell me by mail about invitations from my organisation</FieldLabel>
+          <FieldDescription>
+            Invitations, changes and cancellations from people in your organisation go straight into your calendar.
+            This sends you a short message as well, so you notice them.
           </FieldDescription>
         </div>
       </Field>
@@ -243,7 +278,7 @@ function CollectionList({
   if (items.length === 0) return null
   return (
     <div className="account-collection-group">
-      <h3 className="account-collection-title">{title}</h3>
+      <h4 className="account-collection-title">{title}</h4>
       <ul aria-label={title}>
         {items.map((c) => {
           const key = c.kind + '/' + c.name
@@ -292,7 +327,7 @@ function ReceivedList({
   const title = 'Shared with you'
   return (
     <div className="account-collection-group">
-      <h3 className="account-collection-title">{title}</h3>
+      <h4 className="account-collection-title">{title}</h4>
       <ul aria-label={title}>
         {items.map((item) => (
           <li className="account-app" key={item.id}>

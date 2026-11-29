@@ -28,12 +28,20 @@ export function addDomainHref(domain?: string): string {
   return hrefWithQuery(['dns'], domain ? { add: '1', domain } : { add: '1' })
 }
 
-// Opens Settings at the E-mail section; with name, also the dialog that names the mail server.
+// The sub-pages of Settings for administrators; members have one page with their accounts.
+export type SettingsPageId = 'server' | 'services' | 'mail' | 'sites' | 'updates'
+
+// The address of a Settings sub-page: the first one is Settings' own address.
+export function settingsHref(page: SettingsPageId = 'server', query: Record<string, string> = {}): string {
+  return hrefWithQuery(page === 'server' ? ['settings'] : ['settings', page], query)
+}
+
+// Opens Settings at E-mail; with name, also the dialog that names the mail server.
 export function mailSettingsHref(options: { name?: boolean } = {}): string {
-  return hrefWithQuery(['settings'], { mail: options.name ? 'name' : '1' })
+  return settingsHref('mail', { mail: options.name ? 'name' : '1' })
 }
 
 // Opens the dialog that connects an account at a DNS provider.
 export function connectAccountHref(): string {
-  return hrefWithQuery(['settings'], { connect: '1' })
+  return settingsHref('services', { connect: '1' })
 }

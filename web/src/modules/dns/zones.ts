@@ -1,3 +1,4 @@
+import type { DomainUse } from '../../shared/dns/index.ts'
 import type { Zone, ZoneList, ZoneProblem } from './types.ts'
 
 export function problemMessage(problem: ZoneProblem): string {
@@ -12,7 +13,7 @@ export type ZoneRow = {
   connectionName: string
   name: string
   readOnly: boolean
-  usedBy: string[]
+  uses: DomainUse[]
 }
 
 export type ZonesView = {
@@ -29,7 +30,7 @@ export function describeZones(list: ZoneList): ZonesView {
       connectionName: zone.connection_name,
       name: zone.name,
       readOnly: zone.read_only,
-      usedBy: zone.used_by,
+      uses: zone.uses,
     }))
   const notices = list.problems.map((problem) => ({ key: problem.connection_id, text: problemMessage(problem) }))
   return { rows, notices }
@@ -45,6 +46,18 @@ export function parseConnectionId(segment: string | undefined): string | null {
 
 export function normalizeZoneName(value: string): string {
   return value.trim().replace(/\.$/, '').toLowerCase()
+}
+
+// Why the domain can't be deleted from here, or null when it can (other people's things that use it are only known
+// when the server answers).
+export function deleteBlocked(
+  zone: Pick<Zone, 'read_only' | 'uses'>,
+  account: { name: string; provider: string; canWrite: boolean | null },
+): string | null {
+  if (zone.read_only) return `It is read only at ${account.provider}, so it can't be deleted here.`
+  if (account.canWrite === false) return `The account ${account.name} may only read, so the domain can't be deleted here.`
+  if (zone.uses.length > 0) return 'Remove what uses it first (see Used by).'
+  return null
 }
 
 export function canConfirmDelete(typed: string, zone: string): boolean {
@@ -65,28 +78,6 @@ export function nameserverList(nameservers: string[] | null | undefined): string
   return out
 }
 
-function splitTopLevel(text: string): string[] {
-  const parts: string[] = []
-  let depth = 0
-  let start = 0
-  for (let index = 0; index < text.length; index++) {
-    const char = text[index]
-    if (char === '(') depth++
-    else if (char === ')') depth = Math.max(0, depth - 1)
-    else if (char === ',' && depth === 0) {
-      parts.push(text.slice(start, index))
-      start = index + 1
-    }
-  }
-  parts.push(text.slice(start))
-  return parts.map((part) => part.trim()).filter(Boolean)
-}
-
-export function usesFromMessage(message: string): string[] {
-  const match = /still in use by (.+?);\s*remove those first/i.exec(message)
-  if (!match) return []
-  return splitTopLevel(match[1]).map((use) => use.charAt(0).toUpperCase() + use.slice(1))
-}
 
 export function validateZoneName(value: string): string | null {
   const name = normalizeZoneName(value)

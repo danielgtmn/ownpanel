@@ -17,7 +17,14 @@ import { connectedProgramsKey } from './queries.ts'
 
 // AI programs: those connected to the mailbox (with what they may do), and the address and example settings
 // for programs set up by hand with an app password.
-export function AIProgramsSection({ ai }: { ai: AIPrograms }) {
+export function AIProgramsSection({
+  ai,
+  onCreateAppPassword,
+}: {
+  ai: AIPrograms
+  // Opens the dialog that creates an app password; absent when the server can't create them.
+  onCreateAppPassword?: () => void
+}) {
   const programs = useQuery({ queryKey: connectedProgramsKey, queryFn: loadConnectedPrograms, enabled: ai.allowed })
   const remove = useMutation({
     mutationFn: (program: ConnectedProgram) => removeConnectedProgram(program.id),
@@ -57,7 +64,7 @@ export function AIProgramsSection({ ai }: { ai: AIPrograms }) {
       description="An AI assistant can search and read your mail, and that of mailboxes you have access to. What else it may do, you decide when you connect it."
     >
       <div className="account-apps">
-        <h3 className="account-collection-title">Connected programs</h3>
+        <h4 className="account-collection-title">Connected programs</h4>
         {listError ? (
           <p className="form-error" role="alert">
             {listError}
@@ -84,11 +91,16 @@ export function AIProgramsSection({ ai }: { ai: AIPrograms }) {
         </div>
         <div>
           <dt>Set up by hand</dt>
-          <dd>
+          <dd className="account-by-hand">
             <span>
-              Programs you set up yourself use an app password of their own: create one above for each program, and
-              revoke it to cut the program off. They may do everything, including sending mail.
+              Programs you set up yourself use an app password of their own; revoke it to cut the program off. They may
+              do everything, including sending mail.
             </span>
+            {onCreateAppPassword ? (
+              <Button onClick={onCreateAppPassword}>
+                Create app password<span className="visually-hidden"> for a program</span>
+              </Button>
+            ) : null}
           </dd>
         </div>
       </dl>

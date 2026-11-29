@@ -101,12 +101,26 @@ func (s *Service) CreateDNSZone(ctx context.Context, a Actor, connID string, nam
 	return v, nil
 }
 
+// DomainUse is one thing that uses names in a domain, for programs: Kind is
+// "site", "redirect", "mail" or "panel"; Name is the site's name, the
+// redirect's or mail domain's domain or the panel domain, and empty for
+// things of other people the actor may not see; Domains are the names it
+// uses inside the domain.
+type DomainUse struct {
+	Kind    string   `json:"kind"`
+	Name    string   `json:"name"`
+	Domains []string `json:"domains"`
+}
+
 // domainUse is one thing that uses a domain: a site, a redirect, a mail
 // domain or the panel itself. what describes it for the actor; things the
-// actor may not see are described without their names. own is set for the
-// actor's own things (and the panel itself for administrators): only those
-// keep a zone in the actor's panel, while everyone's block deleting it.
+// actor may not see are described without their names (and get no name).
+// own is set for the actor's own things (and the panel itself for
+// administrators): only those keep a zone in the actor's panel, while
+// everyone's block deleting it.
 type domainUse struct {
+	kind    string
+	name    string
 	domains []string
 	own     bool
 	what    func(in []string) string
@@ -127,7 +141,7 @@ func (s *Service) domainUses(ctx context.Context, a Actor) ([]domainUse, error) 
 		}
 		name, visible := site.Name, a.canSee(site)
 		own := visible && a.UserID != "" && site.OwnerID == a.UserID
-		uses = append(uses, domainUse{domains: site.Domains, own: own, what: func(in []string) string {
+		uses = append(uses, domainUse{kind: "site", name: shown(visible, name), domains: site.Domains, own: own, what: func(in []string) string {
 			if visible {
 				return fmt.Sprintf("the site %s (%s)", name, strings.Join(in, ", "))
 			}
@@ -144,7 +158,7 @@ func (s *Service) domainUses(ctx context.Context, a Actor) ([]domainUse, error) 
 		}
 		d, visible := r.SourceDomain, a.canSeeRedirect(r, byName)
 		own := visible && a.UserID != "" && r.OwnerID == a.UserID
-		uses = append(uses, domainUse{domains: []string{d}, own: own, what: func([]string) string {
+		uses = append(uses, domainUse{kind: "redirect", name: shown(visible, d), domains: []string{d}, own: own, what: func([]string) string {
 			if visible {
 				return "the redirect of " + d
 			}
@@ -158,7 +172,7 @@ func (s *Service) domainUses(ctx context.Context, a Actor) ([]domainUse, error) 
 	for _, md := range mailDomains {
 		d, visible := md.Domain, a.canSeeMail(md.OwnerID)
 		own := visible && a.UserID != "" && md.OwnerID == a.UserID
-		uses = append(uses, domainUse{domains: []string{d}, own: own, what: func([]string) string {
+		uses = append(uses, domainUse{kind: "mail", name: shown(visible, d), domains: []string{d}, own: own, what: func([]string) string {
 			if visible {
 				return "e-mail for " + d
 			}
@@ -167,17 +181,26 @@ func (s *Service) domainUses(ctx context.Context, a Actor) ([]domainUse, error) 
 	}
 	if pd := s.PanelDomain(); pd != "" {
 		own := a.Admin && a.Sites == nil
-		uses = append(uses, domainUse{domains: []string{pd}, own: own, what: func([]string) string {
+		uses = append(uses, domainUse{kind: "panel", name: pd, domains: []string{pd}, own: own, what: func([]string) string {
 			return "the panel itself (" + pd + ")"
 		}})
 	}
 	return uses, nil
 }
 
-// usersOf describes what of uses has a domain inside zone; with ownOnly,
-// only the actor's own things.
-func usersOf(uses []domainUse, zone string, ownOnly bool) []string {
-	out := []string{}
+// shown is name for something the actor may see, and empty otherwise.
+func shown(visible bool, name string) string {
+	if visible {
+		return name
+	}
+	return ""
+}
+
+// usersOf describes what of uses has a domain inside zone, as text for
+// people and as a list for programs; with ownOnly, only the actor's own
+// things.
+func usersOf(uses []domainUse, zone string, ownOnly bool) ([]string, []DomainUse) {
+	out, list := []string{}, []DomainUse{}
 	for _, u := range uses {
 		if ownOnly && !u.own {
 			continue
@@ -190,20 +213,22 @@ func usersOf(uses []domainUse, zone string, ownOnly bool) []string {
 		}
 		if len(in) > 0 {
 			out = append(out, u.what(in))
+			list = append(list, DomainUse{Kind: u.kind, Name: u.name, Domains: in})
 		}
 	}
-	return out
+	return out, list
 }
 
 // zoneUsers lists what uses a domain inside zone: sites, redirects, e-mail
 // and the panel itself, across every person, or only the actor's own
 // (ownOnly), which is what keeps a zone in the actor's panel.
-func (s *Service) zoneUsers(ctx context.Context, a Actor, zone string, ownOnly bool) ([]string, error) {
+func (s *Service) zoneUsers(ctx context.Context, a Actor, zone string, ownOnly bool) ([]string, []DomainUse, error) {
 	uses, err := s.domainUses(ctx, a)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return usersOf(uses, zone, ownOnly), nil
+	text, list := usersOf(uses, zone, ownOnly)
+	return text, list, nil
 }
 
 // DeleteDNSZone deletes a zone with all its records at the provider.
@@ -224,12 +249,13 @@ func (s *Service) DeleteDNSZone(ctx context.Context, a Actor, connID string, zon
 	if err != nil {
 		return err
 	}
-	uses, err := s.zoneUsers(ctx, a, z.Name, false)
+	uses, list, err := s.zoneUsers(ctx, a, z.Name, false)
 	if err != nil {
 		return err
 	}
 	if len(uses) > 0 {
-		return errorf(Conflict, "the domain %s is still in use by %s; remove those first", z.Name, strings.Join(uses, ", "))
+		return &Error{Kind: Conflict, Code: CodeInUse, Uses: list,
+			Msg: fmt.Sprintf("the domain %s is still in use by %s; remove those first", z.Name, strings.Join(uses, ", "))}
 	}
 	p, token, err := s.provider(c)
 	if err != nil {
@@ -299,7 +325,7 @@ func (s *Service) AdoptDNSZone(ctx context.Context, a Actor, connID string, zone
 	}
 	v := zoneView(c, z)
 	v.Adopted = true
-	if v.UsedBy, err = s.zoneUsers(ctx, a, z.Name, true); err != nil {
+	if v.UsedBy, v.Uses, err = s.zoneUsers(ctx, a, z.Name, true); err != nil {
 		return DNSZone{}, err
 	}
 	return v, nil
@@ -330,12 +356,13 @@ func (s *Service) ReleaseDNSZone(ctx context.Context, a Actor, connID string, zo
 		return err
 	}
 	name := normalizeZoneName(zone)
-	uses, err := s.zoneUsers(ctx, a, name, true)
+	uses, list, err := s.zoneUsers(ctx, a, name, true)
 	if err != nil {
 		return err
 	}
 	if len(uses) > 0 {
-		return errorf(Conflict, "the domain %s stays in the panel while it is used by %s", name, strings.Join(uses, ", "))
+		return &Error{Kind: Conflict, Code: CodeInUse, Uses: list,
+			Msg: fmt.Sprintf("the domain %s stays in the panel while it is used by %s", name, strings.Join(uses, ", "))}
 	}
 	if err := s.store.ReleaseDNSZone(ctx, c.ID, name); err != nil {
 		return storeError(err)

@@ -6,21 +6,22 @@ import { AddDomainForm } from './AddDomainDialog.tsx'
 import { DeleteDomainForm } from './DeleteDomainDialog.tsx'
 import { Nameservers } from './Nameservers.tsx'
 import type { ZoneList } from './types.ts'
+import { usesFromError } from '../../shared/dns/index.ts'
 import {
   canConfirmDelete,
+  deleteBlocked,
   describeZones,
   findZone,
   nameserverList,
   parseConnectionId,
   problemMessage,
-  usesFromMessage,
   validateZoneName,
 } from './zones.ts'
 
 const list: ZoneList = {
   zones: [
-    { connection_id: '2', connection_name: 'B', name: 'zeta.org', read_only: false, nameservers: [], adopted: true, used_by: [] },
-    { connection_id: '1', connection_name: 'A', name: 'alpha.com', read_only: true, nameservers: [], adopted: false, used_by: ['the site blog (alpha.com)'] },
+    { connection_id: '2', connection_name: 'B', name: 'zeta.org', read_only: false, nameservers: [], adopted: true, used_by: [], uses: [] },
+    { connection_id: '1', connection_name: 'A', name: 'alpha.com', read_only: true, nameservers: [], adopted: false, used_by: ['the site blog (alpha.com)'], uses: [{ kind: 'site', name: 'blog', domains: ['alpha.com'] }] },
   ],
   problems: [{ connection_id: '3', connection_name: 'Old', error: 'The API token was rejected.' }],
 }
@@ -29,7 +30,7 @@ describe('zone list', () => {
   it('sorts domains and turns problems into notices', () => {
     const view = describeZones(list)
     expect(view.rows.map((row) => row.name)).toEqual(['alpha.com', 'zeta.org'])
-    expect(view.rows[0]).toMatchObject({ connectionId: '1', readOnly: true, usedBy: ['the site blog (alpha.com)'] })
+    expect(view.rows[0]).toMatchObject({ connectionId: '1', readOnly: true, uses: [{ kind: 'site', name: 'blog', domains: ['alpha.com'] }] })
     expect(view.notices).toEqual([
       { key: '3', text: "Couldn't load the domains from Old. The API token was rejected." },
     ])
@@ -129,18 +130,6 @@ describe('adding and deleting domains', () => {
     expect(html).toMatch(/<button[^>]*disabled[^>]*>Delete domain<\/button>/)
   })
 
-  it('lists what still uses a domain', () => {
-    const message =
-      'The domain example.com is still in use by the site blog (example.com, www.example.com), the redirect of go.example.com, a site of another person (shop.example.com), the panel itself (panel.example.com); remove those first'
-    expect(usesFromMessage(message)).toEqual([
-      'The site blog (example.com, www.example.com)',
-      'The redirect of go.example.com',
-      'A site of another person (shop.example.com)',
-      'The panel itself (panel.example.com)',
-    ])
-    expect(usesFromMessage('Not deleted: type the domain name example.com exactly to confirm')).toEqual([])
-  })
-
   it('shows nameservers without trailing dots or repeats', () => {
     expect(nameserverList(['hydrogen.ns.hetzner.com.', 'oxygen.ns.hetzner.com', 'Hydrogen.ns.hetzner.com', ' '])).toEqual([
       'hydrogen.ns.hetzner.com',
@@ -188,10 +177,20 @@ describe('adding and deleting domains', () => {
   it('shows the provider’s refusal as the reason', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response(JSON.stringify({ error: 'The domain example.com is still in use by the site blog (example.com); remove those first' }), { status: 409 })),
+      vi.fn(async () => new Response(JSON.stringify({ error: 'The domain example.com is still in use by the site blog (example.com); remove those first', code: 'in_use', uses: [{ kind: 'site', name: 'blog', domains: ['example.com'] }] }), { status: 409 })),
     )
     const error = await deleteZone('4', 'example.com', 'example.com').catch((caught: unknown) => caught)
-    expect(usesFromMessage((error as Error).message)).toEqual(['The site blog (example.com)'])
+    expect(usesFromError(error)).toEqual([{ kind: 'site', name: 'blog', domains: ['example.com'] }])
+  })
+
+  it('says why a domain can not be deleted', () => {
+    const account = { name: 'Main', provider: 'Hetzner', canWrite: true }
+    expect(deleteBlocked({ read_only: false, uses: [] }, account)).toBeNull()
+    expect(deleteBlocked({ read_only: true, uses: [] }, account)).toBe("It is read only at Hetzner, so it can't be deleted here.")
+    expect(deleteBlocked({ read_only: false, uses: [] }, { ...account, canWrite: false })).toContain('may only read')
+    expect(deleteBlocked({ read_only: false, uses: [{ kind: 'mail', name: 'example.com', domains: ['example.com'] }] }, account)).toContain('Remove what uses it first')
+    // Not checked yet: the server decides.
+    expect(deleteBlocked({ read_only: false, uses: [] }, { ...account, canWrite: null })).toBeNull()
   })
 })
 
@@ -215,6 +214,7 @@ describe('add domain form', () => {
     nameservers: [],
     adopted: false,
     used_by: [],
+    uses: [],
   })
   const render = (props: Partial<Parameters<typeof AddDomainForm>[0]>) =>
     renderToStaticMarkup(

@@ -143,7 +143,7 @@ describe('turning on e-mail', () => {
   it('tells a member without domains where to start', () => {
     const html = enable(none, false)
     expect(html).toContain('None of your domains can have e-mail yet.')
-    expect(html).toContain('#/settings?connect=1')
+    expect(html).toContain('#/settings/services?connect=1')
   })
 
   it('lets a member with a DNS connection type a name in one of its domains', () => {

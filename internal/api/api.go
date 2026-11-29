@@ -322,6 +322,10 @@ func writeFailure(w http.ResponseWriter, err error) {
 		writeError(w, status, "something went wrong on the server")
 		return
 	}
+	if uses := panel.UsesOf(err); uses != nil {
+		writeJSON(w, status, map[string]any{"error": capitalize(err.Error()), "code": errorCode(err), "uses": uses})
+		return
+	}
 	if code := errorCode(err); code != "" {
 		writeErrorCode(w, status, err.Error(), code)
 		return
@@ -344,10 +348,15 @@ func errorCode(err error) string {
 
 // writeErrorCode is writeError with a machine-readable "code".
 func writeErrorCode(w http.ResponseWriter, status int, msg, code string) {
-	if msg != "" {
-		msg = strings.ToUpper(msg[:1]) + msg[1:]
+	writeJSON(w, status, map[string]string{"error": capitalize(msg), "code": code})
+}
+
+// capitalize: messages are shown to people as they are; Go errors start lowercase.
+func capitalize(msg string) string {
+	if msg == "" {
+		return msg
 	}
-	writeJSON(w, status, map[string]string{"error": msg, "code": code})
+	return strings.ToUpper(msg[:1]) + msg[1:]
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

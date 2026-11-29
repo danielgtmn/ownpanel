@@ -24,7 +24,7 @@ They must be public addresses unless `-tls` is `internal` or `off` (the document
 
 1. In the Hetzner Console, open the **project** that holds your zones.
 2. Go to **Security**, then **API tokens**, and create a token with **Read & Write** access.
-3. In ownpanel, open **Settings**, section **Connected accounts**, and choose **Connect Hetzner**: a name (1 to 64 characters, unique among your connections) and the token. Every person sees Settings; members only see their connected accounts there.
+3. In ownpanel, open **Settings → Connected services** (`#/settings/services`), section **Connected accounts**, and choose **Connect Hetzner**: a name (1 to 64 characters, unique among your connections) and the token. Every person sees Settings; members only see their connected accounts there.
 
 Connecting an account only gives the panel access. **None of its domains shows up in the panel yet**: you choose them (next section).
 
@@ -68,6 +68,8 @@ A domain you added whose DNS is managed elsewhere has **Remove from the panel** 
 
 **Stop managing here** on a zone's page takes a chosen domain out of the panel. The zone and its records stay at Hetzner unchanged, and you can add it again any time. A domain that something of yours uses cannot be taken out; the page says what uses it.
 
+**What uses a domain** is linked wherever it shows: each row of the DNS page names the sites, redirects, e-mail and the panel address that use the domain (**Used by**), a zone's page has a **Used by** section, the DNS part of a domain's page (`#/d/<domain>`) lists the same, and when deleting a domain is refused the dialog lists what still uses it the same way. Each entry opens the site, the redirects of that domain, the e-mail domain or (for administrators) Settings; things of other people are named without a link.
+
 Upgrading from a version before this existed adopts nothing: zones that something of yours uses stay visible, all others disappear from the sidebar but stay available under **Add domain**. Nothing is deleted at Hetzner.
 
 API: `GET /api/dns/zones` lists the zones in the panel, `GET /api/dns/zones/available` the others; `PUT /api/dns/connections/{id}/zones/{zone}/managed` starts managing a zone, `DELETE` on the same path stops (`409` while it is used). Both need what adding connections needs. Domains with DNS elsewhere: `GET /api/domains` lists yours, `POST /api/domains` with `{"name": "example.com"}` adds one, `DELETE /api/domains/{domain}` removes it ([[API|API]]).
@@ -84,6 +86,7 @@ Deleting a domain removes the zone with all its records at Hetzner (on its page:
 
 - It is refused while any site, redirect, mail domain or the panel itself uses the domain or a name below it, whoever they belong to. The answer lists what uses it (things of other people without their names). Remove those first.
 - A zone that is protected against deletion at Hetzner is refused; remove the protection in the Hetzner Console first.
+- **Delete domain** on the page is turned off, with the reason next to it, when it can't work: the zone is read only at the provider, the account may only read, or something of yours uses it. Things of other people are only known when the server answers.
 
 Both work only through **your own** connections, with a password sign-in or an access token with `write` access to all sites.
 

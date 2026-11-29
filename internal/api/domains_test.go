@@ -19,7 +19,7 @@ func TestDomainRoutes(t *testing.T) {
 
 	rec = d.bob("POST", "/api/domains", `{"name":"Elsewhere.ORG"}`)
 	wantStatus(t, rec, 200, "")
-	wantKeys(t, rec.Body.Bytes(), "name", "created_at", "used_by")
+	wantKeys(t, rec.Body.Bytes(), "name", "created_at", "used_by", "uses")
 	var got struct {
 		Name      string   `json:"name"`
 		CreatedAt string   `json:"created_at"`
@@ -47,7 +47,7 @@ func TestDomainRoutes(t *testing.T) {
 	wantStatus(t, d.call(req{method: "POST", path: "/api/domains", body: `{"name":"x.org"}`, token: read}), 403, "write access")
 
 	rec = d.bob("DELETE", "/api/domains/elsewhere.org", "")
-	if rec.Code != 200 || rec.Body.String() != `{"name":"elsewhere.org","used_by":[]}`+"\n" {
+	if rec.Code != 200 || rec.Body.String() != `{"name":"elsewhere.org","used_by":[],"uses":[]}`+"\n" {
 		t.Fatalf("remove: %d %s", rec.Code, rec.Body)
 	}
 	wantStatus(t, d.bob("DELETE", "/api/domains/elsewhere.org", ""), 404, "")

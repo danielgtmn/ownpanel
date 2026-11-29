@@ -243,7 +243,7 @@ func TestDNSRoutesJSONShapes(t *testing.T) {
 	}
 	zoneJSON := func(adopted bool) string {
 		return `{"connection_id":"` + id + `","connection_name":"main","name":"example.com","read_only":false,` +
-			`"nameservers":["hydrogen.ns.hetzner.com","oxygen.ns.hetzner.com","helium.ns.hetzner.de"],"adopted":` + fmt.Sprint(adopted) + `,"used_by":[]}`
+			`"nameservers":["hydrogen.ns.hetzner.com","oxygen.ns.hetzner.com","helium.ns.hetzner.de"],"adopted":` + fmt.Sprint(adopted) + `,"used_by":[],"uses":[]}`
 	}
 	rec = d.root("GET", "/api/dns/zones/available", "")
 	if rec.Code != 200 || rec.Body.String() != `{"zones":[`+zoneJSON(false)+`],"problems":[]}`+"\n" {

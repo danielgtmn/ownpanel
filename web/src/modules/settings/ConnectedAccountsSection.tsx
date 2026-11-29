@@ -101,7 +101,7 @@ export function ConnectedAccountsSection() {
     const yes = await confirm({
       title: `Remove ${connection.name}?`,
       description:
-        "Its domains are no longer managed here until you connect it again. Nothing at Hetzner is changed or deleted.",
+        `Its domains are no longer managed here until you connect it again. Nothing at ${providerLabel(connection.provider)} is changed or deleted.`,
       confirmLabel: 'Remove account',
       cancelLabel: 'Cancel',
     })

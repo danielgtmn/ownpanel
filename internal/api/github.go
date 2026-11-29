@@ -101,7 +101,7 @@ var githubPage = template.Must(template.New("page").Parse(`<!doctype html>
 </form>
 <script>` + githubFormScript + `</script>
 {{else}}<p>{{.Message}}</p>
-<p><a href="/#/settings">Back to the settings</a></p>
+<p><a href="/#/settings/services">Back to the settings</a></p>
 {{end}}</body>
 </html>
 `))
@@ -147,7 +147,7 @@ func (s *Server) githubManifestPage(w http.ResponseWriter, r *http.Request) {
 func backToSettings(w http.ResponseWriter, values url.Values) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("Location", "/#/settings?"+values.Encode())
+	w.Header().Set("Location", "/#/settings/services?"+values.Encode())
 	w.WriteHeader(http.StatusSeeOther)
 }
 

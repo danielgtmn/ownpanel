@@ -39,9 +39,11 @@
 package dav
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -54,6 +56,7 @@ import (
 
 	"github.com/danielgtmn/ownpanel/internal/mail/config"
 	"github.com/danielgtmn/ownpanel/internal/mail/davobj"
+	"github.com/danielgtmn/ownpanel/internal/mail/deliver"
 	"github.com/danielgtmn/ownpanel/internal/mail/directory"
 	"github.com/danielgtmn/ownpanel/internal/mail/sched"
 	"github.com/danielgtmn/ownpanel/internal/mail/signin"
@@ -148,7 +151,20 @@ func New(opts Options) *Handler {
 	h := &Handler{opts: opts, log: opts.Logger, rates: map[string]*rateWindow{}, dirCache: map[string]*dirBook{},
 		changes: map[string]map[string][]time.Time{}, posts: map[string]*rateWindow{}, wake: make(chan struct{}, 1)}
 	h.jobs = &sched.Runner{Store: opts.Backend.Store(), Directory: opts.Backend.Directory, Now: opts.Now, Log: opts.Logger}
+	if b, ok := opts.Backend.(interface{ Deliverer() *deliver.Deliverer }); ok && b.Deliverer() != nil {
+		h.jobs.Notify = notifier(b.Deliverer(), opts.Backend.Directory)
+	}
 	return h
+}
+
+// notifier delivers the server's notification mails locally: through the
+// person's filters, from the null sender (no bounce, no out-of-office
+// reply), counted against no sending limit.
+func notifier(d *deliver.Deliverer, dir func() *directory.Directory) func(context.Context, *config.Mailbox, []byte) error {
+	return func(ctx context.Context, to *config.Mailbox, msg []byte) error {
+		m := &deliver.Message{Dir: dir(), Open: func() (io.Reader, error) { return bytes.NewReader(msg), nil }, Size: int64(len(msg))}
+		return d.Deliver(ctx, m, deliver.Recipient{Mailbox: to, Rcpt: to.Address})
+	}
 }
 
 // jobPoll is how often the worker looks for scheduling jobs that became
@@ -194,6 +210,9 @@ func (h *Handler) Prune(ctx context.Context) {
 	h.pruneChanges()
 	if err := h.opts.Backend.Store().PruneSchedJobs(ctx); err != nil && ctx.Err() == nil {
 		h.log.Error("mail: prune calendar scheduling jobs", "err", err)
+	}
+	if err := h.opts.Backend.Store().PruneDAVInboxes(ctx); err != nil && ctx.Err() == nil {
+		h.log.Error("mail: prune calendar notices", "err", err)
 	}
 }
 
@@ -530,17 +549,24 @@ func (h *Handler) resolve(rq *request, p string) (*resource, error) {
 	collName := segs[2]
 	cpath := collectionPath(user, kind, collName)
 	res := &resource{typ: resCollection, owner: user, kind: kind, name: collName, path: cpath, cpath: cpath}
-	if kind == davobj.Calendar && (collName == boxInbox || collName == boxOutbox) {
+	switch {
+	case kind == davobj.Calendar && collName == boxOutbox:
 		if len(segs) != 3 {
 			return none, nil
 		}
 		res.box, res.privs, res.exists = collName, PrivRead, true
 		return res, nil
-	}
-	if kind == davobj.AddressBook && collName == directoryName {
+	case kind == davobj.Calendar && collName == boxInbox:
+		// The scheduling inbox holds notices (G5b-1b): read and delete.
+		c, err := rq.st.EnsureDAVInbox(rq.ctx, user.StorageID)
+		if err != nil {
+			return nil, err
+		}
+		res.box, res.privs, res.exists, res.coll = collName, PrivRead|PrivUnbind, true, &c
+	case kind == davobj.AddressBook && collName == directoryName:
 		res.dir = h.directoryBook(rq.dir, rq.user)
 		res.privs, res.exists = PrivRead, true
-	} else {
+	default:
 		v, ok, err := h.opts.Authorizer.Collection(rq.ctx, rq.st, rq.dir, user, kind, collName)
 		if err != nil {
 			return nil, err
