@@ -144,10 +144,8 @@ type appSites struct {
 type appPreview struct {
 	lastSeen time.Time
 	starting bool
-	// upstream is where it runs, once it answered its health check;
-	// inConfig once Caddy was given it.
+	// upstream is where it runs, once it answered its health check.
 	upstream string
-	inConfig bool
 	failed   string
 	failedAt time.Time
 }
@@ -608,7 +606,7 @@ func (s *Service) letGo(ctx context.Context, r AppRunner, site, version string) 
 	}
 	s.appSites.mu.Lock()
 	if p := s.appSites.previews[appKey(site, version)]; p != nil {
-		p.upstream, p.inConfig = "", false
+		p.upstream = ""
 	}
 	s.appSites.mu.Unlock()
 	return true
@@ -761,7 +759,6 @@ func (s *Service) caddyAppPreview(site, version, live string, rows map[string]st
 	defer s.appSites.mu.Unlock()
 	s.appSites.init()
 	if p := s.appSites.previews[appKey(site, version)]; p != nil && caddy.ValidAppUpstream(p.upstream) {
-		p.inConfig = true
 		return &caddy.PreviewApp{Upstream: p.upstream}
 	}
 	return &caddy.PreviewApp{}
@@ -779,10 +776,14 @@ type AppPreviewAnswer struct {
 
 // AppPreview answers the web server before a request reaches the preview
 // of an app version (caddy.AppPreviewPath): the label names the preview,
-// key is the one Caddy sends (the preview link's). A version that does not
-// run is started; the page says so and reloads itself. Unknown labels and
-// wrong keys answer NotFound.
-func (s *Service) AppPreview(ctx context.Context, label, key string) (AppPreviewAnswer, error) {
+// key is the one Caddy sends (the preview link's), upstream the address its
+// config would pass the request to (caddy.AppPreviewUpstreamHeader). The
+// request passes only when that is where the version runs now: a config
+// that is not loaded yet, or an old one, never sends a visitor to a port
+// another version may have by now. A version that does not run is
+// started; the page says so and reloads itself. Unknown labels and wrong
+// keys answer NotFound.
+func (s *Service) AppPreview(ctx context.Context, label, key, upstream string) (AppPreviewAnswer, error) {
 	site, version, ok := s.findAppPreview(ctx, label)
 	if !ok || subtle.ConstantTimeCompare([]byte(key), []byte(s.previewKey(site, version))) != 1 {
 		return AppPreviewAnswer{}, errorf(NotFound, "unknown preview")
@@ -790,7 +791,7 @@ func (s *Service) AppPreview(ctx context.Context, label, key string) (AppPreview
 	now := time.Now()
 	if version == s.deploys.Current(site) {
 		rows, _ := s.store.AppVersions(ctx, site)
-		if caddy.ValidAppUpstream(rows[site][version].Upstream) {
+		if up := rows[site][version].Upstream; caddy.ValidAppUpstream(up) && up == upstream {
 			return AppPreviewAnswer{Pass: true}, nil
 		}
 		return AppPreviewAnswer{Status: 502, Page: appPage("This version is not running right now.", false)}, nil
@@ -807,9 +808,13 @@ func (s *Service) AppPreview(ctx context.Context, label, key string) (AppPreview
 	}
 	p.lastSeen = now
 	switch {
-	case p.upstream != "" && p.inConfig:
+	case p.upstream != "" && p.upstream == upstream:
 		s.appSites.mu.Unlock()
 		return AppPreviewAnswer{Pass: true}, nil
+	case p.upstream != "":
+		// It runs, but the web server's config does not say so yet.
+		s.appSites.mu.Unlock()
+		return AppPreviewAnswer{Status: 503, Page: appPage("This version is starting. The page reloads by itself.", true)}, nil
 	case p.failed != "" && now.Sub(p.failedAt) < appPreviewRetry:
 		msg := p.failed
 		s.appSites.mu.Unlock()
@@ -1165,7 +1170,7 @@ func (s *Service) reconcileApp(ctx context.Context, r AppRunner, site string, se
 			// time from now.
 			s.appSites.previews[appKey(site, ver)] = &appPreview{lastSeen: now, upstream: running[ver].Upstream}
 		}
-		hadConfig := p != nil && p.inConfig
+		hadConfig := p != nil && p.upstream != ""
 		s.appSites.mu.Unlock()
 		if unknown {
 			continue

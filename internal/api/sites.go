@@ -45,7 +45,8 @@ func (s *Server) appPreview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such API endpoint")
 		return
 	}
-	ans, err := s.Panel.AppPreview(r.Context(), r.PathValue("label"), r.Header.Get(caddy.AppPreviewKeyHeader))
+	ans, err := s.Panel.AppPreview(r.Context(), r.PathValue("label"), r.Header.Get(caddy.AppPreviewKeyHeader),
+		r.Header.Get(caddy.AppPreviewUpstreamHeader))
 	if err != nil {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusNotFound)

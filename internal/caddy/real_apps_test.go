@@ -170,6 +170,7 @@ type testGate struct {
 	body   int
 	path   string
 	key    string
+	up     string
 	cookie string
 	hits   int
 }
@@ -179,6 +180,7 @@ func (g *testGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.method, g.body, g.path, g.key, g.cookie = r.Method, int(n), r.URL.Path, r.Header.Get(AppPreviewKeyHeader), r.Header.Get("Cookie")
+	g.up = r.Header.Get(AppPreviewUpstreamHeader)
 	g.hits++
 	if !g.open {
 		w.Header().Set("Retry-After", "3")
@@ -218,6 +220,9 @@ func TestRealCaddyAppPreview(t *testing.T) {
 		t.Fatal("the app was reached while the panel said no")
 	}
 	gate.mu.Lock()
+	if gate.up != upstream {
+		t.Errorf("gate was told the address %q, the config has %q", gate.up, upstream)
+	}
 	if gate.method != "GET" || gate.body != 0 || gate.path != AppPreviewPath+testLabel || gate.key != testKey || gate.cookie != "" {
 		t.Errorf("gate saw %s %s body %d key %q cookie %q", gate.method, gate.path, gate.body, gate.key, gate.cookie)
 	}
@@ -229,8 +234,8 @@ func TestRealCaddyAppPreview(t *testing.T) {
 		t.Fatalf("open: %d %q", code, body)
 	}
 	r, _, _ := app.seen()
-	if r.Header.Get(AppPreviewKeyHeader) != "" {
-		t.Error("the preview key reached the app")
+	if r.Header.Get(AppPreviewKeyHeader) != "" || r.Header.Get(AppPreviewUpstreamHeader) != "" {
+		t.Error("the preview's headers reached the app")
 	}
 	gate.mu.Lock()
 	if gate.body != 0 {

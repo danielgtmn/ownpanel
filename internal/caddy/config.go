@@ -189,6 +189,10 @@ type PreviewApp struct {
 const (
 	AppPreviewPath      = "/api/previews/app/"
 	AppPreviewKeyHeader = "X-Ownpanel-Preview-Key"
+	// AppPreviewUpstreamHeader carries the address the config passes the
+	// request on to ("" while it names none): the panel lets the request
+	// through only when that is where the version runs now.
+	AppPreviewUpstreamHeader = "X-Ownpanel-Preview-Upstream"
 )
 
 // PreviewQuery is the query parameter of a preview link that carries its
@@ -593,7 +597,8 @@ func previewHandlers(opts Options, p Preview) []obj {
 	gate := proxyTo(opts.PanelUpstream)
 	gate["rewrite"] = obj{"method": "GET", "uri": AppPreviewPath + p.Label}
 	gate["headers"] = obj{"request": obj{
-		"set":    obj{AppPreviewKeyHeader: []string{p.Key}, "Content-Length": []string{"0"}},
+		"set": obj{AppPreviewKeyHeader: []string{p.Key}, AppPreviewUpstreamHeader: []string{orNone(p.App.Upstream)},
+			"Content-Length": []string{"0"}},
 		"delete": []string{"Cookie", "Authorization"},
 	}}
 	gate["transport"].(obj)["response_header_timeout"] = "30s"
@@ -636,7 +641,15 @@ var appClientHeaders = []string{
 	"Forwarded", "X-Forwarded-Port", "X-Forwarded-Server", "X-Forwarded-Prefix",
 	"X-Forwarded-Ssl", "X-Forwarded-Scheme", "X-Url-Scheme", "X-Client-Ip", "X-Cluster-Client-Ip",
 	"True-Client-Ip", "Cf-Connecting-Ip", "Fastly-Client-Ip", "X-Original-Forwarded-For",
-	AppPreviewKeyHeader,
+	AppPreviewKeyHeader, AppPreviewUpstreamHeader,
+}
+
+// orNone is s, or "none" for an empty one (a header is never empty).
+func orNone(s string) string {
+	if s == "" {
+		return "none"
+	}
+	return s
 }
 
 // appHandlers pass a request to an app listening on upstream.

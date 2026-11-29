@@ -559,27 +559,39 @@ func TestAppPreview(t *testing.T) {
 	v2, _ := buildApp(t, svc, false)
 	label, key := svc.previewLabel("acme", v2), svc.previewKey("acme", v2)
 
-	if _, err := svc.AppPreview(ctx, label, "wrong"); KindOf(err) != NotFound {
+	if _, err := svc.AppPreview(ctx, label, "wrong", "none"); KindOf(err) != NotFound {
 		t.Fatalf("wrong key: %v", err)
 	}
-	if _, err := svc.AppPreview(ctx, "abc", key); KindOf(err) != NotFound {
+	if _, err := svc.AppPreview(ctx, "abc", key, "none"); KindOf(err) != NotFound {
 		t.Fatalf("wrong label: %v", err)
 	}
-	ans, err := svc.AppPreview(ctx, label, key)
+	ans, err := svc.AppPreview(ctx, label, key, "none")
 	if err != nil || ans.Pass || ans.Status != 503 || !strings.Contains(ans.Page, "starting") {
 		t.Fatalf("first: %+v %v", ans, err)
 	}
-	waitFor(t, func() bool {
-		a, _ := svc.AppPreview(ctx, label, key)
-		return a.Pass
-	})
+	waitFor(t, func() bool { return runner.running("acme", v2) && strings.Contains(appConfig(web), "Preview-Upstream\":[\"127.0.0.1:") })
 	in, _ := runner.Get(ctx, "acme", v2)
 	if !strings.Contains(appConfig(web), in.Upstream) {
 		t.Fatal("the preview is not in the config")
 	}
-	// The live version's preview passes to the live one.
-	if a, _ := svc.AppPreview(ctx, svc.previewLabel("acme", v1), svc.previewKey("acme", v1)); !a.Pass {
+	// M4: only a config that sends the request where the version runs now
+	// passes; an old or not yet loaded one gets the waiting page.
+	for _, up := range []string{"none", "127.0.0.1:29999"} {
+		if a, _ := svc.AppPreview(ctx, label, key, up); a.Pass {
+			t.Errorf("passed with a config naming %s (runs on %s)", up, in.Upstream)
+		}
+	}
+	if a, _ := svc.AppPreview(ctx, label, key, in.Upstream); !a.Pass {
+		t.Fatalf("not passed with its own address: %+v", a)
+	}
+	// The live version's preview passes to the live one, and only there.
+	live, _ := svc.store.AppVersion(ctx, "acme", v1)
+	l1, k1 := svc.previewLabel("acme", v1), svc.previewKey("acme", v1)
+	if a, _ := svc.AppPreview(ctx, l1, k1, live.Upstream); !a.Pass {
 		t.Errorf("live preview: %+v", a)
+	}
+	if a, _ := svc.AppPreview(ctx, l1, k1, in.Upstream); a.Pass {
+		t.Error("the live preview passed to another version's address")
 	}
 	// Used lately: it keeps running.
 	if err := svc.reconcileApps(ctx); err != nil {
