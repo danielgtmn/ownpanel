@@ -2,6 +2,7 @@ package dav
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"slices"
 	"time"
@@ -50,6 +51,40 @@ type scheduling struct {
 	count      bool
 	// jobs are written in the same transaction as the change (G5b).
 	jobs []storage.SchedJob
+	// book: jobs has book jobs, run before the PUT answers (G5b-2).
+	book bool
+}
+
+// bookInline runs the book jobs of event (owner, uid) the request just
+// stored, for at most sched.BookInline; what is left goes to the worker.
+// It tells whether the organiser's object (obj, as stored) changed
+// meanwhile.
+func (h *Handler) bookInline(rq *request, res *resource, owner, uid string, obj storage.DAVObject) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(rq.ctx), sched.BookInline)
+	defer cancel()
+	ran := false
+	for ctx.Err() == nil {
+		job, ok, err := rq.st.ClaimSchedJobFor(ctx, owner, uid, storage.SchedBook, h.opts.Now())
+		if err != nil {
+			if ctx.Err() == nil {
+				h.log.Error("mail: booking", "err", err)
+			}
+			break
+		}
+		if !ok {
+			break
+		}
+		h.jobs.RunInline(ctx, job)
+		ran = true
+	}
+	// Whatever follows (deliver jobs, a booking not done in time) is the
+	// worker's.
+	h.wakeJobs()
+	if !ran {
+		return false
+	}
+	now, err := rq.st.DAVObject(context.WithoutCancel(rq.ctx), *res.coll, res.name)
+	return err != nil || now.ETag() != obj.ETag()
 }
 
 // mayAs tells whether the signed-in mailbox may schedule as address from
@@ -228,9 +263,49 @@ func internalOnly(dir *directory.Directory, owner *config.Mailbox) func(string) 
 	return func(a string) bool { return sched.Internal(dir, owner, a) != nil || sched.Own(dir, owner, a) }
 }
 
+// errResourceBooking: a holder tried to create or turn something into a
+// booking directly in a resource's calendar; bookings come only from the
+// organiser's invitation.
+var errResourceBooking = errors.New("bookings come from invitations")
+
+// resourcePut is a holder's PUT in the calendar of a room or equipment
+// (G5b-2). An event without organiser (blocking a time) is stored as it
+// is. A booking (the stored version has an organiser) keeps everything
+// but the resource's PARTSTAT from the stored version, so a holder can
+// approve or decline but never move it; the answer then goes to the
+// organiser as an attendee's would, with SENT-BY. A new booking, or
+// turning a blocked time into one, is refused. It returns the organiser
+// of the event to schedule and whether cal was changed.
+func (h *Handler) resourcePut(rq *request, res *resource, cal *ical.Calendar, org string) (string, bool, error) {
+	old, err := h.previous(rq, res, sched.UID(cal))
+	if err != nil {
+		return "", false, err
+	}
+	oldOrg := ""
+	if old != nil {
+		oldOrg, _ = sched.Organizer(old)
+	}
+	switch {
+	case oldOrg == "" && org == "":
+		return "", false, nil
+	case oldOrg == "":
+		return "", false, errResourceBooking
+	}
+	addrs := sched.Addresses(rq.dir, res.owner)
+	held := sched.KeepOnlyPartStat(old, cal, func(a string) bool { return slices.Contains(addrs, a) })
+	return oldOrg, held, nil
+}
+
 // schedulePut decides what a PUT of cal schedules; nil when nothing.
 func (h *Handler) schedulePut(rq *request, res *resource, cal *ical.Calendar) (*scheduling, error) {
 	org, _ := sched.Organizer(cal)
+	held := false
+	if res.owner.Resource() {
+		var err error
+		if org, held, err = h.resourcePut(rq, res, cal, org); err != nil {
+			return nil, err
+		}
+	}
 	if org == "" {
 		return nil, nil
 	}
@@ -244,7 +319,7 @@ func (h *Handler) schedulePut(rq *request, res *resource, cal *ical.Calendar) (*
 	now := h.opts.Now()
 	// The server's own state (replies applied, attendees never invited)
 	// comes from the stored version, never from the program.
-	changed := sched.Reconcile(old, cal)
+	changed := sched.Reconcile(old, cal) || held
 	s := &scheduling{cur: cal, from: org, owner: res.owner.StorageID, uid: uid}
 	if !own(org) {
 		h.attendeePut(rq, res, s, old, cal, own, &changed)
@@ -306,12 +381,12 @@ func (h *Handler) schedulePut(rq *request, res *resource, cal *ical.Calendar) (*
 		if !ip.Empty() {
 			if err := h.reserveInternal(rq, res); err != nil {
 				h.log.Info("mail: calendar invitations inside the organisation not delivered", "storage_id", res.owner.StorageID, "err", err)
-				for _, r := range ip.Request {
+				for _, r := range ip.Delivered() {
 					statuses[r.Address] = sched.StatusNotDelivered
 				}
 			} else {
 				deliver = true
-				for _, r := range ip.Request {
+				for _, r := range ip.Delivered() {
 					statuses[r.Address] = sched.StatusDelivered
 				}
 			}
@@ -325,7 +400,7 @@ func (h *Handler) schedulePut(rq *request, res *resource, cal *ical.Calendar) (*
 		if errors.Is(err, storage.ErrSchedBody) {
 			// Too large to be copied: 5.1 for the attendees inside.
 			st := map[string]string{}
-			for _, r := range ip.Request {
+			for _, r := range ip.Delivered() {
 				st[r.Address] = sched.StatusNotDelivered
 			}
 			if sched.SetStatus(cal, st) {
@@ -335,6 +410,7 @@ func (h *Handler) schedulePut(rq *request, res *resource, cal *ical.Calendar) (*
 			return nil, err
 		}
 		s.jobs = jobs
+		s.book = slices.ContainsFunc(jobs, func(j storage.SchedJob) bool { return j.Kind == storage.SchedBook })
 	}
 	if changed {
 		s.data = sched.Encode(cal)

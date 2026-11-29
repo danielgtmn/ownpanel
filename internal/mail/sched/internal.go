@@ -75,7 +75,10 @@ func Own(dir *directory.Directory, owner *config.Mailbox, addr string) bool {
 // cancelled (Cancel, attendees removed or the whole event deleted).
 type InternalPlan struct {
 	Request []storage.SchedRecipient
-	Cancel  []storage.SchedRecipient
+	// Book are the rooms and equipment among the attendees getting the
+	// event (G5b-2): each gets a book job instead of a copy.
+	Book   []storage.SchedRecipient
+	Cancel []storage.SchedRecipient
 	// cancelMsg is the CANCEL sent to Cancel.
 	cancelMsg *ical.Calendar
 }
@@ -83,7 +86,7 @@ type InternalPlan struct {
 // Recipients are the addresses of the plan, once each.
 func (p InternalPlan) Recipients() []string {
 	var out []string
-	for _, r := range append(slices.Clone(p.Request), p.Cancel...) {
+	for _, r := range append(p.Delivered(), p.Cancel...) {
 		if !slices.Contains(out, r.Address) {
 			out = append(out, r.Address)
 		}
@@ -91,8 +94,15 @@ func (p InternalPlan) Recipients() []string {
 	return out
 }
 
+// Delivered are the recipients that get the event: Request and Book.
+func (p InternalPlan) Delivered() []storage.SchedRecipient {
+	return append(slices.Clone(p.Request), p.Book...)
+}
+
 // Empty tells whether the plan delivers nothing.
-func (p InternalPlan) Empty() bool { return len(p.Request) == 0 && len(p.Cancel) == 0 }
+func (p InternalPlan) Empty() bool {
+	return len(p.Request) == 0 && len(p.Book) == 0 && len(p.Cancel) == 0
+}
 
 // PlanInternal is the internal part of a change of an event organised by
 // owner from old (nil when new) to cur (nil when deleted), with plan the
@@ -105,11 +115,13 @@ func PlanInternal(dir *directory.Directory, owner *config.Mailbox, old, cur *ica
 	if old != nil && !OrganizerSchedules(old) {
 		old = nil
 	}
+	resource := map[string]bool{}
 	rcpt := func(a string) (storage.SchedRecipient, bool) {
 		m := Internal(dir, owner, a)
 		if m == nil {
 			return storage.SchedRecipient{}, false
 		}
+		resource[a] = m.Resource()
 		return storage.SchedRecipient{Address: a, SID: m.StorageID, Result: storage.ResultPending}, true
 	}
 	if cur == nil {
@@ -139,7 +151,11 @@ func PlanInternal(dir *directory.Directory, owner *config.Mailbox, old, cur *ica
 			continue
 		}
 		r.Create = !cancelled && (old == nil || plan.Everyone || slices.Contains(plan.Added, a) || slices.Contains(plan.Forced, a))
-		p.Request = append(p.Request, r)
+		if resource[a] {
+			p.Book = append(p.Book, r)
+		} else {
+			p.Request = append(p.Request, r)
+		}
 	}
 	if old != nil && !cancelled {
 		var removed []string
@@ -178,13 +194,22 @@ func cancelMessage(old *ical.Calendar, only []string, now time.Time) *ical.Calen
 // Jobs are the deliver jobs of the plan: the event as stored (cur, nil when
 // deleted) to Request, the cancellation to Cancel. They fail with
 // storage.ErrSchedBody when the event is larger than MaxCopyBytes.
+//
+// Book jobs come first, one per resource, so the request handler can run
+// them before it answers (jobs of an event run in order).
 func (p InternalPlan) Jobs(owner, actor, uid string, cur *ical.Calendar) ([]storage.SchedJob, error) {
 	var jobs []storage.SchedJob
+	if len(p.Delivered()) > 0 && cur != nil && len(Encode(cur)) > MaxCopyBytes {
+		return nil, storage.ErrSchedBody
+	}
+	if cur != nil {
+		for _, r := range p.Book {
+			jobs = append(jobs, storage.SchedJob{Kind: storage.SchedBook, OrganiserSID: owner, UID: uid, ActorSID: actor, SourceSID: owner,
+				Method: MethodRequest, Body: Encode(cur), Recipients: []storage.SchedRecipient{r}})
+		}
+	}
 	if len(p.Request) > 0 && cur != nil {
 		body := Encode(cur)
-		if len(body) > MaxCopyBytes {
-			return nil, storage.ErrSchedBody
-		}
 		jobs = append(jobs, storage.SchedJob{Kind: storage.SchedDeliver, OrganiserSID: owner, UID: uid, ActorSID: actor, SourceSID: owner,
 			Method: MethodRequest, Body: body, Recipients: p.Request})
 	}

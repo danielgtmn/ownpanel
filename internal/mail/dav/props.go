@@ -239,7 +239,7 @@ func (pc *propCtx) prop(res *resource, name xml.Name, data func() ([]byte, error
 			}
 			return b.String(), http.StatusOK, nil
 		case pCalUserType:
-			return "INDIVIDUAL", http.StatusOK, nil
+			return calUserType(m), http.StatusOK, nil
 		case pScheduleInboxURL:
 			return href(collectionPath(m, davobj.Calendar, boxInbox)), http.StatusOK, nil
 		case pScheduleOutboxURL:
