@@ -14,29 +14,40 @@ import (
 
 	"github.com/danielgtmn/ownpanel/internal/mail/davobj"
 	"github.com/danielgtmn/ownpanel/internal/mail/sched"
+	"github.com/danielgtmn/ownpanel/internal/mail/storage"
 )
 
 // The scheduling inbox and outbox of a calendar home (RFC 6638 section
-// 2.1, 2.2). The outbox answers free/busy questions (POST); the inbox stays
-// empty in G5a: invitations from outside stay mails, and scheduling
-// between mailboxes by the inbox comes with G5b. Their names cannot be
-// those of calendars (MKCALENDAR refuses a leading "~").
+// 2.1, 2.2). The outbox answers free/busy questions (POST). The inbox
+// (G5b-1b) holds notices of what scheduling inside the organisation did:
+// invitations, changes and cancellations that reached the person's
+// calendar, answers that reached their events. Programs may read and
+// delete them; nobody writes into it (the server delivers). Its
+// schedule-default-calendar-URL chooses where new invitations go. Their
+// names cannot be those of calendars (MKCALENDAR refuses a leading "~").
 const (
 	boxInbox  = "~inbox"
 	boxOutbox = "~outbox"
-	// boxToken is the sync token of the (empty) inbox.
-	boxToken = "urn:ownpanel:sync:inbox"
 )
 
 // boxResource is the inbox or outbox of the signed-in mailbox.
-func boxResource(rq *request, name string) *resource {
+func boxResource(rq *request, name string) (*resource, error) {
 	p := collectionPath(rq.user, davobj.Calendar, name)
-	return &resource{typ: resCollection, path: p, cpath: p, owner: rq.user, kind: davobj.Calendar, name: name, box: name, privs: PrivRead, exists: true}
+	res := &resource{typ: resCollection, path: p, cpath: p, owner: rq.user, kind: davobj.Calendar, name: name, box: name, privs: PrivRead, exists: true}
+	if name == boxInbox {
+		c, err := rq.st.EnsureDAVInbox(rq.ctx, rq.user.StorageID)
+		if err != nil {
+			return nil, err
+		}
+		res.coll, res.privs = &c, PrivRead|PrivUnbind
+	}
+	return res, nil
 }
 
 // boxProp returns a property of the inbox or outbox.
 func (pc *propCtx) boxProp(res *resource, name xml.Name) (string, int, error) {
 	rq := pc.rq
+	inbox := res.box == boxInbox && res.coll != nil
 	switch {
 	case name == pResourceType && res.box == boxInbox:
 		return elem(dn("collection"), "") + elem(cn("schedule-inbox"), ""), http.StatusOK, nil
@@ -48,31 +59,120 @@ func (pc *propCtx) boxProp(res *resource, name xml.Name) (string, int, error) {
 		return "Outbox", http.StatusOK, nil
 	case name == pOwner:
 		return href(principalPath(rq.user)), http.StatusOK, nil
-	case name == pSyncToken && res.box == boxInbox, name == pGetCTag && res.box == boxInbox:
-		return escText(boxToken), http.StatusOK, nil
-	case name == pSupportedReportSet && res.box == boxInbox:
-		return reportSet(dn("sync-collection")), http.StatusOK, nil
+	case name == pSyncToken && inbox:
+		return escText(res.coll.SyncToken()), http.StatusOK, nil
+	case name == pGetCTag && inbox:
+		return escText(res.coll.CTag()), http.StatusOK, nil
+	case name == pSupportedReportSet && inbox:
+		return reportSet(dn("sync-collection"), cn("calendar-multiget")), http.StatusOK, nil
 	case name == pSupportedReportSet:
 		return "", http.StatusOK, nil
-	case name == pScheduleDefault && res.box == boxInbox:
-		return href(collectionPath(rq.user, davobj.Calendar, defaultCalendarName(pc))), http.StatusOK, nil
+	case name == pScheduleDefault && inbox:
+		n, err := defaultCalendarName(pc)
+		if err != nil {
+			return "", 0, err
+		}
+		return href(collectionPath(rq.user, davobj.Calendar, n)), http.StatusOK, nil
 	}
 	return "", http.StatusNotFound, nil
 }
 
-// defaultCalendarName is the mailbox's calendar new events go to: the
-// default one, else its first.
-func defaultCalendarName(pc *propCtx) string {
-	colls, err := pc.rq.st.DAVCollections(pc.rq.ctx, pc.rq.user.StorageID, davobj.Calendar)
+// defaultCalendarName is the mailbox's calendar new invitations go to (as
+// sched.Runner chooses it for events): the one the person chose, else
+// "calendar", else the first that takes events, else the first.
+func defaultCalendarName(pc *propCtx) (string, error) {
+	rq := pc.rq
+	colls, err := rq.st.DAVCollections(rq.ctx, rq.user.StorageID, davobj.Calendar)
 	if err != nil || len(colls) == 0 {
-		return "calendar"
+		return storage.DefaultCalendar, err
+	}
+	chosen, err := rq.st.ScheduleDefault(rq.ctx, rq.user.StorageID)
+	if err != nil {
+		return "", err
 	}
 	for _, c := range colls {
-		if c.Name == "calendar" {
-			return c.Name
+		if chosen != "" && c.ID == chosen && takesEvents(c) {
+			return c.Name, nil
 		}
 	}
-	return colls[0].Name
+	for _, c := range colls {
+		if c.Name == storage.DefaultCalendar && takesEvents(c) {
+			return c.Name, nil
+		}
+	}
+	for _, c := range colls {
+		if takesEvents(c) {
+			return c.Name, nil
+		}
+	}
+	return colls[0].Name, nil
+}
+
+func takesEvents(c storage.DAVCollection) bool {
+	return len(c.Components) == 0 || slices.Contains(c.Components, davobj.CompEvent)
+}
+
+// inboxPatch answers PROPPATCH on the inbox: only
+// schedule-default-calendar-URL (RFC 6638 section 9.2) may be set, to an
+// own calendar that takes events, or removed (the usual one again).
+func (h *Handler) inboxPatch(w http.ResponseWriter, r *http.Request, rq *request, res *resource, root *node) {
+	type change struct {
+		name xml.Name
+		node *node
+		set  bool
+	}
+	var changes []change
+	for _, op := range root.kids {
+		set := op.name == dn("set")
+		if !set && op.name != dn("remove") {
+			continue
+		}
+		for _, p := range op.children(dn("prop")) {
+			for _, k := range p.kids {
+				changes = append(changes, change{name: k.name, node: k, set: set})
+			}
+		}
+	}
+	results := make([]propResult, len(changes))
+	chosen, apply, failed := "", false, false
+	for i, ch := range changes {
+		results[i] = propResult{name: ch.name, status: http.StatusOK}
+		if ch.name != pScheduleDefault {
+			results[i].status, failed = http.StatusForbidden, true
+			continue
+		}
+		apply = true
+		if !ch.set {
+			chosen = ""
+			continue
+		}
+		target, _, err := h.resolveHref(rq, ch.node.child(dn("href")).textOrEmpty())
+		if err != nil {
+			h.fail(w, err)
+			return
+		}
+		if target.typ != resCollection || !target.exists || target.box != "" || target.dir != nil || target.coll == nil ||
+			target.kind != davobj.Calendar || !target.own() || !takesEvents(*target.coll) {
+			results[i].status, failed = http.StatusForbidden, true
+			continue
+		}
+		chosen = target.coll.ID
+	}
+	if failed {
+		for i := range results {
+			if results[i].status == http.StatusOK {
+				results[i].status = http.StatusFailedDependency
+			}
+		}
+	} else if apply {
+		if err := rq.st.SetScheduleDefault(rq.ctx, rq.user.StorageID, chosen); err != nil {
+			h.fail(w, err)
+			return
+		}
+	}
+	ms := newMS(w)
+	ms.response(w, res.path, results)
+	ms.end(w, "")
 }
 
 // boxPrivileges are the privileges of the inbox and outbox (RFC 6638
@@ -81,7 +181,7 @@ func boxPrivileges(res *resource) string {
 	priv := func(name string) string { return elem(dn("privilege"), elem(cn(name), "")) }
 	b := elem(dn("privilege"), elem(dn("read"), "")) + elem(dn("privilege"), elem(dn("read-current-user-privilege-set"), ""))
 	if res.box == boxInbox {
-		return b + priv("schedule-deliver")
+		return b + elem(dn("privilege"), elem(dn("unbind"), "")) + priv("schedule-deliver")
 	}
 	return b + priv("schedule-send") + priv("schedule-send-invite") + priv("schedule-send-reply") + priv("schedule-send-freebusy")
 }

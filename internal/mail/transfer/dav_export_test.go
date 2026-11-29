@@ -32,9 +32,14 @@ func TestExportFoldersNamedLikeCalendars(t *testing.T) {
 	must(t, err)
 	_, _, err = st.PutDAVObject(ctx, cal, "ev1.ics", ev, info, storage.PutCondition{})
 	must(t, err)
+	// Notices of the scheduling inbox are not exported.
+	must(t, st.AddDAVInboxItem(ctx, idAlice, "j-0.ics", ev, info))
 
 	var zipBuf bytes.Buffer
 	must(t, Export(ctx, st, idAlice, &zipBuf, time.Now()))
+	if bytes.Contains(zipBuf.Bytes(), []byte("inbox")) {
+		t.Fatal("the scheduling inbox was exported")
+	}
 	j := e.importFile(idBob, "alice-export.zip", zipBuf.Bytes(), config.ImportChoices{})
 	if j.State != config.ImportDone || j.Copied != 3 || j.Check.SkippedEntries != 0 {
 		t.Fatalf("import %+v %+v", j, j.Check)
