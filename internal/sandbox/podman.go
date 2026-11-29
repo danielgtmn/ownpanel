@@ -23,6 +23,14 @@ type Podman struct {
 	// Storage is where images and containers are kept, TmpDir where
 	// images are unpacked first; both on the service's quota disk.
 	Storage, TmpDir string
+	// ProcessTmpDir is the TMPDIR of Podman's processes; "" is TmpDir.
+	// Podman 5.2 and later put a mount point of a container's files there
+	// when the service's user is not mapped into the container (every app
+	// has user ids of its own), and the container's runtime opens it from
+	// inside the container's user namespace: it must be a folder every
+	// user can enter, such as the service's private /tmp. TmpDir is the
+	// service's own (0700), which the container's ids cannot enter.
+	ProcessTmpDir string
 	// Service names the service in the configuration files' comments.
 	Service string
 	// LogDriver is the default log driver of containers.
@@ -80,8 +88,15 @@ func (p *Podman) Env() []string {
 		"CONTAINERS_CONF=" + filepath.Join(p.ConfDir(), "containers.conf"),
 		"CONTAINERS_STORAGE_CONF=" + filepath.Join(p.ConfDir(), "storage.conf"),
 		"CONTAINERS_REGISTRIES_CONF=" + filepath.Join(p.ConfDir(), "registries.conf"),
-		"TMPDIR=" + p.TmpDir,
+		"TMPDIR=" + p.processTmpDir(),
 	}
+}
+
+func (p *Podman) processTmpDir() string {
+	if p.ProcessTmpDir != "" {
+		return p.ProcessTmpDir
+	}
+	return p.TmpDir
 }
 
 // Global are the options before every podman command.

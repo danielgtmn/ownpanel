@@ -3,6 +3,7 @@ package sandbox
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -88,6 +89,18 @@ func TestWriteConfigForImageBuilds(t *testing.T) {
 	}
 	// Builds and apps: the network is their own option, nothing pinned.
 	q := &Podman{Home: dir, RunDir: dir + "/x", Storage: dir + "/s", TmpDir: dir + "/t"}
+	// A TMPDIR of its own for Podman's processes; images are still
+	// unpacked in TmpDir.
+	r := &Podman{Home: dir, RunDir: dir, Storage: dir + "/s", TmpDir: dir + "/t", ProcessTmpDir: "/tmp"}
+	if env := strings.Join(r.Env(), "\n"); !strings.Contains(env, "TMPDIR=/tmp\n") && !strings.HasSuffix(env, "TMPDIR=/tmp") {
+		t.Errorf("env %s", env)
+	}
+	if err := r.WriteConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if conf, _ := os.ReadFile(filepath.Join(r.ConfDir(), "containers.conf")); !strings.Contains(string(conf), `image_copy_tmp_dir = "`+dir+`/t"`) {
+		t.Errorf("containers.conf %s", conf)
+	}
 	q.WriteConfig()
 	if conf, _ := os.ReadFile(dir + "/x/conf/containers.conf"); strings.Contains(string(conf), "[network]") {
 		t.Errorf("a network section for others:\n%s", conf)
