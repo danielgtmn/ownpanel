@@ -7,7 +7,7 @@ import { Radio, RadioGroup, RadioIndicator } from '@ui-sdk/react/radio'
 import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent } from 'react'
 import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
-import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { ErrorState, FormDialog, LoadingState, Section } from '../../shared/ui/index.ts'
 import {
@@ -255,7 +255,7 @@ export function OrganisationSection({ mail, onChange }: { mail: MailDomain; onCh
   const changeName = useMutation({
     mutationFn: ({ id, name }: { id: string; name: string }) => renameOrganisation(id, name),
   })
-  const removeOrganisation = useMutation({ mutationFn: deleteOrganisation })
+  const removeOrganisation = useMutation({ mutationFn: deleteOrganisation, meta: { errorToast: true } })
   const chooseOrganisation = useMutation({
     mutationFn: ({ domain, organisation }: { domain: string; organisation: string }) =>
       setDomainOrganisation(domain, organisation),
@@ -280,12 +280,8 @@ export function OrganisationSection({ mail, onChange }: { mail: MailDomain; onCh
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      await removeOrganisation.mutateAsync(organisation.id)
+    if (await wentThrough(removeOrganisation.mutateAsync(organisation.id))) {
       toast.success(`The organisation ${organisation.name} was deleted.`)
-    } catch (error) {
-      if (isSavedButNotApplied(error)) toast.warning(errorMessage(error))
-      else toast.error(errorMessage(error))
     }
     onChange()
   }

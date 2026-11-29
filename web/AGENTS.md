@@ -97,6 +97,13 @@ changes aren't kept (`gcTime: 0` is the default for mutations, since their
 variables and answers can hold passwords, codes or new secrets); show a
 secret a change returns from component state, never from `mutation.data`. A request that alters no
 data on the pages (signing out) passes `changesNoData: true` to `request()`.
+A change started from a button or a confirmation (delete, start, switch)
+shows its failure as a toast: give the mutation `meta: { errorToast: true }`
+(or a function for its own text, `null` for none) and await it with
+`wentThrough(mutation.mutateAsync(v))` instead of try/catch; a 502 ("saved,
+but not applied") becomes a warning by itself. Changes made in a form leave
+`errorToast` out and show the failure next to the fields; a mutation used by
+both gets two mutations.
 Failures are not retried: show `ErrorState` with
 `onRetry={() => query.refetch()}`. The account area's `request()` doesn't
 trigger the refresh; refresh its queries yourself. Secrets shown once (new

@@ -7,7 +7,7 @@ import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
 import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
-import { useMutation } from '../../shared/query/index.ts'
+import { useMutation, wentThrough } from '../../shared/query/index.ts'
 import {
   normaliseRights,
   RightsChoice,
@@ -23,18 +23,10 @@ import type { Mailbox, MailboxAccessor } from './types.ts'
 type Grant = { id: string; address: string; rights: string[] }
 type GrantRemoval = { id: string; granteeId: string }
 
-// A change that is saved but not yet passed on to the mail server is not a failure for the person.
-async function saved(run: () => Promise<unknown>, success: string) {
-  try {
-    await run()
-    toast.success(success)
-  } catch (error) {
-    if (!isSavedButNotApplied(error)) {
-      toast.error(errorMessage(error))
-      return
-    }
-    toast.warning(errorMessage(error))
-  }
+// A change that went through says so. A failure is shown by the change itself (meta.errorToast): a change
+// that is saved but not yet passed on to the mail server is a warning, not a failure, for the person.
+async function saved(change: Promise<unknown>, success: string) {
+  if (await wentThrough(change)) toast.success(success)
 }
 
 function FormError({ message }: { message?: string }) {
@@ -200,9 +192,13 @@ export function SharedAccessPanel({
   })
   const [switching, setSwitching] = useState(false)
   const saveGrant = useMutation({ mutationFn: ({ id, address, rights }: Grant) => setMailboxGrant(id, address, rights) })
-  const removeGrant = useMutation({ mutationFn: ({ id, granteeId }: GrantRemoval) => removeMailboxGrant(id, granteeId) })
+  const removeGrant = useMutation({
+    mutationFn: ({ id, granteeId }: GrantRemoval) => removeMailboxGrant(id, granteeId),
+    meta: { errorToast: true },
+  })
   const keepSentCopy = useMutation({
     mutationFn: ({ id, keep }: { id: string; keep: boolean }) => setKeepSentCopy(id, keep),
+    meta: { errorToast: true },
   })
 
   async function grant(address: string, rights: string[]) {
@@ -230,7 +226,7 @@ export function SharedAccessPanel({
     })
     if (!yes) return
     await saved(
-      () => removeGrant.mutateAsync({ id: mailbox.id, granteeId: person.mailbox_id }),
+      removeGrant.mutateAsync({ id: mailbox.id, granteeId: person.mailbox_id }),
       `${person.address} no longer has access.`,
     )
     await onMailboxChanged()
@@ -239,7 +235,7 @@ export function SharedAccessPanel({
   async function setKeep(next: boolean) {
     setSwitching(true)
     await saved(
-      () => keepSentCopy.mutateAsync({ id: mailbox.id, keep: next }),
+      keepSentCopy.mutateAsync({ id: mailbox.id, keep: next }),
       next
         ? `Mail sent for ${mailbox.address} is now kept in its Sent folder.`
         : `Mail sent for ${mailbox.address} is no longer kept in its Sent folder.`,
@@ -310,7 +306,10 @@ export function PersonalAccessPanel({
   mailbox: Mailbox
   onMailboxChanged: () => Promise<void>
 }) {
-  const removeGrant = useMutation({ mutationFn: ({ id, granteeId }: GrantRemoval) => removeMailboxGrant(id, granteeId) })
+  const removeGrant = useMutation({
+    mutationFn: ({ id, granteeId }: GrantRemoval) => removeMailboxGrant(id, granteeId),
+    meta: { errorToast: true },
+  })
 
   async function remove(person: MailboxAccessor) {
     const yes = await confirm({
@@ -321,7 +320,7 @@ export function PersonalAccessPanel({
     })
     if (!yes) return
     await saved(
-      () => removeGrant.mutateAsync({ id: mailbox.id, granteeId: person.mailbox_id }),
+      removeGrant.mutateAsync({ id: mailbox.id, granteeId: person.mailbox_id }),
       `${person.address} no longer has access.`,
     )
     await onMailboxChanged()

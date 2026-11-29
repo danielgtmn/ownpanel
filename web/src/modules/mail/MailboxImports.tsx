@@ -6,7 +6,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime } from '../../shared/format/index.ts'
-import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import { FormDialog, PasswordField, StatusBadge } from '../../shared/ui/index.ts'
 import { cancelImport, continueImport, getImport, listImports } from './api.ts'
 import { mailKeys } from './queries.ts'
@@ -164,6 +164,7 @@ export function MailboxImports({
   const [continuing, setContinuing] = useState<MailImport | null>(null)
   const stopImport = useMutation({
     mutationFn: (id: string) => cancelImport(target.domain, target.local_part, id),
+    meta: { errorToast: true },
   })
   // The password is sent once and not kept.
   const resumeImport = useMutation({
@@ -190,12 +191,7 @@ export function MailboxImports({
       })
       if (!yes) return
     }
-    try {
-      await stopImport.mutateAsync(job.id)
-      if (!isFinished(job)) toast.success('The import was cancelled.')
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
+    if ((await wentThrough(stopImport.mutateAsync(job.id))) && !isFinished(job)) toast.success('The import was cancelled.')
     await imports.refetch()
   }
 

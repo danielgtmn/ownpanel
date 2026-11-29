@@ -11,3 +11,4 @@ export {
   type UseQueryResult,
 } from '@tanstack/react-query'
 export { createQueryClient, queryClient } from './client.ts'
+export { wentThrough } from './failures.ts'

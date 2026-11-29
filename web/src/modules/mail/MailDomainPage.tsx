@@ -9,7 +9,7 @@ import { useId, useState, type FormEvent } from 'react'
 import { errorMessage, isNotFound, isSavedButNotApplied } from '../../shared/api/index.ts'
 import { formatDateTime } from '../../shared/format/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useMutation, useQuery, useQueryClient } from '../../shared/query/index.ts'
+import { useMutation, useQuery, useQueryClient, wentThrough } from '../../shared/query/index.ts'
 import { hrefFor, navigate } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import {
@@ -102,14 +102,6 @@ async function saved(run: () => Promise<unknown>, success: string) {
   }
 }
 
-async function tryTo(run: () => Promise<void>) {
-  try {
-    await run()
-  } catch (error) {
-    toast.error(errorMessage(error))
-  }
-}
-
 // ---- status ----
 
 function StatusSection({
@@ -124,22 +116,21 @@ function StatusSection({
   onChecked: (next: MailDomain) => void
 }) {
   const state = domainState(mail)
-  const activateDomain = useMutation({ mutationFn: activateMailDomain })
-  const checkDomain = useMutation({ mutationFn: checkMailDomain })
+  const activateDomain = useMutation({ mutationFn: activateMailDomain, meta: { errorToast: true } })
+  const checkDomain = useMutation({ mutationFn: checkMailDomain, meta: { errorToast: true } })
+  // A failure is shown by the change itself (meta.errorToast).
   async function activate() {
-    await tryTo(async () => {
-      const next = await activateDomain.mutateAsync(mail.domain)
-      onChecked(next)
-      toast.success(`${mail.domain} now receives mail here.`)
-    })
+    const next = await activateDomain.mutateAsync(mail.domain).catch(() => null)
+    if (!next) return
+    onChecked(next)
+    toast.success(`${mail.domain} now receives mail here.`)
   }
   async function check() {
-    await tryTo(async () => {
-      const next = await checkDomain.mutateAsync(mail.domain)
-      onChecked(next)
-      if (next.active) toast.success(`${mail.domain} now receives mail here.`)
-      else toast.info('Not yet. The records are checked again every few minutes.')
-    })
+    const next = await checkDomain.mutateAsync(mail.domain).catch(() => null)
+    if (!next) return
+    onChecked(next)
+    if (next.active) toast.success(`${mail.domain} now receives mail here.`)
+    else toast.info('Not yet. The records are checked again every few minutes.')
   }
   if (mail.active) return null
   return (
@@ -399,6 +390,11 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
       setMailboxKind(id, kind, password),
     gcTime: 0,
   })
+  // Making a mailbox shared comes from a confirmation, not a form, so its failure is a toast.
+  const makeSharedMailbox = useMutation({
+    mutationFn: (id: string) => setMailboxKind(id, 'shared'),
+    meta: { errorToast: true },
+  })
   const changeMailbox = useMutation({
     mutationFn: ({ id, change }: { id: string; change: MailboxChange }) => updateMailbox(id, change),
   })
@@ -414,8 +410,8 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
   const changeLimits = useMutation({
     mutationFn: ({ id, change }: { id: string; change: LimitsChange }) => setMailboxLimits(id, change),
   })
-  const allowSending = useMutation({ mutationFn: unblockMailbox })
-  const removeMailbox = useMutation({ mutationFn: deleteMailbox })
+  const allowSending = useMutation({ mutationFn: unblockMailbox, meta: { errorToast: true } })
+  const removeMailbox = useMutation({ mutationFn: deleteMailbox, meta: { errorToast: true } })
 
   function openImport(mailbox: Mailbox, ready: MailImport | null) {
     setImportInto({ mailbox, ready })
@@ -465,7 +461,7 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    await tryTo(() => saved(() => changeKind.mutateAsync({ id: mailbox.id, kind: 'shared' }), `${mailbox.address} is now a shared mailbox.`))
+    if (await wentThrough(makeSharedMailbox.mutateAsync(mailbox.id))) toast.success(`${mailbox.address} is now a shared mailbox.`)
     await refresh()
   }
 
@@ -523,7 +519,7 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
   }
 
   async function unblock(mailbox: Mailbox) {
-    await tryTo(() => saved(() => allowSending.mutateAsync(mailbox.id), `${mailbox.address} can send again.`))
+    if (await wentThrough(allowSending.mutateAsync(mailbox.id))) toast.success(`${mailbox.address} can send again.`)
     await refresh()
   }
 
@@ -535,7 +531,7 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    await tryTo(() => saved(() => removeMailbox.mutateAsync(mailbox.id), `${mailbox.address} was deleted.`))
+    if (await wentThrough(removeMailbox.mutateAsync(mailbox.id))) toast.success(`${mailbox.address} was deleted.`)
     await refresh()
   }
 
@@ -627,7 +623,7 @@ function AliasesSection({ domain, onChange }: { domain: string; onChange: () => 
         ? updateAlias(existing.id, localPart, targets, options)
         : createAlias(domain, localPart, targets, options),
   })
-  const removeAlias = useMutation({ mutationFn: deleteAlias })
+  const removeAlias = useMutation({ mutationFn: deleteAlias, meta: { errorToast: true } })
 
   async function refresh() {
     await aliases.refetch()
@@ -653,7 +649,7 @@ function AliasesSection({ domain, onChange }: { domain: string; onChange: () => 
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    await tryTo(() => saved(() => removeAlias.mutateAsync(alias.id), 'The forwarding was deleted.'))
+    if (await wentThrough(removeAlias.mutateAsync(alias.id))) toast.success('The forwarding was deleted.')
     await refresh()
   }
 

@@ -54,7 +54,7 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
   const redirects = useQuery({ queryKey: ['redirects'], queryFn: listRedirects })
   const pathRedirects = useQuery({ queryKey: ['sites', site.name, 'redirects'], queryFn: () => listSiteRedirects(site.name) })
   const saveSiteDomains = useMutation({ mutationFn: (domains: string[]) => saveSite(site.name, domains) })
-  const removeSite = useMutation({ mutationFn: () => deleteSite(site.name) })
+  const removeSite = useMutation({ mutationFn: () => deleteSite(site.name), meta: { errorToast: true } })
 
   async function redirectsChanged() {
     await Promise.all([redirects.refetch(), pathRedirects.refetch()])
@@ -88,10 +88,8 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
       await removeSite.mutateAsync()
       toast.success(`${site.name} was deleted.`)
     } catch (error) {
-      if (isSavedButNotApplied(error)) {
-        toast.warning(errorMessage(error))
-      } else {
-        toast.error(errorMessage(error))
+      // The toast is already shown (meta.errorToast). Saved but not applied yet: the site is gone anyway.
+      if (!isSavedButNotApplied(error)) {
         await reload().catch(() => undefined)
         return
       }

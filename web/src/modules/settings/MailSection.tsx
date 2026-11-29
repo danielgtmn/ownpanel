@@ -16,7 +16,7 @@ import { Textarea } from '@ui-sdk/react/textarea'
 import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { errorMessage, isNotFound } from '../../shared/api/index.ts'
-import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import {
   announceSaved,
   LOCKED_NOTE,
@@ -308,7 +308,7 @@ function SpamChecksForm({ settings, onSaved, onDone }: DialogFormProps) {
 
 function MailHealthList({ version }: { version: string }) {
   const health = useQuery({ queryKey: ['settings', 'mail-health', version], queryFn: getMailHealth })
-  const addSPF = useMutation({ mutationFn: setUpMailHostSPF })
+  const addSPF = useMutation({ mutationFn: setUpMailHostSPF, meta: { errorToast: true } })
   if (health.status === 'pending') return <p className="muted">Checking the mail server…</p>
   if (health.status === 'error') {
     if (isNotFound(health.error)) return null
@@ -317,12 +317,7 @@ function MailHealthList({ version }: { version: string }) {
   const host = health.data.mail_host
 
   async function addHostRecord() {
-    try {
-      await addSPF.mutateAsync()
-      toast.success(`The record for ${host} was added. It can take a while until other servers see it.`)
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
+    if (await wentThrough(addSPF.mutateAsync())) toast.success(`The record for ${host} was added. It can take a while until other servers see it.`)
     // Keep the button busy until the new state shows.
     await health.refetch()
   }

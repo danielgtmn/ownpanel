@@ -1,6 +1,8 @@
+import { MutationObserver } from '@tanstack/react-query'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { withQuery } from '../../shared/query/testing.tsx'
+import { createTestQueryClient, withQuery } from '../../shared/query/testing.tsx'
+import { setMailboxBackupExcluded } from './api.ts'
 import { changeMailboxBackup } from './backupExclusion.ts'
 import { MailboxBackupSwitch } from './MailboxBackupSwitch.tsx'
 import { showsBackupSwitch } from './rules.ts'
@@ -64,6 +66,12 @@ describe('leaving a mailbox out of backups', () => {
 
 describe('switching a mailbox out of backups and back', () => {
   const reload = vi.fn(async () => undefined)
+  // The switch's mutation, which shows a failure as a toast itself.
+  const save = (excluded: boolean) =>
+    new MutationObserver(createTestQueryClient(), {
+      mutationFn: (next: boolean) => setMailboxBackupExcluded(mailbox.id, next),
+      meta: { errorToast: true },
+    }).mutate(excluded)
   beforeEach(() => {
     vi.clearAllMocks()
     ui.confirm.mockResolvedValue(true)
@@ -71,7 +79,7 @@ describe('switching a mailbox out of backups and back', () => {
   })
 
   it('asks before leaving it out, then saves and reloads', async () => {
-    expect(await changeMailboxBackup(mailbox, true, reload)).toBe(true)
+    expect(await changeMailboxBackup(mailbox, true, reload, save)).toBe(true)
     expect(ui.confirm).toHaveBeenCalledOnce()
     const asked = ui.confirm.mock.calls[0][0]
     expect(asked.title).toBe('Leave info@example.com out of backups?')
@@ -84,13 +92,13 @@ describe('switching a mailbox out of backups and back', () => {
 
   it('changes nothing when the person cancels', async () => {
     ui.confirm.mockResolvedValue(false)
-    expect(await changeMailboxBackup(mailbox, true, reload)).toBe(false)
+    expect(await changeMailboxBackup(mailbox, true, reload, save)).toBe(false)
     expect(ui.request).not.toHaveBeenCalled()
     expect(reload).not.toHaveBeenCalled()
   })
 
   it('takes it in again at once, without asking', async () => {
-    await changeMailboxBackup(mailbox, false, reload)
+    await changeMailboxBackup(mailbox, false, reload, save)
     expect(ui.confirm).not.toHaveBeenCalled()
     expect(ui.request).toHaveBeenCalledWith('/mail/mailboxes/7/backup', { method: 'PUT', body: { excluded: false } })
     expect(ui.toast.success).toHaveBeenCalledWith('info@example.com is backed up again from the next backup on.')
@@ -99,8 +107,9 @@ describe('switching a mailbox out of backups and back', () => {
 
   it('says what went wrong and still reloads', async () => {
     ui.request.mockRejectedValue(new Error('the panel did not answer'))
-    await changeMailboxBackup(mailbox, false, reload)
+    await changeMailboxBackup(mailbox, false, reload, save)
     expect(ui.toast.error).toHaveBeenCalledOnce()
+    expect(ui.toast.success).not.toHaveBeenCalled()
     expect(reload).toHaveBeenCalledOnce()
   })
 

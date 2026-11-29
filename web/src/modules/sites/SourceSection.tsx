@@ -4,7 +4,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDate, isoTimestamp } from '../../shared/format/index.ts'
-import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { ErrorState, ExternalIcon, LoadingState, Section } from '../../shared/ui/index.ts'
 import { GitSourceDetails, NotifySecretDialog, type ShownSecret } from './GitSourceDetails.tsx'
@@ -86,7 +86,7 @@ export function SourceSection({ site }: { site: string }) {
   // A notification secret just made: shown once, dropped when its dialog closes.
   const [secret, setSecret] = useState<ShownSecret | null>(null)
   const [previews, setPreviews] = useState(false)
-  const unlinkSource = useMutation({ mutationFn: () => removeSiteSource(site) })
+  const unlinkSource = useMutation({ mutationFn: () => removeSiteSource(site), meta: { errorToast: true } })
 
   async function reload() {
     await state.refetch()
@@ -115,12 +115,7 @@ export function SourceSection({ site }: { site: string }) {
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      await unlinkSource.mutateAsync()
-      toast.success(`${site} is no longer linked to ${source.repository}.`)
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
+    if (await wentThrough(unlinkSource.mutateAsync())) toast.success(`${site} is no longer linked to ${source.repository}.`)
     await reload()
   }
 

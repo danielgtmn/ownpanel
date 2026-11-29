@@ -13,6 +13,7 @@ export function MailboxBackupSwitch({ mailbox, onChanged }: { mailbox: Mailbox; 
   const [busy, setBusy] = useState(false)
   const saveBackup = useMutation({
     mutationFn: ({ id, excluded }: { id: string; excluded: boolean }) => setMailboxBackupExcluded(id, excluded),
+    meta: { errorToast: true },
   })
   const excluded = mailbox.backup_excluded === true
 

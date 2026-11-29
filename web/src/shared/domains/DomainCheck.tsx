@@ -9,7 +9,7 @@ import { foundText, pointedMessage, statusAction, statusText, statusTone } from 
 
 export function DomainCheck({ domain }: { domain: string }) {
   const status = useQuery({ queryKey: domainCheckKey(domain), queryFn: () => getDomainStatus(domain) })
-  const pointToServer = useMutation({ mutationFn: () => pointAnyDomain(domain) })
+  const pointToServer = useMutation({ mutationFn: () => pointAnyDomain(domain), meta: { errorToast: true } })
 
   if (status.status === 'pending') return <p className="muted domain-check">Checking where {domain} points…</p>
   if (status.status === 'error') {
@@ -27,12 +27,9 @@ export function DomainCheck({ domain }: { domain: string }) {
   const action = statusAction(current)
 
   async function point() {
-    try {
-      const changed = await pointToServer.mutateAsync()
-      toast.success(pointedMessage(domain, changed, current.zone?.zone))
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
+    // A failure shows its own toast (meta.errorToast): undefined then.
+    const changed = await pointToServer.mutateAsync().catch(() => undefined)
+    if (changed) toast.success(pointedMessage(domain, changed, current.zone?.zone))
     await status.refetch()
   }
 

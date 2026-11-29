@@ -1,17 +1,17 @@
 import { confirm } from '@ui-sdk/react/alert-dialog'
 import { toast } from '@ui-sdk/react/toast'
-import { errorMessage } from '../../shared/api/index.ts'
-import { setMailboxBackupExcluded } from './api.ts'
+import { wentThrough } from '../../shared/query/index.ts'
 import type { Mailbox } from './types.ts'
 
 // changeMailboxBackup leaves a mailbox out of backups (after asking) or
 // takes it in again (at once), then reloads. False when the person said no.
-// save sends the change; components pass their mutation.
+// save sends the change: the component's mutation, which shows a failure
+// itself (meta.errorToast).
 export async function changeMailboxBackup(
   mailbox: Pick<Mailbox, 'id' | 'address'>,
   excluded: boolean,
   onChanged: () => Promise<void>,
-  save: (excluded: boolean) => Promise<unknown> = (next) => setMailboxBackupExcluded(mailbox.id, next),
+  save: (excluded: boolean) => Promise<unknown>,
 ): Promise<boolean> {
   if (excluded) {
     const yes = await confirm({
@@ -23,15 +23,12 @@ export async function changeMailboxBackup(
     })
     if (!yes) return false
   }
-  try {
-    await save(excluded)
+  if (await wentThrough(save(excluded))) {
     toast.success(
       excluded
         ? `${mailbox.address} is left out of backups from now on.`
         : `${mailbox.address} is backed up again from the next backup on.`,
     )
-  } catch (error) {
-    toast.error(errorMessage(error))
   }
   await onChanged()
   return true
