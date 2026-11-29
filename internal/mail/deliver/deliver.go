@@ -645,5 +645,5 @@ func (d *Deliverer) calendarReply(ctx context.Context, m *Message, box *config.M
 	if cal == nil {
 		return
 	}
-	sched.HandleReply(ctx, d.opts.Store, m.Dir, box, cal, from, m.FromAligned, d.log)
+	sched.HandleReply(ctx, d.opts.Store, m.Dir, box, cal, from, m.FromAligned, d.opts.Now(), d.log)
 }

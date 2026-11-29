@@ -24,8 +24,9 @@ import (
 // all of the owner's calendars, so moving an event (PUT in the new
 // calendar, then DELETE in the old one) sends nothing.
 
-// maxChangeKeys bounds the table of changes per event.
-const maxChangeKeys = 100_000
+// maxChangeKeys bounds the events with recent changes kept per mailbox;
+// the oldest goes when a new one comes (a variable for tests).
+var maxChangeKeys = 1000
 
 // scheduling is what a PUT schedules: decided before the object is
 // stored, sent after.
@@ -40,6 +41,9 @@ type scheduling struct {
 	// data is what is stored instead of the request's body when the server
 	// changed the event; nil when it did not.
 	data []byte
+	// owner and uid name the event for the count of changes, recorded
+	// once the change is stored.
+	owner, uid string
 }
 
 // mayAs tells whether the signed-in mailbox may schedule as address from
@@ -65,31 +69,67 @@ func mayAs(rq *request, res *resource, from string) (ok bool, sender string) {
 	return false, ""
 }
 
-// countChange counts a change of an event that sends mail; false when the
-// event had MaxChanges such changes in the last ChangeWindow.
-func (h *Handler) countChange(owner, uid string) bool {
-	key := owner + "\x00" + uid
+// mayChange tells whether a change of an event may send mail: false when
+// the event had MaxChanges such changes in the last ChangeWindow. It counts
+// nothing; recordChange does, once the change is stored.
+func (h *Handler) mayChange(owner, uid string) bool {
 	now := h.opts.Now()
 	h.cmu.Lock()
 	defer h.cmu.Unlock()
-	list := slices.DeleteFunc(h.changes[key], func(t time.Time) bool { return now.Sub(t) >= sched.ChangeWindow })
-	if len(list) >= sched.MaxChanges {
-		h.changes[key] = list
-		return false
+	n := 0
+	for _, t := range h.changes[owner][uid] {
+		if now.Sub(t) < sched.ChangeWindow {
+			n++
+		}
 	}
-	if len(list) == 0 && len(h.changes) >= maxChangeKeys {
-		return false
+	return n < sched.MaxChanges
+}
+
+// recordChange counts a stored change of an event that sent mail. A
+// mailbox keeps at most maxChangeKeys events: expired ones go first, then
+// the one changed longest ago, so no mailbox can crowd out others or
+// itself.
+func (h *Handler) recordChange(owner, uid string) {
+	now := h.opts.Now()
+	h.cmu.Lock()
+	defer h.cmu.Unlock()
+	m := h.changes[owner]
+	if m == nil {
+		m = map[string][]time.Time{}
+		h.changes[owner] = m
 	}
-	h.changes[key] = append(list, now)
-	return true
+	if _, ok := m[uid]; !ok && len(m) >= maxChangeKeys {
+		pruneEvents(m, now)
+		for len(m) >= maxChangeKeys {
+			oldest, at := "", now
+			for k, list := range m {
+				if last := list[len(list)-1]; oldest == "" || last.Before(at) {
+					oldest, at = k, last
+				}
+			}
+			delete(m, oldest)
+		}
+	}
+	list := slices.DeleteFunc(m[uid], func(t time.Time) bool { return now.Sub(t) >= sched.ChangeWindow })
+	m[uid] = append(list, now)
+}
+
+// pruneEvents drops the events of one mailbox without a recent change.
+func pruneEvents(m map[string][]time.Time, now time.Time) {
+	for k, list := range m {
+		if len(list) == 0 || now.Sub(list[len(list)-1]) >= sched.ChangeWindow {
+			delete(m, k)
+		}
+	}
 }
 
 func (h *Handler) pruneChanges() {
 	now := h.opts.Now()
 	h.cmu.Lock()
-	for k, list := range h.changes {
-		if len(list) == 0 || now.Sub(list[len(list)-1]) >= sched.ChangeWindow {
-			delete(h.changes, k)
+	for owner, m := range h.changes {
+		pruneEvents(m, now)
+		if len(m) == 0 {
+			delete(h.changes, owner)
 		}
 	}
 	h.cmu.Unlock()
@@ -151,22 +191,35 @@ func (h *Handler) schedulePut(rq *request, res *resource, cal *ical.Calendar) (*
 	addrs := sched.Addresses(rq.dir, res.owner)
 	own := func(a string) bool { return slices.Contains(addrs, a) }
 	now := h.opts.Now()
+	// The server's own state (replies applied, attendees never invited)
+	// comes from the stored version, never from the program.
+	changed := sched.Reconcile(old, cal)
+	s := &scheduling{cur: cal, from: org, owner: res.owner.StorageID, uid: uid}
 	if !own(org) {
 		reply, me := sched.PlanAttendee(old, cal, own, now)
-		if reply == nil {
+		if reply != nil {
+			if ok, sender := mayAs(rq, res, me); !ok {
+				reply = nil
+			} else if !h.mayChange(res.owner.StorageID, uid) {
+				h.log.Info("mail: calendar reply not sent: too many changes of the event", "storage_id", res.owner.StorageID)
+				reply = nil
+			} else {
+				s.messages, s.from, s.sender = []sched.Outgoing{*reply}, me, sender
+			}
+		}
+		if changed {
+			s.data = sched.Encode(cal)
+		}
+		if s.data == nil && len(s.messages) == 0 {
 			return nil, nil
 		}
-		ok, sender := mayAs(rq, res, me)
-		if !ok {
-			return nil, nil
-		}
-		if !h.countChange(res.owner.StorageID, uid) {
-			h.log.Info("mail: calendar reply not sent: too many changes of the event", "storage_id", res.owner.StorageID)
-			return nil, nil
-		}
-		return &scheduling{cur: cal, messages: []sched.Outgoing{*reply}, from: me, sender: sender}, nil
+		return s, nil
 	}
 	if !sched.OrganizerSchedules(cal) {
+		if changed {
+			s.data = sched.Encode(cal)
+			return s, nil
+		}
 		return nil, nil
 	}
 	if len(sched.Attendees(cal)) > sched.MaxAttendees {
@@ -174,26 +227,30 @@ func (h *Handler) schedulePut(rq *request, res *resource, cal *ical.Calendar) (*
 	}
 	plan := sched.PlanOrganizer(old, cal, now)
 	recips := plan.Recipients()
-	s := &scheduling{organizer: true, cur: cal, from: org}
+	s.organizer = true
 	statuses := map[string]string{}
-	changed := false
 	ok, sender := mayAs(rq, res, org)
 	switch {
 	case len(recips) == 0:
-		changed = plan.Changes()
+		changed = plan.Changes() || changed
 		plan.Apply(cal)
 	case !ok:
 		// Someone the calendar is shared with changed it: nothing is
-		// sent in the owner's name.
+		// sent in the owner's name. Attendees they added count as never
+		// invited, so the owner's next change does not mail them either.
 		for _, a := range recips {
 			statuses[a] = sched.StatusNoScheduling
 		}
-	case !h.countChange(res.owner.StorageID, uid):
+		if len(plan.Added) > 0 {
+			sched.MarkNotInvited(cal, plan.Added)
+			changed = true
+		}
+	case !h.mayChange(res.owner.StorageID, uid):
 		for _, a := range recips {
 			statuses[a] = sched.StatusNotDelivered
 		}
 	default:
-		changed = plan.Changes()
+		changed = plan.Changes() || changed
 		plan.Apply(cal)
 		s.messages, s.sender = plan.Messages, sender
 		for _, a := range recips {
@@ -246,6 +303,7 @@ func (h *Handler) afterPut(rq *request, res *resource, s *scheduling, obj storag
 	if s == nil || len(s.messages) == 0 {
 		return obj, data
 	}
+	h.recordChange(s.owner, s.uid)
 	failed := h.send(rq, res, s.messages, s.from, s.sender)
 	if !s.organizer || len(failed) == 0 {
 		return obj, data
@@ -300,9 +358,10 @@ func (h *Handler) afterDelete(rq *request, res *resource, old *ical.Calendar) {
 	if !ok {
 		return
 	}
-	if !h.countChange(res.owner.StorageID, uid) {
+	if !h.mayChange(res.owner.StorageID, uid) {
 		h.log.Info("mail: calendar message not sent: too many changes of the event", "storage_id", res.owner.StorageID)
 		return
 	}
+	h.recordChange(res.owner.StorageID, uid)
 	h.send(rq, res, msgs, from, sender)
 }

@@ -23,10 +23,14 @@ type Outgoing struct {
 // Plan is what a change of an organiser's event sends.
 type Plan struct {
 	Messages []Outgoing
-	// raise is the SEQUENCE the stored event gets (0: unchanged), and
-	// force lists the attendees whose SCHEDULE-FORCE-SEND goes from it.
-	raise int
-	force bool
+	// Added are the attendees new in this change.
+	Added []string
+	// raise is the SEQUENCE the stored event gets (0: unchanged); force
+	// tells that SCHEDULE-FORCE-SEND goes from it, forced lists those
+	// sent to because of it.
+	raise  int
+	force  bool
+	forced []string
 }
 
 // Recipients are the addresses of all messages of the plan, once each.
@@ -56,20 +60,36 @@ func (p Plan) Apply(cur *ical.Calendar) {
 		list := c.Props[ical.PropAttendee]
 		for i := range list {
 			list[i].Params.Del(ParamForceSend)
+			if slices.Contains(p.forced, Address(list[i].Value)) {
+				list[i].Params.Del(paramNotInvited)
+			}
+		}
+	}
+}
+
+// MarkNotInvited marks attendees of cal as added without an invitation
+// (see paramNotInvited).
+func MarkNotInvited(cal *ical.Calendar, addrs []string) {
+	for _, c := range events(cal) {
+		list := c.Props[ical.PropAttendee]
+		for i := range list {
+			if slices.Contains(addrs, Address(list[i].Value)) {
+				list[i].Params.Set(paramNotInvited, "TRUE")
+			}
 		}
 	}
 }
 
 // Attendees are the attendees the server schedules for: every ATTENDEE of
 // any component with a mail address, not the organiser, without
-// SCHEDULE-AGENT=CLIENT or NONE, in order.
+// SCHEDULE-AGENT=CLIENT or NONE and not marked as never invited, in order.
 func Attendees(cal *ical.Calendar) []string {
 	org, _ := Organizer(cal)
 	var out []string
 	for _, c := range events(cal) {
 		for _, p := range c.Props.Values(ical.PropAttendee) {
 			a := Address(p.Value)
-			if a == "" || a == org || !serverAgent(&p) || slices.Contains(out, a) {
+			if a == "" || a == org || !serverAgent(&p) || p.Params.Get(paramNotInvited) != "" || slices.Contains(out, a) {
 				continue
 			}
 			out = append(out, a)
@@ -180,18 +200,20 @@ func PlanOrganizer(old, cur *ical.Calendar, now time.Time) Plan {
 			removed = append(removed, a)
 		}
 	}
+	org, _ := Organizer(cur)
 	for _, c := range events(cur) {
 		for _, at := range c.Props.Values(ical.PropAttendee) {
 			if at.Params.Get(ParamForceSend) != "" {
 				p.force = true
 				if strings.EqualFold(at.Params.Get(ParamForceSend), "REQUEST") {
-					if a := Address(at.Value); slices.Contains(all, a) && !slices.Contains(forced, a) {
+					if a := Address(at.Value); a != "" && a != org && serverAgent(&at) && !slices.Contains(forced, a) {
 						forced = append(forced, a)
 					}
 				}
 			}
 		}
 	}
+	p.Added, p.forced = added, forced
 	nowCancelled := Cancelled(cur) && (old == nil || !Cancelled(old))
 	everyone := old != nil && changedSignificantly(old, cur) || nowCancelled
 	if everyone && old != nil && maxSeq(cur) <= maxSeq(old) {
@@ -299,14 +321,15 @@ func PlanAttendee(old, cur *ical.Calendar, own func(string) bool, now time.Time)
 		replies = append(replies, replyComp(mc, me, "DECLINED"))
 	} else {
 		prev := map[string]string{}
-		oldMaster := ""
+		prevSeq := map[string]int{}
+		oldMaster, oldMasterSeq := "", 0
 		if old != nil {
 			for _, c := range events(old) {
 				if at := attendeeIn(c, me); at != nil {
 					k := davobj.RecurrenceKey(old, c)
-					prev[k] = partStat(at)
+					prev[k], prevSeq[k] = partStat(at), seqOf(c)
 					if k == "" {
-						oldMaster = partStat(at)
+						oldMaster, oldMasterSeq = partStat(at), seqOf(c)
 					}
 				}
 			}
@@ -318,13 +341,20 @@ func PlanAttendee(old, cur *ical.Calendar, own func(string) bool, now time.Time)
 			}
 			k := davobj.RecurrenceKey(cur, c)
 			before, ok := prev[k]
+			seq := prevSeq[k]
 			if !ok {
-				before = oldMaster
+				before, seq = oldMaster, oldMasterSeq
 			}
 			if before == "" {
 				before = "NEEDS-ACTION"
 			}
-			if ps := partStat(at); ps != before {
+			// NEEDS-ACTION answers nothing; a raised SEQUENCE is the
+			// organiser's update arriving (the program resets the answer),
+			// not the attendee answering.
+			if old != nil && seqOf(c) > seq {
+				continue
+			}
+			if ps := partStat(at); ps != before && ps != "NEEDS-ACTION" {
 				replies = append(replies, replyComp(c, me, ps))
 			}
 		}

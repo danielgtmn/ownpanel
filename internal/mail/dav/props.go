@@ -178,16 +178,10 @@ func reportSet(names ...xml.Name) string {
 	return b.String()
 }
 
-// userAddresses are the mailbox's own address and the aliases it may send
-// as.
+// userAddresses are the mailbox's calendar user addresses: its own address
+// and the aliases that lead to it alone (sched.Addresses), never a group.
 func userAddresses(rq *request, m *config.Mailbox) []string {
-	out := []string{m.Address}
-	for _, a := range rq.dir.Config().Aliases {
-		if a.Address != m.Address && rq.dir.MaySendAs(m, a.Address) {
-			out = append(out, a.Address)
-		}
-	}
-	return out
+	return sched.Addresses(rq.dir, m)
 }
 
 const httpDate = "Mon, 02 Jan 2006 15:04:05 GMT"

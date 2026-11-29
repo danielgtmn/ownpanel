@@ -291,10 +291,14 @@ func TestDiscovery(t *testing.T) {
 		t.Fatalf("homes %v %v", calHome, cardHome)
 	}
 	addrs := strings.Join(hrefs(mustProp(t, p, "calendar-user-address-set")), " ")
-	for _, want := range []string{"mailto:alice@example.org", "mailto:info@example.org", "mailto:team@example.org"} {
+	for _, want := range []string{"mailto:alice@example.org", "mailto:info@example.org"} {
 		if !strings.Contains(addrs, want) {
 			t.Fatalf("calendar-user-address-set %s lacks %s", addrs, want)
 		}
+	}
+	// A group that also reaches bob is not alice's own address (G5a).
+	if strings.Contains(addrs, "team@") {
+		t.Fatalf("group in %s", addrs)
 	}
 	if strings.Contains(addrs, "*@") {
 		t.Fatalf("catch-all in %s", addrs)

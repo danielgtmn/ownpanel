@@ -3,6 +3,7 @@ package sched
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,12 +23,53 @@ func ClampRange(start, end time.Time) (time.Time, time.Time) {
 	return start, end
 }
 
-// BusyIn returns the busy times of one calendar in [start, end).
-func BusyIn(ctx context.Context, st *storage.Store, c storage.DAVCollection, start, end time.Time) ([]davobj.Period, error) {
+// Budgets of one free/busy request, over all its recipients.
+const (
+	// BudgetObjects is how many events one request reads at most.
+	BudgetObjects = 20_000
+	// BudgetInstances is how many occurrences it computes at most.
+	BudgetInstances = 200_000
+)
+
+// ErrBudget: the request needs more work than its Budget allows.
+var ErrBudget = errors.New("too much to compute for these busy times")
+
+// Budget is what one free/busy request may still read and compute.
+type Budget struct{ Objects, Instances int }
+
+// NewBudget returns the budget of one request.
+func NewBudget() *Budget { return &Budget{Objects: BudgetObjects, Instances: BudgetInstances} }
+
+// attendance tells how one of the addresses own takes part in a component
+// (sched.Addresses of the calendar's owner): DECLINED is not busy,
+// NEEDS-ACTION and TENTATIVE are tentative.
+func attendance(own []string) func(c *ical.Component) (bool, bool) {
+	return func(c *ical.Component) (bool, bool) {
+		for _, p := range c.Props.Values(ical.PropAttendee) {
+			if !slices.Contains(own, Address(p.Value)) {
+				continue
+			}
+			switch partStat(&p) {
+			case "DECLINED":
+				return true, false
+			case "NEEDS-ACTION", "TENTATIVE":
+				return false, true
+			}
+			return false, false
+		}
+		return false, false
+	}
+}
+
+// BusyIn returns the busy times of one calendar in [start, end); own are
+// the calendar owner's addresses (Addresses). It fails with ErrBudget when
+// the budget b runs out.
+func BusyIn(ctx context.Context, st *storage.Store, c storage.DAVCollection, own []string, start, end time.Time, b *Budget) ([]davobj.Period, error) {
 	objs, err := st.DAVObjects(ctx, c, start.Unix(), end.Unix())
 	if err != nil {
 		return nil, err
 	}
+	opts := davobj.BusyOptions{Attendance: attendance(own), Budget: &b.Instances}
 	var out []davobj.Period
 	for _, o := range objs {
 		if err := ctx.Err(); err != nil {
@@ -36,6 +78,10 @@ func BusyIn(ctx context.Context, st *storage.Store, c storage.DAVCollection, sta
 		if o.Component != davobj.CompEvent {
 			continue
 		}
+		if b.Objects <= 0 {
+			return nil, ErrBudget
+		}
+		b.Objects--
 		data, err := st.ReadDAVObject(o)
 		if errors.Is(err, storage.ErrNoObject) {
 			continue
@@ -47,21 +93,26 @@ func BusyIn(ctx context.Context, st *storage.Store, c storage.DAVCollection, sta
 		if err != nil {
 			continue
 		}
-		out = append(out, davobj.BusyPeriods(cal, start, end)...)
+		p, ok := davobj.BusyPeriods(cal, start, end, opts)
+		if !ok {
+			return nil, ErrBudget
+		}
+		out = append(out, p...)
 	}
 	return out, nil
 }
 
-// Busy returns the busy times of all of a mailbox's own calendars in
+// Busy returns the busy times of all of mailbox m's own calendars in
 // [start, end), merged.
-func Busy(ctx context.Context, st *storage.Store, id string, start, end time.Time) ([]davobj.Period, error) {
-	colls, err := st.DAVCollections(ctx, id, davobj.Calendar)
+func Busy(ctx context.Context, st *storage.Store, dir *directory.Directory, m *config.Mailbox, start, end time.Time, b *Budget) ([]davobj.Period, error) {
+	colls, err := st.DAVCollections(ctx, m.StorageID, davobj.Calendar)
 	if err != nil {
 		return nil, err
 	}
+	own := Addresses(dir, m)
 	var all []davobj.Period
 	for _, c := range colls {
-		p, err := BusyIn(ctx, st, c, start, end)
+		p, err := BusyIn(ctx, st, c, own, start, end, b)
 		if err != nil {
 			return nil, err
 		}

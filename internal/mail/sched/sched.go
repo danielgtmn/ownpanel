@@ -68,7 +68,11 @@ const (
 	ParamForceSend      = "SCHEDULE-FORCE-SEND"
 	ParamPartStat       = "PARTSTAT"
 	paramReplyStamp     = "X-OWNPANEL-REPLY-STAMP"
-	paramPrefixOwn      = "X-OWNPANEL-"
+	// paramNotInvited marks an attendee added by someone who could not
+	// send in the organiser's name (a share holder): never mailed until the
+	// organiser sends to them on purpose (SCHEDULE-FORCE-SEND=REQUEST).
+	paramNotInvited = "X-OWNPANEL-NOT-INVITED"
+	paramPrefixOwn  = "X-OWNPANEL-"
 )
 
 const stampFormat = "20060102T150405Z"
@@ -89,11 +93,27 @@ func Address(v string) string {
 }
 
 // Addresses are the calendar user addresses of a mailbox: its own address
-// and the aliases it may send as (not the catch-all).
+// and the aliases that lead to it alone (not the catch-all, not a group
+// such as all@ that also reaches others: an invitation to a group is not
+// the member's own, and the member may not organise or answer as the
+// group).
 func Addresses(dir *directory.Directory, m *config.Mailbox) []string {
+	return addresses(dir, m, true)
+}
+
+// DirectoryAddresses are Addresses without the aliases hidden from the
+// directory (what others may find).
+func DirectoryAddresses(dir *directory.Directory, m *config.Mailbox) []string {
+	return addresses(dir, m, false)
+}
+
+func addresses(dir *directory.Directory, m *config.Mailbox, hidden bool) []string {
 	out := []string{m.Address}
 	for _, a := range dir.Config().Aliases {
-		if a.Address != m.Address && dir.MaySendAs(m, a.Address) {
+		if a.Address == m.Address || !hidden && a.HideFromDirectory {
+			continue
+		}
+		if b := mailboxOf(dir, a.Address); b != nil && b.StorageID == m.StorageID {
 			out = append(out, a.Address)
 		}
 	}

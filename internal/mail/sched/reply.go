@@ -34,7 +34,10 @@ import (
 // whose SEQUENCE is lower than the stored one's, or whose DTSTAMP is older
 // than the last reply applied for the attendee, changes nothing. Only the
 // attendee's PARTSTAT and SCHEDULE-STATUS change.
-func ApplyReply(stored, reply *ical.Calendar, from string) bool {
+//
+// A reply without a DTSTAMP that can be read, or one more than a day in
+// the future (now), changes nothing either.
+func ApplyReply(stored, reply *ical.Calendar, from string, now time.Time) bool {
 	if !strings.EqualFold(propText(reply.Component, ical.PropMethod), MethodReply) || UID(reply) == "" || UID(reply) != UID(stored) {
 		return false
 	}
@@ -66,21 +69,22 @@ func ApplyReply(stored, reply *ical.Calendar, from string) bool {
 		if !tokenRe.MatchString(ps) {
 			continue
 		}
-		stamp := ""
-		if p := rc.Props.Get(ical.PropDateTimeStamp); p != nil {
-			if t, err := time.Parse(stampFormat, strings.TrimSpace(p.Value)); err == nil {
-				stamp = t.UTC().Format(stampFormat)
-			}
-		}
-		if last := at.Params.Get(paramReplyStamp); last != "" && stamp != "" && stamp < last {
+		p := rc.Props.Get(ical.PropDateTimeStamp)
+		if p == nil {
 			continue
 		}
-		if partStat(at) != ps || at.Params.Get(ParamScheduleStatus) != StatusSuccess || stamp != "" && at.Params.Get(paramReplyStamp) != stamp {
+		t, err := time.Parse(stampFormat, strings.TrimSpace(p.Value))
+		if err != nil || t.After(now.Add(24*time.Hour)) {
+			continue
+		}
+		stamp := t.UTC().Format(stampFormat)
+		if last := at.Params.Get(paramReplyStamp); last != "" && stamp < last {
+			continue
+		}
+		if partStat(at) != ps || at.Params.Get(ParamScheduleStatus) != StatusSuccess || at.Params.Get(paramReplyStamp) != stamp {
 			at.Params.Set(ParamPartStat, ps)
 			at.Params.Set(ParamScheduleStatus, StatusSuccess)
-			if stamp != "" {
-				at.Params.Set(paramReplyStamp, stamp)
-			}
+			at.Params.Set(paramReplyStamp, stamp)
 			changed = true
 		}
 	}
@@ -196,7 +200,7 @@ func (s *stripSpace) Read(p []byte) (int, error) {
 // message is From-aligned (aligned: SPF or DKIM passed for exactly the
 // From domain, or it came from a mailbox here). Nothing else changes; the
 // message itself is delivered as any other.
-func HandleReply(ctx context.Context, st *storage.Store, dir *directory.Directory, box *config.Mailbox, cal *ical.Calendar, from string, aligned bool, log *slog.Logger) {
+func HandleReply(ctx context.Context, st *storage.Store, dir *directory.Directory, box *config.Mailbox, cal *ical.Calendar, from string, aligned bool, now time.Time, log *slog.Logger) {
 	if !aligned || cal == nil || from == "" {
 		return
 	}
@@ -212,7 +216,7 @@ func HandleReply(ctx context.Context, st *storage.Store, dir *directory.Director
 	}
 	for _, o := range objs {
 		for try := 0; try < 2; try++ {
-			err := applyTo(ctx, st, o, cal, from, own)
+			err := applyTo(ctx, st, o, cal, from, own, now)
 			if !errors.Is(err, storage.ErrPrecondition) {
 				if err != nil {
 					log.Error("mail: reply to an invitation", "storage_id", box.StorageID, "err", err)
@@ -237,7 +241,7 @@ func HandleReply(ctx context.Context, st *storage.Store, dir *directory.Director
 	}
 }
 
-func applyTo(ctx context.Context, st *storage.Store, o storage.DAVObject, reply *ical.Calendar, from string, own []string) error {
+func applyTo(ctx context.Context, st *storage.Store, o storage.DAVObject, reply *ical.Calendar, from string, own []string, now time.Time) error {
 	data, err := st.ReadDAVObject(o)
 	if errors.Is(err, storage.ErrNoObject) {
 		return nil
@@ -252,7 +256,7 @@ func applyTo(ctx context.Context, st *storage.Store, o storage.DAVObject, reply 
 	if org, _ := Organizer(stored); org == "" || !slices.Contains(own, org) {
 		return nil
 	}
-	if !ApplyReply(stored, reply, from) {
+	if !ApplyReply(stored, reply, from, now) {
 		return nil
 	}
 	out := Encode(stored)

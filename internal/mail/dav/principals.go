@@ -107,7 +107,7 @@ func (h *Handler) principalSearch(w http.ResponseWriter, pc *propCtx, root *node
 		if o, ok := rq.dir.OrganisationOf(m.StorageID); !ok || o != org || hidden(m) {
 			continue
 		}
-		addrs := sched.Addresses(rq.dir, m)
+		addrs := sched.DirectoryAddresses(rq.dir, m)
 		ok := !anyOf
 		for _, t := range terms {
 			hit := false

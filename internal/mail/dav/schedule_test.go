@@ -240,7 +240,141 @@ func TestShareHolderSchedulesNothing(t *testing.T) {
 	if q := e.queued(); len(q) != 0 {
 		t.Fatalf("a share holder sent in the owner's name: %d", len(q))
 	}
-	mustContain(t, unfold(e.as("GET", calPath+"s.ics", nil, "").body), "SCHEDULE-STATUS=5.3:mailto:friend@remote.test")
+	got := e.as("GET", calPath+"s.ics", nil, "").body
+	mustContain(t, unfold(got), "SCHEDULE-STATUS=5.3;X-OWNPANEL-NOT-INVITED=TRUE:mailto:friend@remote.test")
+	// The owner's next change asks everybody again, but not the attendee
+	// the share holder added: never invited by the owner.
+	expect(t, e.as("PUT", calPath+"s.ics", putHdr, strings.Replace(got, "SUMMARY:Shared", "SUMMARY:Shared, moved", 1)), http.StatusNoContent)
+	if q := e.queued(); len(q) != 0 {
+		t.Fatalf("the owner's change mailed someone a share holder added: %d", len(q))
+	}
+	// The program cannot set the mark itself: an attendee the owner adds
+	// with it is invited.
+	ev := invite("share-2", "Own", strings.Replace(withFriend, "ATTENDEE;", "ATTENDEE;X-OWNPANEL-NOT-INVITED=TRUE;", 1))
+	expect(t, e.as("PUT", calPath+"own.ics", putHdr, ev), http.StatusCreated)
+	if q := e.queued(); len(q) != 1 {
+		t.Fatalf("a mark set by the program kept an invitation back: %d", len(q))
+	}
+	if strings.Contains(e.as("GET", calPath+"own.ics", nil, "").body, "NOT-INVITED") {
+		t.Error("the program's mark was stored")
+	}
+}
+
+func TestFailedChangesNotCounted(t *testing.T) {
+	e := schedEnv(t, nil)
+	path := calPath + "c.ics"
+	for i := 0; i < 10; i++ {
+		r := e.as("PUT", path, map[string]string{"Content-Type": icalType, "If-Match": `"bogus"`}, invite("cnt-1", "Counted", withFriend))
+		expect(t, r, http.StatusPreconditionFailed)
+	}
+	expect(t, e.as("PUT", path, putHdr, invite("cnt-1", "Counted", withFriend)), http.StatusCreated)
+	if q := e.queued(); len(q) != 1 {
+		t.Fatalf("failed changes counted: %d queued", len(q))
+	}
+	// A full table makes room instead of refusing.
+	old := maxChangeKeys
+	maxChangeKeys = 2
+	defer func() { maxChangeKeys = old }()
+	for i := 0; i < 4; i++ {
+		expect(t, e.as("PUT", calPath+fmt.Sprintf("k%d.ics", i), putHdr, invite(fmt.Sprintf("key-%d", i), "Many", withFriend)), http.StatusCreated)
+	}
+	if q := e.queued(); len(q) != 5 {
+		t.Fatalf("a full table refused: %d queued", len(q))
+	}
+}
+
+func TestStalePutKeepsReplies(t *testing.T) {
+	e := schedEnv(t, nil)
+	path := calPath + "stale.ics"
+	expect(t, e.as("PUT", path, putHdr, invite("plan-2", "Planning", withFriend)), http.StatusCreated)
+	read := e.as("GET", path, nil, "")
+	tag := read.hdr.Get("Schedule-Tag")
+	dl := deliver.New(deliver.Options{Store: e.srv.Store()})
+	m, _ := e.srv.Directory().Mailbox(alice)
+	msg := replyMail(friend, friend, "ACCEPTED", 0, stampAgo(time.Hour))
+	if err := dl.Deliver(context.Background(), &deliver.Message{Dir: e.srv.Directory(), Size: int64(len(msg)), FromAligned: true,
+		Open: func() (io.Reader, error) { return strings.NewReader(msg), nil }}, deliver.Recipient{Mailbox: m, Rcpt: alice}); err != nil {
+		t.Fatal(err)
+	}
+	// The program writes what it read before the reply, with a description
+	// added; its Schedule-Tag still matches.
+	r := e.as("PUT", path, map[string]string{"Content-Type": icalType, "If-Schedule-Tag-Match": tag},
+		strings.Replace(read.body, "SUMMARY:Planning", "SUMMARY:Planning\r\nDESCRIPTION:Agenda", 1))
+	expect(t, r, http.StatusNoContent)
+	if r.hdr.Get("ETag") != "" {
+		t.Error("ETag although the server merged")
+	}
+	got := unfold(e.as("GET", path, nil, "").body)
+	mustContain(t, got, "PARTSTAT=ACCEPTED;RSVP=TRUE;SCHEDULE-STATUS=2.0;X-OWNPANEL-REPLY-STAMP=", "DESCRIPTION:Agenda")
+}
+
+func TestGroupAddresses(t *testing.T) {
+	e := schedEnv(t, func(c *config.Config) {
+		c.Aliases = append(slices.Clone(c.Aliases), config.Alias{Address: "secret@example.org", Targets: []string{alice}, HideFromDirectory: true})
+	})
+	// Invited through the group team@ (alice and bob) listed first: the
+	// answer comes from alice's own address, not the group's.
+	ev := strings.Replace(outsideInvitation("ACCEPTED", ""), "ATTENDEE;PARTSTAT=ACCEPTED:mailto:alice@example.org",
+		"ATTENDEE;PARTSTAT=ACCEPTED:mailto:team@example.org\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:alice@example.org", 1)
+	expect(t, e.as("PUT", calPath+"g.ics", putHdr, ev), http.StatusCreated)
+	q := e.queued()
+	if len(q) != 1 || !strings.Contains(q[0].data, "From: \"Alice Example\" <alice@example.org>") {
+		t.Fatalf("queued %+v", q)
+	}
+	// Only invited through the group: not alice's own invitation.
+	only := strings.Replace(outsideInvitation("ACCEPTED", ""), "mailto:alice@example.org", "mailto:team@example.org", 1)
+	expect(t, e.as("PUT", calPath+"g2.ics", putHdr, strings.Replace(only, "UID:theirs-1", "UID:theirs-2", 1)), http.StatusCreated)
+	// The group as organiser: nobody is mailed in its name.
+	org := strings.Replace(invite("grp-1", "Team", withFriend), "ORGANIZER;CN=Alice:mailto:alice@example.org", "ORGANIZER:mailto:team@example.org", 1)
+	expect(t, e.as("PUT", calPath+"g3.ics", putHdr, org), http.StatusCreated)
+	if q := e.queued(); len(q) != 1 {
+		t.Fatalf("sent as or for a group: %d queued", len(q))
+	}
+	// Nor may alice ask for busy times as the group.
+	expect(t, e.as("POST", outCal, map[string]string{"Content-Type": icalType}, freeBusyRequest("team@example.org", bob)), http.StatusForbidden, "originator-allowed")
+	// The hidden alias leads to alice but cannot be found.
+	body := `<d:principal-property-search xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" test="anyof">` +
+		`<d:property-search><d:prop><c:calendar-user-address-set/></d:prop><d:match match-type="starts-with">%s</d:match></d:property-search>` +
+		`<d:prop><c:calendar-user-address-set/></d:prop></d:principal-property-search>`
+	r := e.do("REPORT", "/dav/principals/", bob, bobPW, map[string]string{"Depth": "0"}, fmt.Sprintf(body, "secret"))
+	if strings.Contains(r.body, "alice@") {
+		t.Fatalf("found by a hidden alias:\n%s", r.body)
+	}
+	r = e.do("REPORT", "/dav/principals/", bob, bobPW, map[string]string{"Depth": "0"}, fmt.Sprintf(body, "ali"))
+	if !strings.Contains(r.body, "mailto:alice@example.org") || strings.Contains(r.body, "secret@") || strings.Contains(r.body, "team@") {
+		t.Fatalf("search result:\n%s", r.body)
+	}
+}
+
+func TestFreeBusyLimits(t *testing.T) {
+	e := schedEnv(t, nil)
+	fb := map[string]string{"Content-Type": icalType}
+	// Bob declined one event and has not answered another.
+	decl := outsideInvitation("DECLINED", "")
+	decl = strings.ReplaceAll(decl, "alice@example.org", bob)
+	expect(t, e.bob("PUT", bobCalHome+"calendar/d.ics", putHdr, decl), http.StatusCreated)
+	open := strings.Replace(strings.ReplaceAll(outsideInvitation("NEEDS-ACTION", ""), "alice@example.org", bob), "UID:theirs-1", "UID:theirs-3", 1)
+	open = strings.Replace(strings.Replace(open, "T090000Z", "T140000Z", 1), "T100000Z", "T150000Z", 1)
+	expect(t, e.bob("PUT", bobCalHome+"calendar/o.ics", putHdr, open), http.StatusCreated)
+	r := e.as("POST", outCal, fb, freeBusyRequest(alice, bob, "Bob@Example.org", bob))
+	expect(t, r, http.StatusOK)
+	if n := strings.Count(r.body, "<c:response>"); n != 1 {
+		t.Fatalf("%d answers for one person", n)
+	}
+	if strings.Contains(r.body, "FBTYPE=BUSY:20261210T090000Z") || !strings.Contains(r.body, "FBTYPE=BUSY-TENTATIVE:20261210T140000Z/20261210T150000Z") {
+		t.Fatalf("declined or unanswered events:\n%s", r.body)
+	}
+	// Questions are limited per mailbox.
+	n := 1
+	for ; n <= PostLimit; n++ {
+		r = e.as("POST", outCal, fb, freeBusyRequest(alice, bob))
+		if r.code == http.StatusTooManyRequests {
+			break
+		}
+	}
+	if n != PostLimit {
+		t.Fatalf("limited after %d questions", n)
+	}
 }
 
 func TestTeamCalendarOnBehalf(t *testing.T) {
@@ -300,6 +434,8 @@ func replyMail(from, attendee, partstat string, seq int, stamp string) string {
 		"--b1\r\nContent-Type: text/calendar; method=REPLY; charset=utf-8\r\n\r\n" + cal + "--b1--\r\n"
 }
 
+func stampAgo(d time.Duration) string { return time.Now().Add(-d).UTC().Format("20060102T150405Z") }
+
 func TestIncomingReply(t *testing.T) {
 	e := schedEnv(t, nil)
 	path := calPath + "plan2.ics"
@@ -331,16 +467,16 @@ func TestIncomingReply(t *testing.T) {
 		return ""
 	}
 	// Not From-aligned: changes nothing, but is delivered.
-	deliverIt(replyMail(friend, friend, "ACCEPTED", 0, "20261202T000000Z"), false)
+	deliverIt(replyMail(friend, friend, "ACCEPTED", 0, stampAgo(48*time.Hour)), false)
 	if strings.Contains(partstat(), "ACCEPTED") {
 		t.Fatal("an unaligned reply changed the event")
 	}
 	// From someone else than the attendee in it (forged).
-	deliverIt(replyMail("eve@remote.test", friend, "ACCEPTED", 0, "20261202T000000Z"), true)
+	deliverIt(replyMail("eve@remote.test", friend, "ACCEPTED", 0, stampAgo(48*time.Hour)), true)
 	if strings.Contains(partstat(), "ACCEPTED") {
 		t.Fatal("a forged reply changed the event")
 	}
-	deliverIt(replyMail(friend, friend, "ACCEPTED", 0, "20261202T000000Z"), true)
+	deliverIt(replyMail(friend, friend, "ACCEPTED", 0, stampAgo(48*time.Hour)), true)
 	if l := partstat(); !strings.Contains(l, "PARTSTAT=ACCEPTED") || !strings.Contains(l, "SCHEDULE-STATUS=2.0") {
 		t.Fatalf("reply not applied: %s", l)
 	}
@@ -348,7 +484,7 @@ func TestIncomingReply(t *testing.T) {
 		t.Errorf("a reply changed the Schedule-Tag: %s, was %s", got, tag)
 	}
 	// An older reply after it changes nothing.
-	deliverIt(replyMail(friend, friend, "DECLINED", 0, "20261201T000000Z"), true)
+	deliverIt(replyMail(friend, friend, "DECLINED", 0, stampAgo(72*time.Hour)), true)
 	if !strings.Contains(partstat(), "PARTSTAT=ACCEPTED") {
 		t.Fatal("an older reply was applied")
 	}

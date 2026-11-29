@@ -1131,6 +1131,13 @@ support.
   `free-busy-query`), `principals.go` (search), `davobj/freebusy.go`
   (expansion of busy times, `EncodeCalendar`). `dav.Backend` gained
   `Sender() *submission.Pipeline` (`server.Server` has it since G7b).
+- **Calendar user addresses** (`sched.Addresses`, also
+  `calendar-user-address-set`): the mailbox's address and the aliases that
+  lead to it alone, never a group such as `all@` that also reaches others
+  (G4a listed every alias the mailbox may send as). They decide who
+  organises, which attendee is the mailbox, who may be the originator of a
+  free/busy question, and whose events a reply may change; an invitation
+  to a group is not the member's own.
 - **Announced:** the DAV header has `calendar-auto-schedule`; principals
   have `schedule-inbox-URL` and `schedule-outbox-URL`. **Deviation in
   naming:** the boxes are `/dav/calendars/<address>/~inbox/` and `~outbox/`
@@ -1147,6 +1154,15 @@ support.
   `If-Schedule-Tag-Match` on PUT and DELETE answers `412` when it does not
   match (also for objects without a tag), checked again in the write
   transaction. A PUT whose data the server changed answers without ETag.
+- **Merging (RFC 6638 §3.2.10, `sched.Reconcile`):** every PUT of an event
+  with an ORGANIZER takes the server's own attendee parameters
+  (`X-OWNPANEL-…`) from the stored version only; ones a program sets are
+  dropped. When an attendee's reply was applied after the program last
+  read the event (the reply stamp it sends differs from the stored one),
+  that attendee's PARTSTAT and SCHEDULE-STATUS stay the stored ones, so a
+  program writing an older copy (its Schedule-Tag still matches) does not
+  undo replies; a change that reschedules the event takes the program's
+  values.
 - **Organiser side:** compared with the object at the URL, else the
   owner's object of the same UID in another calendar (a move sends nothing:
   PUT in the new calendar, then DELETE in the old one; a program that
@@ -1167,15 +1183,28 @@ support.
   quoted-printable text, the calendar base64), without VALARMs, the
   scheduling parameters and the server's own; the Received field says
   `with HTTPS (calendar)`.
+- **Writes by others:** attendees a share holder adds get `5.3` and a mark
+  `X-OWNPANEL-NOT-INVITED`: they count as never invited, so the owner's
+  later changes (also rescheduling, cancelling, deleting) do not mail them
+  either. The owner invites them on purpose with
+  `SCHEDULE-FORCE-SEND=REQUEST` (which removes the mark), or by removing
+  and adding them again. Chosen as the safer of the two: nobody gets mail
+  in the owner's name about an attendee only someone else added.
 - **Attendee side:** a new object with the attendee's PARTSTAT other than
   NEEDS-ACTION also replies (that is how programs store an accepted
-  invitation). Replies cover only the components whose PARTSTAT changed.
-  The attendee's copy is not changed (no SCHEDULE-STATUS on it).
+  invitation). Replies cover only the components whose PARTSTAT changed;
+  a change back to NEEDS-ACTION and a change that comes with a raised
+  SEQUENCE (the organiser's update arriving) send nothing. The attendee's
+  copy is not changed (no SCHEDULE-STATUS on it).
 - **Limits:** more than 100 attendees refuses the PUT with `403
   max-attendees-per-instance` (announced as a calendar property). The 5
   changes per event per minute count only changes that send, per owner and
   UID in memory (a restart forgets them); further ones are stored with
   `5.1` and send nothing (attendee replies are then dropped and logged).
+  A change is counted only once it is stored (a PUT refused with `412`
+  counts nothing); each mailbox keeps at most 1000 events, expired ones
+  and then the one changed longest ago go first, so the table never
+  refuses and no mailbox affects another.
 - **Incoming replies** are applied in `deliver` once the message is stored
   (`Pending.Finish`), for every recipient mailbox. `FromAligned` is set by
   `smtpd` (exactly one From domain, SPF of exactly that domain, not HELO,
@@ -1183,14 +1212,25 @@ support.
   restricted groups) and by the submission pipeline. **Deviation:** the
   DTSTAMP of the last reply applied is kept per attendee in a parameter
   `X-OWNPANEL-REPLY-STAMP` of the ATTENDEE (visible to programs, never
-  sent). A reply for an occurrence changes only an override that exists; no
-  override is created. Messages over 4 MB are not looked at.
+  sent, never taken from them). A reply without a DTSTAMP that can be read,
+  or one more than a day ahead, changes nothing. A reply for an occurrence
+  changes only an override that exists; no override is created. Messages
+  over 4 MB are not looked at.
 - **Free/busy:** a recipient is a personal mailbox of the asker's
   organisation, by its address or an alias that leads to it alone;
   everything else answers `3.7`, a person who turned it off `3.8`. All of
   the person's own calendars count (not those shared with them). VEVENTs
   only; rules not expanded (sub-daily with BY-parts) and floating times
-  read as UTC; tentative events give `BUSY-TENTATIVE`. **Deviation:** a
+  read as UTC; tentative events give `BUSY-TENTATIVE`. Events the person
+  (one of their calendar user addresses) declined are not busy; not yet
+  answered or tentatively accepted ones are `BUSY-TENTATIVE`. Each address
+  is answered once and each person's times computed once per request; one
+  request reads at most 20 000 events and computes at most 200 000
+  occurrences in all (a person beyond that answers `5.1`, a
+  `free-busy-query` beyond it `507`). Recurrences are still expanded from
+  their start (the library cannot start at the range), bounded by that
+  budget and the 20 000 occurrences per rule. At most 60 questions per
+  mailbox in 5 minutes (`429`). **Deviation:** a
   longer range is cut to one year instead of refused; more than 100
   recipients answers `403` with `recipient-limit`. `free-busy-query` works
   on every calendar the mailbox may read (own, shared, team); the person's
@@ -1202,8 +1242,9 @@ support.
   resource) or a principal: `displayname`, `calendar-user-address-set` and
   `CS:email-address-set`, `anyof`/`allof`, `starts-with` (also per word),
   `equals` or contains, at most 50 results, mailboxes (personal and shared)
-  of the organisation not hidden from the directory. Results carry only
-  name, addresses, user type and principal URL. **Deviation:** those
+  of the organisation not hidden from the directory. Aliases hidden from
+  the directory are neither searched nor shown. Results carry only name,
+  addresses, user type and principal URL. **Deviation:** those
   principal URLs still answer `404` to others.
 - **Not tested:** real calendar programs (Apple Calendar, Thunderbird,
   DAVx5), delivery of the invitations to real outside servers and replies

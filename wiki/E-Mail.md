@@ -438,7 +438,9 @@ Things to know:
   whole calendar, importing a file or a restore never send anything.
 - Someone you shared a calendar with can change your events, but no
   invitations go out in your name; the people concerned are marked as "not
-  sent" in the event. In a team calendar of a shared mailbox, people who may
+  sent" in the event. People they add are not mailed by your later changes
+  either, until you send them the invitation on purpose (or remove and add
+  them again). In a team calendar of a shared mailbox, people who may
   send as or on behalf of it send its invitations.
 - At most 100 people per event; an event that changes more than 5 times in a
   minute, or a change past your sending limit, is saved but its invitations
@@ -451,7 +453,11 @@ can show when they are busy — only the times, never what they are doing.
 On the mailbox's own page, **Others in my organisation can see when I'm
 busy** (on by default) turns this off for you. People outside your
 organisation never see your busy times. Events marked as free or cancelled
-don't count.
+and invitations you declined don't count; ones you haven't answered or
+accepted tentatively show as maybe busy.
+
+Invitations sent to a group address you belong to (such as all@) are not
+treated as your own: answer them from your own address.
 
 **Finding people:** programs that search the directory when you type a name
 (Apple Calendar, for example) find the mailboxes of your organisation.

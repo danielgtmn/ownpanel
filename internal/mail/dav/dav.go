@@ -66,6 +66,9 @@ const (
 	// RateLimit requests per mailbox per RateWindow.
 	RateLimit  = 3000
 	RateWindow = 5 * time.Minute
+	// PostLimit free/busy questions (POST to the outbox) per mailbox per
+	// RateWindow: each one may read the calendars of 100 people.
+	PostLimit = 60
 	// maxRateEntries bounds the table of request counts.
 	maxRateEntries = 100_000
 	pruneEvery     = time.Hour
@@ -103,6 +106,8 @@ type Handler struct {
 
 	rmu   sync.Mutex
 	rates map[string]*rateWindow
+	// posts count free/busy questions per mailbox (PostLimit).
+	posts map[string]*rateWindow
 
 	// lastExpansions is how many recurrences the last calendar query
 	// expanded (tests).
@@ -112,9 +117,10 @@ type Handler struct {
 	dirFor   *directory.Directory
 	dirCache map[string]*dirBook
 
-	// changes are the recent changes per event that sent mail (G5a).
+	// changes are the recent changes that sent mail, per owner (storage
+	// id) and event UID (G5a).
 	cmu     sync.Mutex
-	changes map[string][]time.Time
+	changes map[string]map[string][]time.Time
 }
 
 type rateWindow struct {
@@ -134,7 +140,7 @@ func New(opts Options) *Handler {
 		opts.Now = time.Now
 	}
 	return &Handler{opts: opts, log: opts.Logger, rates: map[string]*rateWindow{}, dirCache: map[string]*dirBook{},
-		changes: map[string][]time.Time{}}
+		changes: map[string]map[string][]time.Time{}, posts: map[string]*rateWindow{}}
 }
 
 // Run prunes old deletions and request counts now and then until ctx
@@ -165,24 +171,39 @@ func (h *Handler) Prune(ctx context.Context) {
 			delete(h.rates, k)
 		}
 	}
+	for k, w := range h.posts {
+		if now.Sub(w.start) >= RateWindow {
+			delete(h.posts, k)
+		}
+	}
 	h.rmu.Unlock()
 	h.pruneChanges()
 }
 
 // allow counts a request of a mailbox; false when over RateLimit.
 func (h *Handler) allow(storageID string) bool {
+	return h.count(h.rates, storageID, RateLimit)
+}
+
+// allowPost counts a free/busy question of a mailbox; false when over
+// PostLimit.
+func (h *Handler) allowPost(storageID string) bool {
+	return h.count(h.posts, storageID, PostLimit)
+}
+
+func (h *Handler) count(rates map[string]*rateWindow, storageID string, limit int) bool {
 	now := h.opts.Now()
 	h.rmu.Lock()
 	defer h.rmu.Unlock()
-	w := h.rates[storageID]
+	w := rates[storageID]
 	if w == nil || now.Sub(w.start) >= RateWindow {
-		if w == nil && len(h.rates) >= maxRateEntries {
+		if w == nil && len(rates) >= maxRateEntries {
 			return false
 		}
 		w = &rateWindow{start: now}
-		h.rates[storageID] = w
+		rates[storageID] = w
 	}
-	if w.n >= RateLimit {
+	if w.n >= limit {
 		return false
 	}
 	w.n++

@@ -20,14 +20,28 @@ type Period struct {
 	Tentative bool
 }
 
+// BusyOptions are what BusyPeriods needs besides the calendar.
+type BusyOptions struct {
+	// Attendance tells how the calendar's owner takes part in an event
+	// component: declined events are not busy, tentative ones (also those
+	// not answered yet) are BUSY-TENTATIVE. nil: as organiser.
+	Attendance func(c *ical.Component) (declined, tentative bool)
+	// Budget is how many occurrences may still be computed, over all
+	// objects of one request; BusyPeriods counts it down and stops at 0.
+	// nil: no budget beyond MaxInstances per rule.
+	Budget *int
+}
+
 // BusyPeriods returns the busy times of the events of a calendar object
 // that overlap [qs, qe): events that are neither TRANSP:TRANSPARENT nor
-// STATUS:CANCELLED, with their recurrences expanded within the bounds of
-// the index (MaxInstances occurrences, horizonYears). Overridden
-// occurrences count as their override says. Tasks, events without length
-// and rules that are not expanded (unsafeRule) give no busy time. Times
-// are in UTC; floating times are read as UTC.
-func BusyPeriods(cal *ical.Calendar, qs, qe time.Time) []Period {
+// STATUS:CANCELLED nor declined by the owner, with their recurrences
+// expanded within the bounds of the index (MaxInstances occurrences,
+// horizonYears). Overridden occurrences count as their override says.
+// Tasks, events without length and rules that are not expanded
+// (unsafeRule) give no busy time. Times are in UTC; floating times are
+// read as UTC. ok is false when the budget ran out (the periods are then
+// incomplete).
+func BusyPeriods(cal *ical.Calendar, qs, qe time.Time, o BusyOptions) (out []Period, ok bool) {
 	tz := newTZ(cal)
 	overridden := map[int64]bool{}
 	for _, c := range cal.Children {
@@ -40,7 +54,16 @@ func BusyPeriods(cal *ical.Calendar, qs, qe time.Time) []Period {
 			}
 		}
 	}
-	var out []Period
+	spend := func() bool {
+		if o.Budget == nil {
+			return true
+		}
+		if *o.Budget <= 0 {
+			return false
+		}
+		*o.Budget--
+		return true
+	}
 	add := func(s, e time.Time, tentative bool) {
 		if !e.After(s) || !s.Before(qe) || !e.After(qs) {
 			return
@@ -59,20 +82,33 @@ func BusyPeriods(cal *ical.Calendar, qs, qe time.Time) []Period {
 			continue
 		}
 		tentative := status == "TENTATIVE"
+		if o.Attendance != nil {
+			declined, tent := o.Attendance(c)
+			if declined {
+				continue
+			}
+			tentative = tentative || tent
+		}
 		t, err := timingOf(c, tz)
 		if err != nil || t.open || t.unexpanded {
 			continue
 		}
 		if t.recur == nil {
+			if !spend() {
+				return out, false
+			}
 			add(t.start, t.end, tentative)
 			continue
 		}
 		d := t.duration()
 		next := t.recur.Iterator()
 		for n := 0; n <= MaxInstances; n++ {
-			v, ok := next()
-			if !ok || !v.Before(qe) {
+			v, more := next()
+			if !more || !v.Before(qe) {
 				break
+			}
+			if !spend() {
+				return out, false
 			}
 			if overridden[v.Unix()] {
 				continue
@@ -80,7 +116,7 @@ func BusyPeriods(cal *ical.Calendar, qs, qe time.Time) []Period {
 			add(v, v.Add(d), tentative)
 		}
 	}
-	return out
+	return out, true
 }
 
 func propValue(c *ical.Component, name string) string {

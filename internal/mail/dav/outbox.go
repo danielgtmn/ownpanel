@@ -2,9 +2,11 @@ package dav
 
 import (
 	"encoding/xml"
+	"errors"
 	"mime"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -100,6 +102,11 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request, rq *request, res 
 		http.Error(w, "Only the scheduling outbox takes POST.", http.StatusMethodNotAllowed)
 		return
 	}
+	if !h.allowPost(rq.user.StorageID) {
+		w.Header().Set("Retry-After", strconv.Itoa(int(RateWindow/time.Second)))
+		http.Error(w, "Too many questions for busy times. Wait a few minutes.", http.StatusTooManyRequests)
+		return
+	}
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != davobj.CalendarType {
 		writeError(w, http.StatusUnsupportedMediaType, cn("supported-calendar-data"), "")
 		return
@@ -162,6 +169,10 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request, rq *request, res 
 		uid = ""
 	}
 	now := h.opts.Now()
+	budget := sched.NewBudget()
+	// Busy times once per mailbox, each address answered once.
+	busy := map[string][]davobj.Period{}
+	seen := map[string]bool{}
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="utf-8"?>` + "\n" + `<c:schedule-response xmlns:d="DAV:" xmlns:c="` + nsCal + `">`)
 	for i := range recips {
@@ -170,6 +181,14 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request, rq *request, res 
 		}
 		rp := &recips[i]
 		addr := sched.Address(rp.Value)
+		key := addr
+		if key == "" {
+			key = strings.ToLower(strings.TrimSpace(rp.Value))
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
 		t, err := sched.ResolveFreeBusy(rq.ctx, rq.st, rq.dir, rq.user, addr)
 		if err != nil {
 			h.fail(w, err)
@@ -183,13 +202,28 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request, rq *request, res 
 			}
 			inner += elem(cn("request-status"), escText(t.Status+";"+why))
 		} else {
-			periods, err := sched.Busy(rq.ctx, rq.st, t.Mailbox.StorageID, start, end)
-			if err != nil {
-				h.fail(w, err)
-				return
+			periods, done := busy[t.Mailbox.StorageID]
+			if !done {
+				periods, err = sched.Busy(rq.ctx, rq.st, rq.dir, t.Mailbox, start, end, budget)
+				if errors.Is(err, sched.ErrBudget) {
+					periods, err = nil, nil
+				} else if err == nil && periods == nil {
+					periods = []davobj.Period{}
+				}
+				if err != nil {
+					h.fail(w, err)
+					return
+				}
+				busy[t.Mailbox.StorageID] = periods
 			}
-			reply := sched.FreeBusyCalendar(sched.MethodReply, uid, orgProp, rp, start, end, periods, now)
-			inner += elem(cn("request-status"), "2.0;Success") + elem(cn("calendar-data"), escText(string(reply)))
+			if periods == nil {
+				// The request needed more work than it may: no answer
+				// rather than an incomplete one.
+				inner += elem(cn("request-status"), escText(sched.StatusNotDelivered+";Too much to compute, ask for a shorter time"))
+			} else {
+				reply := sched.FreeBusyCalendar(sched.MethodReply, uid, orgProp, rp, start, end, periods, now)
+				inner += elem(cn("request-status"), "2.0;Success") + elem(cn("calendar-data"), escText(string(reply)))
+			}
 		}
 		b.WriteString(elem(cn("response"), inner))
 	}
@@ -231,7 +265,11 @@ func (h *Handler) freeBusyQuery(w http.ResponseWriter, rq *request, res *resourc
 		return
 	}
 	start, end := sched.ClampRange(tr.Start, tr.End)
-	periods, err := sched.BusyIn(rq.ctx, rq.st, *res.coll, start, end)
+	periods, err := sched.BusyIn(rq.ctx, rq.st, *res.coll, sched.Addresses(rq.dir, res.owner), start, end, sched.NewBudget())
+	if errors.Is(err, sched.ErrBudget) {
+		writeError(w, http.StatusInsufficientStorage, dn("number-of-matches-within-limits"), "")
+		return
+	}
 	if err != nil {
 		h.fail(w, err)
 		return
