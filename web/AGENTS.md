@@ -83,10 +83,10 @@ links that carry only a query (`#/settings?mail=1`, `?connect=1`,
 `?github=…`) to the right sub-page. Read queries with `useSearchParams()`
 and call `clearQuery()` once such a query is used up.
 
-What uses a domain (`used_by` of zones and domains, the names in a refused
-delete) is shown with `UsedBy` from `src/shared/dns`, which reads the
-server's fixed phrases back into links (`parseUse()`); keep it in step with
-`domainUses` in `internal/panel/dnszones.go`. Row actions use `RowActions`
+What uses a domain (`uses` of zones and domains, and of a refused delete
+with code `in_use`, read by `usesFromError()`) is shown with `UsedBy` from
+`src/shared/dns`, which turns each `{kind, name, domains}` into a link
+(`linkFor()`); never parse the `used_by` text. Row actions use `RowActions`
 from `src/shared/ui`: the common action as a button, the rest in More.
 
 ## Data

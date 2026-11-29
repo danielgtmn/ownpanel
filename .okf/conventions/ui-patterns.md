@@ -52,7 +52,7 @@ sources:
     title: web/src/modules/settings/pages.ts (the Settings sub-pages and where old links go)
   - id: used-by
     resource: https://github.com/danielgtmn/ownpanel/blob/main/web/src/shared/dns/uses.ts
-    title: web/src/shared/dns/uses.ts (what uses a domain, read back into links)
+    title: web/src/shared/dns/uses.ts (what uses a domain, as links)
   - id: agents
     resource: https://github.com/danielgtmn/ownpanel/blob/main/AGENTS.md
     title: AGENTS.md
@@ -118,10 +118,11 @@ links; sections inside a group get the next heading level
 
 Things that belong together link to each other: what uses a domain (sites,
 redirects, e-mail, the panel address) is one shared `UsedBy` component on
-the DNS list, a zone's page, the domain overview and a refused delete. The
-server only sends phrases (`used_by`), so `parseUse()` reads its fixed
-wording back into links and leaves anything unknown, and things of other
-people, as plain text.[^issue-214] [^used-by]
+the DNS list, a zone's page, the domain overview and a refused delete. It
+reads the structured `uses` (`{kind, name, domains}`) the server sends next
+to the `used_by` text, also in a refused delete (code `in_use`), and never
+parses text; things of other people come without a name and stay plain
+text.[^issue-214] [^used-by]
 
 Changing the address inside a page leaves focus where it is (the shell only
 moves focus to the page when the focused element went away), so keyboard
@@ -174,6 +175,6 @@ one dialog.[^commit-address-dialog]
 [^row-actions]: web/src/shared/ui/RowActions.tsx (actions of a list row with a More menu)
 [^issue-214]: Issue #214: Split Settings, group the mailbox page, link DNS to what uses it
 [^settings-pages]: web/src/modules/settings/pages.ts (the Settings sub-pages and where old links go)
-[^used-by]: web/src/shared/dns/uses.ts (what uses a domain, read back into links)
+[^used-by]: web/src/shared/dns/uses.ts (what uses a domain, as links)
 [^commit-sidebar]: Commit b824a6a: feat(web): keep the sidebar's top and bottom in place while the domains scroll
 [^commit-address-dialog]: Commit ad0723b: feat(web): set up a domain's addresses in a dialog
