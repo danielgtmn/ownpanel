@@ -445,3 +445,38 @@ func TestKeylessDataOlderThanTheSite(t *testing.T) {
 		t.Errorf("newer keyless data removed: %v", removed)
 	}
 }
+
+// What the app service says about a failed restore reaches site owners
+// only in plain words; administrators get the detail (#147 review L2).
+func TestAppDataMessagesForOwners(t *testing.T) {
+	svc, dr := dataService(t)
+	ctx := context.Background()
+	bob := addUser(t, svc, "bob", store.RoleMember)
+	bobActor := Actor{UserID: bob.ID, Name: "bob", Via: ViaSession}
+	if _, err := svc.CreateAppSite(ctx, bobActor, "bobapp", nil, AppSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	raw := "restoring the data failed: making the folder for the data: mkdir /var/lib/ownpanel-apps/work/data/bobapp/restore: file exists (OWNPANEL_APPS_DATA_SIZE)"
+	dr.dmu.Lock()
+	dr.data["bobapp"] = apps.Data{App: "bobapp", State: apps.DataReady, LimitBytes: 1 << 30, Message: raw}
+	dr.dmu.Unlock()
+	d, err := svc.SiteAppData(ctx, bobActor, "bobapp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(d.Message, "/var/lib") || strings.Contains(d.Message, "OWNPANEL_") || d.Message == "" {
+		t.Errorf("owner sees %q", d.Message)
+	}
+	if d, _ := svc.SiteAppData(ctx, admin, "bobapp"); !strings.Contains(d.Message, "file exists") {
+		t.Errorf("admin sees %q", d.Message)
+	}
+	for msg, want := range map[string]string{
+		"the data does not fit within the app's limit (it needs room)": "does not fit",
+		"the data of bobapp is being copied, restored or removed":      "right now",
+		"podman unshare: exit status 1 /run/ownpanel-apps-runtime":    "could not be changed",
+	} {
+		if got := dataMessage(bobActor, msg); !strings.Contains(got, want) || strings.Contains(got, "/run") {
+			t.Errorf("%q → %q", msg, got)
+		}
+	}
+}

@@ -15,3 +15,31 @@ StartLimitIntervalSec=0
 Type=oneshot
 ExecStart=/usr/local/lib/ownpanel/ownpanel-apps-setup data-quotas
 UMask=0077
+TimeoutStartSec=2min
+
+# It reads a file of the app user and sets quotas, nothing else: setting a
+# quota needs CAP_SYS_ADMIN (quotactl), reading the app user's file
+# CAP_DAC_READ_SEARCH/CAP_DAC_OVERRIDE. No network, nothing written, small.
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateNetwork=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service quotactl
+SystemCallErrorNumber=EPERM
+MemoryMax=256M
+CPUQuota=50%
+TasksMax=32

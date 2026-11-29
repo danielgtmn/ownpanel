@@ -12,6 +12,11 @@ After=ownpanel-apps-setup.service
 # The app service starts no version before its data's limit is in place.
 PathChanged=/var/lib/ownpanel-apps/work/state/data-quotas
 Unit=ownpanel-apps-data.service
+# No limit on how often it starts the service: a limit that is hit would
+# stop the watch for good, and with it every new limit, until the setup
+# starts again.
+TriggerLimitIntervalSec=0
+TriggerLimitBurst=0
 
 [Install]
 WantedBy=paths.target

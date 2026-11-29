@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
@@ -92,6 +93,25 @@ func (s *Service) appDataSite(ctx context.Context, a Actor, name string) (store.
 	return site, r, nil
 }
 
+// dataMessage is a message of the app service about an app's data for the
+// actor. Administrators get it as it is (cleaned); others only in plain
+// words, without the server's paths, settings or units, which the log
+// keeps.
+func dataMessage(a Actor, msg string) string {
+	if a.administers() {
+		return cleanDetail(msg)
+	}
+	switch {
+	case strings.Contains(msg, "does not fit"):
+		return "The data does not fit within the app's limit: while it is restored it needs room next to the data the app keeps now."
+	case strings.Contains(msg, "being copied") || strings.Contains(msg, "being restored") || strings.Contains(msg, "being removed"):
+		return "The data of this app is being copied or restored right now; try again in a moment."
+	case strings.Contains(msg, "restoring the data failed"):
+		return "Restoring the data failed. An administrator finds the reason in the server's log."
+	}
+	return "The data of this app could not be changed. An administrator finds the reason in the server's log."
+}
+
 func dataError(err error) error {
 	var ae *apps.Error
 	if errors.As(err, &ae) && ae.Status == 507 {
@@ -119,8 +139,11 @@ func (s *Service) SiteAppData(ctx context.Context, a Actor, name string) (AppDat
 	case err != nil:
 		return AppData{}, dataError(err)
 	default:
-		out.State, out.UsedBytes, out.LimitBytes, out.Files, out.FilesLimit, out.Message =
-			d.State, d.UsedBytes, d.LimitBytes, d.Files, d.FilesLimit, d.Message
+		out.State, out.UsedBytes, out.LimitBytes, out.Files, out.FilesLimit =
+			d.State, d.UsedBytes, d.LimitBytes, d.Files, d.FilesLimit
+		if d.Message != "" {
+			out.Message = dataMessage(a, d.Message)
+		}
 	}
 	if a.administers() && out.LimitBytes > 0 {
 		out.CanSetLimit = true
@@ -459,6 +482,10 @@ func (s *Service) RestoreSiteAppData(ctx context.Context, a Actor, name string, 
 		return AppData{}, errorf(Invalid, "the data in that backup cannot be restored: %s", cleanDetail(checkErr.Error()))
 	default:
 		s.record(ctx, a, "site.app-data-restore-failed", site.Name, t.Name)
+		if !a.administers() {
+			slog.Warn("restoring the data of an app failed", "site", site.Name, "err", rerr)
+			return AppData{}, &Error{Kind: KindOf(dataError(rerr)), Msg: dataMessage(a, rerr.Error()), Err: rerr}
+		}
 		return AppData{}, dataError(rerr)
 	}
 	slog.Info("restored the data of an app from a backup", "site", site.Name, "backup", in.Backup)
