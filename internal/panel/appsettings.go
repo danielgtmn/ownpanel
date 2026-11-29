@@ -572,29 +572,51 @@ func (s *Service) liveInstanceOrEmpty(ctx context.Context, site string) string {
 	return inst
 }
 
-// startLiveWithSettings starts the live version of an app site (stopped
-// by RestartApp) with the settings stored now. Sites that are not app
-// sites of this panel are started as they were.
-func (s *Service) startLiveWithSettings(ctx context.Context, site, inst string) (apps.Instance, error) {
-	r := s.appRunner()
+// liveAppSpec reads how the live version of an app site runs, before
+// anything is stopped. ok is false for sites that are not app sites of
+// this panel (they are started as they were).
+func (s *Service) liveAppSpec(ctx context.Context, site string) (apps.Spec, bool, error) {
 	st, err := s.store.Site(ctx, site)
-	if r == nil || err != nil || st.Kind != store.SiteKindApp {
-		return s.appControl().Start(ctx, site, inst)
+	if s.appRunner() == nil || err != nil || st.Kind != store.SiteKindApp {
+		return apps.Spec{}, false, nil
 	}
-	unlock := s.appLock(site)
-	defer unlock()
 	cur := s.deploys.Current(site)
 	set, err := s.store.SiteApp(ctx, site)
 	if err != nil {
-		return apps.Instance{}, storeError(err)
+		return apps.Spec{}, true, storeError(err)
 	}
 	v, err := s.store.AppVersion(ctx, site, cur)
 	if err != nil {
-		return apps.Instance{}, storeError(err)
+		return apps.Spec{}, true, storeError(err)
 	}
 	_, env, err := s.loadAppEnv(ctx, site)
 	if err != nil {
-		return apps.Instance{}, err
+		return apps.Spec{}, true, errorf(KindOf(err), "%s; the app was left as it is", errorMessage(err))
 	}
-	return r.Run(ctx, site, inst, appSpec(set, v, env))
+	spec := appSpec(set, v, env)
+	if err := spec.Validate(); err != nil {
+		return apps.Spec{}, true, errorf(Invalid, "the app cannot be started with its settings (%v); the app was left as it is", err)
+	}
+	return spec, true, nil
+}
+
+// restartLive stops the live version (unless it is stopped) and runs it
+// with spec, under the site's lock, as long as it is still what serves the
+// site.
+func (s *Service) restartLive(ctx context.Context, a Actor, site string, v AppVersion, spec apps.Spec) (apps.Instance, error) {
+	unlock := s.appLock(site)
+	defer unlock()
+	if live, err := s.appLiveInstance(ctx, site); err != nil || live != v.Version {
+		return apps.Instance{}, errorf(Conflict, "the live version changed meanwhile; the app was left as it is")
+	}
+	if fresh, ok, err := s.liveAppSpec(ctx, site); ok && err == nil {
+		spec = fresh // settings saved while waiting for the lock
+	}
+	if !v.Stopped {
+		if _, err := s.appControl().Stop(ctx, site, v.Version); err != nil {
+			return apps.Instance{}, appError(err)
+		}
+		s.record(ctx, a, "app.stop", site, v.Version)
+	}
+	return s.appRunner().Run(ctx, site, v.Version, spec)
 }

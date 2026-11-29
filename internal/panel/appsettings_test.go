@@ -684,3 +684,41 @@ func TestAppSettingsWithUnreadableVariables(t *testing.T) {
 		t.Fatalf("%+v", got.App)
 	}
 }
+
+// A restart reads the settings before it stops anything: when they cannot
+// be used, the app keeps running. A restart of a copy that stopped being
+// live meanwhile changes nothing.
+func TestRestartReadsSettingsFirst(t *testing.T) {
+	svc, runner, _, v1 := appSettingsService(t)
+	ctx := context.Background()
+	if _, err := svc.SetSiteAppVariables(ctx, admin, "acme", []AppVariableInput{{Name: "API_KEY", Value: ptr(acmeSecret), Secret: true}}); err != nil {
+		t.Fatal(err)
+	}
+	live, _ := svc.appLiveInstance(ctx, "acme")
+	withSecretKey(t, svc)
+	if _, err := svc.RestartApp(ctx, admin, "acme", ""); KindOf(err) != Conflict || !strings.Contains(err.Error(), "left as it is") {
+		t.Fatalf("restart with unreadable variables: %v", err)
+	}
+	if !runner.running("acme", live) {
+		t.Fatal("the app was stopped")
+	}
+	if _, err := svc.SetSiteAppVariables(ctx, admin, "acme", []AppVariableInput{{Name: "API_KEY", Value: ptr(acmeSecret), Secret: true}}); err != nil {
+		t.Fatal(err)
+	}
+	// The copy that served before is not live any more.
+	view := AppVersion{Version: live, Live: true}
+	if _, err := svc.restartLive(ctx, admin, "acme", view, apps.Spec{}); KindOf(err) != Conflict {
+		t.Fatalf("restart of a copy that is not live: %v", err)
+	}
+	now, _ := svc.appLiveInstance(ctx, "acme")
+	if !runner.running("acme", now) {
+		t.Fatal("the live copy stopped")
+	}
+	// A normal restart runs the live copy with its settings.
+	if _, err := svc.RestartApp(ctx, admin, "acme", ""); err != nil {
+		t.Fatal(err)
+	}
+	if !runner.running("acme", now) || runner.spec("acme", now).Secrets["API_KEY"] != acmeSecret || svc.deploys.Current("acme") != v1 {
+		t.Fatal("not running with its settings after a restart")
+	}
+}

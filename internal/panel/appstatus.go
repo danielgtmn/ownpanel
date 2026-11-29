@@ -314,18 +314,22 @@ func (s *Service) RestartApp(ctx context.Context, a Actor, name, version string)
 	if st, err := s.apps.Status(ctx); err != nil || !st.Available {
 		return AppVersion{}, errorf(Unavailable, "apps cannot be started on this server right now; the app was left as it is")
 	}
-	if !v.Stopped {
-		if _, err := c.Stop(ctx, app.Site, v.Version); err != nil {
-			return AppVersion{}, appError(err)
-		}
-		s.record(ctx, a, "app.stop", app.Site, v.Version)
-	}
 	var in apps.Instance
-	if v.Live {
-		// The live version starts with the settings stored now (#144):
-		// they may have changed while it was stopped.
-		in, err = s.startLiveWithSettings(ctx, app.Site, v.Version)
+	if live, ok, lerr := s.liveAppSpec(ctx, app.Site); v.Live && ok {
+		// The live version of an app site starts with the settings stored
+		// now (#144): they may have changed while it was stopped. They are
+		// read before anything is stopped.
+		if lerr != nil {
+			return AppVersion{}, lerr
+		}
+		in, err = s.restartLive(ctx, a, app.Site, v, live)
 	} else {
+		if !v.Stopped {
+			if _, err := c.Stop(ctx, app.Site, v.Version); err != nil {
+				return AppVersion{}, appError(err)
+			}
+			s.record(ctx, a, "app.stop", app.Site, v.Version)
+		}
 		in, err = c.Start(ctx, app.Site, v.Version)
 	}
 	if err != nil {
