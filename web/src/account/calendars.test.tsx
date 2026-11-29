@@ -1,8 +1,11 @@
+import { Dialog } from '@ui-sdk/react/dialog'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import type { ClientSettings, Collections } from './api.ts'
+import type { ClientSettings, Collection, Collections, ReceivedCollection } from './api.ts'
 import { CalendarsSection } from './CalendarsSection.tsx'
-import { collectionsKey } from './queries.ts'
+import { CollectionShareForm } from './CollectionShareDialog.tsx'
+import { addShareError, shareName, sharedWithText, suggestions } from './collectionShares.ts'
+import { collectionsKey, receivedCollectionsKey } from './queries.ts'
 import { createTestQueryClient, withQuery } from '../shared/query/testing.tsx'
 import { calendarRows, entriesText, importedText, importFileError } from './rules.ts'
 
@@ -37,8 +40,16 @@ describe('calendars and contacts', () => {
     const loaded: Collections = {
       max_file_bytes: 1000,
       collections: [
-        { kind: 'calendar', name: 'home', display_name: 'Home', color: '#ff0000ff', objects: 2, bytes: 10 },
-        { kind: 'addressbook', name: 'people', display_name: 'People', color: '', objects: 1, bytes: 10 },
+        { kind: 'calendar', name: 'home', display_name: 'Home', color: '#ff0000ff', objects: 2, bytes: 10, shares: [] },
+        {
+          kind: 'addressbook',
+          name: 'people',
+          display_name: 'People',
+          color: '',
+          objects: 1,
+          bytes: 10,
+          shares: [{ address: 'ben@example.com', display_name: 'Ben', access: 'read', active: false }],
+        },
       ],
     }
     queries.setQueryData(collectionsKey, loaded)
@@ -46,9 +57,95 @@ describe('calendars and contacts', () => {
       withQuery(<CalendarsSection client={client} address="anna@example.com" appPasswordsOnly={false} />, queries),
     )
     expect(html).toContain('Home')
-    expect(html).toContain('2 entries')
-    expect(html).toContain('1 contact')
+    expect(html).toContain('2 entries · Only you')
+    expect(html).toContain('1 contact · Shared with Ben (ben@example.com)')
+    expect(html).toContain('Some sharing not in effect')
+    expect(html).toContain('Share<span class="visually-hidden"> Home</span>')
     expect(html).not.toContain('Loading your calendars')
+    expect(html).not.toContain('Shared with you')
+  })
+
+  it('lists what others shared, with a way to remove it from the list', () => {
+    const queries = createTestQueryClient()
+    queries.setQueryData(collectionsKey, { max_file_bytes: 1000, collections: [] } satisfies Collections)
+    const received: ReceivedCollection[] = [
+      {
+        id: 'x1',
+        kind: 'calendar',
+        display_name: 'Holidays (Ben)',
+        name: 'Holidays',
+        color: '',
+        owner_address: 'ben@example.com',
+        owner_display_name: 'Ben',
+        access: 'read-write',
+      },
+    ]
+    queries.setQueryData(receivedCollectionsKey, received)
+    const html = renderToStaticMarkup(
+      withQuery(<CalendarsSection client={client} address="anna@example.com" appPasswordsOnly={false} />, queries),
+    )
+    expect(html).toContain('Shared with you')
+    expect(html).toContain('Holidays (Ben)')
+    expect(html).toContain('From Ben (ben@example.com) · Can view and change')
+    expect(html).toContain('Remove from my list')
+  })
+
+  it('edits who a calendar is shared with in a dialog', () => {
+    const collection: Collection = {
+      kind: 'calendar',
+      name: 'home',
+      display_name: 'Home',
+      color: '',
+      objects: 0,
+      bytes: 0,
+      shares: [
+        { address: 'ben@example.com', display_name: 'Ben', access: 'read-write', active: true },
+        { address: 'carl@example.com', display_name: '', access: 'read', active: false },
+      ],
+    }
+    const people = [
+      { address: 'ben@example.com', display_name: 'Ben' },
+      { address: 'dora@example.com', display_name: 'Dora' },
+    ]
+    const html = renderToStaticMarkup(
+      <Dialog open>
+        <CollectionShareForm own="anna@example.com" collection={collection} people={people} onSubmit={async () => undefined} />
+      </Dialog>,
+    )
+    expect(html).toContain('Ben (ben@example.com)')
+    expect(html).toContain('Can view and change')
+    expect(html).toContain('Not in effect')
+    expect(html).toContain('Add someone')
+    // Suggestions leave out those in the list already.
+    expect(html).toContain('value="dora@example.com"')
+    expect(html).not.toContain('<option value="ben@example.com"')
+    expect(html).not.toMatch(/CalDAV|CardDAV|WebDAV|ACL|privilege/i)
+    const empty = renderToStaticMarkup(
+      <Dialog open>
+        <CollectionShareForm own="anna@example.com" collection={{ ...collection, shares: [] }} people={[]} onSubmit={async () => undefined} />
+      </Dialog>,
+    )
+    expect(empty).toContain('Not shared yet')
+  })
+
+  it('describes sharing and checks an address before it is added', () => {
+    expect(sharedWithText([])).toBe('Only you')
+    expect(sharedWithText([{ address: 'b@x.org', display_name: '', access: 'read', active: true }])).toBe('Shared with b@x.org')
+    expect(
+      sharedWithText([
+        { address: 'b@x.org', display_name: '', access: 'read', active: true },
+        { address: 'c@x.org', display_name: '', access: 'read', active: true },
+      ]),
+    ).toBe('Shared with 2 people')
+    expect(shareName({ address: '', display_name: '' })).toBe('A removed mailbox')
+    expect(addShareError('', 'a@x.org', [])).toContain('Enter the address')
+    expect(addShareError('nope', 'a@x.org', [])).toContain('whole e-mail address')
+    expect(addShareError('A@x.org', 'a@x.org', [])).toContain('someone else')
+    expect(addShareError('B@x.org ', 'a@x.org', [{ address: 'b@x.org' }])).toContain('in the list already')
+    expect(addShareError('c@x.org', 'a@x.org', [{ address: 'b@x.org' }])).toBeNull()
+    expect(suggestions([{ address: 'a@x.org' }, { address: 'b@x.org' }, { address: 'c@x.org' }], 'A@x.org', [{ address: 'b@x.org' }])).toEqual([
+      { address: 'c@x.org' },
+    ])
   })
 
   it('counts entries and describes an import', () => {

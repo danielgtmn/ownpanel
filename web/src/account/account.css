@@ -387,3 +387,55 @@
 .filter-indent {
   padding-inline-start: 1.75rem;
 }
+
+/* Sharing a calendar or address book (CollectionShareDialog). */
+.share-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The person or the address on a line of its own, the choice and the button below. */
+.share-row,
+.share-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.5rem;
+}
+
+.share-row {
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.share-person,
+.share-add-address {
+  grid-column: 1 / -1;
+}
+
+.share-person {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.share-person-name {
+  overflow-wrap: anywhere;
+}
+
+.share-inactive {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  font-size: 0.8125rem;
+}
+
+.share-empty {
+  margin: 0;
+}

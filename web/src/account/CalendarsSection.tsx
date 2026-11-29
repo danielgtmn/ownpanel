@@ -1,23 +1,31 @@
+import { confirm } from '@ui-sdk/react/alert-dialog'
 import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
 import { useRef, useState } from 'react'
 import { useMutation, useQuery, wentThrough } from '../shared/query/index.ts'
-import { copyText, Section } from '../shared/ui/index.ts'
+import { copyText, Section, StatusBadge } from '../shared/ui/index.ts'
 import {
   accountErrorMessage,
   exportURL,
   importFile,
   isSessionEnded,
   loadCollections,
+  loadReceivedCollections,
+  loadSharePeople,
+  removeReceivedCollection,
+  setCollectionShares,
   type ClientSettings,
   type Collection,
   type Collections,
+  type ReceivedCollection,
 } from './api.ts'
-import { collectionsKey } from './queries.ts'
+import { CollectionShareDialog, type ShareInput } from './CollectionShareDialog.tsx'
+import { ACCESS_LABEL, receivedFromText, sharedWithText, whatText } from './collectionShares.ts'
+import { collectionsKey, receivedCollectionsKey, sharePeopleKey } from './queries.ts'
 import { calendarRows, entriesText, importedText, importFileError } from './rules.ts'
 
-// Calendars and address books: the settings for calendar and contacts programs, and the upload and download of
-// each calendar and address book.
+// Calendars and address books: the settings for calendar and contacts programs, the upload and download of
+// each calendar and address book, who each one is shared with, and those others shared with the person.
 export function CalendarsSection({
   client,
   address,
@@ -28,16 +36,28 @@ export function CalendarsSection({
   appPasswordsOnly: boolean
 }) {
   const collections = useQuery({ queryKey: collectionsKey, queryFn: loadCollections })
+  const received = useQuery({ queryKey: receivedCollectionsKey, queryFn: loadReceivedCollections })
   const data: Collections | null = collections.data ?? null
   // A session that ended leads back to signing in (AccountScreen); nothing to say here.
   const error = collections.isError && !isSessionEnded(collections.error) ? accountErrorMessage(collections.error) : ''
   const [busy, setBusy] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const target = useRef<Collection | null>(null)
+  const [sharing, setSharing] = useState<{ open: boolean; collection: Collection | null }>({ open: false, collection: null })
+  const people = useQuery({ queryKey: sharePeopleKey, queryFn: loadSharePeople, enabled: sharing.open })
   const addFile = useMutation({
     mutationFn: ({ collection, file }: { collection: Collection; file: File }) => importFile(collection, file),
     // The variables hold the file: not kept once it is sent.
     gcTime: 0,
+    // A session that ended leads back to signing in; nothing to say then.
+    meta: { errorToast: (err) => (isSessionEnded(err) ? null : accountErrorMessage(err)) },
+  })
+  const saveShares = useMutation({
+    mutationFn: ({ collection, shares }: { collection: Collection; shares: ShareInput[] }) =>
+      setCollectionShares(collection, shares),
+  })
+  const removeReceived = useMutation({
+    mutationFn: (item: ReceivedCollection) => removeReceivedCollection(item.id),
     // A session that ended leads back to signing in; nothing to say then.
     meta: { errorToast: (err) => (isSessionEnded(err) ? null : accountErrorMessage(err)) },
   })
@@ -68,8 +88,34 @@ export function CalendarsSection({
     setBusy(null)
   }
 
+  // Failures show in the dialog (CollectionShareForm).
+  async function share(collection: Collection, shares: ShareInput[]) {
+    await saveShares.mutateAsync({ collection, shares })
+    setSharing((current) => ({ ...current, open: false }))
+    toast.success(
+      shares.length === 0
+        ? `${collection.display_name} is no longer shared.`
+        : `Who sees ${collection.display_name} was saved.`,
+    )
+  }
+
+  async function leave(item: ReceivedCollection) {
+    const what = whatText(item.kind)
+    const yes = await confirm({
+      title: `Remove ${item.display_name} from your list?`,
+      description: `The ${what} disappears from your programs. It stays with ${item.owner_address}, who can share it with you again.`,
+      confirmLabel: 'Remove',
+      cancelLabel: 'Cancel',
+    })
+    if (!yes) return
+    if (await wentThrough(removeReceived.mutateAsync(item))) {
+      toast.success(`${item.display_name} was removed from your list.`)
+    }
+  }
+
   const calendars = data?.collections.filter((c) => c.kind === 'calendar') ?? []
   const books = data?.collections.filter((c) => c.kind === 'addressbook') ?? []
+  const receivedItems = received.data ?? []
 
   return (
     <Section
@@ -109,12 +155,33 @@ export function CalendarsSection({
       {error ? <p className="notice">{error}</p> : null}
       {data ? (
         <div className="account-collections">
-          <CollectionList title="Calendars" items={calendars} busy={busy} onImport={choose} />
-          <CollectionList title="Address books" items={books} busy={busy} onImport={choose} />
+          <CollectionList
+            title="Calendars"
+            items={calendars}
+            busy={busy}
+            onImport={choose}
+            onShare={(collection) => setSharing({ open: true, collection })}
+          />
+          <CollectionList
+            title="Address books"
+            items={books}
+            busy={busy}
+            onImport={choose}
+            onShare={(collection) => setSharing({ open: true, collection })}
+          />
+          <ReceivedList items={receivedItems} onRemove={leave} />
         </div>
       ) : error ? null : (
         <p className="muted">Loading your calendars and address books…</p>
       )}
+      <CollectionShareDialog
+        open={sharing.open}
+        own={address}
+        collection={sharing.collection}
+        people={people.data ?? []}
+        onOpenChange={(open) => setSharing((current) => ({ ...current, open }))}
+        onSubmit={share}
+      />
     </Section>
   )
 }
@@ -124,11 +191,13 @@ function CollectionList({
   items,
   busy,
   onImport,
+  onShare,
 }: {
   title: string
   items: Collection[]
   busy: string | null
   onImport: (collection: Collection) => void
+  onShare: (collection: Collection) => void
 }) {
   if (items.length === 0) return null
   return (
@@ -138,6 +207,7 @@ function CollectionList({
         {items.map((c) => {
           const key = c.kind + '/' + c.name
           const importing = busy === key
+          const inactive = c.shares.some((share) => !share.active)
           return (
             <li className="account-app" key={key}>
               <div className="account-app-main">
@@ -145,9 +215,15 @@ function CollectionList({
                   {c.color ? <span className="account-swatch" style={{ background: c.color.slice(0, 7) }} aria-hidden="true" /> : null}
                   {c.display_name}
                 </strong>
-                <span className="muted">{entriesText(c)}</span>
+                <span className="muted">
+                  {entriesText(c)} · {sharedWithText(c.shares)}
+                </span>
+                {inactive ? <StatusBadge tone="warning">Some sharing not in effect</StatusBadge> : null}
               </div>
               <div className="account-collection-actions">
+                <Button disabled={busy !== null} onClick={() => onShare(c)}>
+                  Share<span className="visually-hidden"> {c.display_name}</span>
+                </Button>
                 <Button disabled={busy !== null} onClick={() => onImport(c)}>
                   {importing ? 'Importing…' : 'Import file'}
                   <span className="visually-hidden"> into {c.display_name}</span>
@@ -159,6 +235,42 @@ function CollectionList({
             </li>
           )
         })}
+      </ul>
+    </div>
+  )
+}
+
+function ReceivedList({
+  items,
+  onRemove,
+}: {
+  items: ReceivedCollection[]
+  onRemove: (item: ReceivedCollection) => Promise<void>
+}) {
+  if (items.length === 0) return null
+  const title = 'Shared with you'
+  return (
+    <div className="account-collection-group">
+      <h3 className="account-collection-title">{title}</h3>
+      <ul aria-label={title}>
+        {items.map((item) => (
+          <li className="account-app" key={item.id}>
+            <div className="account-app-main">
+              <strong className="account-collection-name">
+                {item.color ? <span className="account-swatch" style={{ background: item.color.slice(0, 7) }} aria-hidden="true" /> : null}
+                {item.display_name}
+              </strong>
+              <span className="muted">
+                {receivedFromText(item)} · {ACCESS_LABEL[item.access]}
+              </span>
+            </div>
+            <div className="account-collection-actions">
+              <Button data-variant="destructive" pendingAnnouncement="Removing" onClick={() => onRemove(item)}>
+                Remove from my list<span className="visually-hidden"> {item.display_name}</span>
+              </Button>
+            </div>
+          </li>
+        ))}
       </ul>
     </div>
   )
