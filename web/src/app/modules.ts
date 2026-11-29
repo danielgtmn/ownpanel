@@ -13,7 +13,3 @@ export function moduleFor(
   const module = modules.find((candidate) => candidate.basePath.replace(/^\//, '') === first)
   return module ? { module, rest } : null
 }
-
-export function defaultModule(modules: PanelModule[]): PanelModule | undefined {
-  return modules[0]
-}

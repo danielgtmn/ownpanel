@@ -106,6 +106,9 @@ func allprops(res *resource) []xml.Name {
 	case resHome:
 		return []xml.Name{pResourceType}
 	case resCollection:
+		if res.box == boxInbox {
+			return []xml.Name{pResourceType, pDisplayName, pGetCTag, pSyncToken}
+		}
 		if res.box != "" {
 			return []xml.Name{pResourceType, pDisplayName}
 		}
@@ -196,7 +199,7 @@ func (pc *propCtx) prop(res *resource, name xml.Name, data func() ([]byte, error
 	case pPrincipalCollSet:
 		return href(Prefix + "principals/"), http.StatusOK, nil
 	case pCUPrivSet:
-		if res.box != "" {
+		if res.box != "" && res.typ == resCollection {
 			return boxPrivileges(res), http.StatusOK, nil
 		}
 		return privilegeSet(res.privs), http.StatusOK, nil
@@ -583,7 +586,11 @@ func (h *Handler) propfindChildren(w http.ResponseWriter, ms *msWriter, pc *prop
 		}
 		if res.kind == davobj.Calendar {
 			for _, b := range []string{boxInbox, boxOutbox} {
-				if err := h.propfindOne(w, ms, pc, boxResource(rq, b), pr); err != nil {
+				box, err := boxResource(rq, b)
+				if err != nil {
+					return err
+				}
+				if err := h.propfindOne(w, ms, pc, box, pr); err != nil {
 					return err
 				}
 			}
@@ -597,7 +604,7 @@ func (h *Handler) propfindChildren(w http.ResponseWriter, ms *msWriter, pc *prop
 			}
 		}
 	case resCollection:
-		if res.box != "" {
+		if res.box != "" && res.coll == nil {
 			return nil
 		}
 		return h.eachObject(rq, res, nil, func(child *resource) error {
@@ -673,6 +680,10 @@ func (h *Handler) proppatch(w http.ResponseWriter, r *http.Request, rq *request,
 	}
 	if root == nil || root.name != dn("propertyupdate") {
 		http.Error(w, "Expected a propertyupdate element.", http.StatusBadRequest)
+		return
+	}
+	if res.box == boxInbox && res.typ == resCollection {
+		h.inboxPatch(w, r, rq, res, root)
 		return
 	}
 	type change struct {

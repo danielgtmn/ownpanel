@@ -141,8 +141,8 @@ func TestSchedulingAnnounced(t *testing.T) {
 		`<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:current-user-privilege-set/></d:prop></d:propfind>`)
 	expect(t, r, http.StatusMultiStatus, "schedule-inbox", "schedule-outbox", "schedule-send")
 	r = e.as("REPORT", "/dav/calendars/alice@example.org/~inbox/", nil, syncBody(""))
-	expect(t, r, http.StatusMultiStatus, boxToken)
-	expect(t, e.as("PUT", "/dav/calendars/alice@example.org/~inbox/x.ics", putHdr, invite("x", "X", "")), http.StatusNotFound)
+	expect(t, r, http.StatusMultiStatus, "urn:ownpanel:sync:")
+	expect(t, e.as("PUT", "/dav/calendars/alice@example.org/~inbox/x.ics", putHdr, invite("x", "X", "")), http.StatusForbidden)
 	expect(t, e.as("MKCALENDAR", "/dav/calendars/alice@example.org/~mine/", nil, ""), http.StatusForbidden)
 }
 
@@ -201,8 +201,17 @@ func TestOrganizerInvites(t *testing.T) {
 	mustContain(t, q[2].data, "method=CANCEL", "Subject: Cancelled: Planning")
 	e.runJobs()
 	expect(t, e.bob("GET", bobCal+"plan-1.ics", nil, ""), http.StatusOK, "STATUS:CANCELLED")
-	if in := e.inbox('b'); len(in) != 0 {
+	// Instead of invitations by mail, notices without a calendar part
+	// (G5b-1b): the invitation, the new time, the cancellation.
+	in := e.inbox('b')
+	if len(in) != 3 {
 		t.Fatalf("bob's inbox %d", len(in))
+	}
+	for i, subj := range []string{"Subject: Invitation: Planning", "Subject: Updated invitation: Planning", "Subject: Cancelled: Planning"} {
+		mustContain(t, in[i], subj, "Auto-Submitted: auto-generated")
+		if strings.Contains(in[i], "text/calendar") {
+			t.Fatalf("notice with a calendar part:\n%s", in[i])
+		}
 	}
 }
 

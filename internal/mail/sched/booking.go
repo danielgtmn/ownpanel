@@ -5,8 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"mime"
-	"mime/quotedprintable"
 	"slices"
 	"sort"
 	"strings"
@@ -437,7 +435,7 @@ func (r *Runner) book(ctx context.Context, job *storage.SchedJob) error {
 		case blocked:
 			res = StatusNotDelivered
 		default:
-			res, err = r.bookFor(ctx, dir, org, job, body, rc)
+			res, err = r.bookFor(ctx, dir, org, job, i, body, rc)
 			if err != nil && !permanent(err) {
 				return err
 			}
@@ -455,14 +453,18 @@ func (r *Runner) book(ctx context.Context, job *storage.SchedJob) error {
 }
 
 // bookFor handles the request of the job for resource rc.
-func (r *Runner) bookFor(ctx context.Context, dir *directory.Directory, org *config.Mailbox, job *storage.SchedJob, body *ical.Calendar, rc *storage.SchedRecipient) (string, error) {
+func (r *Runner) bookFor(ctx context.Context, dir *directory.Directory, org *config.Mailbox, job *storage.SchedJob, i int, body *ical.Calendar, rc *storage.SchedRecipient) (string, error) {
 	m := Internal(dir, org, rc.Address)
 	if m == nil || m.StorageID != rc.SID {
 		return StatusInvalidUser, nil
 	}
 	if !m.Resource() {
 		// No longer a resource: it gets a copy like everyone else.
-		return r.deliverTo(ctx, dir, org, job, body, rc)
+		d, err := r.deliverTo(ctx, dir, org, job, body, rc)
+		if err == nil && d.status == StatusDelivered && rc.Announce {
+			err = r.announce(ctx, dir, job, i, body, d)
+		}
+		return d.status, err
 	}
 	unlock, err := r.locks.lock(ctx, m.StorageID)
 	if err != nil {
@@ -506,7 +508,7 @@ func (r *Runner) bookFor(ctx context.Context, dir *directory.Directory, org *con
 			if !rc.Create || Cancelled(body) {
 				return StatusNotDelivered, nil
 			}
-			return r.answerOrganiser(ctx, dir, org, m, job.UID,
+			return r.answerOrganiser(ctx, dir, org, m, job,
 				bookingReply(in, rc.Address, "DECLINED", "Declined: this collides with another booking.", r.now()), rc.Address)
 		}
 		if existing == nil {
@@ -545,7 +547,7 @@ func (r *Runner) bookFor(ctx context.Context, dir *directory.Directory, org *con
 	// An organiser's program resets the answers when it raises SEQUENCE:
 	// the resource answers again what it answered before.
 	if (ps == "ACCEPTED" || ps == "DECLINED") && attendeePartStat(body, rc.Address) != ps && !Cancelled(in) {
-		return r.answerOrganiser(ctx, dir, org, m, job.UID, bookingReply(in, rc.Address, ps, "", r.now()), rc.Address)
+		return r.answerOrganiser(ctx, dir, org, m, job, bookingReply(in, rc.Address, ps, "", r.now()), rc.Address)
 	}
 	return StatusDelivered, nil
 }
@@ -567,7 +569,7 @@ func (r *Runner) decide(ctx context.Context, dir *directory.Directory, org, m *c
 				return "", err
 			}
 		}
-		return r.answerOrganiser(ctx, dir, org, m, job.UID, bookingReply(in, rc.Address, "DECLINED", why, now), rc.Address)
+		return r.answerOrganiser(ctx, dir, org, m, job, bookingReply(in, rc.Address, "DECLINED", why, now), rc.Address)
 	}
 	ps := "ACCEPTED"
 	if m.Policy().Auto == config.BookManual {
@@ -605,19 +607,23 @@ func (r *Runner) decide(ctx context.Context, dir *directory.Directory, org, m *c
 				return "", err
 			}
 			if ok {
-				r.notifyApprovers(ctx, dir, org, m, in, now)
+				if err := r.notifyApprovers(ctx, dir, job, org, m, in); err != nil {
+					return "", err
+				}
 			}
 		}
 		return StatusDelivered, nil
 	}
-	return r.answerOrganiser(ctx, dir, org, m, job.UID, bookingReply(in, rc.Address, ps, "", now), rc.Address)
+	return r.answerOrganiser(ctx, dir, org, m, job, bookingReply(in, rc.Address, ps, "", now), rc.Address)
 }
 
 // answerOrganiser applies the resource's answer to the organiser's copy.
 // The answer counts as given once the resource decided, so an organiser's
 // copy that is gone or changed meanwhile does not fail the job.
-func (r *Runner) answerOrganiser(ctx context.Context, dir *directory.Directory, org, m *config.Mailbox, uid string, reply *ical.Calendar, from string) (string, error) {
-	res, err := r.applyReplyTo(ctx, dir, org, uid, reply, from)
+func (r *Runner) answerOrganiser(ctx context.Context, dir *directory.Directory, org, m *config.Mailbox, job *storage.SchedJob, reply *ical.Calendar, from string) (string, error) {
+	// The organiser's scheduling inbox shows the answer with its COMMENT
+	// (G5b-1b), named after the job like any reply.
+	res, err := r.applyReplyTo(ctx, dir, org, job.UID, reply, from, job.ID+"-0.ics")
 	if err != nil {
 		return "", err
 	}
@@ -627,68 +633,53 @@ func (r *Runner) answerOrganiser(ctx context.Context, dir *directory.Directory, 
 	return StatusSuccess, nil
 }
 
-// notifyApprovers tells every holder with Write on resource m by mail that
-// a booking waits for approval. The mail is delivered here directly; a
-// full mailbox is skipped.
-func (r *Runner) notifyApprovers(ctx context.Context, dir *directory.Directory, org, m *config.Mailbox, cp *ical.Calendar, now time.Time) {
-	var when string
-	if occ, _ := occurrences(cp, now, now.AddDate(0, 0, m.Policy().WindowDays)); len(occ) > 0 {
-		when = bookingDate(occ[0].Start)
-		if len(occ) > 1 {
-			when += fmt.Sprintf(" (and %d more dates)", len(occ)-1)
-		}
+// notifyApprovers tells every person with Write on resource m that a
+// booking of organiser org waits for approval, with G5b-1b's notification
+// mail: delivered here, marked Auto-Submitted, under the same limits per
+// organiser and reader (mayNotify), with Sender for a holder who booked
+// for a team calendar, and not to people who turned these mails off.
+func (r *Runner) notifyApprovers(ctx context.Context, dir *directory.Directory, job *storage.SchedJob, org, m *config.Mailbox, cp *ical.Calendar) error {
+	if r.Notify == nil {
+		return nil
 	}
-	summary := oneLine(propText(master(cp), ical.PropSummary), 200)
-	if summary == "" {
-		summary = "(no title)"
+	from, _ := Organizer(cp)
+	if from == "" {
+		return nil
+	}
+	name := m.DisplayName
+	if oneLine(name, 100) == "" {
+		name = m.Address
 	}
 	for _, g := range dir.Grantees(m.StorageID) {
 		if !g.Rights.Has(config.Write) || g.Mailbox.NoSignIn() {
 			continue
 		}
-		msg := approvalMessage(dir.Hostname(), m, org, g.Mailbox, summary, when, now)
-		if _, err := r.Store.Append(ctx, g.Mailbox.StorageID, storage.Inbox, bytes.NewReader(msg), storage.AppendOptions{}); err != nil &&
-			!errors.Is(err, storage.ErrOverQuota) {
+		on, err := r.Store.InvitationMail(ctx, g.Mailbox.StorageID)
+		if err != nil {
+			return err
+		}
+		if !on {
+			continue
+		}
+		allowed, last, err := r.mayNotify(ctx, org.StorageID, g.Mailbox.StorageID)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			continue
+		}
+		n := Notice{Kind: NoticeApproval, FromName: org.DisplayName, From: from, To: g.Mailbox.Address, Cal: cp, Host: dir.Hostname(),
+			Last: last, Resource: name}
+		if job.ActorSID != "" && job.ActorSID != job.OrganiserSID {
+			if actor, ok := dir.MailboxByStorageID(job.ActorSID); ok {
+				n.Sender = actor.Address
+			}
+		}
+		if err := r.Notify(ctx, g.Mailbox, NotificationMail(n, r.now())); err != nil {
 			r.log().Info("mail: booking approval notice not delivered", "storage_id", g.Mailbox.StorageID, "err", err)
 		}
 	}
-}
-
-// label is a mailbox's display name, else its address.
-func label(m *config.Mailbox) string {
-	if n := oneLine(m.DisplayName, 100); n != "" {
-		return n
-	}
-	return m.Address
-}
-
-// approvalMessage is the notice to approver to of a booking of resource m
-// by organiser org: plain text, no calendar part (a mail program would
-// offer to accept it into the reader's own calendar).
-func approvalMessage(host string, m, org, to *config.Mailbox, summary, when string, now time.Time) []byte {
-	subject := "Booking request for " + label(m) + ": " + summary
-	text := label(org) + " (" + org.Address + ") asks to book " + label(m) + " for \"" + summary + "\""
-	if when != "" {
-		text += " on " + when
-	}
-	text += ".\n\nThe booking waits for approval. Open the calendar of " + label(m) +
-		" and accept or decline it there.\n"
-	var b bytes.Buffer
-	hdr := func(k, v string) { b.WriteString(k + ": " + v + "\r\n") }
-	hdr("From", mime.QEncoding.Encode("utf-8", label(m))+" <"+m.Address+">")
-	hdr("To", "<"+to.Address+">")
-	hdr("Subject", mime.QEncoding.Encode("utf-8", subject))
-	hdr("Date", now.Format(time.RFC1123Z))
-	hdr("Message-ID", "<booking-"+randomSuffix()+"@"+host+">")
-	hdr("Auto-Submitted", "auto-generated")
-	hdr("MIME-Version", "1.0")
-	hdr("Content-Type", "text/plain; charset=utf-8")
-	hdr("Content-Transfer-Encoding", "quoted-printable")
-	b.WriteString("\r\n")
-	qp := quotedprintable.NewWriter(&b)
-	qp.Write([]byte(strings.ReplaceAll(text, "\n", "\r\n")))
-	qp.Close()
-	return b.Bytes()
+	return nil
 }
 
 // KeepOnlyPartStat makes a holder's change of a resource's copy (cur) the

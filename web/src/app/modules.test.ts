@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PanelModule } from '../modules/types.ts'
 import type { User } from '../shared/session/index.ts'
-import { defaultModule, moduleFor, visibleModules } from './modules.ts'
+import { moduleFor, visibleModules } from './modules.ts'
 
 const page = () => Promise.resolve(() => null)
 const everyone: PanelModule = { id: 'sites', label: 'Sites', basePath: '/sites', page }
@@ -39,12 +39,5 @@ describe('moduleFor', () => {
 
   it('returns nothing for an empty address', () => {
     expect(moduleFor(all, [])).toBeNull()
-  })
-})
-
-describe('defaultModule', () => {
-  it('is the first visible module', () => {
-    expect(defaultModule(visibleModules(all, member))).toBe(everyone)
-    expect(defaultModule([])).toBeUndefined()
   })
 })

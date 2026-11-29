@@ -216,12 +216,18 @@ export function sortAliases<T extends Pick<MailAlias, 'catch_all' | 'address'>>(
 
 // ---- settings for mail programs ----
 
-export type ClientRow = { label: string; value: string; copy?: boolean }
+// copy: what the Copy button copies, for screen readers ("the server name").
+export type ClientRow = { label: string; value: string; copy?: string }
 
-export function clientRows(client: MailClientSettings): ClientRow[] {
+// address: the mailbox the settings are for; without it they describe any mailbox.
+export function clientRows(client: MailClientSettings, address?: string): ClientRow[] {
+  const userName =
+    client.user_name_is_address && address
+      ? { label: 'User name', value: address, copy: 'the user name' }
+      : { label: 'User name', value: client.user_name_is_address ? 'The full e-mail address' : 'The mailbox name' }
   const rows: ClientRow[] = [
-    { label: 'Server (incoming and outgoing)', value: client.server, copy: true },
-    { label: 'User name', value: client.user_name_is_address ? 'The full e-mail address' : 'The mailbox name' },
+    { label: 'Server (incoming and outgoing)', value: client.server, copy: 'the server name' },
+    userName,
     { label: 'Password', value: 'The password of the mailbox' },
     { label: 'Incoming mail (IMAP)', value: `Port ${client.imap_port}, SSL/TLS` },
     {
@@ -229,7 +235,9 @@ export function clientRows(client: MailClientSettings): ClientRow[] {
       value: `Port ${client.smtp_port}, SSL/TLS, or port ${client.smtp_starttls_port}, STARTTLS`,
     },
   ]
-  if (client.dav_url) rows.push({ label: 'Calendars and contacts', value: client.dav_url, copy: true })
+  if (client.dav_url) {
+    rows.push({ label: 'Calendars and contacts', value: client.dav_url, copy: 'the address for calendars and contacts' })
+  }
   return rows
 }
 
@@ -315,6 +323,20 @@ export function validateMailDomain(value: string): string | null {
   if (domain.includes('@')) return 'Enter only the domain, the part after the @.'
   if (!HOST.test(domain)) return 'Enter a domain name like example.com.'
   return null
+}
+
+export type DomainSourceLists = { sites: string[]; redirects: string[]; zones: string[]; taken: string[] }
+
+// The domains someone may turn e-mail on for: of their sites, whole-domain redirects and DNS zones, without
+// those that have it already. www.example.com is left out next to example.com. Subdomains follow their domain.
+export function mailDomainChoices({ sites, redirects, zones, taken }: DomainSourceLists): string[] {
+  const clean = (domain: string) => domain.trim().toLowerCase().replace(/\.$/, '')
+  const skip = new Set(taken.map(clean))
+  const all = new Set([...zones, ...sites, ...redirects].map(clean).filter((domain) => domain && !skip.has(domain)))
+  const key = (domain: string) => domain.split('.').reverse().join('.')
+  return [...all]
+    .filter((domain) => !(domain.startsWith('www.') && all.has(domain.slice(4))))
+    .sort((a, b) => key(a).localeCompare(key(b)))
 }
 
 // ---- sender name, app passwords and organisations ----

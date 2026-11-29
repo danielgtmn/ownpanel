@@ -53,7 +53,8 @@ import (
 const (
 	davDir = "dav"
 	// MaxDAVCollections is the most collections (calendars and address
-	// books together) a mailbox may have.
+	// books together) a mailbox may have; the scheduling inbox does not
+	// count.
 	MaxDAVCollections = 100
 	// MaxDAVObjects is the most objects one collection may hold.
 	MaxDAVObjects = 100_000
@@ -93,11 +94,12 @@ type UIDConflictError struct{ Name string }
 
 func (e *UIDConflictError) Error() string { return "another object has this UID: " + e.Name }
 
-// DAVCollection is a calendar or an address book.
+// DAVCollection is a calendar or an address book (or a mailbox's
+// scheduling inbox, KindScheduleInbox).
 type DAVCollection struct {
 	ID          string
 	StorageID   string
-	Kind        string // davobj.Calendar or davobj.AddressBook
+	Kind        string // davobj.Calendar, davobj.AddressBook or KindScheduleInbox
 	Name        string // URL segment
 	DisplayName string
 	Color       string
@@ -270,8 +272,9 @@ func (r davCollectionRec) collection(epoch int64) DAVCollection {
 	return c
 }
 
-// DAVCollections lists a mailbox's collections of a kind ("" for all), by
-// kind and name, with their object counts and sizes.
+// DAVCollections lists a mailbox's collections of a kind ("" for all
+// calendars and address books, never the scheduling inbox), by kind and
+// name, with their object counts and sizes.
 func (s *Store) DAVCollections(ctx context.Context, id, kind string) ([]DAVCollection, error) {
 	if err := checkID(id); err != nil {
 		return nil, err
@@ -282,9 +285,9 @@ func (s *Store) DAVCollections(ctx context.Context, id, kind string) ([]DAVColle
 	}
 	var out []DAVCollection
 	err = s.read(ctx, func(tx *repos) error {
-		where := ablage.Eq("storage_id", id)
+		where := ablage.And(ablage.Eq("storage_id", id), ablage.Ne("kind", KindScheduleInbox))
 		if kind != "" {
-			where = ablage.And(where, ablage.Eq("kind", kind))
+			where = ablage.And(ablage.Eq("storage_id", id), ablage.Eq("kind", kind))
 		}
 		list, err := tx.davCollections.Find(ctx, ablage.Query{Where: where, OrderBy: []ablage.Order{ablage.Asc("kind"), ablage.Asc("name")}})
 		if err != nil || len(list) == 0 {
@@ -355,7 +358,7 @@ func (s *Store) CreateDAVCollection(ctx context.Context, id string, c DAVCollect
 }
 
 func (s *Store) createCollection(ctx context.Context, tx *repos, id string, c *DAVCollection) error {
-	n, err := tx.davCollections.Count(ctx, ablage.Eq("storage_id", id))
+	n, err := tx.davCollections.Count(ctx, ablage.And(ablage.Eq("storage_id", id), ablage.Ne("kind", KindScheduleInbox)))
 	if err != nil {
 		return err
 	}
@@ -464,7 +467,8 @@ func davBytes(ctx context.Context, tx *repos, objects, deletions ablage.Cond) (i
 	return o[0]["bytes"].(int64) + DAVObjectOverhead*o[0]["n"].(int64) + DAVDeletionOverhead*d, nil
 }
 
-// DeleteDAVCollection deletes a collection with all its objects.
+// DeleteDAVCollection deletes a calendar or address book with all its
+// objects; the scheduling inbox is never deleted (ErrNoCollection).
 func (s *Store) DeleteDAVCollection(ctx context.Context, id, coll string) error {
 	if err := checkID(id); err != nil {
 		return err
@@ -478,7 +482,7 @@ func (s *Store) DeleteDAVCollection(ctx context.Context, id, coll string) error 
 			return err
 		}
 		// Objects and deletion records go with it (cascade).
-		n, err := tx.davCollections.DeleteWhere(ctx, ablage.And(ablage.Eq("id", coll), ablage.Eq("storage_id", id)))
+		n, err := tx.davCollections.DeleteWhere(ctx, ablage.And(ablage.Eq("id", coll), ablage.Eq("storage_id", id), ablage.Ne("kind", KindScheduleInbox)))
 		if err != nil {
 			return err
 		}
@@ -557,7 +561,8 @@ func (s *Store) DAVObjectByUID(ctx context.Context, c DAVCollection, uid string)
 }
 
 // DAVObjectsByUID returns the calendar objects of a mailbox's own
-// calendars with a UID (at most one per calendar), by collection.
+// calendars with a UID (at most one per calendar), by collection. Items of
+// the scheduling inbox are never among them.
 func (s *Store) DAVObjectsByUID(ctx context.Context, id, uid string) ([]DAVObject, error) {
 	if err := checkID(id); err != nil {
 		return nil, err
@@ -566,8 +571,23 @@ func (s *Store) DAVObjectsByUID(ctx context.Context, id, uid string) ([]DAVObjec
 	if err != nil {
 		return nil, err
 	}
-	return s.findObjects(ctx, epoch, ablage.Query{Where: ablage.And(ablage.Eq("storage_id", id), ablage.Eq("uid", uid),
-		ablage.Ne("component", davobj.CompCard)), OrderBy: []ablage.Order{ablage.Asc("collection_id")}})
+	var out []DAVObject
+	err = s.read(ctx, func(tx *repos) error {
+		where := ablage.And(ablage.Eq("storage_id", id), ablage.Eq("uid", uid), ablage.Ne("component", davobj.CompCard))
+		inbox, err := tx.davCollections.First(ctx, ablage.Query{Where: ablage.And(ablage.Eq("storage_id", id), ablage.Eq("kind", KindScheduleInbox))})
+		switch {
+		case err == nil:
+			where = ablage.And(where, ablage.Ne("collection_id", inbox.ID))
+		case !errors.Is(err, ablage.ErrNotFound):
+			return err
+		}
+		list, err := tx.davObjects.Find(ctx, ablage.Query{Where: where, OrderBy: []ablage.Order{ablage.Asc("collection_id")}})
+		for _, r := range list {
+			out = append(out, r.object(epoch))
+		}
+		return err
+	})
+	return out, err
 }
 
 // ReadDAVObject reads an object's data. An object replaced or deleted
@@ -1105,6 +1125,11 @@ func (s *Store) indexStray(ctx context.Context, tx *repos, coll davCollectionRec
 	}
 	var info davobj.Info
 	ext := ".ics"
+	if coll.Kind == KindScheduleInbox {
+		// Notices of the scheduling inbox are not restored: the calendars
+		// hold what they announced.
+		return false, nil
+	}
 	if coll.Kind == davobj.Calendar {
 		var allowed []string
 		if coll.Components != "" {

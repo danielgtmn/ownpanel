@@ -1256,7 +1256,7 @@ support.
 
 ## G5b — Scheduling between mailboxes, rooms
 
-Status: **G5b-1a and G5b-2 built** (see "Built (G5b-1a)" and "Built (G5b-2)"), G5b-1b **design**, reviewed twice against the code of G5a as merged
+Status: **G5b-1a, G5b-1b and G5b-2 built** (see "Built (G5b-1a)", "Built (G5b-1b)" and "Built (G5b-2)"), designed after review twice against the code of G5a as merged
 (`internal/mail/sched/{plan,merge,reply,freebusy}.go`,
 `internal/mail/dav/{schedule,outbox,principals,methods}.go`,
 `internal/mail/storage/dav.go`, `internal/mail/submission/{pipeline,limits}.go`,
@@ -1765,6 +1765,115 @@ mailbox whose component set has VEVENT. Received and team calendars give
   removed occurrence. Without this, a stale organiser PUT would re-invite
   everybody.
 
+**Built (G5b-1b):** how it turned out, and where it differs from the plan:
+
+- **Code:** `storage/davinbox.go` (`KindScheduleInbox`, `EnsureDAVInbox`,
+  `DAVInbox`, `AddDAVInboxItem`, `PruneDAVInboxes`), the exclusions in
+  `storage/dav.go` and `dav_shares.go`, `storage/prefs.go`
+  (`InvitationMail`, `ScheduleDefault`); `sched/jobs.go` (`announce`,
+  `replyNotice`, the chosen calendar in `defaultCalendar`),
+  `sched/notify.go` (`NotificationMail`), `sched/reply.go`
+  (`replyOverride`), `sched/merge.go` (`reconcileMarks`,
+  `restoreOverrides`), `davobj/occurrence.go` (`Occurrence`, `Times`);
+  `dav/outbox.go` (inbox properties, `inboxPatch`), `dav/dav.go`
+  (`notifier`, the inbox in `resolve`), `account` (`PUT
+  /account/api/invitation-mail`, Me `notify_invitations`),
+  `web/src/account/CalendarsSection.tsx`.
+- **The inbox collection** has the name `inbox` (kind `schedule-inbox`)
+  and is created on first use: the first DAV request for `~inbox/` or the
+  first item. Shared mailboxes therefore never get one.
+- **Deviation, item UID:** the index UID of an item is its name. One event
+  has many notices, and the index keeps a UID once per collection.
+- **Idempotent items:** besides `If-None-Match: *`, a name with a deletion
+  record (deleted by the person, or trimmed) is not written again, so a
+  retried job never brings back a notice.
+- **What is announced:** each recipient of a deliver job carries
+  `announce` (set when the job is written): a new attendee, a reschedule or
+  a new cancellation (`plan.Everyone`), `SCHEDULE-FORCE-SEND`, a removed
+  attendee or a deleted event. The notice is written only when the copy
+  was changed (`1.2`). A `REQUEST` that carries `STATUS:CANCELLED` gives a
+  `METHOD:CANCEL` notice.
+- **Deviation, the organiser's notice:** built from the organiser's event
+  (time, summary, only the answering attendee), since the job's reduced
+  reply has no `DTSTART` to index. It holds only the components the
+  answer actually changed; an answer that changed nothing (out of date, an
+  occurrence that does not exist, a repeat) leaves no notice.
+- **Partly applied answers:** an internal reply reports `2.0` when any
+  part of it was applied, and `5.1` only when the override limits refused
+  it and nothing else applied.
+- **Notification mail:** `From` is the organiser's name with the
+  `ORGANIZER` address, the envelope sender is empty (no bounce, no
+  out-of-office reply), and it goes through the person's filters
+  (`Deliverer.Deliver`). It is handed over **at most once**: the
+  recipient's `notified` is saved before. Subjects as iMIP ("Invitation:",
+  "Updated invitation:", "Cancelled:"). It ends with how to turn it off.
+  A change a holder made in a team calendar (actor not the organiser) adds
+  `Sender:` with the holder's address.
+- **Mail limits (security review):** at most 10 mails an hour and 50 a
+  day per (organiser, recipient), and 500 an hour per organiser (send log
+  keys `schednotice:<organiser>[:<recipient>]`). The per-organiser bound
+  also covers an organiser spreading changes over many events to get
+  around the per-event change limit (`recordChange` only bounds changes
+  per event). Beyond the limits only the inbox notice is written; the mail
+  that uses up a pair's limit says that further changes only show in the
+  calendar for a while.
+- **Deviation, settings:** stored as `invitation_mail_off` (the zero value
+  is "on", so earlier `account_prefs` rows keep the default) and
+  `schedule_default` (the calendar's id). Writing one setting keeps the
+  others (`setPrefs`). A chosen calendar that is gone or no longer takes
+  events is passed over.
+- **Default calendar:** `PROPPATCH` remove sets it back. Other properties
+  of the inbox answer `403`. Reading it follows the same order as the
+  jobs: chosen, `calendar`, then the first calendar that takes events.
+- **Inbox over DAV:** reports `sync-collection` and `calendar-multiget`;
+  `calendar-query` answers `403`. The empty inbox's token from G5a
+  (`urn:ownpanel:sync:inbox`) is now refused with `valid-sync-token`, so
+  programs sync it again from scratch.
+- **Restore:** item files found without an index row after a restore are
+  not indexed again (the calendars hold what they announced).
+- **Server-made overrides:** made only when the answer differs from the
+  attendee's answer to the series. **Slim (security review):** only `UID`,
+  `DTSTAMP`, `SEQUENCE`, `SUMMARY`, `LOCATION`, `STATUS`, `CLASS`,
+  `TRANSP`, `ORGANIZER` and the `ATTENDEE`s of the master, no
+  description, attachments or alarms; `DTSTART` and `RECURRENCE-ID` are
+  written like the master's `DTSTART` (same zone or date), the length as
+  `DURATION`. An override that would grow the event past `MaxCopyBytes`
+  (256 KiB, what can still be copied to attendees) is refused like one
+  past the count limit. `ApplyReply` is shared, so **answers by mail make
+  them too** (bounded the same way); only the internal path gives `5.1`.
+- **Reconcile:** "significant change" of a marked override compares start
+  and end as points in time, so a program that writes the end as `DTEND`
+  keeps it the server's; a program that dropped the mark on an unchanged
+  override gets it back.
+- **Not changed:** a marked override the organiser's program sends along
+  with a reschedule of the series stays (marked), even when its
+  occurrence is no longer in the new rule; the next answer or the
+  organiser's program sorts it out. Delivering a change still writes
+  `SCHEDULE-STATUS=1.2` onto every component of the organiser's event, the
+  server-made overrides included (G5a/G5b-1a behaviour).
+- **Tests:** `storage/davinbox_test.go`, `davobj/occurrence_test.go`,
+  `sched/override_test.go`, `sched/override_size_test.go`,
+  `sched/internal_test.go`, `dav/inbox_limits_test.go` (mail caps, the
+  delegate's `Sender`, no notice for an ignored answer, partly applied
+  answers and the size bound),
+  `dav/inbox_test.go` (notices, sync, privileges, `PUT` `403`, deletes,
+  move detection and UID lookups not seeing the inbox, retries, mail off,
+  shared mailboxes, full mailbox, default calendar, overrides with a stale
+  organiser `PUT`), `account/freebusy_test.go`, `account/collections_test.go`,
+  `transfer/dav_export_test.go`, `web/src/account/calendars.test.tsx`.
+  End to end against the mail service's web handlers run locally behind
+  HTTPS, with curl and a browser: an invitation by `PUT`, the notice in
+  the invitee's `~inbox/` and the notification mail in their mailbox, the
+  invitee accepting one occurrence, the server-made override in the
+  organiser's event with an unchanged Schedule-Tag, a stale organiser
+  `PUT` keeping it without rescheduling, the switch on the account page
+  (light and dark, desktop and 375 px) turning the mail off and a
+  reschedule then bringing a notice without a mail.
+- **Not tested:** real calendar programs (the device rows of the matrix,
+  including how Apple Calendar shows and deletes notices and uses the
+  default calendar), and the notice and mail with the panel's Caddy in
+  front (the harness passed requests to the handlers directly).
+
 ### Refactor PR — `NoSignIn()`
 
 `Mailbox.NoSignIn()` (today: shared) replaces `Shared()` wherever the
@@ -1890,8 +1999,7 @@ organisation on this server, is delivered as mail into its INBOX and never
 booked or answered. Answering would send backscatter.
 
 **Built (G5b-2):** how it turned out, and where it differs from the plan
-(built on G5b-1a; G5b-1b, inbox items and invitation notices, is not built
-yet):
+(built on G5b-1a and G5b-1b):
 
 - **Code:** `config/booking.go` (`KindResource`, `BookingPolicy`,
   `CheckBooking`, `BookerProblem`, `Effective`, the policy part of
@@ -1911,29 +2019,54 @@ yet):
   `DropInvalid` alike).
 - **When it books again:** for a resource a reschedule is a change of the
   time data (`DTSTART`, `DTEND`, `DURATION`, `RRULE`, `RDATE`, `EXDATE`,
-  `STATUS` of any component) or inviting it again after a cancellation; a
-  raised `SEQUENCE` alone (a new title) only updates the copy and keeps the
-  resource's answer. An organiser program that reset the resource's
-  `PARTSTAT` with such a change gets the earlier answer applied again.
+  `RECURRENCE-ID`, `STATUS` of any component, and every `VTIMEZONE` they
+  name, compared whole, so a changed offset, `X-LIC-LOCATION` or Windows
+  name books again even though the text of the times is the same) or
+  inviting it again after a cancellation; a raised `SEQUENCE` alone (a new
+  title) only updates the copy and keeps the resource's answer. An
+  organiser program that reset the resource's `PARTSTAT` with such a change
+  gets the earlier answer applied again.
+- **Shapes declined** (security review): `RDATE;VALUE=PERIOD`, rules that
+  are never expanded (sub-daily with `BYHOUR`/`BYMINUTE`/`BYSECOND`,
+  `MINUTELY`, `SECONDLY`), and floating date-times (all-day dates are read
+  as UTC days). The longest booking is checked for every component (master,
+  overrides, periods) wherever it falls, not only inside the window
+  (`davobj.ShapeOf`).
+- **Existing objects in a resource's calendar:** never-expanded rules are
+  busy for their whole span (`BusyOptions.Unexpanded`), floating times are
+  widened by 14 hours each way like the index. Independently of rooms,
+  `BusyPeriods`, calendar queries and the index now give
+  `RDATE;VALUE=PERIOD` occurrences their own length, and an event with
+  `RDATE`s only counts its `DTSTART`.
 - **Declining:** a whole-request decline is a REPLY `DECLINED` with a
   `COMMENT` ("Declined: already booked on 2026-12-03 09:30 UTC, … and N
   more."; the other rules have their own sentence) applied straight to the
-  organiser's copy. **Deviation:** the organiser's program shows only the
-  `PARTSTAT`; the `COMMENT` reaches nobody until inbox items (G5b-1b) carry
-  replies. A request whose dates all lie in the past is declined. An object
+  organiser's copy. The organiser's scheduling inbox (G5b-1b) gets the
+  answer as an item with the `COMMENT` (`replyNotice`), named after the
+  book job; a calendar program shows the reason only if it shows inbox
+  items. A request whose dates all lie in the past is declined. An object
   of another organiser (or a blocked time) with the same UID declines too
   (rather than `5.1`).
 - **Booked minutes:** counted per organiser mailbox over the resource's
   calendars, clipped to the window, the request's own dates included;
   pending (`NEEDS-ACTION`) bookings count.
-- **Approver notices:** built here without G5b-1b: a plain mail from the
-  resource's address to each personal Write holder, delivered straight into
-  the INBOX with `Auto-Submitted: auto-generated`, no calendar part, not
-  counted against limits, once per job and resource (`Notified`).
+- **Approver notices:** G5b-1b's notification mail (`NoticeApproval`):
+  from the organiser, with `Sender` when a holder booked for a team
+  calendar, to each personal Write holder who has not turned these mails
+  off, under G5b-1b's limits per organiser and reader (`mayNotify`). On top,
+  at most one notice per resource, organiser and event an hour
+  (`booknotice:` marks), recorded with the job's `Notified` before it goes
+  out, so neither a reschedule burst nor a job resumed after the 2 s limit
+  sends twice. No inbox item for approvers: the resource's calendar holds
+  the request.
 - **Holders:** a PUT that would create a booking, or turn a blocked time
   (an event without `ORGANIZER`) into one, is refused with `403`; events
   without organiser are stored as they are (blocking a time; they count as
-  busy). Answers by holders go as reply jobs with `SENT-BY` (G5b-1a).
+  busy). Answers by holders go as reply jobs with `SENT-BY` (G5b-1a). Every
+  holder PUT on a resource calendar holds the resource's booking lock until
+  it is stored (at most 10 s wait, then `503`); accepting a booking that
+  waited is checked for collisions (rules aside) and refused with `409`
+  when it now collides.
 - **Cancelled bookings** keep the resource's copy with `STATUS:CANCELLED`
   (G5b-1a's deliver `CANCEL`); it counts as free.
 - **Inline:** the PUT claims the event's first unfinished job only when it
@@ -1955,7 +2088,11 @@ yet):
 - **Not tested:** real calendar programs (all device rows of the matrix;
   room pickers certainly, also Apple's `calendarserver-principal-search`,
   which is not built). Tested: Go tests (`config/booking_test.go`,
-  `sched/booking_test.go`, `dav/booking_test.go`: conflicts with series,
+  `sched/booking_test.go`, `davobj/period_test.go`,
+  `dav/booking_security_test.go` (zone-only change, declined shapes,
+  never-expanded and floating blocks, holder acceptance refused),
+  `dav/booking_inbox_test.go` (the reason in the organiser's inbox, the
+  approvers' opt-out), `dav/booking_test.go`: conflicts with series,
   overrides and `EXDATE`, two bookings at once, bookers including a shared
   organiser through its holder, window and minute rules, the approval flow,
   a holder unable to move a booking, invitations from another organisation

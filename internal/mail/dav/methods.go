@@ -321,6 +321,15 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request, rq *request, re
 		return
 	}
 	switch {
+	case res.box != "" && res.typ == resCollection:
+		// The scheduling inbox and outbox stay.
+		writeError(w, http.StatusForbidden, preNeedPrivileges, "")
+		return
+	case res.box == boxInbox && res.typ == resObject:
+		// A notice of the scheduling inbox: deleting it schedules nothing.
+		if !h.storeError(w, res, rq.st.DeleteDAVObject(rq.ctx, *res.coll, res.name, conditions(r))) {
+			return
+		}
 	case res.typ == resObject && res.dir == nil && res.privs.Has(PrivUnbind|PrivWriteContent):
 		var sc *scheduling
 		if res.kind == davobj.Calendar {

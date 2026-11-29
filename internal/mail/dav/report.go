@@ -27,17 +27,17 @@ func (h *Handler) report(w http.ResponseWriter, r *http.Request, rq *request, re
 	}
 	pc := h.newPropCtx(rq)
 	if res.box != "" {
-		// The scheduling inbox is empty, the outbox has nothing to list.
-		if root.name == dn("sync-collection") && res.box == boxInbox {
-			tok := strings.TrimSpace(root.child(dn("sync-token")).textOrEmpty())
-			if tok != "" && tok != boxToken {
-				writeError(w, http.StatusForbidden, dn("valid-sync-token"), "")
-				return
-			}
-			newMS(w).end(w, boxToken)
-			return
+		// The outbox has nothing to list; the inbox is synced and its
+		// notices fetched, never searched.
+		inbox := res.box == boxInbox && res.coll != nil
+		switch {
+		case inbox && root.name == dn("sync-collection") && res.typ == resCollection:
+			h.syncCollection(w, pc, res, root)
+		case inbox && root.name == cn("calendar-multiget"):
+			h.multiget(w, pc, res, root)
+		default:
+			writeError(w, http.StatusForbidden, dn("supported-report"), "")
 		}
-		writeError(w, http.StatusForbidden, dn("supported-report"), "")
 		return
 	}
 	switch root.name {

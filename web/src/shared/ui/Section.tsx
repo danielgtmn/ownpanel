@@ -1,6 +1,8 @@
 import { useId, type ReactNode } from 'react'
 
 type SectionProps = {
+  // Lets a button scroll to the section (scrollToSection).
+  id?: string
   title: string
   description?: ReactNode
   actions?: ReactNode
@@ -8,10 +10,10 @@ type SectionProps = {
   children: ReactNode
 }
 
-export function Section({ title, description, actions, tone = 'default', children }: SectionProps) {
+export function Section({ id, title, description, actions, tone = 'default', children }: SectionProps) {
   const titleId = useId()
   return (
-    <section className="section" data-tone={tone} aria-labelledby={titleId}>
+    <section id={id} className="section" data-tone={tone} aria-labelledby={titleId}>
       <div className="section-head">
         <div>
           <h2 id={titleId}>{title}</h2>

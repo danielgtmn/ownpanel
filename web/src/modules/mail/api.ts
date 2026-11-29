@@ -23,6 +23,7 @@ import type {
   MailStatus,
   NewAppPassword,
 } from './types.ts'
+import type { DomainSourceLists } from './rules.ts'
 
 const domainPath = (domain: string) => `/mail/domains/${encodeSegment(domain)}`
 
@@ -35,6 +36,37 @@ function withDomainLists(mail: MailDomain): MailDomain {
 export const listMailDomains = async () =>
   ((await request<MailDomain[] | null>('/mail/domains')) ?? []).map(withDomainLists)
 export const getMailDomain = async (domain: string) => withDomainLists(await request<MailDomain>(domainPath(domain)))
+async function optionalList<T>(load: Promise<T[] | null>): Promise<T[]> {
+  try {
+    return (await load) ?? []
+  } catch {
+    return []
+  }
+}
+
+const zoneNames = (path: string) =>
+  optionalList(request<{ zones?: { name: string }[] | null }>(path).then((list) => list.zones ?? []))
+
+// The domains of the person's sites, whole-domain redirects and DNS zones (managed in the panel or only in a
+// connected account), those with e-mail already, and whether the person has a DNS connection of their own.
+export async function listDomainSources(): Promise<DomainSourceLists & { connected: boolean }> {
+  const [sites, redirects, zones, available, connections, taken] = await Promise.all([
+    optionalList(request<{ domains: string[] | null }[] | null>('/sites')),
+    optionalList(request<{ source_domain: string; source_path: string }[] | null>('/redirects')),
+    zoneNames('/dns/zones'),
+    zoneNames('/dns/zones/available'),
+    optionalList(request<{ id: string }[] | null>('/dns/connections')),
+    listMailDomains(),
+  ])
+  return {
+    sites: sites.flatMap((site) => site.domains ?? []),
+    redirects: redirects.filter((redirect) => !redirect.source_path).map((redirect) => redirect.source_domain),
+    zones: [...zones, ...available].map((zone) => zone.name),
+    taken: taken.map((mail) => mail.domain),
+    connected: connections.length > 0,
+  }
+}
+
 export const enableMailDomain = (domain: string) =>
   request<MailDomain>('/mail/domains', { method: 'POST', body: { domain } })
 export const checkMailDomain = (domain: string) =>

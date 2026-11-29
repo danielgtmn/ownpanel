@@ -146,11 +146,15 @@ func propsKey(c *ical.Component, name string) string {
 
 // changedSignificantly tells whether the date, time, recurrence, location,
 // summary or status of any occurrence changed, or occurrences were added
-// or removed.
+// or removed. Overrides the server made for answers (marked) count on
+// neither side: their appearance or loss is no change of the event.
 func changedSignificantly(old, cur *ical.Calendar) bool {
 	byKey := func(cal *ical.Calendar) map[string]*ical.Component {
 		m := map[string]*ical.Component{}
 		for _, c := range events(cal) {
+			if marked(c) {
+				continue
+			}
 			m[davobj.RecurrenceKey(cal, c)] = c
 		}
 		return m

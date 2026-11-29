@@ -130,6 +130,7 @@ func PlanInternal(dir *directory.Directory, owner *config.Mailbox, old, cur *ica
 		}
 		for _, a := range Attendees(old) {
 			if r, ok := rcpt(a); ok {
+				r.Announce = true
 				p.Cancel = append(p.Cancel, r)
 			}
 		}
@@ -150,7 +151,11 @@ func PlanInternal(dir *directory.Directory, owner *config.Mailbox, old, cur *ica
 		if !ok {
 			continue
 		}
-		r.Create = !cancelled && (old == nil || plan.Everyone || slices.Contains(plan.Added, a) || slices.Contains(plan.Forced, a))
+		// A new invitation, a reschedule and a cancellation are announced
+		// (plan.Everyone holds for the last two); other changes reach the
+		// copy silently.
+		r.Announce = old == nil || plan.Everyone || slices.Contains(plan.Added, a) || slices.Contains(plan.Forced, a)
+		r.Create = !cancelled && r.Announce
 		if resource[a] {
 			p.Book = append(p.Book, r)
 		} else {
@@ -161,6 +166,7 @@ func PlanInternal(dir *directory.Directory, owner *config.Mailbox, old, cur *ica
 		var removed []string
 		for _, a := range plan.Removed {
 			if r, ok := rcpt(a); ok {
+				r.Announce = true
 				p.Cancel = append(p.Cancel, r)
 				removed = append(removed, a)
 			}

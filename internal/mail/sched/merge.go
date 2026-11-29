@@ -20,17 +20,31 @@ import (
 //     kept: PARTSTAT and SCHEDULE-STATUS stay those of the stored version
 //     (RFC 6638 section 3.2.10: a program writing with a Schedule-Tag that
 //     still matches may not have seen the attendees' replies), unless the
-//     change reschedules the event, which asks everybody again.
+//     change reschedules the event, which asks everybody again;
+//   - overrides the server made for answers to single occurrences (marked,
+//     G5b-1b) stay the server's: a mark a program sets on another
+//     component is dropped; a marked override the program left out is put
+//     back unless the change reschedules or the occurrence is gone; one the
+//     program sends with a significant change becomes the organiser's own
+//     (no mark).
 func Reconcile(stored, cur *ical.Calendar) bool {
 	byKey := map[string]*ical.Component{}
 	resched := false
+	changed := false
 	if stored != nil {
 		for _, c := range events(stored) {
 			byKey[davobj.RecurrenceKey(stored, c)] = c
 		}
+		if reconcileMarks(stored, byKey, cur) {
+			changed = true
+		}
 		resched = changedSignificantly(stored, cur)
+		if !resched && restoreOverrides(stored, cur) {
+			changed = true
+		}
+	} else if reconcileMarks(nil, byKey, cur) {
+		changed = true
 	}
-	changed := false
 	for _, c := range events(cur) {
 		sc := byKey[davobj.RecurrenceKey(cur, c)]
 		list := c.Props[ical.PropAttendee]
@@ -64,6 +78,77 @@ func Reconcile(stored, cur *ical.Calendar) bool {
 				changed = true
 			}
 		}
+	}
+	return changed
+}
+
+// reconcileMarks sets the marks of server-made overrides in cur from the
+// stored components (by key, of storedCal): a component keeps the mark
+// only when the stored one at its key has it and nothing significant
+// changed; it tells whether cur changed.
+func reconcileMarks(storedCal *ical.Calendar, stored map[string]*ical.Component, cur *ical.Calendar) bool {
+	changed := false
+	for _, c := range events(cur) {
+		sc := stored[davobj.RecurrenceKey(cur, c)]
+		want := sc != nil && marked(sc) && c.Props.Get(ical.PropRecurrenceID) != nil && !componentChanged(storedCal, sc, cur, c)
+		switch {
+		case want && !marked(c):
+			c.Props.Set(&ical.Prop{Name: propReplyOverride, Params: ical.Params{}, Value: "1"})
+			changed = true
+		case !want && marked(c):
+			c.Props.Del(propReplyOverride)
+			changed = true
+		}
+	}
+	return changed
+}
+
+// componentChanged tells whether the time, location, summary or status of
+// two versions of one occurrence (a of calendar aCal, b of bCal) differ.
+// Times compare as points in time, so a program writing the end another
+// way (DTEND for DURATION) changes nothing.
+func componentChanged(aCal *ical.Calendar, a *ical.Component, bCal *ical.Calendar, b *ical.Component) bool {
+	as, ae, ok1 := davobj.Times(aCal, a)
+	bs, be, ok2 := davobj.Times(bCal, b)
+	if !ok1 || !ok2 || !as.Equal(bs) || !ae.Equal(be) {
+		return true
+	}
+	for _, name := range significant {
+		switch name {
+		case ical.PropDateTimeStart, ical.PropDateTimeEnd, ical.PropDuration, ical.PropDue:
+			continue
+		}
+		if propsKey(a, name) != propsKey(b, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// restoreOverrides puts the server-made overrides of stored that cur left
+// out back into cur, as long as their occurrence still exists in cur's
+// master; it tells whether cur changed.
+func restoreOverrides(stored, cur *ical.Calendar) bool {
+	have := map[string]bool{}
+	for _, c := range events(cur) {
+		have[davobj.RecurrenceKey(cur, c)] = true
+	}
+	m := master(cur)
+	if m == nil || m.Props.Get(ical.PropRecurrenceID) != nil {
+		return false
+	}
+	changed := false
+	for _, sc := range events(stored) {
+		k := davobj.RecurrenceKey(stored, sc)
+		if !marked(sc) || k == "" || have[k] || sc.Name != m.Name {
+			continue
+		}
+		if _, _, ok := davobj.Occurrence(cur, m, k); !ok {
+			continue
+		}
+		cur.Children = append(cur.Children, cloneComp(sc))
+		have[k] = true
+		changed = true
 	}
 	return changed
 }

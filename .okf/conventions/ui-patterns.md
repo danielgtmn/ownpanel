@@ -3,7 +3,7 @@ type: Convention
 title: UI patterns
 description: Pages show state and dialogs change it; UI text describes the effect for the person, never the technology.
 tags: [web, ui, copy]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T19:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T20:30:00Z }
 sources:
   - id: commit-settings-dialogs
     resource: https://github.com/danielgtmn/ownpanel/commit/c62ee85
@@ -26,6 +26,21 @@ sources:
   - id: issue-213
     resource: https://github.com/danielgtmn/ownpanel/issues/213
     title: "Issue #213: Site page: overview card, tabs and only what fits the source and kind"
+  - id: issue-217
+    resource: https://github.com/danielgtmn/ownpanel/issues/217
+    title: "Issue #217: Setting up e-mail without dead ends"
+  - id: row-actions
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/web/src/shared/ui/RowActions.tsx
+    title: web/src/shared/ui/RowActions.tsx (actions of a list row with a More menu)
+  - id: issue-215
+    resource: https://github.com/danielgtmn/ownpanel/issues/215
+    title: "Issue #215: First run: e-mail and server capabilities in setup, start page with getting-started list"
+  - id: wizard
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/web/src/app/setup/wizard.ts
+    title: web/src/app/setup/wizard.ts (steps of the first-run setup)
+  - id: start-page
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/web/src/app/start/start.ts
+    title: web/src/app/start/start.ts (getting-started list and problems of the start page)
   - id: site-page
     resource: https://github.com/danielgtmn/ownpanel/blob/main/web/src/modules/sites/sitePage.ts
     title: web/src/modules/sites/sitePage.ts (tabs, actions and status of a site)
@@ -65,9 +80,41 @@ kind is one pure function with unit tests, not conditions spread over the
 page. An app's status comes from its live running version, never only from
 having a version.[^issue-213] [^site-page]
 
+List rows follow the same rule: `RowActions` (`web/src/shared/ui`) shows the
+one or two actions people use most as buttons and puts the rest in a "More"
+menu, destructive ones last. Mailboxes use it first (Set password and
+Connect a device; the other ten in More).[^issue-217] [^row-actions]
+
+A page's order follows the state of what it shows: a mail domain that waits
+for its records shows them right after its status; once it receives mail,
+mailboxes and the settings for mail programs come first and the records move
+down. A setting another page needs is linked with a query that scrolls to it
+and, where it helps, opens its dialog (`#/settings?mail=name`). A button
+that can't succeed in the current state (checking records while the mail
+server has no name) isn't shown.[^issue-217]
+
 Changing the address inside a page leaves focus where it is (the shell only
 moves focus to the page when the focused element went away), so keyboard
 users stay on the tab they chose.
+
+# First run and start page
+
+The first-run setup has six steps: account, server addresses, panel address,
+e-mail (can be skipped), what this server can do (builds and apps), and a
+summary. The e-mail step suggests `mail.<registrable panel domain>` and the
+certificate e-mail as postmaster address, and shows the checks only the
+hosting provider can fix (reverse name, outgoing mail) in place, for the name
+being typed, without blocking. The panel runs without root, so when builds,
+apps or the mail service are missing the step shows the installer command to
+run on the server instead of a switch. The done screen has no automatic
+redirect; it offers to open the panel and to turn on e-mail for the panel's
+domain. Step order, suggestions and what is saved are pure functions with
+unit tests.[^issue-215] [^wizard]
+
+`#/` is a start page, not a module list: counts, the domains that need
+attention, and a getting-started list (DNS account, a domain, first site,
+e-mail) that ticks itself off from what exists and disappears when all is
+done. "All domains" and "Go to the start page" lead there.[^start-page]
 
 # Text
 
@@ -89,6 +136,11 @@ one dialog.[^commit-address-dialog]
 [^agents]: AGENTS.md
 [^issue-212]: Issue #212: UX pass: denser pages, first run with e-mail and apps
 [^issue-213]: Issue #213: Site page: overview card, tabs and only what fits the source and kind
+[^issue-215]: Issue #215: First run: e-mail and server capabilities in setup, start page with getting-started list
+[^wizard]: web/src/app/setup/wizard.ts (steps of the first-run setup)
+[^start-page]: web/src/app/start/start.ts (getting-started list and problems of the start page)
 [^site-page]: web/src/modules/sites/sitePage.ts (tabs, actions and status of a site)
+[^issue-217]: Issue #217: Setting up e-mail without dead ends
+[^row-actions]: web/src/shared/ui/RowActions.tsx (actions of a list row with a More menu)
 [^commit-sidebar]: Commit b824a6a: feat(web): keep the sidebar's top and bottom in place while the domains scroll
 [^commit-address-dialog]: Commit ad0723b: feat(web): set up a domain's addresses in a dialog

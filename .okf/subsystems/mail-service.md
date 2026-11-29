@@ -4,7 +4,7 @@ title: Mail service and groupware
 description: ownpanel's own mail server (ownpaneld mail) for receiving, sending, filtering and sharing mail plus calendars and contacts, configured by the panel over an admin socket.
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/mail
 tags: [mail, groupware, caldav, sieve]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T21:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T20:30:00Z }
 sources:
   - id: wiki-email
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/E-Mail.md
@@ -33,6 +33,9 @@ sources:
   - id: wiki-groupware
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Groupware-Architecture.md
     title: wiki/Groupware-Architecture.md
+  - id: issue-217
+    resource: https://github.com/danielgtmn/ownpanel/issues/217
+    title: "Issue #217: Setting up e-mail without dead ends"
 ---
 
 # Boundary
@@ -74,6 +77,12 @@ everything else to the panel web app.[^wiki-groupware] [^wiki-config]
   out or trims what the mail service would reject.[^commit-push-continues]
 * Settings a delegate makes (out-of-office, forwarding) stay private from the
   panel.[^commit-delegate-private]
+* The panel writes DNS records only through the actor's own DNS connection:
+  a mail domain's records (`SetUpMailRecords`) and, for admins, the mail
+  host's SPF record (`SetUpMailHostSPF`) and address records
+  (`PointMailHost`, the same path as pointing a site's domain here). Mail
+  health sets `can_apply` on `mail_host_dns` and `mail_host_spf` when that is
+  possible, so the web app and MCP offer it only then.[^wiki-mail-arch] [^issue-217]
 
 Groupware is planned in phases G0–G6 (issue #84); shared mailboxes, filters
 and calendars/contacts are done; invitations, free/busy and rooms are later.[^wiki-groupware]
@@ -87,3 +96,4 @@ and calendars/contacts are done; invitations, free/busy and rooms are later.[^wi
 [^commit-access-stays]: Commit 12dc3af: fix(email): access the panel takes away stays away
 [^commit-push-continues]: Commit d907abe: fix(email): one mailbox's data never stops the push for everyone
 [^commit-delegate-private]: Commit 7cb6066: fix(email): keep out-of-office and forwarding set by a delegate private from the panel
+[^issue-217]: Issue #217: Setting up e-mail without dead ends
