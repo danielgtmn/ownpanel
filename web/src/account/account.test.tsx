@@ -26,6 +26,7 @@ const me: Me = {
   client: { server: 'mail.example.com', imap_port: 993, smtp_port: 465, smtp_starttls_port: 587, user_name_is_address: true },
   shared_with: [],
   access: [],
+  ai_programs: { allowed: true, url: 'https://mail.example.com/mcp' },
 }
 
 const sharing: Me = {

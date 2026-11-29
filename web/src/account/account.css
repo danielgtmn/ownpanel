@@ -146,6 +146,39 @@
   font-size: 0.8125rem;
 }
 
+.account-example {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin-top: 1rem;
+}
+
+.account-example-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.account-example-head .copy-button {
+  height: calc(var(--ui-spacing) * 7);
+  padding-inline: 0.625rem;
+  font-size: 0.8125rem;
+}
+
+.account-example pre {
+  margin: 0;
+  padding: 0.75rem;
+  overflow-x: auto;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius, 0.5rem);
+  background: var(--ui-muted);
+  font-family: var(--ui-font-mono, ui-monospace, monospace);
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .account-apple {
   display: flex;
   flex-direction: column;

@@ -10,6 +10,7 @@ import { useMutation } from '../shared/query/index.ts'
 import { rightsText, withGrant, withoutGrant } from '../shared/sharing/index.ts'
 import { copyText, Section, StatusBadge } from '../shared/ui/index.ts'
 import { AccountFilters } from './AccountFilters.tsx'
+import { AIProgramsSection } from './AIProgramsSection.tsx'
 import {
   ChangePasswordDialog,
   CreateAppPasswordDialog,
@@ -412,6 +413,8 @@ export function AccountPage({
         </Section>
 
         <CalendarsSection client={me.client} address={me.address} appPasswordsOnly={me.app_passwords_only} />
+
+        <AIProgramsSection ai={me.ai_programs} />
 
         <footer className="account-footer muted">The people who manage this server can reset your password.</footer>
       </main>
