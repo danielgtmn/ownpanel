@@ -41,7 +41,7 @@ export function toFilesText(site: Site, data: AppData | null): string {
       ? 'all the data it keeps'
       : `all the data it keeps (${formatDataSize(data.used_bytes)}, ${data.files} files and folders)`
   const files = (site.versions ?? []).some((v) => v.kind === 'static' && !v.pull_request)
-    ? 'Visitors see the newest version of files.'
+    ? 'Visitors see the files that were live before, or else the newest version of files.'
     : "Visitors see a page saying there's no content yet, until you upload files."
   return `The app stops and is deleted with its settings, variables and ${stored}. ${files} This can't be undone.`
 }

@@ -546,6 +546,30 @@ func (m *Manager) ClearCurrent(site, id string) error {
 	return nil
 }
 
+// RestoreMarkers gives a release that is not live back the markers
+// making it live removed (activate): pending and its tag ("" for none).
+// For a change that made it live and was undone.
+func (m *Manager) RestoreMarkers(site, id string, pending bool, tag string) error {
+	if !m.HasRelease(site, id) {
+		return fmt.Errorf("%w: %q", ErrNoRelease, id)
+	}
+	if id == m.Current(site) {
+		return fmt.Errorf("release %s is live", id)
+	}
+	if tag != "" && !ValidTag(tag) {
+		return fmt.Errorf("%q is not a valid tag", tag)
+	}
+	if pending {
+		if err := m.markPending(site, id); err != nil {
+			return err
+		}
+	}
+	if tag != "" {
+		return m.markTag(site, id, tag)
+	}
+	return nil
+}
+
 // Rollback activates the given release, or the one before the current release
 // when id is empty.
 func (m *Manager) Rollback(site, id string) (string, error) {

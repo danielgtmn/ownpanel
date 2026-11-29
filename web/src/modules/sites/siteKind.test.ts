@@ -57,7 +57,7 @@ describe('changing the kind', () => {
   it('says how much data goes', () => {
     const app: Site = { ...becameApp, current_release: appVersion.id }
     expect(toFilesText(app, data(1_400_000))).toContain('all the data it keeps (1 MB, 12 files and folders)')
-    expect(toFilesText(app, data(1_400_000))).toContain('Visitors see the newest version of files.')
+    expect(toFilesText(app, data(1_400_000))).toContain('Visitors see the files that were live before, or else the newest version of files.')
     expect(toFilesText(app, null)).toContain('and all the data it keeps.')
     const noFiles: Site = { ...app, versions: [appVersion] }
     expect(toFilesText(noFiles, data(0))).toContain('no content yet')

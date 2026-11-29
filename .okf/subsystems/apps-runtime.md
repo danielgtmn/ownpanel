@@ -130,8 +130,11 @@ Marked `draft` because the epic is still in progress.[^issue-32]
   Caddy keeps serving them until `makeAppLive` switches to the first
   healthy app version (it never drains a files release).[^sitekind-go]
 * App → files: needs `delete_data`. Under the app lock and `syncMu`:
-  `MakeFilesSite` (kind only), `current` → newest untagged files release
-  or none, Caddy load; on failure all of it is put back. Then
+  `MakeFilesSite` (kind only), `current` → `filesVersionToShow` (the live
+  files release if the app never went live, else the newest files release
+  that is not pending, else the newest untagged one, else none), Caddy
+  load; on failure all of it is put back, the target's pending and tag
+  markers too (`deploy.RestoreMarkers`). Then
   `DropAppRows` (settings, env, version rows), `removeAppOf`,
   `removeAppDataOf`; the reconcile loop catches what fails.[^sitekind-go]
 * Refused while a build of the site runs or waits in the build line, a

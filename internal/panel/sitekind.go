@@ -204,7 +204,10 @@ func (s *Service) switchToFiles(ctx context.Context, site string) error {
 		return err
 	}
 	old := s.deploys.Current(site)
-	target := s.lastFilesVersion(site)
+	target := s.filesVersionToShow(site)
+	// Making the target live drops its markers ("not live yet", the pull
+	// request it previews); they come back if the change is undone.
+	pending, tag := s.deploys.Pending(site, target), s.deploys.Tag(site, target)
 	s.syncMu.Lock()
 	if _, err := s.store.MakeFilesSite(ctx, site); err != nil {
 		s.syncMu.Unlock()
@@ -228,6 +231,11 @@ func (s *Service) switchToFiles(ctx context.Context, site string) error {
 				slog.Error("putting back the live version of an app", "site", site, "version", old, "err", rerr)
 			}
 		}
+		if target != "" && target != old && s.deploys.Current(site) != target {
+			if rerr := s.deploys.RestoreMarkers(site, target, pending, tag); rerr != nil {
+				slog.Error("putting back the state of a version", "site", site, "version", target, "err", rerr)
+			}
+		}
 		if _, rerr := s.store.RevertFilesSite(ctx, site); rerr != nil {
 			slog.Error("putting back the kind of a site", "site", site, "err", rerr)
 		}
@@ -247,15 +255,28 @@ func (s *Service) switchToFiles(ctx context.Context, site string) error {
 	return nil
 }
 
-// lastFilesVersion is the newest version of files of a site that is not
-// the preview of a pull request, "" if there is none.
-func (s *Service) lastFilesVersion(site string) string {
+// filesVersionToShow is the version of files a site that stops being an
+// app goes live with: the live one when it is files (the app never went
+// live), else the newest version of files that was live before (not
+// pending), else the newest one that is not the preview of a pull request
+// (one published or restored without going live). "" when there is none.
+func (s *Service) filesVersionToShow(site string) string {
+	if cur := s.deploys.Current(site); cur != "" && !s.deploys.IsApp(site, cur) {
+		return cur
+	}
+	fallback := ""
 	for _, r := range slices.Backward(s.deploys.Releases(site)) {
-		if !s.deploys.IsApp(site, r) && s.deploys.Tag(site, r) == "" {
+		if s.deploys.IsApp(site, r) || s.deploys.Tag(site, r) != "" {
+			continue
+		}
+		if !s.deploys.Pending(site, r) {
 			return r
 		}
+		if fallback == "" {
+			fallback = r
+		}
 	}
-	return ""
+	return fallback
 }
 
 // forgetAppPreviews forgets what the panel knows about running previews

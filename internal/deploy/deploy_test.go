@@ -851,3 +851,25 @@ func TestIsAppAndMarkerOnlyUploads(t *testing.T) {
 		t.Fatalf("an upload of nothing but the marker: %v", err)
 	}
 }
+
+func TestRestoreMarkers(t *testing.T) {
+	m := &Manager{Base: t.TempDir()}
+	ctx := context.Background()
+	a, _ := m.Deploy(ctx, "acme", archive(t, entry{name: "index.html", body: "a"}))
+	b, _ := m.AddTagged(ctx, "acme", archive(t, entry{name: "index.html", body: "b"}), "pr-7")
+	if _, err := m.Rollback("acme", b); err != nil || m.Pending("acme", b) || m.Tag("acme", b) != "" {
+		t.Fatalf("live: %v", err)
+	}
+	if err := m.RestoreMarkers("acme", b, true, "pr-7"); err == nil {
+		t.Fatal("markers on the live release")
+	}
+	if _, err := m.Rollback("acme", a); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RestoreMarkers("acme", b, true, "pr-7"); err != nil || !m.Pending("acme", b) || m.Tag("acme", b) != "pr-7" {
+		t.Fatalf("not restored: %v", err)
+	}
+	if err := m.RestoreMarkers("acme", "nope", true, ""); err == nil {
+		t.Fatal("markers for a missing release")
+	}
+}

@@ -31,7 +31,7 @@ func addSiteKindTools(s *sdk.Server, p *panel.Service) {
 			"runs apps; app settings start from the defaults and a build of the linked branch starts. The live version of files " +
 			"keeps being served until the first version of the app answers its health check. To static: the app is stopped " +
 			"and its stored data, settings and variables are deleted (delete_data must be true; ask the user first: the app's " +
-			"Data tab in the web interface shows how much it keeps); the newest version of files goes live, or none. Versions " +
+			"Data tab in the web interface shows how much it keeps); the files that were live before go live (else the newest files, or none). Versions " +
 			"of the other kind stay listed but can't be made live. Refused while a build of the site runs or a version is " +
 			"being made live. Returns the site.",
 		Annotations: annotations("Change a site between files and app", false, true, false),
