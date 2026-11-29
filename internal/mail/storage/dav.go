@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -183,13 +184,27 @@ type DAVObject struct {
 	Start, End   int64
 	Seq          int64
 	Modified     time.Time
-	file         string
-	epoch        int64
+	// SchedSeq is the sequence number of the last change by a client of a
+	// scheduling object; 0 for objects that are none.
+	SchedSeq int64
+	file     string
+	epoch    int64
 }
 
 // ETag is the object's entity tag, without quotes.
 func (o DAVObject) ETag() string {
 	return fmt.Sprintf("%x-%s-%x", o.epoch, collToken(o.CollectionID), o.Seq)
+}
+
+// ScheduleTag is the object's Schedule-Tag (RFC 6638 section 3.2.10),
+// without quotes: it changes with every change by a client, not with
+// changes the server makes on its own (an attendee's reply applied). ""
+// for objects that are no scheduling objects.
+func (o DAVObject) ScheduleTag() string {
+	if o.SchedSeq == 0 {
+		return ""
+	}
+	return fmt.Sprintf("s%x-%s-%x", o.epoch, collToken(o.CollectionID), o.SchedSeq)
 }
 
 // ValidDAVName tells whether name can be a collection or object name: one
@@ -492,7 +507,7 @@ func (s *Store) trashDir(ch *changes, dir, id string) error {
 
 func (r davObjectRec) object(epoch int64) DAVObject {
 	return DAVObject{ID: r.ID, CollectionID: r.CollectionID, StorageID: r.StorageID, Name: r.Name, UID: r.UID, Component: r.Component,
-		Size: r.Size, Start: r.StartAt, End: r.EndAt, Seq: r.Seq, Modified: local(r.Modified), file: r.File, epoch: epoch}
+		Size: r.Size, Start: r.StartAt, End: r.EndAt, Seq: r.Seq, Modified: local(r.Modified), SchedSeq: r.SchedSeq, file: r.File, epoch: epoch}
 }
 
 func (s *Store) findObjects(ctx context.Context, epoch int64, q ablage.Query) ([]DAVObject, error) {
@@ -541,6 +556,20 @@ func (s *Store) DAVObjectByUID(ctx context.Context, c DAVCollection, uid string)
 	return list[0], nil
 }
 
+// DAVObjectsByUID returns the calendar objects of a mailbox's own
+// calendars with a UID (at most one per calendar), by collection.
+func (s *Store) DAVObjectsByUID(ctx context.Context, id, uid string) ([]DAVObject, error) {
+	if err := checkID(id); err != nil {
+		return nil, err
+	}
+	epoch, err := s.davEpoch(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.findObjects(ctx, epoch, ablage.Query{Where: ablage.And(ablage.Eq("storage_id", id), ablage.Eq("uid", uid),
+		ablage.Ne("component", davobj.CompCard)), OrderBy: []ablage.Order{ablage.Asc("collection_id")}})
+}
+
 // ReadDAVObject reads an object's data. An object replaced or deleted
 // meanwhile answers ErrNoObject.
 func (s *Store) ReadDAVObject(o DAVObject) ([]byte, error) {
@@ -556,12 +585,21 @@ func (s *Store) ReadDAVObject(o DAVObject) ([]byte, error) {
 
 // PutCondition are the conditions of a PUT or DELETE: If-Match ("*" or
 // ETags) and If-None-Match ("*" or ETags), as given; empty means none.
+// IfScheduleTag is If-Schedule-Tag-Match (RFC 6638 section 3.3): nil when
+// not given, else the object must exist with one of these Schedule-Tags.
 type PutCondition struct {
-	IfMatch     []string
-	IfNoneMatch []string
+	IfMatch       []string
+	IfNoneMatch   []string
+	IfScheduleTag []string
+	// KeepScheduleTag: the change is the server's own (a reply applied), so
+	// the object keeps its Schedule-Tag.
+	KeepScheduleTag bool
 }
 
-func (pc PutCondition) holds(exists bool, etag string) bool {
+func (pc PutCondition) holds(exists bool, etag, stag string) bool {
+	if pc.IfScheduleTag != nil && (!exists || stag == "" || !slices.Contains(pc.IfScheduleTag, stag)) {
+		return false
+	}
 	in := func(list []string) bool {
 		for _, v := range list {
 			if v == "*" && exists || exists && v == etag {
@@ -618,7 +656,7 @@ func (s *Store) PutDAVObject(ctx context.Context, c DAVCollection, name string, 
 		if err != nil && !errors.Is(err, ablage.ErrNotFound) {
 			return err
 		}
-		if !cond.holds(exists, old.object(epoch).ETag()) {
+		if !cond.holds(exists, old.object(epoch).ETag(), old.object(epoch).ScheduleTag()) {
 			return ErrPrecondition
 		}
 		other, err := tx.davObjects.First(ctx, ablage.Query{Where: ablage.And(ablage.Eq("collection_id", c.ID), ablage.Eq("uid", info.UID), ablage.Ne("name", name))})
@@ -659,11 +697,19 @@ func (s *Store) PutDAVObject(ctx context.Context, c DAVCollection, name string, 
 		}
 		seq++
 		now := sec(s.now())
+		var schedSeq int64
+		switch {
+		case !info.Scheduling:
+		case cond.KeepScheduleTag && exists && old.SchedSeq != 0:
+			schedSeq = old.SchedSeq
+		default:
+			schedSeq = seq
+		}
 		o := davObjectRec{ID: old.ID, CollectionID: c.ID, StorageID: id, Name: name, UID: info.UID, Component: info.Component, Size: size,
-			StartAt: info.Start, EndAt: info.End, File: file, Seq: seq, Modified: now}
+			StartAt: info.Start, EndAt: info.End, File: file, Seq: seq, Modified: now, SchedSeq: schedSeq}
 		if exists {
 			if err := tx.davObjects.Patch(ctx, old.ID, ablage.Row{"uid": info.UID, "component": info.Component, "size": size,
-				"start_at": info.Start, "end_at": info.End, "file": file, "seq": seq, "modified": now}); err != nil {
+				"start_at": info.Start, "end_at": info.End, "file": file, "seq": seq, "modified": now, "sched_seq": schedSeq}); err != nil {
 				return err
 			}
 			if err := s.trashFile(ch, filepath.Join(s.collectionDir(id, c.ID), old.File), id); err != nil {
@@ -708,7 +754,7 @@ func (s *Store) DeleteDAVObject(ctx context.Context, c DAVCollection, name strin
 		} else if err != nil {
 			return err
 		}
-		if !cond.holds(true, o.object(epoch).ETag()) {
+		if !cond.holds(true, o.object(epoch).ETag(), o.object(epoch).ScheduleTag()) {
 			return ErrPrecondition
 		}
 		coll, err := tx.davCollections.Get(ctx, c.ID)
@@ -1087,7 +1133,7 @@ func (s *Store) indexStray(ctx context.Context, tx *repos, coll davCollectionRec
 		return false, err
 	}
 	err = tx.davObjects.Create(ctx, &davObjectRec{CollectionID: coll.ID, StorageID: coll.StorageID, Name: name, UID: info.UID, Component: info.Component,
-		Size: int64(len(data)), StartAt: info.Start, EndAt: info.End, File: file, Seq: c.Seq, Modified: sec(s.now())})
+		Size: int64(len(data)), StartAt: info.Start, EndAt: info.End, File: file, Seq: c.Seq, Modified: sec(s.now()), SchedSeq: schedSeqOf(info, c.Seq)})
 	return err == nil, err
 }
 
@@ -1129,4 +1175,11 @@ func (s *Store) ExportDAVCollection(ctx context.Context, c DAVCollection, w io.W
 		return cw.Close()
 	}
 	return nil
+}
+
+func schedSeqOf(info davobj.Info, seq int64) int64 {
+	if info.Scheduling {
+		return seq
+	}
+	return 0
 }

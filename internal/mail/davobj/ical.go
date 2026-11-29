@@ -160,6 +160,9 @@ func ParseCalendar(data []byte, allowed []string) (Info, *ical.Calendar, error) 
 		if c.Props.Get(ical.PropRecurrenceID) == nil {
 			masters++
 		}
+		if c.Props.Get(ical.PropOrganizer) != nil {
+			info.Scheduling = true
+		}
 		sp, err := spanOf(c, tz)
 		if err != nil {
 			return Info{}, nil, err

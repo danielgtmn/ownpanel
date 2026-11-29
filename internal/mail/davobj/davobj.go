@@ -103,6 +103,9 @@ type Info struct {
 	// NoEnd when open. Floating times are widened by a day's worth of
 	// time zones so the span holds wherever the reader is.
 	Start, End int64
+	// Scheduling: an event or task with an ORGANIZER (a scheduling object
+	// resource, RFC 6638), which has a Schedule-Tag.
+	Scheduling bool
 }
 
 // ValidUID tells whether a UID can be stored: not empty, bounded, one

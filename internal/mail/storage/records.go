@@ -223,6 +223,11 @@ type davObjectRec struct {
 	File         string    `db:"file"`
 	Seq          int64     `db:"seq"`
 	Modified     time.Time `db:"modified"`
+	// SchedSeq is the sequence number of the last change by a client of a
+	// scheduling object (one with an ORGANIZER): its Schedule-Tag (G5a).
+	// Changes the server makes itself (a reply applied) keep it; 0 for
+	// other objects.
+	SchedSeq int64 `db:"sched_seq"`
 }
 
 type davDeletionRec struct {
@@ -275,6 +280,15 @@ type sieveDuplicateRec struct {
 	Until     time.Time `db:"until,index"`
 }
 
+// accountPrefRec: settings a person makes for their own mailbox that are
+// user data (not administered by the panel); the id is the storage id.
+// FreeBusyHidden: others in the organisation cannot see when the person is
+// busy (G5a).
+type accountPrefRec struct {
+	ID             string `db:"id,id"`
+	FreeBusyHidden bool   `db:"free_busy_hidden"`
+}
+
 // repos are the repositories of one store (the writer, the reader, or a
 // transaction of either).
 type repos struct {
@@ -306,6 +320,7 @@ type repos struct {
 	mcpClients      *ablage.Repository[mcpClientRec]
 	mcpGrants       *ablage.Repository[mcpGrantRec]
 	mcpTokens       *ablage.Repository[mcpTokenRec]
+	accountPrefs    *ablage.Repository[accountPrefRec]
 }
 
 // newRepos declares every table of mail.db on st.
@@ -344,6 +359,7 @@ func newRepos(st ablage.Store) (*repos, error) {
 		mcpClients:      mk[mcpClientRec](st, &err, "mcp_clients", ablage.WithIndex("authorised", "created")),
 		mcpGrants:       mk[mcpGrantRec](st, &err, "mcp_grants"),
 		mcpTokens:       mk[mcpTokenRec](st, &err, "mcp_tokens"),
+		accountPrefs:    mk[accountPrefRec](st, &err, "account_prefs"),
 	}
 	if err != nil {
 		return nil, err
@@ -394,6 +410,7 @@ func (r *repos) with(st ablage.Store) *repos {
 		mcpClients:      r.mcpClients.With(st),
 		mcpGrants:       r.mcpGrants.With(st),
 		mcpTokens:       r.mcpTokens.With(st),
+		accountPrefs:    r.accountPrefs.With(st),
 	}
 }
 
