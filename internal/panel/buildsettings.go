@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -114,7 +115,15 @@ type BuildSettingsProposal struct {
 	Branch string `json:"branch"`
 	Commit string `json:"commit"`
 	presets.Result
+	// Dockerfiles are the Dockerfiles found anywhere in the repository
+	// (build.IsDockerfileName, not in hidden folders or node_modules), at
+	// most maxProposedDockerfiles, those in the site's folder first: the
+	// choices for AppSettings.Dockerfile.
+	Dockerfiles []string `json:"dockerfiles"`
 }
+
+// maxProposedDockerfiles bounds BuildSettingsProposal.Dockerfiles.
+const maxProposedDockerfiles = 50
 
 func imageList() []string {
 	out := make([]string, 0, len(build.Images))
@@ -372,7 +381,7 @@ func (s *Service) DetectBuildSettings(ctx context.Context, a Actor, site string)
 		return BuildSettingsProposal{}, githubError(app.Name, err)
 	}
 	defer rc.Close()
-	res, err := detectTree(rc, 1, src.Folder, "")
+	res, dockerfiles, err := detectTree(rc, 1, src.Folder, "")
 	if err != nil {
 		if pe := (*Error)(nil); errors.As(err, &pe) {
 			return BuildSettingsProposal{}, err
@@ -386,7 +395,7 @@ func (s *Service) DetectBuildSettings(ctx context.Context, a Actor, site string)
 		slog.Info("reading a repository to propose build settings failed", "site", st.Name, "err", err)
 		return BuildSettingsProposal{}, errorf(Unavailable, "the repository's files could not be read")
 	}
-	return BuildSettingsProposal{Site: st.Name, Branch: src.Branch, Commit: br.SHA, Result: res}, nil
+	return BuildSettingsProposal{Site: st.Name, Branch: src.Branch, Commit: br.SHA, Result: res, Dockerfiles: dockerfiles}, nil
 }
 
 // detectTree proposes settings from a tar.gz tree (strip leading folders)
@@ -395,43 +404,86 @@ func (s *Service) DetectBuildSettings(ctx context.Context, a Actor, site string)
 // ("" for the system's), which presets.DetectIn reads through os.Root.
 // Errors of the panel's own (a folder that is missing or not valid) say
 // so; any other is the stream's.
-func detectTree(r io.Reader, strip int, folder, tmp string) (presets.Result, error) {
+func detectTree(r io.Reader, strip int, folder, tmp string) (presets.Result, []string, error) {
 	folder, err := build.CleanFolder(folder)
 	if err != nil {
-		return presets.Result{}, errorf(Conflict, "the site's folder in its repository is not valid (%v); link the site again", err)
+		return presets.Result{}, nil, errorf(Conflict, "the site's folder in its repository is not valid (%v); link the site again", err)
 	}
 	dir, err := os.MkdirTemp(tmp, "ownpanel-detect-")
 	if err != nil {
-		return presets.Result{}, newError(Internal, err)
+		return presets.Result{}, nil, newError(Internal, err)
 	}
 	defer os.RemoveAll(dir)
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return presets.Result{}, newError(Internal, err)
+		return presets.Result{}, nil, newError(Internal, err)
 	}
 	defer root.Close()
-	found, err := topFiles(r, root, strip, folder)
+	found, dockerfiles, err := topFiles(r, root, strip, folder)
 	if err != nil {
-		return presets.Result{}, err
+		return presets.Result{}, nil, err
 	}
 	site := root
 	if folder != "" {
 		if !found {
-			return presets.Result{}, errorf(Conflict, "the repository has no folder %q", folder)
+			return presets.Result{}, nil, errorf(Conflict, "the repository has no folder %q", folder)
 		}
 		if err := root.MkdirAll(folder, 0o700); err != nil {
-			return presets.Result{}, newError(Internal, err)
+			return presets.Result{}, nil, newError(Internal, err)
 		}
 		if site, err = root.OpenRoot(folder); err != nil {
-			return presets.Result{}, newError(Internal, err)
+			return presets.Result{}, nil, newError(Internal, err)
 		}
 		defer site.Close()
 	}
 	res, err := presets.DetectIn(root.FS(), site.FS(), folder, build.Images)
 	if err != nil {
-		return presets.Result{}, newError(Internal, err)
+		return presets.Result{}, nil, newError(Internal, err)
 	}
-	return res, nil
+	return res, sortDockerfiles(dockerfiles, folder), nil
+}
+
+// sortDockerfiles puts the Dockerfiles in the site's folder (and below)
+// first, then the others, each part by path, and keeps at most
+// maxProposedDockerfiles.
+func sortDockerfiles(list []string, folder string) []string {
+	inFolder := func(p string) bool { return folder == "" || strings.HasPrefix(p, folder+"/") }
+	slices.SortFunc(list, func(a, b string) int {
+		if ia, ib := inFolder(a), inFolder(b); ia != ib {
+			if ia {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
+	list = slices.Compact(list)
+	if len(list) > maxProposedDockerfiles {
+		list = list[:maxProposedDockerfiles]
+	}
+	if list == nil {
+		list = []string{}
+	}
+	return list
+}
+
+// proposedDockerfile tells whether rel (a path in the tree) is offered as
+// a Dockerfile: a plain path (build.CleanDockerfile) outside hidden
+// folders and node_modules.
+func proposedDockerfile(rel string) bool {
+	if !build.IsDockerfileName(path.Base(rel)) {
+		return false
+	}
+	clean, err := build.CleanDockerfile(rel)
+	if err != nil || clean != rel {
+		return false
+	}
+	for _, part := range strings.Split(path.Dir(rel), "/") {
+		if strings.HasPrefix(part, ".") && part != "." || part == "node_modules" {
+			return false
+		}
+	}
+	return true
 }
 
 // topFiles writes the plain files at the top of a tar.gz tree (after strip
@@ -439,21 +491,23 @@ func detectTree(r io.Reader, strip int, folder, tmp string) (presets.Result, err
 // for none), into root: all a proposal looks at. Everything else (links,
 // deeper files, files over detectMaxFile) is skipped; the whole stream is
 // read, so files found late count too. found tells whether anything in
-// the tree is inside folder.
-func topFiles(r io.Reader, root *os.Root, strip int, folder string) (found bool, err error) {
+// the tree is inside folder; dockerfiles are the paths of the Dockerfiles
+// anywhere in it (proposedDockerfile), unsorted, at most
+// maxProposedDockerfiles in folder and as many outside it.
+func topFiles(r io.Reader, root *os.Root, strip int, folder string) (found bool, dockerfiles []string, err error) {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	tr := tar.NewReader(gz)
-	n := 0
+	n, own := 0, 0
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return found, nil
+			return found, dockerfiles, nil
 		}
 		if err != nil {
-			return false, err
+			return false, nil, err
 		}
 		parts := strings.Split(strings.TrimSuffix(strings.TrimPrefix(h.Name, "./"), "/"), "/")
 		if len(parts) <= strip {
@@ -465,6 +519,18 @@ func topFiles(r io.Reader, root *os.Root, strip int, folder string) (found bool,
 		}
 		if folder != "" && rel == folder && h.Typeflag == tar.TypeDir {
 			found = true
+		}
+		if h.Typeflag == tar.TypeReg && proposedDockerfile(rel) {
+			// The site's own come first when sorted: up to the bound of
+			// each kind is kept, so none of them is cut for another.
+			if folder == "" || strings.HasPrefix(rel, folder+"/") {
+				if own < maxProposedDockerfiles {
+					dockerfiles = append(dockerfiles, rel)
+					own++
+				}
+			} else if len(dockerfiles)-own < maxProposedDockerfiles {
+				dockerfiles = append(dockerfiles, rel)
+			}
 		}
 		if h.Typeflag != tar.TypeReg || h.Size > detectMaxFile || n >= detectMaxFiles {
 			continue
@@ -496,7 +562,7 @@ func topFiles(r io.Reader, root *os.Root, strip int, folder string) (found bool,
 			cerr = err
 		}
 		if cerr != nil {
-			return false, cerr
+			return false, nil, cerr
 		}
 		n++
 	}
@@ -517,12 +583,12 @@ func (s *Service) detectGitBuildSettings(ctx context.Context, a Actor, src store
 		return BuildSettingsProposal{}, err
 	}
 	defer rc.Close()
-	res, err := detectTree(rc, 0, src.Folder, s.gitTempDir)
+	res, dockerfiles, err := detectTree(rc, 0, src.Folder, s.gitTempDir)
 	if err != nil {
 		if pe := (*Error)(nil); errors.As(err, &pe) {
 			return BuildSettingsProposal{}, err
 		}
 		return BuildSettingsProposal{}, errorf(Unavailable, "the repository's files could not be read")
 	}
-	return BuildSettingsProposal{Site: src.Site, Branch: src.Branch, Commit: tip, Result: res}, nil
+	return BuildSettingsProposal{Site: src.Site, Branch: src.Branch, Commit: tip, Result: res, Dockerfiles: dockerfiles}, nil
 }

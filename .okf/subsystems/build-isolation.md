@@ -4,7 +4,7 @@ title: Build isolation
 description: Untrusted build code runs in rootless Podman under the ownpanel-build user, behind a narrow socket, a packet filter, a quota disk and a seccomp profile.
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/build
 tags: [builds, podman, isolation, security]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T18:00:00Z }
 sources:
   - id: wiki-install
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Installation.md
@@ -18,6 +18,12 @@ sources:
   - id: pr-176
     resource: https://github.com/danielgtmn/ownpanel/pull/176
     title: "PR #176: feat(build): build app images from a repository"
+  - id: worker-image-go
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/build/worker/image.go
+    title: internal/build/worker/image.go
+  - id: wiki-sites
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Sites-and-Publishing.md
+    title: wiki/Sites-and-Publishing.md
 ---
 
 # Design
@@ -47,6 +53,15 @@ Host checks shared with the app service live in `internal/sandbox`.
 
 A build of `Kind: image` makes the container image of an app (#142) from the
 tree's Dockerfile or a preset (Astro with the Node adapter, Next.js).[^pr-176]
+
+* **Which Dockerfile:** `Spec.Dockerfile` (the app setting chosen from the
+  proposal's list of Dockerfiles in the repository) is used and nothing
+  else; without it, the one in `Spec.Folder` (the linked source's folder),
+  then the one at the root, then a preset. The context is always the whole
+  tree, as `docker build -f apps/web/Dockerfile .` in a monorepo: the
+  workspace's lock file and shared packages are there. No folder on the way
+  to the file may be a link, so the path the runtime opens is the file that
+  was checked. Uploaded source trees get no folder.[^worker-image-go] [^wiki-sites]
 
 * The Dockerfile is read as Buildah's parser reads it and checked before
   anything runs. Refused: `RUN` options other than secret mounts, heredocs,

@@ -52,3 +52,31 @@ export function portText(app: Pick<AppSettings, 'port'>): string {
 export function presetText(preset: string): string {
   return appPresets.find((p) => p.value === preset)?.label ?? preset
 }
+
+/** The Dockerfile as shown: a path in the repository, or the automatic choice. */
+export function dockerfileText(path: string | undefined): string {
+  return path ? path : 'Automatic'
+}
+
+/**
+ * The Dockerfiles to choose from: the ones found in the repository, and the saved one even when it wasn't found
+ * (the search failed, or it was moved), so saving other settings never drops it.
+ */
+export function dockerfileOptions(found: string[] | undefined, saved: string | undefined): string[] {
+  const list = found ?? []
+  return saved && !list.includes(saved) ? [saved, ...list] : list
+}
+
+/** The form as fields of the settings to save; every field is replaced, so all of them are sent. */
+export type AppSettingsForm = { path: string; seconds: number; preset: string; dockerfile: string; port: string }
+
+/** The settings to save from the form. */
+export function appSettingsInput(form: AppSettingsForm): Omit<AppSettings, 'variables' | 'variables_unreadable'> {
+  return {
+    health_path: form.path,
+    health_timeout_seconds: form.seconds,
+    preset: form.preset,
+    dockerfile: form.dockerfile,
+    port: form.port.trim() ? Number(form.port) : 0,
+  }
+}

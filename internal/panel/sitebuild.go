@@ -157,6 +157,15 @@ type BuildRequest struct {
 	// preset, and the image goes to the app service instead of becoming a
 	// version of files.
 	App *AppBuild
+	// Folder is the folder of the site in Tree (its linked source's,
+	// build.CleanFolder): an app image is built from the Dockerfile there
+	// before one at the root, with the whole tree as context. buildCommit
+	// sets it; files use it through their output folder instead.
+	Folder string
+	// fromSource: Tree is a commit of the site's linked repository
+	// (buildCommit). Only then the Dockerfile chosen for an app applies:
+	// it is a path in that repository.
+	fromSource bool
 }
 
 // BuildResult is a build after it ended.
@@ -274,6 +283,12 @@ func (s *Service) buildCommit(ctx context.Context, a Actor, ref SourceRef, req B
 	}
 	defer tree.Close()
 	req.Site, req.Tree, req.Strip = ref.Site, tree, strip
+	req.fromSource = true
+	if src, err := s.store.SiteSource(ctx, ref.Site); err == nil {
+		req.Folder = src.Folder
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return BuildResult{}, storeError(err)
+	}
 	return s.BuildSite(ctx, a, req)
 }
 
@@ -318,6 +333,9 @@ func (s *Service) BuildSite(ctx context.Context, a Actor, req BuildRequest) (Bui
 			return BuildResult{}, newError(Internal, err)
 		}
 		req.App = &AppBuild{Version: ver, Preset: set.Preset, record: true}
+		if req.fromSource {
+			req.App.Dockerfile = set.Dockerfile
+		}
 	}
 	if req.App != nil {
 		if req.Untrusted {
@@ -332,6 +350,14 @@ func (s *Service) BuildSite(ctx context.Context, a Actor, req BuildRequest) (Bui
 			return BuildResult{}, err
 		}
 		spec.Kind, spec.Preset, spec.Command, spec.Output = build.KindImage, req.App.Preset, "", ""
+		folder, err := build.CleanFolder(req.Folder)
+		if err != nil {
+			return BuildResult{}, errorf(Conflict, "the site's folder in its repository is not valid (%v); link the site again", err)
+		}
+		spec.Folder = folder
+		if spec.Dockerfile, err = build.CleanDockerfile(req.App.Dockerfile); err != nil {
+			return BuildResult{}, errorf(Invalid, "the Dockerfile chosen for the app is not valid (%v); choose it again", err)
+		}
 	}
 	if err := spec.Validate(); err != nil {
 		return BuildResult{}, errorf(Invalid, "%v", err)

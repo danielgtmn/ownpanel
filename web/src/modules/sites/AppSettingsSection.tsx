@@ -7,11 +7,27 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { toast } from '@ui-sdk/react/toast'
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
-import { useMutation } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { FormDialog, Section } from '../../shared/ui/index.ts'
 import { saveAppSettings, saveAppVariables } from './api.ts'
-import { appVariableRows, checkAppVariables, portText, presetText, validatePort } from './appSettings.ts'
-import { variablesInput, type BuildVariableInput, type VariableRow } from './builds.ts'
+import { getSiteSource } from './source.ts'
+import {
+  appSettingsInput,
+  appVariableRows,
+  checkAppVariables,
+  dockerfileOptions,
+  dockerfileText,
+  portText,
+  presetText,
+  validatePort,
+} from './appSettings.ts'
+import {
+  buildProposalKey,
+  proposeBuildSettings,
+  variablesInput,
+  type BuildVariableInput,
+  type VariableRow,
+} from './builds.ts'
 import { appPresets, DEFAULT_APP_SETTINGS, hasContent, validateAppSettings } from './releases.ts'
 import type { AppSettings, Site } from './types.ts'
 
@@ -35,11 +51,57 @@ function restartNote(site: Site): string | null {
     : null
 }
 
-function SettingsForm({ site, onSaved }: { site: Site; onSaved: () => void }) {
+/** Where the list of Dockerfiles stands, said under the field; null once it is there. */
+function DockerfileSearch({ site, open }: { site: Site; open: boolean }) {
+  const linked = useLinkedSource(site) != null
+  const found = useDockerfiles(site, open)
+  if (!linked) return null
+  if (found.isPending && open) return <p className="muted">Looking for Dockerfiles in the repository…</p>
+  if (found.isError) {
+    return (
+      <div className="dockerfile-search">
+        <p className="muted">Couldn’t look for Dockerfiles in the repository: {errorMessage(found.error)}</p>
+        <Button onClick={() => void found.refetch()} disabled={found.isFetching}>
+          Search again
+        </Button>
+      </div>
+    )
+  }
+  return null
+}
+
+/** The repository the site is linked to, null if none (the site page loads this already). */
+function useLinkedSource(site: Site) {
+  const state = useQuery({ queryKey: ['sites', site.name, 'source'], queryFn: () => getSiteSource(site.name) })
+  return state.data?.source ?? null
+}
+
+/**
+ * The Dockerfiles in the newest commit of the linked branch; asked for only while the dialog is open and the site
+ * is linked. Each lookup downloads the repository, so a found list is kept for a few minutes per repository, branch
+ * and folder, and other changes in the panel don't ask again.
+ */
+function useDockerfiles(site: Site, open: boolean) {
+  const source = useLinkedSource(site)
+  return useQuery({
+    // Another repository, branch or folder is another list.
+    queryKey: [...buildProposalKey(site.name), source?.repository, source?.branch, source?.folder],
+    queryFn: () => proposeBuildSettings(site.name),
+    select: (proposal) => proposal.dockerfiles ?? [],
+    enabled: open && source != null,
+    staleTime: 5 * 60_000,
+    meta: { slow: true, refreshAfterChanges: false },
+  })
+}
+
+export function SettingsForm({ site, open, onSaved }: { site: Site; open: boolean; onSaved: () => void }) {
   const current: AppSettings = site.app ?? DEFAULT_APP_SETTINGS
   const [path, setPath] = useState(current.health_path)
   const [seconds, setSeconds] = useState(String(current.health_timeout_seconds))
   const [preset, setPreset] = useState(current.preset)
+  const [dockerfile, setDockerfile] = useState(current.dockerfile ?? '')
+  const found = useDockerfiles(site, open)
+  const dockerfiles = dockerfileOptions(found.data, current.dockerfile)
   const [port, setPort] = useState(current.port ? String(current.port) : '')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -60,12 +122,7 @@ function SettingsForm({ site, onSaved }: { site: Site; onSaved: () => void }) {
     setError(null)
     setBusy(true)
     try {
-      await saveSettings.mutateAsync({
-        health_path: path,
-        health_timeout_seconds: wait,
-        preset,
-        port: port.trim() ? Number(port) : 0,
-      })
+      await saveSettings.mutateAsync(appSettingsInput({ path, seconds: wait, preset, dockerfile, port }))
       onSaved()
     } catch (err) {
       setError(errorMessage(err))
@@ -121,6 +178,27 @@ function SettingsForm({ site, onSaved }: { site: Site; onSaved: () => void }) {
           declares.
         </FieldDescription>
       </Field>
+      <Field name="dockerfile">
+        <FieldLabel>Dockerfile</FieldLabel>
+        <Select value={dockerfile} onValueChange={(value) => setDockerfile(value ?? '')}>
+          <SelectTrigger>
+            <SelectValue>{dockerfileText(dockerfile)}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="">{dockerfileText('')}</SelectItem>
+            {dockerfiles.map((path) => (
+              <SelectItem key={path} value={path}>
+                {path}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <FieldDescription>
+          Automatic uses the Dockerfile in the site’s folder, else the one at the top of the repository. Paths in it
+          start at the top of the repository.
+        </FieldDescription>
+        <DockerfileSearch site={site} open={open} />
+      </Field>
       <Field name="preset">
         <FieldLabel>Kind of app</FieldLabel>
         <Select value={preset} onValueChange={(value) => setPreset(value ?? '')}>
@@ -135,7 +213,7 @@ function SettingsForm({ site, onSaved }: { site: Site; onSaved: () => void }) {
             ))}
           </SelectContent>
         </Select>
-        <FieldDescription>Used when your source doesn't bring its own build recipe.</FieldDescription>
+        <FieldDescription>Used only when the site is built without a Dockerfile.</FieldDescription>
       </Field>
       {note ? <p className="muted">{note}</p> : null}
       {error ? (
@@ -173,6 +251,9 @@ export function AppSettingsSection({ site }: Props) {
         </Fact>
         <Fact label="Seconds to wait">{current.health_timeout_seconds}</Fact>
         <Fact label="Port">{portText(current)}</Fact>
+        <Fact label="Dockerfile">
+          {current.dockerfile ? <code>{current.dockerfile}</code> : dockerfileText('')}
+        </Fact>
         <Fact label="Kind of app">{presetText(current.preset)}</Fact>
       </dl>
       <FormDialog
@@ -183,6 +264,7 @@ export function AppSettingsSection({ site }: Props) {
       >
         <SettingsForm
           site={site}
+          open={editing}
           onSaved={() => {
             setEditing(false)
             toast.success('App settings saved.')

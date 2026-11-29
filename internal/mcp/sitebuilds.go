@@ -73,6 +73,7 @@ type buildProposalOutput struct {
 	Workspace      string   `json:"workspace,omitempty" jsonschema:"pnpm, npm, yarn or bun: the folder is a package of a workspace at the root of the repository, which the command installs as a whole"`
 	Package        string   `json:"package,omitempty" jsonschema:"the package name of the folder in the workspace"`
 	Turbo          bool     `json:"turbo,omitempty" jsonschema:"Turborepo builds the package"`
+	Dockerfiles    []string `json:"dockerfiles,omitempty" jsonschema:"the Dockerfiles found in the repository, those in the site's folder first: the choices for dockerfile in set_site_app_settings"`
 }
 
 type runInput struct {
@@ -133,7 +134,8 @@ func addSiteBuildTools(s *sdk.Server, p *panel.Service) {
 		Description: "Look at the files of the newest commit of the site's linked branch and suggest build settings " +
 			"(kind of site, command, output folder, build environment) with notes. For a site in a folder of the " +
 			"repository it looks into that folder and recognises workspaces (pnpm, npm, Yarn, Turborepo) at the root. " +
-			"Nothing is saved: pass what fits to set_site_build_settings.",
+			"It also lists the Dockerfiles in the repository (dockerfiles), for apps. " +
+			"Nothing is saved: pass what fits to set_site_build_settings (or the Dockerfile to set_site_app_settings).",
 		Annotations: reachesGitHub(annotations("Suggest how a site is built", true, false, true)),
 	}, func(ctx context.Context, c call, in siteInput) (buildProposalOutput, error) {
 		r, err := p.DetectBuildSettings(ctx, c.actor, in.Site)
@@ -143,7 +145,7 @@ func addSiteBuildTools(s *sdk.Server, p *panel.Service) {
 		return buildProposalOutput{Site: r.Site, Branch: r.Branch, Commit: r.Commit, Preset: r.Preset, Name: r.Name,
 			Confidence: string(r.Confidence), Buildable: r.Buildable, Command: r.Settings.Command, Output: r.Settings.Output,
 			Image: r.Settings.Image, PackageManager: r.PackageManager, Also: r.Also, Notes: r.Notes, Folder: r.Folder,
-			Workspace: r.Workspace, Package: r.Package, Turbo: r.Turbo}, nil
+			Workspace: r.Workspace, Package: r.Package, Turbo: r.Turbo, Dockerfiles: r.Dockerfiles}, nil
 	})
 
 	add(s, &sdk.Tool{

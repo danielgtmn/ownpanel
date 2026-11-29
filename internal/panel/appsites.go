@@ -87,6 +87,10 @@ type AppSettings struct {
 	// Preset is how a source without a Dockerfile is built: "" to
 	// recognise it, "astro" or "nextjs".
 	Preset string `json:"preset"`
+	// Dockerfile is the path in the repository of the Dockerfile the app
+	// is built from, as a proposal lists them (BuildSettingsProposal
+	// Dockerfiles); "" looks in the site's folder, then at the root.
+	Dockerfile string `json:"dockerfile"`
 	// Port is the port the app listens on (it is also told it in PORT); 0
 	// takes the one its image declares, else 8080 (#144).
 	Port int `json:"port"`
@@ -107,7 +111,9 @@ type AppSettingsInput struct {
 	HealthPath           string `json:"health_path"`
 	HealthTimeoutSeconds int    `json:"health_timeout_seconds"`
 	Preset               string `json:"preset"`
-	Port                 *int   `json:"port"`
+	// Dockerfile nil keeps the chosen Dockerfile; "" looks for one.
+	Dockerfile *string `json:"dockerfile"`
+	Port       *int    `json:"port"`
 }
 
 // AppVersionState is what a version of an app site is, next to Version.
@@ -246,11 +252,16 @@ func cleanAppSettings(in AppSettings) (AppSettings, error) {
 	if !build.ValidPreset(out.Preset) {
 		return AppSettings{}, errorf(Invalid, "the kind of app must be one of %s, or empty to recognise it", strings.Join(build.Presets, ", "))
 	}
+	d, err := build.CleanDockerfile(out.Dockerfile)
+	if err != nil {
+		return AppSettings{}, errorf(Invalid, "%v", err)
+	}
+	out.Dockerfile = d
 	return out, nil
 }
 
 func appSettingsOf(a store.SiteApp) AppSettings {
-	return AppSettings{HealthPath: a.HealthPath, HealthTimeoutSeconds: a.HealthTimeoutSeconds, Preset: a.Preset}
+	return AppSettings{HealthPath: a.HealthPath, HealthTimeoutSeconds: a.HealthTimeoutSeconds, Preset: a.Preset, Dockerfile: a.Dockerfile}
 }
 
 // AppsOffered tells whether sites that run as an app can be created on
@@ -317,6 +328,17 @@ func (s *Service) SetSiteAppSettings(ctx context.Context, a Actor, name string, 
 		return Site{}, errorf(NotFound, "app not found: this site does not run as an app")
 	}
 	settings := AppSettings{HealthPath: in.HealthPath, HealthTimeoutSeconds: in.HealthTimeoutSeconds, Preset: in.Preset}
+	if in.Dockerfile != nil {
+		settings.Dockerfile = *in.Dockerfile
+	} else {
+		// Left out: the chosen Dockerfile stays, as it decides what the
+		// next build makes.
+		have, err := s.store.SiteApp(ctx, site.Name)
+		if err != nil {
+			return Site{}, storeError(err)
+		}
+		settings.Dockerfile = have.Dockerfile
+	}
 	if in.Port != nil {
 		settings.Port = *in.Port
 	}
@@ -324,7 +346,7 @@ func (s *Service) SetSiteAppSettings(ctx context.Context, a Actor, name string, 
 	if err != nil {
 		return Site{}, err
 	}
-	set := store.SiteApp{Site: site.Name, HealthPath: clean.HealthPath, HealthTimeoutSeconds: clean.HealthTimeoutSeconds, Preset: clean.Preset}
+	set := store.SiteApp{Site: site.Name, HealthPath: clean.HealthPath, HealthTimeoutSeconds: clean.HealthTimeoutSeconds, Preset: clean.Preset, Dockerfile: clean.Dockerfile}
 	if err := s.applyAppSettings(ctx, a, site.Name, set, false, func(have appEnv) (appEnv, error) {
 		port := have.Port // left out: the port stays
 		if in.Port != nil {

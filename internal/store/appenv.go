@@ -141,6 +141,7 @@ func (s *Store) CommitAppSettings(ctx context.Context, site string, c AppSetting
 				return missing(err, errNoSiteApp)
 			}
 			have.HealthPath, have.HealthTimeoutSeconds, have.Preset, have.UpdatedAt = c.App.HealthPath, c.App.HealthTimeoutSeconds, c.App.Preset, now
+			have.Dockerfile = c.App.Dockerfile
 			if err := r.siteApps.Replace(ctx, &have); err != nil {
 				return err
 			}

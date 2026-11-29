@@ -71,7 +71,10 @@ type siteAppRow struct {
 	HealthPath           string
 	HealthTimeoutSeconds int
 	Preset               string
-	UpdatedAt            time.Time
+	// Dockerfile is the path of the Dockerfile the app is built from, ""
+	// to look for one (build.CleanDockerfile).
+	Dockerfile string
+	UpdatedAt  time.Time
 	// CreatedAt is when the app site was made (#147: data without a key
 	// that is older is an earlier site's); zero for sites from before.
 	CreatedAt time.Time

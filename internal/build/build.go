@@ -335,6 +335,16 @@ type Spec struct {
 	// --mount=type=secret,id=NAME); the presets give both to their steps.
 	Kind   string `json:"kind,omitempty"`
 	Preset string `json:"preset,omitempty"`
+	// Folder (image builds only) is the folder of the site in the tree, in
+	// the plain form of CleanFolder ("" for the root): its Dockerfile is
+	// used before one at the root, and the build still runs from the root,
+	// so a Dockerfile of a monorepo's app sees the whole workspace.
+	Folder string `json:"folder,omitempty"`
+	// Dockerfile (image builds only) is the path of the Dockerfile to
+	// build, chosen for the site (CleanDockerfile): it is used and nothing
+	// else, with the whole tree as context. "" looks in Folder, then at
+	// the root, then uses Preset.
+	Dockerfile string `json:"dockerfile,omitempty"`
 }
 
 // IsImage tells whether the build makes an app image.
@@ -388,12 +398,21 @@ func (s Spec) Validate() error {
 		if s.Preset != "" {
 			return errors.New("only app images have a preset")
 		}
+		if s.Folder != "" || s.Dockerfile != "" {
+			return errors.New("only app images have a folder or a Dockerfile")
+		}
 	case KindImage:
 		if !ValidPreset(s.Preset) {
 			return errors.New("the preset is not known")
 		}
 		if s.Command != "" || s.Output != "" {
 			return errors.New("an app image has no build command and no output folder")
+		}
+		if f, err := CleanFolder(s.Folder); err != nil || f != s.Folder {
+			return errors.New("the folder of the site is not valid")
+		}
+		if d, err := CleanDockerfile(s.Dockerfile); err != nil || d != s.Dockerfile {
+			return errors.New("the path of the Dockerfile is not valid")
 		}
 		return s.validateEnv()
 	default:

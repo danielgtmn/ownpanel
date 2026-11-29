@@ -222,11 +222,21 @@ func TestImageOutcomes(t *testing.T) {
 }
 
 func TestImageSpecValidate(t *testing.T) {
-	ok := build.Spec{ID: 1, Site: "a", Image: "node-24", Kind: build.KindImage, Preset: build.PresetNextJS}
-	if err := ok.Validate(); err != nil {
-		t.Fatal(err)
+	for _, ok := range []build.Spec{
+		{ID: 1, Site: "a", Image: "node-24", Kind: build.KindImage, Preset: build.PresetNextJS},
+		{ID: 1, Site: "a", Image: "node-24", Kind: build.KindImage, Folder: "apps/web", Dockerfile: "apps/web/Dockerfile"},
+	} {
+		if err := ok.Validate(); err != nil {
+			t.Fatalf("%+v: %v", ok, err)
+		}
 	}
 	for _, bad := range []build.Spec{
+		{ID: 1, Site: "a", Image: "node-24", Kind: build.KindImage, Folder: "../x"},
+		{ID: 1, Site: "a", Image: "node-24", Kind: build.KindImage, Folder: "apps/web/"},
+		{ID: 1, Site: "a", Image: "node-24", Kind: build.KindImage, Dockerfile: "../Dockerfile"},
+		{ID: 1, Site: "a", Image: "node-24", Kind: build.KindImage, Dockerfile: "apps/web/package.json"},
+		{ID: 1, Site: "a", Image: "node-24", Command: "x", Output: ".", Folder: "apps/web"},
+		{ID: 1, Site: "a", Image: "node-24", Command: "x", Output: ".", Dockerfile: "Dockerfile"},
 		{ID: 1, Site: "a", Image: "node-24", Kind: build.KindImage, Preset: "rails"},
 		{ID: 1, Site: "a", Image: "node-24", Kind: build.KindImage, Command: "npm ci"},
 		{ID: 1, Site: "a", Image: "node-24", Kind: "vm"},
@@ -276,5 +286,81 @@ func TestImageBuildsWithoutIsolation(t *testing.T) {
 	e.start(t, files)
 	if b := e.wait(t, files.ID); b.State != build.StateSucceeded {
 		t.Errorf("a static build: %+v", b)
+	}
+}
+
+// TestImageDockerfileInFolder: the Dockerfile of a site in a folder of a
+// monorepo, or the one chosen for it, is built with the whole repository
+// as context (docker build -f apps/web/Dockerfile .).
+func TestImageDockerfileInFolder(t *testing.T) {
+	e := newEnv(t, 1)
+	archive, id := appimagetest.Archive(appimagetest.Image{})
+	var got string
+	e.rt.buildImage = func(_ context.Context, r ImageRun) (ImageResult, error) {
+		got, _ = filepath.Rel(r.Context, r.Dockerfile)
+		return ImageResult{ImageID: id}, os.WriteFile(r.Archive, archive, 0o600)
+	}
+	tree := map[string]string{
+		"Dockerfile":                  "FROM node:22-alpine AS root\n",
+		"apps/web/Dockerfile":         "FROM node:22-alpine AS web\nCOPY . .\n",
+		"apps/web/package.json":       "{}",
+		"apps/docs/index.html":        "hi",
+		"deploy/portfolio.Dockerfile": "FROM node:22-alpine\n",
+		"packages/ui/index.ts":        "x",
+	}
+	for name, c := range map[string]struct {
+		folder, dockerfile, want string
+	}{
+		"folder first":      {"apps/web", "", "apps/web/Dockerfile"},
+		"root as fallback":  {"apps/docs", "", "Dockerfile"},
+		"no folder":         {"", "", "Dockerfile"},
+		"chosen":            {"apps/web", "deploy/portfolio.Dockerfile", "deploy/portfolio.Dockerfile"},
+		"chosen at root":    {"apps/web", "Dockerfile", "Dockerfile"},
+		"chosen, no folder": {"", "apps/web/Dockerfile", "apps/web/Dockerfile"},
+	} {
+		got = ""
+		s := imageSpec("acme-mono")
+		s.Folder, s.Dockerfile = c.folder, c.dockerfile
+		e.startWith(t, s, tree)
+		b := e.wait(t, s.ID)
+		if b.State != build.StateSucceeded || b.Recipe != build.RecipeDockerfile || got != c.want {
+			t.Errorf("%s: built %q, %+v\n%s", name, got, b, e.log(t, s.ID))
+		}
+		if c.want != "Dockerfile" && !strings.Contains(e.log(t, s.ID), c.want+", from the top of the repository") {
+			t.Errorf("%s: the log does not name %s", name, c.want)
+		}
+		e.w.Remove(s.ID)
+	}
+}
+
+func TestImageDockerfileInFolderRefused(t *testing.T) {
+	e := newEnv(t, 1)
+	called := false
+	e.rt.buildImage = func(context.Context, ImageRun) (ImageResult, error) {
+		called = true
+		return ImageResult{}, nil
+	}
+	for name, c := range map[string]struct {
+		folder, dockerfile, msg string
+		files                   map[string]string
+	}{
+		"folder missing":     {"apps/web", "", "not in the repository", map[string]string{"Dockerfile": "FROM x\n"}},
+		"chosen missing":     {"", "apps/web/Dockerfile", "the chosen Dockerfile apps/web/Dockerfile is not in the repository", map[string]string{"Dockerfile": "FROM x\n", "apps/web/x": "y"}},
+		"chosen, no folder":  {"apps/web", "deploy/x/Dockerfile", "the chosen Dockerfile deploy/x/Dockerfile is not in the repository", map[string]string{"apps/web/Dockerfile": "FROM x\n"}},
+		"folder missing msg": {"apps/web", "", "the site's folder apps/web is not in the repository", map[string]string{"Dockerfile": "FROM x\n"}},
+		"folder is a file":   {"apps", "", "not a folder", map[string]string{"apps": "x", "Dockerfile": "FROM x\n"}},
+		"checked":            {"apps/web", "", "--network", map[string]string{"apps/web/Dockerfile": "FROM x\nRUN --network=host true\n"}},
+	} {
+		s := imageSpec("acme-mono-bad")
+		s.Folder, s.Dockerfile = c.folder, c.dockerfile
+		e.startWith(t, s, c.files)
+		b := e.wait(t, s.ID)
+		if b.State != build.StateFailed || b.Reason != build.ReasonImage || !strings.Contains(b.Message, c.msg) {
+			t.Errorf("%s: %+v", name, b)
+		}
+		e.w.Remove(s.ID)
+	}
+	if called {
+		t.Error("a refused build ran")
 	}
 }

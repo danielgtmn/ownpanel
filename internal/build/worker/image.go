@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net/netip"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -207,17 +208,56 @@ func (w *Worker) checkImage(j *job, res ImageResult) outcome {
 	return outcome{state: build.StateSucceeded}
 }
 
-// imageRecipe finds what the image is built from: the tree's Dockerfile,
+// imageRecipe finds what the image is built from: the Dockerfile in the
+// site's folder (spec.Folder), else the one at the root of the tree,
 // checked, or the Dockerfile of a preset, written to the control folder.
+// The context is the whole tree in every case.
 func (w *Worker) imageRecipe(ws, ctl string, spec build.Spec, base build.Image, logf *logFile) (dockerfile, recipe string, bases []string, err error) {
 	root, err := os.OpenRoot(ws)
 	if err != nil {
 		return "", "", nil, err
 	}
 	defer root.Close()
-	for _, name := range build.DockerfileNames {
+	// The runtime opens the file by its path: no folder on the way to it
+	// may be a link, so the path is the file that was checked.
+	type candidate struct{ dir, file string }
+	var cands []candidate
+	switch {
+	case spec.Dockerfile != "":
+		dir, file := path.Split(spec.Dockerfile)
+		dir = strings.TrimSuffix(dir, "/")
+		if dir != "" {
+			if err := plainFolder(root, dir); err != nil {
+				if de := (*build.DockerfileError)(nil); errors.As(err, &de) && de.Missing {
+					return "", "", nil, &build.DockerfileError{Msg: "the chosen Dockerfile " + spec.Dockerfile + " is not in the repository"}
+				}
+				return "", "", nil, err
+			}
+		} else {
+			dir = "."
+		}
+		cands = []candidate{{dir, file}}
+	case spec.Folder != "":
+		if err := plainFolder(root, spec.Folder); err != nil {
+			return "", "", nil, err
+		}
+		for _, dir := range []string{spec.Folder, "."} {
+			for _, file := range build.DockerfileNames {
+				cands = append(cands, candidate{dir, file})
+			}
+		}
+	default:
+		for _, file := range build.DockerfileNames {
+			cands = append(cands, candidate{".", file})
+		}
+	}
+	for _, c := range cands {
+		name := path.Join(c.dir, c.file)
 		fi, err := root.Lstat(name)
 		if errors.Is(err, fs.ErrNotExist) {
+			if spec.Dockerfile != "" {
+				return "", "", nil, &build.DockerfileError{Msg: "the chosen Dockerfile " + spec.Dockerfile + " is not in the repository"}
+			}
 			continue
 		}
 		if err != nil {
@@ -239,8 +279,12 @@ func (w *Worker) imageRecipe(ws, ctl string, spec build.Spec, base build.Image, 
 		if err != nil {
 			return "", "", nil, err
 		}
-		logf.Note(fmt.Sprintf("Building the image from the site's %s.", name))
-		return filepath.Join(ws, name), build.RecipeDockerfile, df.Bases, nil
+		if c.dir == "." {
+			logf.Note(fmt.Sprintf("Building the image from the site's %s.", name))
+		} else {
+			logf.Note(fmt.Sprintf("Building the image from %s, from the top of the repository.", name))
+		}
+		return filepath.Join(ws, filepath.FromSlash(name)), build.RecipeDockerfile, df.Bases, nil
 	}
 	app, err := presets.DetectApp(root.FS(), w.cfg.Images, spec.Preset)
 	if err != nil {
@@ -267,6 +311,27 @@ func (w *Worker) imageRecipe(ws, ctl string, spec build.Spec, base build.Image, 
 	}
 	logf.Note(note + "\nThe Dockerfile used:\n" + text)
 	return path, app.Preset, []string{base.Ref}, nil
+}
+
+// plainFolder checks that folder (clean, see build.CleanFolder) is a
+// folder of the tree, each part a real folder and none a link.
+func plainFolder(root *os.Root, folder string) error {
+	cur := ""
+	for _, part := range strings.Split(folder, "/") {
+		cur = path.Join(cur, part)
+		fi, err := root.Lstat(cur)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return &build.DockerfileError{Msg: "the site's folder " + folder + " is not in the repository", Missing: true}
+		case err != nil:
+			return err
+		case fi.Mode()&fs.ModeSymlink != 0:
+			return &build.DockerfileError{Msg: cur + " is a link; the site's folder must be a real folder"}
+		case !fi.IsDir():
+			return &build.DockerfileError{Msg: cur + " is not a folder"}
+		}
+	}
+	return nil
 }
 
 func mergeSecrets(spec build.Spec) map[string]string {

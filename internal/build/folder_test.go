@@ -92,3 +92,36 @@ func TestOutputIn(t *testing.T) {
 		}
 	}
 }
+
+func TestCleanDockerfile(t *testing.T) {
+	good := map[string]string{
+		"":                               "",
+		"  ":                             "",
+		"Dockerfile":                     "Dockerfile",
+		"./Dockerfile":                   "Dockerfile",
+		"apps/web/Dockerfile":            "apps/web/Dockerfile",
+		" apps/web/Containerfile ":       "apps/web/Containerfile",
+		"deploy/Dockerfile.prod":         "deploy/Dockerfile.prod",
+		"docker/web.Dockerfile":          "docker/web.Dockerfile",
+		"apps/api/dockerfile":            "apps/api/dockerfile",
+		"services/a.b_c-d/Containerfile": "services/a.b_c-d/Containerfile",
+	}
+	for in, want := range good {
+		got, err := CleanDockerfile(in)
+		if err != nil || got != want {
+			t.Errorf("CleanDockerfile(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{
+		"/Dockerfile", "../Dockerfile", "apps/../Dockerfile", "apps//Dockerfile", "apps/web/", "apps/web",
+		"apps/web/package.json", "Dockerfiles", "Dockerfile.dockerignore", "apps/Dockerfile.md", "Dockerfile.", "Containerfile.sh", "MyDockerfile", "apps/web/Dockerfile/", ".git/Dockerfile",
+		"apps/-x/Dockerfile", "apps/web/Docker file", "apps\\web\\Dockerfile", "apps/$(id)/Dockerfile", ".",
+		strings.Repeat("a/", MaxFolderDepth) + "Dockerfile",
+	} {
+		if got, err := CleanDockerfile(in); err == nil {
+			t.Errorf("CleanDockerfile(%q) = %q, accepted", in, got)
+		} else if !errors.Is(err, ErrFolder) {
+			t.Errorf("CleanDockerfile(%q): %v does not wrap ErrFolder", in, err)
+		}
+	}
+}

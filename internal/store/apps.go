@@ -25,8 +25,11 @@ type SiteApp struct {
 	HealthTimeoutSeconds int
 	// Preset is how a source without a Dockerfile is built ("" to
 	// recognise it).
-	Preset    string
-	UpdatedAt time.Time
+	Preset string
+	// Dockerfile is the path in the repository of the Dockerfile the app
+	// is built from ("" to look in the site's folder, then at the root).
+	Dockerfile string
+	UpdatedAt  time.Time
 	// CreatedAt is when the app site was made; zero if not known.
 	CreatedAt time.Time
 }
@@ -97,7 +100,7 @@ func (s *Store) SiteApps(ctx context.Context, sites []string) (map[string]SiteAp
 
 func siteAppOf(row siteAppRow) SiteApp {
 	return SiteApp{ID: row.ID, Site: row.SiteName, HealthPath: row.HealthPath, HealthTimeoutSeconds: row.HealthTimeoutSeconds,
-		Preset: row.Preset, UpdatedAt: row.UpdatedAt, CreatedAt: row.CreatedAt}
+		Preset: row.Preset, Dockerfile: row.Dockerfile, UpdatedAt: row.UpdatedAt, CreatedAt: row.CreatedAt}
 }
 
 // PutSiteApp replaces the settings of an app site.
@@ -108,6 +111,7 @@ func (s *Store) PutSiteApp(ctx context.Context, app SiteApp) (SiteApp, error) {
 			return missing(err, errNoSiteApp)
 		}
 		have.HealthPath, have.HealthTimeoutSeconds, have.Preset, have.UpdatedAt = app.HealthPath, app.HealthTimeoutSeconds, app.Preset, s.now()
+		have.Dockerfile = app.Dockerfile
 		return r.siteApps.Replace(ctx, &have)
 	})
 	if err != nil {

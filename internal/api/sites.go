@@ -69,7 +69,7 @@ func (s *Server) appPreview(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) putSiteAppSettings(w http.ResponseWriter, r *http.Request) {
 	var body panel.AppSettingsInput
-	if !decodeJSON(w, r, &body, `{"health_path": "/", "health_timeout_seconds": 60, "preset": "", "port": 0}`) {
+	if !decodeJSON(w, r, &body, `{"health_path": "/", "health_timeout_seconds": 60, "preset": "", "dockerfile": "", "port": 0}`) {
 		return
 	}
 	site, err := s.Panel.SetSiteAppSettings(r.Context(), actorOf(r), r.PathValue("name"), body)

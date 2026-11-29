@@ -1,9 +1,18 @@
+import { Dialog } from '@ui-sdk/react/dialog'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { withQuery } from '../../shared/query/testing.tsx'
+import { createTestQueryClient, withQuery } from '../../shared/query/testing.tsx'
 import { versionLabel } from './app.ts'
-import { AppSettingsSection, AppVariablesSection } from './AppSettingsSection.tsx'
-import { appVariableRows, checkAppVariables, portText, validatePort } from './appSettings.ts'
+import { AppSettingsSection, AppVariablesSection, SettingsForm } from './AppSettingsSection.tsx'
+import {
+  appSettingsInput,
+  appVariableRows,
+  checkAppVariables,
+  dockerfileOptions,
+  portText,
+  validatePort,
+} from './appSettings.ts'
+import { buildProposalKey, type BuildProposal } from './builds.ts'
 import { isApp, validateAppSettings, versionState } from './releases.ts'
 import type { Site } from './types.ts'
 import { VersionsSection } from './VersionsSection.tsx'
@@ -82,8 +91,78 @@ describe('app sites', () => {
     expect(html).toContain('45')
     expect(html).toContain('3000')
     expect(html).toContain('Change')
-    expect(html).not.toMatch(/health check|container|image|docker|environment/i)
+    // "Dockerfile" is the name of the person's own file; nothing else about the technology.
+    expect(html).not.toMatch(/health check|container|image|docker(?!file)|environment/i)
     expect(portText({})).toMatch(/declares/)
+  })
+
+  it('shows the Dockerfile used, or that it is chosen automatically', () => {
+    const auto = renderToStaticMarkup(withQuery(<AppSettingsSection site={site} />))
+    expect(auto).toContain('Dockerfile')
+    expect(auto).toContain('Automatic')
+    const chosen: Site = { ...site, app: { ...site.app!, dockerfile: 'apps/web/Dockerfile' } }
+    expect(renderToStaticMarkup(withQuery(<AppSettingsSection site={chosen} />))).toContain(
+      '<code>apps/web/Dockerfile</code>',
+    )
+  })
+
+  it('offers the Dockerfiles found and keeps the saved one', () => {
+    const found = ['apps/web/Dockerfile', 'Dockerfile']
+    expect(dockerfileOptions(found, '')).toEqual(found)
+    expect(dockerfileOptions(found, 'Dockerfile')).toEqual(found)
+    // Not found (moved, or the search failed): still offered, first.
+    expect(dockerfileOptions(found, 'old/Dockerfile')).toEqual(['old/Dockerfile', ...found])
+    expect(dockerfileOptions(undefined, 'old/Dockerfile')).toEqual(['old/Dockerfile'])
+    expect(dockerfileOptions(undefined, undefined)).toEqual([])
+  })
+
+  it('sends the chosen Dockerfile with the other settings', () => {
+    expect(appSettingsInput({ path: '/health', seconds: 45, preset: 'astro', dockerfile: 'apps/web/Dockerfile', port: '' })).toEqual({
+      health_path: '/health',
+      health_timeout_seconds: 45,
+      preset: 'astro',
+      dockerfile: 'apps/web/Dockerfile',
+      port: 0,
+    })
+    expect(appSettingsInput({ path: '/', seconds: 60, preset: '', dockerfile: '', port: '3000' })).toMatchObject({
+      dockerfile: '',
+      port: 3000,
+    })
+  })
+
+  it('starts the form from the saved Dockerfile and says when the search failed', () => {
+    const chosen: Site = { ...site, app: { ...site.app!, dockerfile: 'old/Dockerfile' } }
+    const client = createTestQueryClient()
+    const proposal: Partial<BuildProposal> = { dockerfiles: ['apps/web/Dockerfile'] }
+    client.setQueryData([...buildProposalKey('acme'), 'acme/mono', 'main', 'apps/web'], proposal)
+    const linked = (c: ReturnType<typeof createTestQueryClient>) => {
+      c.setQueryData(['sites', 'acme', 'source'], {
+        site: 'acme',
+        source: { repository: 'acme/mono', branch: 'main', folder: 'apps/web' },
+      })
+      return c
+    }
+    linked(client)
+    const form = (s: Site, c = client) =>
+      renderToStaticMarkup(
+        withQuery(
+          <Dialog open>
+            <SettingsForm site={s} open onSaved={() => {}} />
+          </Dialog>,
+          c,
+        ),
+      )
+    const html = form(chosen)
+    expect(html).toMatch(/name="dockerfile"[^>]*>old\/Dockerfile</)
+    expect(html).toContain('Used only when the site is built without a Dockerfile')
+    expect(html).not.toContain('Looking for Dockerfiles')
+    // Still loading: says so.
+    expect(form(chosen, linked(createTestQueryClient()))).toContain('Looking for Dockerfiles')
+    // Not linked to a repository: nothing is looked for, the saved one stays.
+    const unlinked = form(chosen, createTestQueryClient())
+    expect(unlinked).not.toContain('Looking for Dockerfiles')
+    expect(unlinked).not.toContain('Couldn’t look')
+    expect(unlinked).toMatch(/name="dockerfile"[^>]*>old\/Dockerfile</)
   })
 
   it('shows the variables, never a secret value', () => {
