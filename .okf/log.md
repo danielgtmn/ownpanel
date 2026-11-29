@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-11-29
+* **Update**: flaky `TestAppSettingsWithUnreadableVariables` (#226) — a drain goroutine from the setup let an old copy go while the test counted calls; habit for tests that count calls to fakes — [Testing](/conventions/testing.md).
 * **Update**: a site's kind can change between files and app (#216) — `ChangeSiteKind` in `internal/panel/sitekind.go`; app versions are releases holding only the marker (`deploy.IsApp`), files stay served until the first app version is healthy, app → files deletes the app and its data — [Apps runtime](/subsystems/apps-runtime.md), [Sites, versions and previews](/concepts/sites-and-versions.md).
 * **Update**: Settings as sub-pages with a side list and old links redirected, the mailbox page grouped with in-page links, a shared `UsedBy` for what uses a domain, disabled destructive buttons with a reason, People row actions in More (#214); the API sends what uses a domain as `uses: [{kind, name, domains}]` (also in a refused delete, code `in_use`) so the web app no longer parses text — [UI patterns](/conventions/ui-patterns.md).
 * **Update**: e-mail setup without dead ends (#217) — `RowActions` with a More menu for list rows, section order by state, links that scroll to a setting; admins point the mail host at the server through their DNS connection (`PointMailHost`) — [UI patterns](/conventions/ui-patterns.md), [Mail service](/subsystems/mail-service.md).
