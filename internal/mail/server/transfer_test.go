@@ -34,6 +34,29 @@ func waitJob(t *testing.T, c *config.Client, sid, id string, states ...string) c
 	}
 }
 
+// waitEvent waits until an event matches. A job is saved in its final
+// state before its event is recorded (internal/mail/transfer/job.go), so
+// a test that saw the state with waitJob must wait for the event too.
+func waitEvent(t *testing.T, c *config.Client, match func(config.Event) bool) config.Event {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		ev, err := c.Events(context.Background(), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range ev {
+			if match(e) {
+				return e
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no matching event in %+v", ev)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func statusOf(err error) int {
 	var e *config.Error
 	if errors.As(err, &e) {
@@ -93,20 +116,9 @@ func TestImportUploadAndExport(t *testing.T) {
 	if err != nil || len(js) != 1 || js[0].Failures != nil {
 		t.Fatalf("list %+v %v", js, err)
 	}
-	// The job is saved as done just before its event is recorded.
-	var ev []config.Event
-	found := false
-	for deadline := time.Now().Add(5 * time.Second); !found && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		ev, _ = c.Events(ctx, 0)
-		for _, e := range ev {
-			if e.Kind == config.EventImportFinished && e.StorageID == idAlice && strings.Contains(e.Detail, "Inbox.mbox") {
-				found = true
-			}
-		}
-	}
-	if !found {
-		t.Fatalf("no event: %+v", ev)
-	}
+	waitEvent(t, c, func(e config.Event) bool {
+		return e.Kind == config.EventImportFinished && e.StorageID == idAlice && strings.Contains(e.Detail, "Inbox.mbox")
+	})
 
 	// Export streams a zip with the message and the manifest.
 	rc, err := c.Export(ctx, idAlice)
