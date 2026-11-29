@@ -16,9 +16,12 @@ import (
 	"github.com/danielgtmn/ownpanel/internal/mail/submission"
 )
 
-// Implicit scheduling (RFC 6638, G5a): a PUT or DELETE of a calendar
-// object an organiser or attendee changes sends iTIP messages by mail
-// (iMIP) through the submission pipeline. Only PUT and DELETE over DAV do:
+// Implicit scheduling (RFC 6638, G5a and G5b-1a): a PUT or DELETE of a
+// calendar object an organiser or attendee changes sends iTIP messages by
+// mail (iMIP) through the submission pipeline to addresses outside the
+// organisation, and writes scheduling jobs, in the same transaction as the
+// change, for attendees and organisers inside it; the worker (jobs.go)
+// carries them into their calendars. Only PUT and DELETE over DAV do:
 // deleting a collection, importing, restoring and deleting a mailbox never
 // send. Changes are compared with the stored version, found by UID across
 // all of the owner's calendars, so moving an event (PUT in the new
@@ -42,8 +45,11 @@ type scheduling struct {
 	// changed the event; nil when it did not.
 	data []byte
 	// owner and uid name the event for the count of changes, recorded
-	// once the change is stored.
+	// once the change is stored (when count is set).
 	owner, uid string
+	count      bool
+	// jobs are written in the same transaction as the change (G5b).
+	jobs []storage.SchedJob
 }
 
 // mayAs tells whether the signed-in mailbox may schedule as address from
@@ -177,6 +183,51 @@ func pending(dir *directory.Directory, addr string) string {
 // schedules for.
 var errTooManyAttendees = errors.New("too many attendees")
 
+// reserveInternal counts a change that delivers into calendars of the
+// organisation against the sending limits of the signed-in mailbox and the
+// calendar's owner; it refuses for a blocked one.
+func (h *Handler) reserveInternal(rq *request, res *resource) error {
+	boxes := []config.Mailbox{*rq.user}
+	if res.owner.StorageID != rq.user.StorageID {
+		boxes = append(boxes, *res.owner)
+	}
+	if p := h.opts.Backend.Sender(); p != nil {
+		return p.ReserveInternal(rq.ctx, rq.dir, boxes...)
+	}
+	for _, b := range boxes {
+		bl, err := rq.st.Blocked(rq.ctx, b.StorageID)
+		if err != nil {
+			return err
+		}
+		if bl.Blocked {
+			return submission.ErrBlocked
+		}
+	}
+	return nil
+}
+
+// replyAs is how the signed-in mailbox answers for the attendee of a
+// calendar to an organiser inside the organisation: on its own calendars
+// as itself, on a team calendar (Write on the shared mailbox) with
+// SENT-BY its address; a holder of a share (G4b) does not answer for the
+// owner.
+func replyAs(rq *request, res *resource) (ok bool, sentBy string) {
+	switch {
+	case res.view != nil && res.view.Share != nil:
+		return false, ""
+	case res.view != nil && res.view.Team:
+		return res.privs.Has(PrivWriteContent), rq.user.Address
+	}
+	return res.owner.StorageID == rq.user.StorageID, ""
+}
+
+// internalOnly tells whether an attendee address is not mailed: it leads
+// to a mailbox of the organiser's organisation (its copy is kept in step)
+// or to the organiser mailbox itself (left alone).
+func internalOnly(dir *directory.Directory, owner *config.Mailbox) func(string) bool {
+	return func(a string) bool { return sched.Internal(dir, owner, a) != nil || sched.Own(dir, owner, a) }
+}
+
 // schedulePut decides what a PUT of cal schedules; nil when nothing.
 func (h *Handler) schedulePut(rq *request, res *resource, cal *ical.Calendar) (*scheduling, error) {
 	org, _ := sched.Organizer(cal)
@@ -196,21 +247,11 @@ func (h *Handler) schedulePut(rq *request, res *resource, cal *ical.Calendar) (*
 	changed := sched.Reconcile(old, cal)
 	s := &scheduling{cur: cal, from: org, owner: res.owner.StorageID, uid: uid}
 	if !own(org) {
-		reply, me := sched.PlanAttendee(old, cal, own, now)
-		if reply != nil {
-			if ok, sender := mayAs(rq, res, me); !ok {
-				reply = nil
-			} else if !h.mayChange(res.owner.StorageID, uid) {
-				h.log.Info("mail: calendar reply not sent: too many changes of the event", "storage_id", res.owner.StorageID)
-				reply = nil
-			} else {
-				s.messages, s.from, s.sender = []sched.Outgoing{*reply}, me, sender
-			}
-		}
+		h.attendeePut(rq, res, s, old, cal, own, &changed)
 		if changed {
 			s.data = sched.Encode(cal)
 		}
-		if s.data == nil && len(s.messages) == 0 {
+		if s.data == nil && len(s.messages) == 0 && len(s.jobs) == 0 {
 			return nil, nil
 		}
 		return s, nil
@@ -226,19 +267,25 @@ func (h *Handler) schedulePut(rq *request, res *resource, cal *ical.Calendar) (*
 		return nil, errTooManyAttendees
 	}
 	plan := sched.PlanOrganizer(old, cal, now)
+	ip := sched.PlanInternal(rq.dir, res.owner, old, cal, plan, now)
+	inside := internalOnly(rq.dir, res.owner)
+	plan.Keep(func(a string) bool { return !inside(a) })
 	recips := plan.Recipients()
+	irecips := ip.Recipients()
 	s.organizer = true
 	statuses := map[string]string{}
 	ok, sender := mayAs(rq, res, org)
+	deliver := false
 	switch {
-	case len(recips) == 0:
+	case len(recips) == 0 && ip.Empty():
 		changed = plan.Changes() || changed
 		plan.Apply(cal)
 	case !ok:
 		// Someone the calendar is shared with changed it: nothing is
-		// sent in the owner's name. Attendees they added count as never
-		// invited, so the owner's next change does not mail them either.
-		for _, a := range recips {
+		// sent or delivered in the owner's name. Attendees they added count
+		// as never invited, so the owner's next change does not invite them
+		// either.
+		for _, a := range append(recips, irecips...) {
 			statuses[a] = sched.StatusNoScheduling
 		}
 		if len(plan.Added) > 0 {
@@ -246,27 +293,95 @@ func (h *Handler) schedulePut(rq *request, res *resource, cal *ical.Calendar) (*
 			changed = true
 		}
 	case !h.mayChange(res.owner.StorageID, uid):
-		for _, a := range recips {
+		for _, a := range append(recips, irecips...) {
 			statuses[a] = sched.StatusNotDelivered
 		}
 	default:
 		changed = plan.Changes() || changed
 		plan.Apply(cal)
-		s.messages, s.sender = plan.Messages, sender
+		s.messages, s.sender, s.count = plan.Messages, sender, true
 		for _, a := range recips {
 			statuses[a] = pending(rq.dir, a)
+		}
+		if !ip.Empty() {
+			if err := h.reserveInternal(rq, res); err != nil {
+				h.log.Info("mail: calendar invitations inside the organisation not delivered", "storage_id", res.owner.StorageID, "err", err)
+				for _, r := range ip.Request {
+					statuses[r.Address] = sched.StatusNotDelivered
+				}
+			} else {
+				deliver = true
+				for _, r := range ip.Request {
+					statuses[r.Address] = sched.StatusDelivered
+				}
+			}
 		}
 	}
 	if sched.SetStatus(cal, statuses) {
 		changed = true
 	}
+	if deliver {
+		jobs, err := ip.Jobs(res.owner.StorageID, rq.user.StorageID, uid, cal)
+		if errors.Is(err, storage.ErrSchedBody) {
+			// Too large to be copied: 5.1 for the attendees inside.
+			st := map[string]string{}
+			for _, r := range ip.Request {
+				st[r.Address] = sched.StatusNotDelivered
+			}
+			if sched.SetStatus(cal, st) {
+				changed = true
+			}
+		} else if err != nil {
+			return nil, err
+		}
+		s.jobs = jobs
+	}
 	if changed {
 		s.data = sched.Encode(cal)
 	}
-	if s.data == nil && len(s.messages) == 0 {
+	if s.data == nil && len(s.messages) == 0 && len(s.jobs) == 0 {
 		return nil, nil
 	}
 	return s, nil
+}
+
+// attendeePut is the attendee's side of a PUT: an answer to an organiser
+// inside the organisation becomes a reply job, one to an organiser outside
+// an iMIP REPLY (G5a). A copy of an event organised inside the
+// organisation keeps the stored copy's SEQUENCE and the other attendees'
+// answers, which the server keeps in step with the organiser's.
+func (h *Handler) attendeePut(rq *request, res *resource, s *scheduling, old, cal *ical.Calendar, own func(string) bool, changed *bool) {
+	org := s.from
+	orgBox := sched.Internal(rq.dir, res.owner, org)
+	if orgBox != nil && old != nil {
+		if sched.ResetSequence(old, cal) {
+			*changed = true
+		}
+		if sched.ReconcileAttendee(old, cal, own) {
+			*changed = true
+		}
+	}
+	reply, me := sched.PlanAttendee(old, cal, own, h.opts.Now())
+	if sched.DropForceReply(cal) {
+		*changed = true
+	}
+	if reply == nil {
+		return
+	}
+	if orgBox != nil {
+		if ok, sentBy := replyAs(rq, res); ok {
+			s.jobs = []storage.SchedJob{sched.ReplyJob(*reply, orgBox, org, res.owner.StorageID, rq.user.StorageID, sentBy)}
+		}
+		return
+	}
+	ok, sender := mayAs(rq, res, me)
+	switch {
+	case !ok:
+	case !h.mayChange(res.owner.StorageID, s.uid):
+		h.log.Info("mail: calendar reply not sent: too many changes of the event", "storage_id", res.owner.StorageID)
+	default:
+		s.messages, s.from, s.sender, s.count = []sched.Outgoing{*reply}, me, sender, true
+	}
 }
 
 // send sends the messages; it returns the recipients of those that could
@@ -300,10 +415,15 @@ func (h *Handler) send(rq *request, res *resource, msgs []sched.Outgoing, from, 
 // be sent, the organiser's event is stored again with SCHEDULE-STATUS 5.1
 // on those attendees; it returns the object and data as stored then.
 func (h *Handler) afterPut(rq *request, res *resource, s *scheduling, obj storage.DAVObject, data []byte) (storage.DAVObject, []byte) {
-	if s == nil || len(s.messages) == 0 {
+	if s == nil {
 		return obj, data
 	}
-	h.recordChange(s.owner, s.uid)
+	if s.count {
+		h.recordChange(s.owner, s.uid)
+	}
+	if len(s.messages) == 0 {
+		return obj, data
+	}
 	failed := h.send(rq, res, s.messages, s.from, s.sender)
 	if !s.organizer || len(failed) == 0 {
 		return obj, data
@@ -329,39 +449,94 @@ func (h *Handler) afterPut(rq *request, res *resource, s *scheduling, obj storag
 	return o2, out
 }
 
-// afterDelete sends what deleting an event schedules: CANCEL from its
-// organiser, REPLY DECLINED from an attendee; nothing when the event is
-// still in another of the owner's calendars (it was moved).
-func (h *Handler) afterDelete(rq *request, res *resource, old *ical.Calendar) {
+// scheduleDelete decides what deleting an event (old) schedules, before
+// it is deleted: CANCEL from its organiser, REPLY DECLINED from an
+// attendee (none with noReply, Schedule-Reply: F, RFC 6638 section 8.1);
+// nothing when the event is in another of the owner's calendars too (it is
+// being moved). nil when nothing.
+func (h *Handler) scheduleDelete(rq *request, res *resource, old *ical.Calendar, noReply bool) (*scheduling, error) {
 	org, _ := sched.Organizer(old)
 	if org == "" {
-		return
+		return nil, nil
 	}
 	uid := sched.UID(old)
-	if objs, err := rq.st.DAVObjectsByUID(rq.ctx, res.owner.StorageID, uid); err != nil || len(objs) > 0 {
-		return
+	objs, err := rq.st.DAVObjectsByUID(rq.ctx, res.owner.StorageID, uid)
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range objs {
+		if o.CollectionID != res.coll.ID {
+			return nil, nil
+		}
 	}
 	addrs := sched.Addresses(rq.dir, res.owner)
 	own := func(a string) bool { return slices.Contains(addrs, a) }
 	now := h.opts.Now()
-	var msgs []sched.Outgoing
-	from := org
+	s := &scheduling{from: org, owner: res.owner.StorageID, uid: uid}
 	if own(org) {
-		msgs = sched.PlanOrganizer(old, nil, now).Messages
-	} else if reply, me := sched.PlanAttendee(old, nil, own, now); reply != nil {
-		msgs, from = []sched.Outgoing{*reply}, me
+		plan := sched.PlanOrganizer(old, nil, now)
+		ip := sched.PlanInternal(rq.dir, res.owner, old, nil, plan, now)
+		inside := internalOnly(rq.dir, res.owner)
+		plan.Keep(func(a string) bool { return !inside(a) })
+		if len(plan.Messages) == 0 && ip.Empty() {
+			return nil, nil
+		}
+		ok, sender := mayAs(rq, res, org)
+		if !ok {
+			return nil, nil
+		}
+		if !h.mayChange(res.owner.StorageID, uid) {
+			h.log.Info("mail: calendar message not sent: too many changes of the event", "storage_id", res.owner.StorageID)
+			return nil, nil
+		}
+		s.organizer, s.messages, s.sender, s.count = true, plan.Messages, sender, true
+		if !ip.Empty() {
+			err := h.reserveInternal(rq, res)
+			if err == nil {
+				s.jobs, err = ip.Jobs(res.owner.StorageID, rq.user.StorageID, uid, nil)
+			}
+			if err != nil {
+				h.log.Info("mail: calendar cancellations inside the organisation not delivered", "storage_id", res.owner.StorageID, "err", err)
+				s.jobs = nil
+			}
+		}
+		return s, nil
 	}
-	if len(msgs) == 0 {
-		return
+	if noReply {
+		return nil, nil
 	}
-	ok, sender := mayAs(rq, res, from)
+	reply, me := sched.PlanAttendee(old, nil, own, now)
+	if reply == nil {
+		return nil, nil
+	}
+	if orgBox := sched.Internal(rq.dir, res.owner, org); orgBox != nil {
+		if ok, sentBy := replyAs(rq, res); ok {
+			s.jobs = []storage.SchedJob{sched.ReplyJob(*reply, orgBox, org, res.owner.StorageID, rq.user.StorageID, sentBy)}
+			return s, nil
+		}
+		return nil, nil
+	}
+	ok, sender := mayAs(rq, res, me)
 	if !ok {
-		return
+		return nil, nil
 	}
 	if !h.mayChange(res.owner.StorageID, uid) {
 		h.log.Info("mail: calendar message not sent: too many changes of the event", "storage_id", res.owner.StorageID)
+		return nil, nil
+	}
+	s.messages, s.from, s.sender, s.count = []sched.Outgoing{*reply}, me, sender, true
+	return s, nil
+}
+
+// afterDelete sends what a deletion scheduled.
+func (h *Handler) afterDelete(rq *request, res *resource, s *scheduling) {
+	if s == nil {
 		return
 	}
-	h.recordChange(res.owner.StorageID, uid)
-	h.send(rq, res, msgs, from, sender)
+	if s.count {
+		h.recordChange(s.owner, s.uid)
+	}
+	if len(s.messages) > 0 {
+		h.send(rq, res, s.messages, s.from, s.sender)
+	}
 }

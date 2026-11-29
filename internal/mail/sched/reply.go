@@ -216,7 +216,7 @@ func HandleReply(ctx context.Context, st *storage.Store, dir *directory.Director
 	}
 	for _, o := range objs {
 		for try := 0; try < 2; try++ {
-			err := applyTo(ctx, st, o, cal, from, own, now)
+			err := applyTo(ctx, st, dir, box, o, cal, from, own, now)
 			if !errors.Is(err, storage.ErrPrecondition) {
 				if err != nil {
 					log.Error("mail: reply to an invitation", "storage_id", box.StorageID, "err", err)
@@ -241,7 +241,7 @@ func HandleReply(ctx context.Context, st *storage.Store, dir *directory.Director
 	}
 }
 
-func applyTo(ctx context.Context, st *storage.Store, o storage.DAVObject, reply *ical.Calendar, from string, own []string, now time.Time) error {
+func applyTo(ctx context.Context, st *storage.Store, dir *directory.Directory, box *config.Mailbox, o storage.DAVObject, reply *ical.Calendar, from string, own []string, now time.Time) error {
 	data, err := st.ReadDAVObject(o)
 	if errors.Is(err, storage.ErrNoObject) {
 		return nil
@@ -264,8 +264,9 @@ func applyTo(ctx context.Context, st *storage.Store, o storage.DAVObject, reply 
 	if err != nil {
 		return nil
 	}
+	// The other attendees inside the organisation see the answer (G5b).
 	_, _, err = st.PutDAVObject(ctx, storage.DAVCollection{ID: o.CollectionID, StorageID: o.StorageID}, o.Name, out, info,
-		storage.PutCondition{IfMatch: []string{o.ETag()}, KeepScheduleTag: true})
+		storage.PutCondition{IfMatch: []string{o.ETag()}, KeepScheduleTag: true}, RefreshJob(dir, box, stored, from)...)
 	if errors.Is(err, storage.ErrOverQuota) {
 		return nil
 	}
