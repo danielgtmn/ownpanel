@@ -1,9 +1,6 @@
 package imapd
 
 import (
-	"bufio"
-	"bytes"
-	"errors"
 	"io"
 	"strings"
 	"time"
@@ -14,51 +11,16 @@ import (
 	"github.com/emersion/go-message/mail"
 	"github.com/emersion/go-message/textproto"
 
+	"github.com/danielgtmn/ownpanel/internal/mail/msgtext"
 	"github.com/danielgtmn/ownpanel/internal/mail/storage"
 )
 
 // maxScanBytes bounds how much of one message TEXT and BODY searches read;
-// maxHeaderBytes how much of its header any search reads. A message whose
-// header is longer matches no header criterion.
-const (
-	maxScanBytes   = 64 << 20
-	maxHeaderBytes = 1 << 20
-)
+// the header is read at most msgtext.MaxHeaderBytes.
+const maxScanBytes = 64 << 20
 
-var errHeaderTooLong = errors.New("header too long")
-
-// headerCap passes reads through, but while capped fails once more than n
-// bytes were read: the header of a message must end within them.
-type headerCap struct {
-	r      io.Reader
-	n      int64
-	capped bool
-}
-
-func (h *headerCap) Read(p []byte) (int, error) {
-	if !h.capped {
-		return h.r.Read(p)
-	}
-	if h.n <= 0 {
-		return 0, errHeaderTooLong
-	}
-	if int64(len(p)) > h.n {
-		p = p[:h.n]
-	}
-	n, err := h.r.Read(p)
-	h.n -= int64(n)
-	return n, err
-}
-
-// readHeader reads the header of a message from r, at most maxHeaderBytes
-// of it, and returns it with a reader of the body.
-func readHeader(r io.Reader) (textproto.Header, io.Reader, error) {
-	hc := &headerCap{r: r, n: maxHeaderBytes, capped: true}
-	br := bufio.NewReader(hc)
-	h, err := textproto.ReadHeader(br)
-	hc.capped = false
-	return h, br, err
-}
+// readHeader reads the header of a message (msgtext.ReadHeader).
+func readHeader(r io.Reader) (textproto.Header, io.Reader, error) { return msgtext.ReadHeader(r) }
 
 func (s *session) Search(kind imapserver.NumKind, criteria *imap.SearchCriteria, options *imap.SearchOptions) (*imap.SearchData, error) {
 	if err := s.check(); err != nil {
@@ -263,42 +225,9 @@ func matchDate(t, since, before time.Time) bool {
 }
 
 func matchHeaderFields(fields gomessage.HeaderFields, pattern string) bool {
-	if pattern == "" {
-		return fields.Len() > 0
-	}
-	pattern = strings.ToLower(pattern)
-	for fields.Next() {
-		v, _ := fields.Text()
-		if strings.Contains(strings.ToLower(v), pattern) {
-			return true
-		}
-	}
-	return false
+	return msgtext.MatchHeaderFields(fields, pattern)
 }
 
-// matchEntity: pattern is lowercase.
 func matchEntity(e *gomessage.Entity, pattern string, includeHeader bool) bool {
-	if includeHeader && matchHeaderFields(e.Header.Fields(), pattern) {
-		return true
-	}
-	if mr := e.MultipartReader(); mr != nil {
-		for {
-			part, err := mr.NextPart()
-			if err != nil {
-				return false
-			}
-			if matchEntity(part, pattern, includeHeader) {
-				return true
-			}
-		}
-	}
-	t, _, _ := e.Header.ContentType()
-	if t != "" && !strings.HasPrefix(t, "text/") && !strings.HasPrefix(t, "message/") {
-		return false
-	}
-	buf, err := io.ReadAll(e.Body)
-	if err != nil && len(buf) == 0 {
-		return false
-	}
-	return bytes.Contains(bytes.ToLower(buf), []byte(pattern))
+	return msgtext.MatchEntity(e, pattern, includeHeader)
 }

@@ -153,12 +153,16 @@ type MailDomain struct {
 	CreatedAt    time.Time `json:"created_at"`
 	// Organisation the domain belongs to; nil when it stands alone.
 	Organisation *MailDomainOrganisation `json:"organisation"`
+	// MayUseAI: the domain's mailboxes may be used from AI programs (with
+	// an app password); the owner may turn it off for the whole domain.
+	MayUseAI bool `json:"may_use_ai"`
 }
 
 func (s *Service) mailDomainView(ctx context.Context, d store.MailDomain) (MailDomain, error) {
 	v := MailDomain{
 		Domain: d.Domain, Owner: d.Owner, Active: d.Active, ActivatedAt: d.ActivatedAt, CheckedAt: d.CheckedAt,
 		Problem: d.CheckError, Mailboxes: d.Mailboxes, Aliases: d.Aliases, CreatedAt: d.CreatedAt,
+		MayUseAI: !d.NoMCP,
 	}
 	if d.Active {
 		v.Problem = ""

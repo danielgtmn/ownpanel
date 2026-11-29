@@ -180,6 +180,9 @@ type mailDomainRow struct {
 	CheckError     string
 	CreatedAt      time.Time
 	OrganisationID *string `db:",ref=organisations,setnull,index"`
+	// NoMCP: no mailbox of the domain may be used from AI programs (G7);
+	// false, the default, allows it.
+	NoMCP bool `db:"no_mcp"`
 }
 
 // dkimKeyRow: ActiveDomain holds the domain while the key is active and is
@@ -217,6 +220,9 @@ type mailboxRow struct {
 	// BackupExcluded: the mailbox's mail, calendars and contacts are left
 	// out of every backup (#179).
 	BackupExcluded bool
+	// NoMCP: the mailbox may not be used from AI programs (G7); false, the
+	// default, allows it.
+	NoMCP bool `db:"no_mcp"`
 }
 
 type mailAliasRow struct {

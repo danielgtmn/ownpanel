@@ -283,6 +283,27 @@ func (c *Checker) CheckMain(dir *directory.Directory, ip netip.Addr, address, pa
 	return Grant{}, ErrFailed
 }
 
+// CheckToken signs in with an app password alone, as a bearer token (the
+// mailbox's MCP endpoint): the mailbox is the one that has the app
+// password's id (Directory.AppPasswordOwner), and the check is that of
+// Check for that address, with its throttle, events and timing. Anything
+// not of the form of an app password, the main password above all, fails
+// without hashing (charged to the IP like any failure).
+func (c *Checker) CheckToken(dir *directory.Directory, ip netip.Addr, token string) (Grant, error) {
+	id, _, ok := config.ParseAppPassword(token)
+	if !ok || len(token) > MaxPasswordBytes {
+		if _, _, err := c.begin(ip, "", c.opts.Now()); err != nil {
+			return Grant{}, err
+		}
+		return Grant{}, ErrFailed
+	}
+	addr := ""
+	if m, found := dir.AppPasswordOwner(id); found {
+		addr = m.Address
+	}
+	return c.Check(dir, ip, addr, token)
+}
+
 // refundLocked takes back the failure charged for a successful attempt.
 func (c *Checker) refundLocked(pk pairKey, ipw *window) {
 	delete(c.pairs, pk)

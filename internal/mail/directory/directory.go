@@ -27,6 +27,9 @@ type Directory struct {
 	firstMailbox map[string]*config.Mailbox
 	// groups are the aliases by address (sender policies).
 	groups map[string]*config.Alias
+	// appPasswords maps app password ids to their mailbox: ids are unique
+	// across all mailboxes (config.Validate), so a token alone names it.
+	appPasswords map[string]*config.Mailbox
 
 	// Grants (sharing.go): rights by (owner, grantee), the mailboxes each
 	// grantee may use, those using each owner, and grants not counted.
@@ -48,6 +51,7 @@ func New(cfg *config.Config) *Directory {
 		aliases:      map[string][]string{},
 		firstMailbox: map[string]*config.Mailbox{},
 		groups:       map[string]*config.Alias{},
+		appPasswords: map[string]*config.Mailbox{},
 	}
 	for i := range cfg.Domains {
 		d.domains[cfg.Domains[i].Name] = &cfg.Domains[i]
@@ -59,6 +63,9 @@ func New(cfg *config.Config) *Directory {
 		_, dom, _ := config.SplitAddress(m.Address)
 		if d.firstMailbox[dom] == nil {
 			d.firstMailbox[dom] = m
+		}
+		for _, ap := range m.AppPasswords {
+			d.appPasswords[ap.ID] = m
 		}
 	}
 	for i, a := range cfg.Aliases {
@@ -119,6 +126,26 @@ func (d *Directory) Mailbox(addr string) (*config.Mailbox, bool) {
 func (d *Directory) MailboxByStorageID(id string) (*config.Mailbox, bool) {
 	m, ok := d.byStorage[id]
 	return m, ok
+}
+
+// AppPasswordOwner returns the mailbox that has the app password with id.
+func (d *Directory) AppPasswordOwner(id string) (*config.Mailbox, bool) {
+	m, ok := d.appPasswords[id]
+	return m, ok
+}
+
+// MayUseAI tells whether mailbox m may be used from AI programs (the
+// mailbox's MCP endpoint): neither the mailbox nor its domain turned it off
+// (config.Mailbox.NoMCP, config.Domain.NoMCP).
+func (d *Directory) MayUseAI(m *config.Mailbox) bool {
+	if m == nil || m.NoMCP {
+		return false
+	}
+	_, dom, _ := config.SplitAddress(m.Address)
+	if c, ok := d.domains[dom]; ok && c.NoMCP {
+		return false
+	}
+	return true
 }
 
 // Normalize returns an address in the form the configuration uses:

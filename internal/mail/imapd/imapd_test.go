@@ -22,6 +22,7 @@ import (
 	"github.com/danielgtmn/ownpanel/internal/mail/config"
 	"github.com/danielgtmn/ownpanel/internal/mail/directory"
 	"github.com/danielgtmn/ownpanel/internal/mail/mailtest"
+	"github.com/danielgtmn/ownpanel/internal/mail/msgtext"
 	"github.com/danielgtmn/ownpanel/internal/mail/signin"
 	"github.com/danielgtmn/ownpanel/internal/mail/storage"
 	"github.com/danielgtmn/ownpanel/internal/passwd"
@@ -668,7 +669,7 @@ func TestSearch(t *testing.T) {
 	}
 }
 
-// SEARCH reads at most maxHeaderBytes of a message's header: a longer
+// SEARCH reads at most msgtext.MaxHeaderBytes of a message's header: a longer
 // header matches no header criterion.
 func TestSearchHeaderLimit(t *testing.T) {
 	e := start(t)
@@ -676,8 +677,8 @@ func TestSearchHeaderLimit(t *testing.T) {
 	big := func(n int, subject string) string {
 		return "From: bob@example.org\r\n" + strings.Repeat(pad, n) + "Subject: " + subject + "\r\n\r\nbody word\r\n"
 	}
-	e.deliver("INBOX", big(maxHeaderBytes/len(pad)-10, "near limit"))
-	e.deliver("INBOX", big(maxHeaderBytes/len(pad)+10, "over limit"))
+	e.deliver("INBOX", big(msgtext.MaxHeaderBytes/len(pad)-10, "near limit"))
+	e.deliver("INBOX", big(msgtext.MaxHeaderBytes/len(pad)+10, "over limit"))
 	c, _ := e.login()
 	if _, err := c.Select("INBOX", nil).Wait(); err != nil {
 		t.Fatal(err)

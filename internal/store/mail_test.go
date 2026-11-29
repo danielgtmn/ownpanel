@@ -199,3 +199,49 @@ func TestMailDomainsMailboxesAliases(t *testing.T) {
 		}
 	})
 }
+
+func TestMailNoMCP(t *testing.T) {
+	eachStore(t, func(t *testing.T, s *Store) {
+		bob, err := s.CreateUser(ctx, "bob", "", RoleMember, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CreateMailDomain(ctx, "example.com", bob.ID, dkim("op202611"), 0); err != nil {
+			t.Fatal(err)
+		}
+		m, err := s.CreateMailbox(ctx, Mailbox{StorageID: "00112233445566778899aabbccddeeff", Domain: "example.com", LocalPart: "info",
+			PasswordHash: "h", QuotaBytes: 1 << 30, SendPerHour: 10, SendPerDay: 10}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Allowed by default.
+		if d, _ := s.MailDomain(ctx, "example.com"); d.NoMCP || m.NoMCP {
+			t.Fatalf("default: domain %v mailbox %v", d.NoMCP, m.NoMCP)
+		}
+		if err := s.SetMailboxNoMCP(ctx, m.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetMailDomainNoMCP(ctx, "example.com", true); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := s.Mailbox(ctx, m.ID)
+		list, _ := s.Mailboxes(ctx, "example.com")
+		d, _ := s.MailDomain(ctx, "example.com")
+		all, _ := s.MailDomains(ctx)
+		if !got.NoMCP || len(list) != 1 || !list[0].NoMCP || !d.NoMCP || len(all) != 1 || !all[0].NoMCP {
+			t.Fatalf("after turning off: %+v %+v %+v", got, list, d)
+		}
+		if err := s.SetMailboxNoMCP(ctx, m.ID, false); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := s.Mailbox(ctx, m.ID); got.NoMCP {
+			t.Fatal("mailbox still off")
+		}
+		if err := s.SetMailboxNoMCP(ctx, "nope", true); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("missing mailbox: %v", err)
+		}
+		if err := s.SetMailDomainNoMCP(ctx, "missing.com", true); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("missing domain: %v", err)
+		}
+	})
+}

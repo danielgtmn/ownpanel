@@ -173,12 +173,12 @@ func TestRealCaddyMailWeb(t *testing.T) {
 				PanelDomain: panelDomain, MailHost: host,
 				MailWeb: MailWeb{Host: host, Socket: sock, Certificates: []Certificate{cert}},
 			})
-			for _, p := range []string{"/account/api/health", "/dav/x", "/.well-known/caldav", "/.well-known/carddav"} {
+			for _, p := range []string{"/account/api/health", "/dav/x", "/.well-known/caldav", "/.well-known/carddav", "/mcp"} {
 				if code, body := do("GET", p, ""); code != 200 || !strings.HasPrefix(body, "mail path="+p) || !strings.Contains(body, "xff=127.0.0.1") {
 					t.Fatalf("%s: %d %q", p, code, body)
 				}
 			}
-			for _, p := range []string{"/api/settings", "/api", "/mcp", "/mcp/x"} {
+			for _, p := range []string{"/api/settings", "/api", "/mcp/x"} {
 				if code, body := do("GET", p, ""); code != 404 || strings.HasPrefix(body, "panel") || strings.HasPrefix(body, "mail") {
 					t.Fatalf("%s: %d %q", p, code, body)
 				}
@@ -194,6 +194,13 @@ func TestRealCaddyMailWeb(t *testing.T) {
 			}
 			if code, body := do("PUT", "/dav/small", strings.Repeat("a", 1000)); code != 200 || !strings.HasSuffix(body, "body=1000") {
 				t.Fatalf("small DAV upload: %d %q", code, body)
+			}
+			// The mailbox's endpoint for AI programs has 32 MB of its own.
+			if code, body := do("POST", "/mcp", strings.Repeat("a", MailWebMaxBody+1)); code != 200 || !strings.HasSuffix(body, fmt.Sprintf("body=%d", MailWebMaxBody+1)) {
+				t.Fatalf("/mcp over 16 MB: %d %q", code, body)
+			}
+			if code, _ := do("POST", "/mcp", strings.Repeat("a", MailWebMCPMaxBody+1)); code != 413 {
+				t.Fatalf("/mcp over 32 MB: %d", code)
 			}
 			if code, _ := do("POST", "/", strings.Repeat("a", MailWebAppMaxBody+1)); code != 413 {
 				t.Fatalf("large request to the web app: %d", code)

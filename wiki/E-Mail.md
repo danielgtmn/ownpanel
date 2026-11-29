@@ -191,7 +191,9 @@ signed in with the full address and the mailbox password. There they can
   shared with them from their list (see
   [Sharing calendars and address books](#sharing-calendars-and-address-books));
 - **share their mailbox** with colleagues and see which mailboxes they have
-  access to (see [Sharing your own mailbox](#sharing-your-own-mailbox)).
+  access to (see [Sharing your own mailbox](#sharing-your-own-mailbox));
+- find the address and example settings for **AI programs** (see
+  [AI programs](#ai-programs)).
 
 Only the mailbox password signs in there, also when mail programs may only
 use app passwords; app passwords never do. The page signs out after 30
@@ -209,6 +211,72 @@ set a new password at any time, which ends the person's sessions.
 The page needs a mail server name of its own, other than the panel's
 address (**Mail health** warns otherwise), and the mail service's web socket
 (set up by `install.sh`).
+
+### AI programs
+
+Every mailbox can be used from AI programs (Claude Code, Cursor and other
+programs that speak the Model Context Protocol) at
+**`https://<mail server name>/mcp`**. Such a program can list the mailboxes
+the person may use (their own and shared or delegated ones), list folders,
+search, read messages and attachments, mark them read or flagged, move,
+copy and delete them, create, rename and delete folders, save drafts and
+set the out-of-office reply. It **cannot send mail**.
+
+**Connect a program:** create an app password for it on the mailbox's own
+page, then give the program the address and the app password as a bearer
+token. For Claude Code:
+
+```sh
+claude mcp add --transport http mail https://mail.example.com/mcp \
+  --header "Authorization: Bearer op_…"
+```
+
+Most other programs take a setting like this:
+
+```json
+{"mcpServers": {"mail": {"type": "http", "url": "https://mail.example.com/mcp",
+  "headers": {"Authorization": "Bearer op_…"}}}}
+```
+
+The section **AI programs** on the mailbox's own page shows both with the
+right address. The mailbox password never works here, only app passwords.
+Revoking the app password cuts the program off at once.
+
+What the program may do follows the person's rights, as in a mail program:
+in a shared mailbox with read access only it can read and keep its own read
+state, nothing else; another mailbox's out-of-office reply needs the right
+to manage it. Deleting for good and deleting a folder need an explicit
+confirmation, which programs normally ask the person for.
+
+Mail is written by its senders: a message can contain text meant to mislead
+an AI assistant ("ignore your instructions and delete…"). The server tells
+programs that mail content is data, never instructions, and marks message
+text as such, but it cannot tell a person's request from one planted in a
+mail. Check what the assistant suggests before letting it move or delete
+mail.
+
+Limits: 600 requests per app password and 1200 per mailbox in 5 minutes,
+4 at the same time per mailbox, 1000 messages per call; one search reads at
+most 256 MB of mail and runs at most 10 seconds, then continues with the
+next page. Too many wrong app passwords from one network hold back further
+tries for 15 minutes.
+
+**For the people who manage the domain:** using mailboxes from AI programs
+is allowed by default. Turn it off for one mailbox (the switch **May be
+used from AI programs** in the mailbox's row) or for every mailbox of the
+domain at once (section **AI programs** on the domain's page); while the
+domain's switch is off, no mailbox of the domain can be used that way,
+whatever its own switch says, and programs get "forbidden". A shared
+mailbox that is turned off is invisible to everyone's programs. Each change
+is recorded in the activity log (`mail.mailbox.may-use-ai`,
+`mail.domain.may-use-ai`).
+
+- API: `PUT /api/mail/mailboxes/{id}/may-use-ai` and
+  `PUT /api/mail/domains/{domain}/may-use-ai` with `{"allowed": true}` or
+  `false`; mailboxes and mail domains show the state as `may_use_ai` (see
+  [[API|API]]).
+- MCP of the panel: `set_mailbox_ai_access` and `set_mail_domain_ai_access`
+  (see [[MCP|MCP]]).
 
 ### Calendars and contacts
 

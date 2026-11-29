@@ -132,6 +132,10 @@ type Domain struct {
 	// It says nothing about who owns the domain. Empty means the domain is
 	// its own organisation (StandaloneOrganisation).
 	Organisation string `json:"organisation,omitempty"`
+	// NoMCP: no mailbox of the domain may be used from AI programs (the
+	// mailbox MCP endpoint, G7); the domain owner decides, allowed by
+	// default.
+	NoMCP bool `json:"no_mcp,omitempty"`
 }
 
 // DKIMKey is one DKIM key of a domain.
@@ -197,6 +201,10 @@ type Mailbox struct {
 	// NoForwarding: the mailbox's filters may not forward mail (redirect);
 	// the domain owner decides, forwarding is allowed by default.
 	NoForwarding bool `json:"no_forwarding,omitempty"`
+	// NoMCP: the mailbox may not be used from AI programs (the mailbox MCP
+	// endpoint, G7); the domain owner decides, allowed by default. Domain.NoMCP
+	// turns it off for every mailbox of the domain.
+	NoMCP bool `json:"no_mcp,omitempty"`
 }
 
 // Alias delivers mail for Address to Targets.

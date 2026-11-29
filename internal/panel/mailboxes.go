@@ -47,6 +47,10 @@ type Mailbox struct {
 	// backups (or take it in again) and it matters: a target backs up
 	// mail, or the mailbox is left out already.
 	BackupExclusionOffered bool `json:"backup_exclusion_offered"`
+	// MayUseAI: the domain owner allows the mailbox to be used from AI
+	// programs (on by default). It only works while the mail domain's
+	// may_use_ai is on too.
+	MayUseAI bool `json:"may_use_ai"`
 }
 
 // MailboxUsage is the stored mail and the sending block of a mailbox, as
@@ -104,7 +108,7 @@ func mailboxView(m store.Mailbox, usage map[string]config.MailboxStatus) Mailbox
 		QuotaBytes: m.QuotaBytes, SendPerHour: m.SendPerHour, SendPerDay: m.SendPerDay, CreatedAt: m.CreatedAt,
 		DisplayName: m.DisplayName, AppPasswordsOnly: m.AppPasswordsOnly,
 		Kind: m.Kind, KeepSentCopy: m.KeepSentCopy, SharedWith: []MailboxGrant{}, AccessTo: []MailboxAccess{},
-		BackupExcluded: m.BackupExcluded,
+		BackupExcluded: m.BackupExcluded, MayUseAI: !m.NoMCP,
 	}
 	if v.Kind == "" {
 		v.Kind = config.KindPersonal
