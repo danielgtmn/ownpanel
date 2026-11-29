@@ -965,6 +965,16 @@ func (s *Service) AddBackupTarget(ctx context.Context, a Actor, in BackupTargetI
 		return BackupTargetAdded{}, newError(Internal, err)
 	}
 	key := k.Reveal()
+	// Measured with ids as long as the ones the target gets, before the
+	// place is set up.
+	if err := s.backupJobFits(ctx, func(j *worker.Job) {
+		j.Key = key
+		j.Targets = append(j.Targets, jobTarget(store.BackupTarget{ID: strings.Repeat("0", 26), Name: name,
+			RepositoryID: strings.Repeat("0", 32), Schedule: strings.Join(sched.Times, " "), KeepLast: ret.Last,
+			KeepDaily: ret.Daily, KeepWeekly: ret.Weekly, KeepMonthly: ret.Monthly, Parts: parts}, c))
+	}); err != nil {
+		return BackupTargetAdded{}, err
+	}
 	ictx, cancel := context.WithTimeout(ctx, backupTimeout)
 	defer cancel()
 	repoID, err := targets.Init(ictx, c, key)
@@ -1148,6 +1158,14 @@ func (s *Service) UpdateBackupTarget(ctx context.Context, a Actor, id string, ch
 			return BackupTarget{}, newError(Internal, err)
 		}
 	}
+	if err := s.backupJobFits(ctx, changeJobTarget(id, func(jt *worker.JobTarget) {
+		jt.Name, jt.Parts = name, parts
+		if newCfg != nil {
+			jt.Target = *newCfg
+		}
+	})); err != nil {
+		return BackupTarget{}, err
+	}
 	now := s.now()
 	t, err = s.store.UpdateBackupTarget(ctx, id, func(row *store.BackupTarget) error {
 		row.Name, row.Parts = name, parts
@@ -1190,6 +1208,9 @@ func (s *Service) SetBackupSchedule(ctx context.Context, a Actor, id string, in 
 	b := s.backups
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := s.backupJobFits(ctx, changeJobTarget(id, func(jt *worker.JobTarget) { jt.Times = sched.Times })); err != nil {
+		return BackupTarget{}, err
+	}
 	t, err := s.store.UpdateBackupTarget(ctx, id, func(t *store.BackupTarget) error {
 		t.Schedule, t.AlertDays = strings.Join(sched.Times, " "), sched.AlertAfterDays
 		return nil
@@ -1220,6 +1241,11 @@ func (s *Service) SetBackupRetention(ctx context.Context, a Actor, id string, r 
 	b := s.backups
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := s.backupJobFits(ctx, changeJobTarget(id, func(jt *worker.JobTarget) {
+		jt.Retention = worker.Retention{Last: r.Last, Daily: r.Daily, Weekly: r.Weekly, Monthly: r.Monthly}
+	})); err != nil {
+		return BackupTarget{}, err
+	}
 	t, err := s.store.UpdateBackupTarget(ctx, id, func(t *store.BackupTarget) error {
 		t.KeepLast, t.KeepDaily, t.KeepWeekly, t.KeepMonthly = r.Last, r.Daily, r.Weekly, r.Monthly
 		return nil
@@ -1410,40 +1436,103 @@ func (s *Service) writeBackupJobLocked(ctx context.Context) {
 }
 
 func (s *Service) writeBackupJob(ctx context.Context) error {
-	b := s.backups
-	if !b.supported() || s.secrets == nil || s.store == nil {
+	if !s.backups.supported() || s.secrets == nil || s.store == nil {
 		return nil
 	}
-	list, err := s.store.BackupTargets(ctx)
+	job, err := s.backupJob(ctx)
 	if err != nil {
 		return err
 	}
+	sealed, err := worker.SealJob(s.secrets, job)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(s.backups.cfg.Dir, worker.JobFile, sealed, 0o600)
+}
+
+// backupJob builds the job for the worker from the stored targets and
+// exclusions.
+func (s *Service) backupJob(ctx context.Context) (worker.Job, error) {
+	list, err := s.store.BackupTargets(ctx)
+	if err != nil {
+		return worker.Job{}, err
+	}
 	job := worker.Job{Version: worker.JobVersion, Targets: []worker.JobTarget{}}
 	if job.ExcludeSites, job.ExcludeMailboxes, err = s.store.BackupExclusions(ctx); err != nil {
-		return err
+		return worker.Job{}, err
 	}
 	if len(list) > 0 {
 		k, _, err := s.backupRecoveryKey(ctx, false)
 		if err != nil {
-			return err
+			return worker.Job{}, err
 		}
 		job.Key = k.Reveal()
 	}
 	for _, t := range list {
 		c, err := s.backupConfig(t)
 		if err != nil {
-			return err
+			return worker.Job{}, err
 		}
-		job.Targets = append(job.Targets, worker.JobTarget{ID: t.ID, Name: t.Name, Target: c, RepositoryID: t.RepositoryID,
-			Times:     strings.Fields(t.Schedule),
-			Retention: worker.Retention{Last: t.KeepLast, Daily: t.KeepDaily, Weekly: t.KeepWeekly, Monthly: t.KeepMonthly},
-			Parts:     targetParts(t)})
+		job.Targets = append(job.Targets, jobTarget(t, c))
 	}
+	return job, nil
+}
+
+// jobTarget is a stored target as the job holds it, with its settings c.
+func jobTarget(t store.BackupTarget, c target.Config) worker.JobTarget {
+	return worker.JobTarget{ID: t.ID, Name: t.Name, Target: c, RepositoryID: t.RepositoryID,
+		Times:     strings.Fields(t.Schedule),
+		Retention: worker.Retention{Last: t.KeepLast, Daily: t.KeepDaily, Weekly: t.KeepWeekly, Monthly: t.KeepMonthly},
+		Parts:     targetParts(t)}
+}
+
+// maxJobSize is the most the sealed job may take (a variable for tests).
+var maxJobSize = worker.MaxJobSize
+
+// backupJobFits refuses a change the backup service could not take: the
+// job as it would be after change (applied to the job built from what is
+// stored now) is sealed and measured against what the backup service
+// reads; a change that does not make it larger always goes through.
+// Called with backups.mu held and before the change is stored, so
+// what is stored and what the backup service has never part. A job that
+// can't be built now is not the change's doing: writeBackupJobLocked
+// reports that after the change, as before.
+func (s *Service) backupJobFits(ctx context.Context, change func(*worker.Job)) error {
+	if !s.backups.supported() || s.secrets == nil || s.store == nil {
+		return nil
+	}
+	job, err := s.backupJob(ctx)
+	if err != nil {
+		return nil
+	}
+	now, err := worker.SealJob(s.secrets, job)
+	if err != nil {
+		return nil
+	}
+	change(&job)
 	sealed, err := worker.SealJob(s.secrets, job)
 	if err != nil {
-		return err
+		return nil
 	}
-	return writeFileAtomic(b.cfg.Dir, worker.JobFile, sealed, 0o600)
+	// A job too large already (written before this check existed) must
+	// still be made smaller, so only a change that makes it larger is
+	// refused.
+	if len(sealed) > maxJobSize && len(sealed) > len(now) {
+		return errorf(Conflict, "the backup settings would grow too large for the backup service; leave fewer sites or mailboxes out of backups, or remove a backup target, first")
+	}
+	return nil
+}
+
+// changeJobTarget is a change to the job that changes the target with the
+// id.
+func changeJobTarget(id string, change func(*worker.JobTarget)) func(*worker.Job) {
+	return func(j *worker.Job) {
+		for i := range j.Targets {
+			if j.Targets[i].ID == id {
+				change(&j.Targets[i])
+			}
+		}
+	}
 }
 
 // WatchBackups writes the job once, then takes in the worker's results

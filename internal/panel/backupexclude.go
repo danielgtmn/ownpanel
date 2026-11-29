@@ -2,6 +2,7 @@ package panel
 
 import (
 	"context"
+	"slices"
 
 	"github.com/danielgtmn/ownpanel/internal/backup/worker"
 )
@@ -31,6 +32,10 @@ func (s *Service) SetSiteBackupExcluded(ctx context.Context, a Actor, name strin
 			b.mu.Unlock()
 			return Site{}, err
 		}
+		if err := s.backupJobFits(ctx, func(j *worker.Job) { j.ExcludeSites = exclusionChange(j.ExcludeSites, site.Name, excluded) }); err != nil {
+			b.mu.Unlock()
+			return Site{}, err
+		}
 		if err := s.store.SetSiteBackupExcluded(ctx, site.Name, excluded); err != nil {
 			b.mu.Unlock()
 			return Site{}, storeError(err)
@@ -57,6 +62,12 @@ func (s *Service) SetMailboxBackupExcluded(ctx context.Context, a Actor, id stri
 		b := s.backups
 		b.mu.Lock()
 		if err := s.exclusionRoom(ctx, excluded, true); err != nil {
+			b.mu.Unlock()
+			return Mailbox{}, err
+		}
+		if err := s.backupJobFits(ctx, func(j *worker.Job) {
+			j.ExcludeMailboxes = exclusionChange(j.ExcludeMailboxes, m.StorageID, excluded)
+		}); err != nil {
 			b.mu.Unlock()
 			return Mailbox{}, err
 		}
@@ -159,6 +170,15 @@ func (s *Service) offerMailboxExclusion(ctx context.Context, a Actor, views ...*
 		}
 		v.BackupExclusionOffered = needMailWrite(a) == nil && (c.Mail || v.BackupExcluded)
 	}
+}
+
+// exclusionChange is list with name added (excluded) or taken out.
+func exclusionChange(list []string, name string, excluded bool) []string {
+	list = slices.DeleteFunc(list, func(n string) bool { return n == name })
+	if excluded {
+		list = append(list, name)
+	}
+	return list
 }
 
 func exclusionDetail(excluded bool) string {
