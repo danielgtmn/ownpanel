@@ -55,6 +55,11 @@ func TestAppVariablesRoute(t *testing.T) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	all += rec.Body.String()
+	// Leaving the port out keeps it.
+	rec = e.as("PUT", "/api/sites/shop/app/settings", `{"health_path":"/","health_timeout_seconds":40}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"port":4000`) {
+		t.Fatalf("port left out: %d %s", rec.Code, rec.Body)
+	}
 	for _, bad := range []string{
 		`{"variables":[{"name":"PORT","value":"` + secret + `"}]}`,
 		`{"variables":[{"name":"NEW","secret":true}]}`,

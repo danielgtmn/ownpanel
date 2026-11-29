@@ -259,7 +259,7 @@ func TestCreateAppSite(t *testing.T) {
 		t.Errorf("twice: %v", err)
 	}
 	// Others see nothing of it.
-	if _, err := svc.SetSiteAppSettings(ctx, Actor{UserID: "3", Name: "eve", Via: ViaSession}, "shop", AppSettings{}); KindOf(err) != NotFound {
+	if _, err := svc.SetSiteAppSettings(ctx, Actor{UserID: "3", Name: "eve", Via: ViaSession}, "shop", AppSettingsInput{}); KindOf(err) != NotFound {
 		t.Errorf("other user: %v", err)
 	}
 	if _, err := svc.MakeLive(ctx, Actor{UserID: "3", Name: "eve", Via: ViaSession}, "shop", ""); KindOf(err) != NotFound {
@@ -273,10 +273,10 @@ func TestCreateAppSite(t *testing.T) {
 	if _, err := svc.SaveSite(ctx, bob, "blog", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.SetSiteAppSettings(ctx, bob, "blog", AppSettings{}); KindOf(err) != NotFound {
+	if _, err := svc.SetSiteAppSettings(ctx, bob, "blog", AppSettingsInput{}); KindOf(err) != NotFound {
 		t.Errorf("static: %v", err)
 	}
-	got, err := svc.SetSiteAppSettings(ctx, bob, "shop", AppSettings{HealthPath: "/health", HealthTimeoutSeconds: 30, Preset: "astro"})
+	got, err := svc.SetSiteAppSettings(ctx, bob, "shop", AppSettingsInput{HealthPath: "/health", HealthTimeoutSeconds: 30, Preset: "astro"})
 	if err != nil || got.App.HealthPath != "/health" || got.App.Preset != "astro" {
 		t.Fatalf("settings: %+v %v", got.App, err)
 	}
@@ -969,7 +969,7 @@ func TestAppSettingsDuringSwitch(t *testing.T) {
 	done := make(chan error, 1)
 	afterAppRollback = func() {
 		go func() {
-			_, err := svc.SetSiteAppSettings(ctx, admin, "acme", AppSettings{HealthPath: "/ready", HealthTimeoutSeconds: 30})
+			_, err := svc.SetSiteAppSettings(ctx, admin, "acme", AppSettingsInput{HealthPath: "/ready", HealthTimeoutSeconds: 30})
 			done <- err
 		}()
 		time.Sleep(50 * time.Millisecond)

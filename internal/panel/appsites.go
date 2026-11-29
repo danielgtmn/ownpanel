@@ -100,6 +100,16 @@ type AppSettings struct {
 	VariablesUnreadable bool `json:"variables_unreadable,omitempty"`
 }
 
+// AppSettingsInput changes the settings of an app site
+// (SetSiteAppSettings). Empty fields get their defaults; Port nil keeps
+// the port the app has, 0 takes the one its image declares.
+type AppSettingsInput struct {
+	HealthPath           string `json:"health_path"`
+	HealthTimeoutSeconds int    `json:"health_timeout_seconds"`
+	Preset               string `json:"preset"`
+	Port                 *int   `json:"port"`
+}
+
 // AppVersionState is what a version of an app site is, next to Version.
 type AppVersionState struct {
 	// State is ready, switching (being made live) or failed (making it
@@ -302,7 +312,7 @@ func (s *Service) CreateAppSite(ctx context.Context, a Actor, name string, domai
 // SetSiteAppSettings changes the settings of an app site. A new health
 // check reaches the running version at once (it restarts nothing); a new
 // port restarts the live version without downtime (applyAppSettings).
-func (s *Service) SetSiteAppSettings(ctx context.Context, a Actor, name string, settings AppSettings) (Site, error) {
+func (s *Service) SetSiteAppSettings(ctx context.Context, a Actor, name string, in AppSettingsInput) (Site, error) {
 	site, err := s.visibleSite(ctx, a, name)
 	if err != nil {
 		return Site{}, err
@@ -313,13 +323,21 @@ func (s *Service) SetSiteAppSettings(ctx context.Context, a Actor, name string, 
 	if site.Kind != store.SiteKindApp {
 		return Site{}, errorf(NotFound, "app not found: this site does not run as an app")
 	}
+	settings := AppSettings{HealthPath: in.HealthPath, HealthTimeoutSeconds: in.HealthTimeoutSeconds, Preset: in.Preset}
+	if in.Port != nil {
+		settings.Port = *in.Port
+	}
 	clean, err := cleanAppSettings(settings)
 	if err != nil {
 		return Site{}, err
 	}
 	set := store.SiteApp{Site: site.Name, HealthPath: clean.HealthPath, HealthTimeoutSeconds: clean.HealthTimeoutSeconds, Preset: clean.Preset}
 	if err := s.applyAppSettings(ctx, a, site.Name, set, false, func(have appEnv) (appEnv, error) {
-		return appEnv{Port: clean.Port, Vars: have.Vars}, nil
+		port := have.Port // left out: the port stays
+		if in.Port != nil {
+			port = clean.Port
+		}
+		return appEnv{Port: port, Vars: have.Vars}, nil
 	}); err != nil {
 		return Site{}, err
 	}

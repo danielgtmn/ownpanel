@@ -190,8 +190,11 @@ type setAppVariablesInput struct {
 }
 
 type appSettingsInput struct {
-	Site string `json:"site" jsonschema:"name of an app site"`
-	appSettingsInfo
+	Site                 string `json:"site" jsonschema:"name of an app site"`
+	HealthPath           string `json:"health_path" jsonschema:"path asked for to see whether a new version answers (any answer from 200 to 399 counts), e.g. / or /health"`
+	HealthTimeoutSeconds int    `json:"health_timeout_seconds" jsonschema:"how long a new version may take to answer before going live is given up and the live version stays (5 to 600)"`
+	Preset               string `json:"preset" jsonschema:"how a source without a Dockerfile is built: astro, nextjs, or empty to recognise it"`
+	Port                 *int   `json:"port,omitempty" jsonschema:"port the app listens on; it is also given to the app as PORT. Omit to keep the port it has; 0 for the one the app's image declares, else 8080"`
 }
 
 type setDomainsInput struct {
@@ -355,7 +358,7 @@ func newServer(p *panel.Service, version string) *sdk.Server {
 			"Returns the site.",
 		Annotations: annotations("Change the settings of an app site", false, true, true),
 	}, func(ctx context.Context, c call, in appSettingsInput) (siteOutput, error) {
-		site, err := p.SetSiteAppSettings(ctx, c.actor, in.Site, panel.AppSettings{HealthPath: in.HealthPath,
+		site, err := p.SetSiteAppSettings(ctx, c.actor, in.Site, panel.AppSettingsInput{HealthPath: in.HealthPath,
 			HealthTimeoutSeconds: in.HealthTimeoutSeconds, Preset: in.Preset, Port: in.Port})
 		return siteOutput{siteView(site)}, err
 	})

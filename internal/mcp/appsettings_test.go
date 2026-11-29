@@ -57,6 +57,12 @@ func TestAppVariablesTool(t *testing.T) {
 	if out.Site.App.Port != 4000 || len(out.Site.App.Variables) != 1 {
 		t.Fatalf("%+v", out.Site.App)
 	}
+	// Leaving the port out keeps it.
+	res = call_(t, cs, "set_site_app_settings", map[string]any{"site": "shop", "health_path": "/", "health_timeout_seconds": 40, "preset": ""})
+	ok(t, res, &out)
+	if out.Site.App.Port != 4000 || out.Site.App.HealthTimeoutSeconds != 40 {
+		t.Fatalf("port left out: %+v", out.Site.App)
+	}
 	for _, tool := range []string{"get_site", "list_sites"} {
 		args := map[string]any{"site": "shop"}
 		if tool == "list_sites" {

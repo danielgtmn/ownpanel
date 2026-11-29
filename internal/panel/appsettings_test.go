@@ -107,6 +107,8 @@ func appSettingsService(t *testing.T) (*Service, *specRunner, *fakeWeb, string) 
 
 func ptr(s string) *string { return &s }
 
+func portOf(p int) *int { return &p }
+
 const acmeSecret = "s3cr3t-acme-key-9f8e7d"
 
 func TestAppVariablesValidation(t *testing.T) {
@@ -278,7 +280,7 @@ func TestAppSettingsPermissions(t *testing.T) {
 	if _, err := svc.SetSiteAppVariables(ctx, Actor{UserID: "1", Name: "admin", Via: ViaToken, Sites: []string{"other"}}, "acme", vars); KindOf(err) != NotFound {
 		t.Errorf("token for other sites: %v", err)
 	}
-	if _, err := svc.SetSiteAppSettings(ctx, bob, "acme", AppSettings{Port: 4000}); KindOf(err) != NotFound {
+	if _, err := svc.SetSiteAppSettings(ctx, bob, "acme", AppSettingsInput{Port: portOf(4000)}); KindOf(err) != NotFound {
 		t.Errorf("other user, port: %v", err)
 	}
 	if _, err := svc.SaveSite(ctx, admin, "blog", nil); err != nil {
@@ -291,7 +293,7 @@ func TestAppSettingsPermissions(t *testing.T) {
 		t.Errorf("missing site: %v", err)
 	}
 	for _, p := range []int{-1, 65536} {
-		if _, err := svc.SetSiteAppSettings(ctx, admin, "acme", AppSettings{Port: p}); KindOf(err) != Invalid {
+		if _, err := svc.SetSiteAppSettings(ctx, admin, "acme", AppSettingsInput{Port: portOf(p)}); KindOf(err) != Invalid {
 			t.Errorf("port %d: %v", p, err)
 		}
 	}
@@ -306,7 +308,7 @@ func TestAppSettingsRestartWithoutDowntime(t *testing.T) {
 	old, _ := svc.store.AppVersion(ctx, "acme", v1)
 	loaded := web.count()
 
-	site, err := svc.SetSiteAppSettings(ctx, admin, "acme", AppSettings{HealthPath: "/", HealthTimeoutSeconds: 5, Port: 4000})
+	site, err := svc.SetSiteAppSettings(ctx, admin, "acme", AppSettingsInput{HealthPath: "/", HealthTimeoutSeconds: 5, Port: portOf(4000)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,6 +333,14 @@ func TestAppSettingsRestartWithoutDowntime(t *testing.T) {
 	web.mu.Unlock()
 	if got, _ := svc.appLiveInstance(ctx, "acme"); got != inst {
 		t.Fatalf("live instance %q", got)
+	}
+	// A change that leaves the port out keeps it, and restarts nothing.
+	site, err = svc.SetSiteAppSettings(ctx, admin, "acme", AppSettingsInput{HealthPath: "/", HealthTimeoutSeconds: 6})
+	if err != nil || site.App.Port != 4000 {
+		t.Fatalf("port left out: %+v %v", site.App, err)
+	}
+	if runner.spec("acme", appInstanceName(v1, 2)).Image != "" {
+		t.Fatal("restarted for a change that kept the port")
 	}
 	// The old one drains, then goes; its image stays for going back.
 	if !runner.running("acme", v1) {
@@ -460,7 +470,7 @@ func TestAppSettingsFailedStart(t *testing.T) {
 	// The web server refusing the switch puts everything back.
 	fw := &failOnceWeb{failNext: true}
 	svc.web = fw
-	if _, err := svc.SetSiteAppSettings(ctx, admin, "acme", AppSettings{Port: 5000}); KindOf(err) != Unavailable {
+	if _, err := svc.SetSiteAppSettings(ctx, admin, "acme", AppSettingsInput{Port: portOf(5000)}); KindOf(err) != Unavailable {
 		t.Fatalf("web server refused: %v", err)
 	}
 	after, _ := svc.store.AppEnv(ctx, "acme")
@@ -508,7 +518,7 @@ func TestAppSettingsBeforeFirstVersion(t *testing.T) {
 	if _, err := svc.SetSiteAppVariables(ctx, admin, "acme", []AppVariableInput{{Name: "API_KEY", Value: ptr(acmeSecret), Secret: true}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.SetSiteAppSettings(ctx, admin, "acme", AppSettings{Port: 3001}); err != nil {
+	if _, err := svc.SetSiteAppSettings(ctx, admin, "acme", AppSettingsInput{Port: portOf(3001)}); err != nil {
 		t.Fatal(err)
 	}
 	v1, err := buildApp(t, svc, true)
@@ -631,7 +641,7 @@ func TestAppSettingsRaces(t *testing.T) {
 func TestAppSettingsWithUnreadableVariables(t *testing.T) {
 	svc, runner, _, v1 := appSettingsService(t)
 	ctx := context.Background()
-	if _, err := svc.SetSiteAppSettings(ctx, admin, "acme", AppSettings{HealthPath: "/", HealthTimeoutSeconds: 5, Port: 4000}); err != nil {
+	if _, err := svc.SetSiteAppSettings(ctx, admin, "acme", AppSettingsInput{HealthPath: "/", HealthTimeoutSeconds: 5, Port: portOf(4000)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.SetSiteAppVariables(ctx, admin, "acme", []AppVariableInput{{Name: "API_KEY", Value: ptr(acmeSecret), Secret: true}}); err != nil {
@@ -654,7 +664,7 @@ func TestAppSettingsWithUnreadableVariables(t *testing.T) {
 	n := calls()
 	// A change of the health check alone is refused; nothing runs, nothing
 	// is stored.
-	if _, err := svc.SetSiteAppSettings(ctx, admin, "acme", AppSettings{HealthPath: "/ready", HealthTimeoutSeconds: 5, Port: 4000}); KindOf(err) != Conflict || !strings.Contains(err.Error(), "enter them again") {
+	if _, err := svc.SetSiteAppSettings(ctx, admin, "acme", AppSettingsInput{HealthPath: "/ready", HealthTimeoutSeconds: 5, Port: portOf(4000)}); KindOf(err) != Conflict || !strings.Contains(err.Error(), "enter them again") {
 		t.Fatalf("health check change: %v", err)
 	}
 	if after, _ := svc.store.AppEnv(ctx, "acme"); !bytes.Equal(after.Variables, before.Variables) || after.Port != 4000 {

@@ -67,7 +67,7 @@ func (s *Server) appPreview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) putSiteAppSettings(w http.ResponseWriter, r *http.Request) {
-	var body panel.AppSettings
+	var body panel.AppSettingsInput
 	if !decodeJSON(w, r, &body, `{"health_path": "/", "health_timeout_seconds": 60, "preset": "", "port": 0}`) {
 		return
 	}
