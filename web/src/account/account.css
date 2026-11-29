@@ -179,6 +179,13 @@
   overflow-wrap: anywhere;
 }
 
+.account-example pre code {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+}
+
 .account-apple {
   display: flex;
   flex-direction: column;
