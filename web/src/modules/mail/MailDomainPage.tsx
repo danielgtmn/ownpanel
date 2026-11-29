@@ -27,6 +27,7 @@ import {
 } from '../../shared/ui/index.ts'
 import { AIAccessSection } from './AIAccessSection.tsx'
 import { AliasDialog } from './AliasDialog.tsx'
+import { BookingDialog } from './BookingDialog.tsx'
 import { ClientSettingsList, ConnectDeviceDialog } from './ConnectDeviceDialog.tsx'
 import {
   activateMailDomain,
@@ -38,6 +39,7 @@ import {
   deleteMailbox,
   deleteMailDomain,
   exportHref,
+  getMailboxKinds,
   getMailDomain,
   getMailStatus,
   listAliases,
@@ -45,6 +47,7 @@ import {
   setMailboxKind,
   setMailboxLimits,
   setMailboxPassword,
+  setResourceBooking,
   unblockMailbox,
   updateAlias,
   updateMailbox,
@@ -74,6 +77,7 @@ import { RecordsSection } from './RecordsSection.tsx'
 import {
   accessFacts,
   aliasTitle,
+  bookingFacts,
   domainState,
   sendLimitsText,
   showsBackupSwitch,
@@ -84,6 +88,7 @@ import {
 } from './rules.ts'
 import type {
   AliasOptions,
+  BookingChange,
   LimitsChange,
   MailAlias,
   MailDomain,
@@ -181,6 +186,9 @@ export function MailboxRow({
   onDelete,
   onMakeShared,
   onMakePersonal,
+  onMakeResource,
+  onBooking,
+  offerResource,
 }: {
   mailbox: Mailbox
   isAdmin: boolean
@@ -200,10 +208,16 @@ export function MailboxRow({
   onDelete: (mailbox: Mailbox) => Promise<void>
   onMakeShared: (mailbox: Mailbox) => Promise<void>
   onMakePersonal: (mailbox: Mailbox) => void
+  onMakeResource: (mailbox: Mailbox) => Promise<void>
+  onBooking: (mailbox: Mailbox) => void
+  // The mail server offers rooms and equipment.
+  offerResource: boolean
 }) {
   const share = usageShare(mailbox)
   const blocked = mailbox.usage?.blocked ?? false
-  const shared = mailbox.kind === 'shared'
+  const resource = mailbox.kind === 'resource'
+  // Nobody signs in to a shared mailbox or a room or equipment.
+  const shared = mailbox.kind !== 'personal'
   const [appsOpen, setAppsOpen] = useState(false)
   const [accessOpen, setAccessOpen] = useState(false)
   const appsId = useId()
@@ -229,9 +243,11 @@ export function MailboxRow({
     { id: 'import', label: 'Import mail', onSelect: () => onImport(mailbox) },
     { id: 'restore', label: 'Restore from backup', onSelect: () => onRestore(mailbox) },
     { id: 'download', label: 'Download all mail', onSelect: () => onDownload(mailbox) },
-    shared
-      ? { id: 'kind', label: 'Make personal', onSelect: () => onMakePersonal(mailbox) }
-      : { id: 'kind', label: 'Make shared', onSelect: () => onMakeShared(mailbox) },
+    ...(shared ? [{ id: 'kind-personal', label: 'Make personal', onSelect: () => onMakePersonal(mailbox) }] : []),
+    ...(mailbox.kind !== 'shared' ? [{ id: 'kind-shared', label: 'Make shared', onSelect: () => onMakeShared(mailbox) }] : []),
+    ...(offerResource && !resource
+      ? [{ id: 'kind-resource', label: 'Make a room or equipment', onSelect: () => onMakeResource(mailbox) }]
+      : []),
     { id: 'delete', label: 'Delete mailbox', destructive: true, onSelect: () => onDelete(mailbox) },
   ]
   return (
@@ -242,7 +258,9 @@ export function MailboxRow({
           {shared ? (
             <>
               {' '}
-              <StatusBadge tone="neutral">Shared</StatusBadge>
+              <StatusBadge tone="neutral">
+                {resource ? (mailbox.booking?.type === 'equipment' ? 'Equipment' : 'Room') : 'Shared'}
+              </StatusBadge>
             </>
           ) : null}
           {blocked ? (
@@ -278,6 +296,9 @@ export function MailboxRow({
           {mailbox.display_name ? <li>Display name: {mailbox.display_name}</li> : null}
           <li>{sendLimitsText(mailbox)}</li>
           {!shared && mailbox.app_passwords_only ? <li>Mail programs sign in with app passwords only</li> : null}
+          {bookingFacts(mailbox).map((fact) => (
+            <li key={fact}>{fact}</li>
+          ))}
           {accessFacts(mailbox).map((fact) => (
             <li key={fact}>{fact}</li>
           ))}
@@ -290,6 +311,11 @@ export function MailboxRow({
         {isAdmin && blocked ? (
           <Button pendingAnnouncement="Allowing" onClick={() => onUnblock(mailbox)}>
             Allow sending<span className="visually-hidden"> from {mailbox.address}</span>
+          </Button>
+        ) : null}
+        {resource ? (
+          <Button onClick={() => onBooking(mailbox)}>
+            Booking rules<span className="visually-hidden"> of {mailbox.address}</span>
           </Button>
         ) : null}
         {shared ? (
@@ -361,6 +387,10 @@ function MailboxesSection({ domain, active, aiAllowed }: { domain: string; activ
   const [limitsFor, setLimitsFor] = useState<Mailbox | null>(null)
   const [nameFor, setNameFor] = useState<Mailbox | null>(null)
   const [personalFor, setPersonalFor] = useState<Mailbox | null>(null)
+  const [bookingFor, setBookingFor] = useState<Mailbox | null>(null)
+  // Rooms and equipment are offered once the mail server knows them.
+  const kinds = useQuery({ queryKey: mailKeys.kinds, queryFn: getMailboxKinds })
+  const offerResource = kinds.status === 'success' && kinds.data.includes('resource')
   const [appFor, setAppFor] = useState<Mailbox | null>(null)
   // The new app password, shown once; dropped when its dialog closes.
   const [newApp, setNewApp] = useState<{ address: string; name: string; password: string } | null>(null)
@@ -378,6 +408,13 @@ function MailboxesSection({ domain, active, aiAllowed }: { domain: string; activ
   const makeSharedMailbox = useMutation({
     mutationFn: (id: string) => setMailboxKind(id, 'shared'),
     meta: { errorToast: true },
+  })
+  const makeResourceMailbox = useMutation({
+    mutationFn: (id: string) => setMailboxKind(id, 'resource'),
+    meta: { errorToast: true },
+  })
+  const changeBooking = useMutation({
+    mutationFn: ({ id, change }: { id: string; change: BookingChange }) => setResourceBooking(id, change),
   })
   const changeMailbox = useMutation({
     mutationFn: ({ id, change }: { id: string; change: MailboxChange }) => updateMailbox(id, change),
@@ -428,23 +465,52 @@ function MailboxesSection({ domain, active, aiAllowed }: { domain: string; activ
       },
       mailbox.kind === 'shared'
         ? `${address} was created. Open “People with access” to choose who may use it.`
-        : `${address} was created.`,
+        : mailbox.kind === 'resource'
+          ? `${address} was created. Open “Booking rules” to choose who may book it.`
+          : `${address} was created.`,
     )
     setCreating(false)
     // The next step for a personal mailbox: a device to read it on.
-    if (result.created && mailbox.kind !== 'shared') setConnect({ mailbox: result.created, created: true })
+    if (result.created && mailbox.kind === 'personal') setConnect({ mailbox: result.created, created: true })
   }
 
   async function makeShared(mailbox: Mailbox) {
     const yes = await confirm({
       title: `Make ${mailbox.address} a shared mailbox?`,
       description:
-        'Nobody can sign in to it directly any more: its password and app passwords are removed, and every mail program and phone signed in to it is signed out at once. The mail stays. Afterwards, choose the people of the organisation who may use it with their own sign-in.',
+        mailbox.kind === 'resource'
+          ? 'Its calendar no longer answers invitations by itself, and its booking rules are removed. The people with access keep it, and the bookings stay in its calendar.'
+          : 'Nobody can sign in to it directly any more: its password and app passwords are removed, and every mail program and phone signed in to it is signed out at once. The mail stays. Afterwards, choose the people of the organisation who may use it with their own sign-in.',
       confirmLabel: 'Make shared',
       cancelLabel: 'Cancel',
     })
     if (!yes) return
     if (await wentThrough(makeSharedMailbox.mutateAsync(mailbox.id))) toast.success(`${mailbox.address} is now a shared mailbox.`)
+  }
+
+  async function makeResource(mailbox: Mailbox) {
+    const yes = await confirm({
+      title: `Make ${mailbox.address} a room or equipment?`,
+      description:
+        mailbox.kind === 'personal'
+          ? 'Nobody can sign in to it directly any more: its password and app passwords are removed, and every mail program and phone signed in to it is signed out at once. Its calendar then answers invitations from the organisation by itself. Afterwards, set its booking rules and who looks after its bookings.'
+          : 'Its calendar then answers invitations from the organisation by itself. The people with access keep it; those with write access look after the bookings.',
+      confirmLabel: 'Make a room or equipment',
+      cancelLabel: 'Cancel',
+    })
+    if (!yes) return
+    if (await wentThrough(makeResourceMailbox.mutateAsync(mailbox.id)))
+      toast.success(`${mailbox.address} is now a room or equipment. Open “Booking rules” to choose who may book it.`)
+  }
+
+  async function saveBooking(change: BookingChange) {
+    if (!bookingFor) return
+    const mailbox = bookingFor
+    await saved(
+      () => changeBooking.mutateAsync({ id: mailbox.id, change }),
+      `The booking rules of ${mailbox.address} were saved.`,
+    )
+    setBookingFor(null)
   }
 
   async function makePersonal(password: string) {
@@ -555,11 +621,21 @@ function MailboxesSection({ domain, active, aiAllowed }: { domain: string; activ
               onDelete={remove}
               onMakeShared={makeShared}
               onMakePersonal={setPersonalFor}
+              onMakeResource={makeResource}
+              onBooking={setBookingFor}
+              offerResource={offerResource}
             />
           ))}
         </ul>
       ) : null}
-      <CreateMailboxDialog open={creating} onOpenChange={setCreating} domain={domain} onSubmit={create} />
+      <CreateMailboxDialog
+        open={creating}
+        onOpenChange={setCreating}
+        domain={domain}
+        offerResource={offerResource}
+        onSubmit={create}
+      />
+      <BookingDialog mailbox={bookingFor} onClose={() => setBookingFor(null)} onSubmit={saveBooking} />
       <ConnectDeviceDialog
         mailbox={connect?.mailbox ?? null}
         created={connect?.created}

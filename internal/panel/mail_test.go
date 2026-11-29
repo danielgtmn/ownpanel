@@ -59,6 +59,7 @@ type fakeMail struct {
 	web       *config.Listener
 	sent      []config.OutgoingMail
 	sendErr   error
+	kinds     []string
 }
 
 func (f *fakeMail) Send(_ context.Context, m config.OutgoingMail) error {
@@ -91,7 +92,7 @@ func (f *fakeMail) Status(context.Context) (config.Status, error) {
 	if f.statusErr != nil {
 		return config.Status{}, f.statusErr
 	}
-	return config.Status{ConfigHash: f.hash, Mailboxes: f.usage, Listeners: []config.Listener{{Name: "smtp", Address: ":25", Listening: true}}, Web: f.web}, nil
+	return config.Status{ConfigHash: f.hash, Mailboxes: f.usage, Listeners: []config.Listener{{Name: "smtp", Address: ":25", Listening: true}}, Web: f.web, Kinds: f.kinds}, nil
 }
 
 func (f *fakeMail) Events(_ context.Context, after int64) ([]config.Event, error) {

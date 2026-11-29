@@ -30,6 +30,9 @@ import type { LimitsChange, Mailbox, MailboxKind, NewMailbox } from './types.ts'
 const SHARED_HINT =
   'For a team, like info@ or support@. Several people of the organisation read it and send from it with their own sign-in; nobody signs in to it directly.'
 
+const RESOURCE_HINT =
+  'A meeting room or equipment, like a projector. People book it by inviting it to an event, and its calendar answers by itself; nobody signs in to it.'
+
 const DISPLAY_NAME_HINT = 'Shown as the sender’s name next to the address, for example “Anna Muster”.'
 function DisplayNameField({
   value,
@@ -113,7 +116,15 @@ function PasswordPair({
 
 type CreateErrors = PasswordErrors & { local?: string; name?: string; form?: string }
 
-function CreateMailboxForm({ domain, onSubmit }: { domain: string; onSubmit: (mailbox: NewMailbox) => Promise<void> }) {
+function CreateMailboxForm({
+  domain,
+  offerResource,
+  onSubmit,
+}: {
+  domain: string
+  offerResource: boolean
+  onSubmit: (mailbox: NewMailbox) => Promise<void>
+}) {
   const [kind, setKind] = useState<MailboxKind>('personal')
   const [local, setLocal] = useState('')
   const [name, setName] = useState('')
@@ -122,7 +133,8 @@ function CreateMailboxForm({ domain, onSubmit }: { domain: string; onSubmit: (ma
   const [keepSent, setKeepSent] = useState(false)
   const [errors, setErrors] = useState<CreateErrors>({})
   const [busy, setBusy] = useState(false)
-  const shared = kind === 'shared'
+  // Nobody signs in to a shared mailbox or a room or equipment: no password.
+  const shared = kind !== 'personal'
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -139,9 +151,11 @@ function CreateMailboxForm({ domain, onSubmit }: { domain: string; onSubmit: (ma
     setBusy(true)
     try {
       await onSubmit(
-        shared
+        kind === 'shared'
           ? { local_part: local.trim().toLowerCase(), kind, display_name: name.trim(), keep_sent_copy: keepSent }
-          : { local_part: local.trim().toLowerCase(), kind, display_name: name.trim(), password },
+          : kind === 'resource'
+            ? { local_part: local.trim().toLowerCase(), kind, display_name: name.trim() }
+            : { local_part: local.trim().toLowerCase(), kind, display_name: name.trim(), password },
       )
     } catch (error) {
       setErrors({ form: errorMessage(error) })
@@ -156,7 +170,7 @@ function CreateMailboxForm({ domain, onSubmit }: { domain: string; onSubmit: (ma
         <RadioGroup
           value={kind}
           onValueChange={(value) => {
-            if (value !== 'personal' && value !== 'shared') return
+            if (value !== 'personal' && value !== 'shared' && value !== 'resource') return
             setKind(value)
             setErrors((current) => ({ ...current, password: undefined, repeat: undefined, form: undefined }))
           }}
@@ -179,6 +193,17 @@ function CreateMailboxForm({ domain, onSubmit }: { domain: string; onSubmit: (ma
               <FieldDescription>{SHARED_HINT}</FieldDescription>
             </div>
           </Field>
+          {offerResource ? (
+            <Field>
+              <Radio value="resource">
+                <RadioIndicator />
+              </Radio>
+              <div className="choice-text">
+                <FieldLabel>Room or equipment</FieldLabel>
+                <FieldDescription>{RESOURCE_HINT}</FieldDescription>
+              </div>
+            </Field>
+          ) : null}
         </RadioGroup>
       </Field>
       <Field name="local_part" invalid={errors.local ? true : undefined}>
@@ -206,13 +231,19 @@ function CreateMailboxForm({ domain, onSubmit }: { domain: string; onSubmit: (ma
       <DisplayNameField
         value={name}
         error={errors.name}
-        description={shared ? 'Optional. Shown as the sender’s name, for example “Support team”.' : `Optional. ${DISPLAY_NAME_HINT}`}
+        description={
+          kind === 'resource'
+            ? 'Optional. The name people see when they invite it, for example “Meeting room 2”.'
+            : shared
+              ? 'Optional. Shown as the sender’s name, for example “Support team”.'
+              : `Optional. ${DISPLAY_NAME_HINT}`
+        }
         onValueChange={(value) => {
           setName(value)
           setErrors((current) => ({ ...current, name: undefined, form: undefined }))
         }}
       />
-      {shared ? (
+      {kind === 'resource' ? null : shared ? (
         <KeepSentCopyField checked={keepSent} onCheckedChange={setKeepSent} />
       ) : (
         <PasswordPair
@@ -264,11 +295,14 @@ export function CreateMailboxDialog({
   open,
   onOpenChange,
   domain,
+  offerResource = false,
   onSubmit,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   domain: string
+  // The mail server offers rooms and equipment.
+  offerResource?: boolean
   onSubmit: (mailbox: NewMailbox) => Promise<void>
 }) {
   return (
@@ -278,7 +312,7 @@ export function CreateMailboxDialog({
       title="Create mailbox"
       description={`A mailbox stores the mail for one address on ${domain} and can send from it.`}
     >
-      <CreateMailboxForm domain={domain} onSubmit={onSubmit} />
+      <CreateMailboxForm domain={domain} offerResource={offerResource} onSubmit={onSubmit} />
     </FormDialog>
   )
 }

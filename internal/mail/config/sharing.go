@@ -14,11 +14,17 @@ package config
 
 import "fmt"
 
-// Mailbox kinds. "" means KindPersonal. KindResource comes with G5b.
+// Mailbox kinds. "" means KindPersonal.
 const (
 	KindPersonal = "personal"
 	KindShared   = "shared"
+	// KindResource is a room or equipment (G5b-2): nobody signs in, its
+	// calendar answers invitations by itself (Booking).
+	KindResource = "resource"
 )
+
+// Kinds are the mailbox kinds this version knows, as reported in Status.
+var Kinds = []string{KindPersonal, KindShared, KindResource}
 
 // Rights a grant gives, as they appear in the configuration.
 const (
@@ -132,11 +138,14 @@ func (m *Mailbox) Shared() bool { return m.Kind == KindShared }
 // NoSignIn tells whether nobody signs in to the mailbox: it has no
 // password or app passwords, its sessions end, it holds no grants (people
 // use it through grants with their own mailbox) and the read state of its
-// messages belongs to each reader. Today that is a shared mailbox.
-func (m *Mailbox) NoSignIn() bool { return m.Kind == KindShared }
+// messages belongs to each reader. That is a shared mailbox and a
+// resource.
+func (m *Mailbox) NoSignIn() bool { return m.Kind == KindShared || m.Kind == KindResource }
 
 // validKind tells whether k is a mailbox kind this version knows.
-func validKind(k string) bool { return k == "" || k == KindPersonal || k == KindShared }
+func validKind(k string) bool {
+	return k == "" || k == KindPersonal || k == KindShared || k == KindResource
+}
 
 // validateGrantForm checks a grant of mailbox m on its own (not the
 // mailbox it names).
@@ -172,7 +181,7 @@ func GrantProblem(owner Mailbox, g Grant, byStorage map[string]*Mailbox, orgs ma
 		return "the mailbox it names does not exist"
 	}
 	if grantee.NoSignIn() {
-		return "it is given to a shared mailbox"
+		return "it is given to a mailbox nobody signs in to"
 	}
 	_, od, _ := SplitAddress(owner.Address)
 	_, gd, _ := SplitAddress(grantee.Address)

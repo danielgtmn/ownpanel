@@ -47,6 +47,9 @@ const handlers = {
   onDelete: later,
   onMakeShared: later,
   onMakePersonal: noop,
+  onMakeResource: later,
+  onBooking: noop,
+  offerResource: false,
 }
 
 function row(box: Mailbox, isAdmin = false) {
@@ -69,6 +72,19 @@ describe('a mailbox row', () => {
     expect(labels).toContain('People with access')
     expect(labels).not.toContain('Set password')
     expect(labels).not.toContain('Connect a device')
+  })
+
+  it('shows the booking rules and people with access of a room', () => {
+    const room: Mailbox = {
+      ...mailbox,
+      kind: 'resource',
+      booking: { type: 'room', auto: 'accept', bookers: [], window_days: 365, max_minutes: 480, max_booked_minutes: 2400, capacity: 0 },
+    }
+    const html = row(room)
+    expect(buttonLabels(html)).toEqual(expect.arrayContaining(['Booking rules', 'People with access']))
+    expect(buttonLabels(html)).not.toContain('Set password')
+    expect(html).toContain('Room')
+    expect(html).toContain('Free times are booked at once')
   })
 
   it('lets an administrator allow a blocked mailbox to send right in the row', () => {

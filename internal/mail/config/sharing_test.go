@@ -38,7 +38,7 @@ func TestNoSignIn(t *testing.T) {
 	for _, c := range []struct {
 		kind string
 		want bool
-	}{{"", false}, {KindPersonal, false}, {KindShared, true}} {
+	}{{"", false}, {KindPersonal, false}, {KindShared, true}, {KindResource, true}} {
 		m := Mailbox{Kind: c.kind}
 		if got := m.NoSignIn(); got != c.want {
 			t.Errorf("kind %q: NoSignIn() = %v, want %v", c.kind, got, c.want)
