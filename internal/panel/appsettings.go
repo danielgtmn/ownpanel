@@ -642,7 +642,9 @@ func (s *Service) restartLive(ctx context.Context, a Actor, site string, v AppVe
 // site's app (it knows at most apps.MaxVersionsPerApp): previews are let
 // go first (the one used longest ago), then copies that still drain after
 // an earlier change, oldest first. The live copy live and what is being
-// made live are never touched. The caller holds the site's lock.
+// made live are never touched (letGo). Versions stopped by hand and
+// previews in use stay; when they fill the limit, the error names them.
+// The caller holds the site's lock.
 func (s *Service) roomForCopy(ctx context.Context, r AppRunner, site, live string) error {
 	known := func() ([]apps.Instance, error) {
 		qctx, cancel := context.WithTimeout(ctx, buildStatusTimeout)
@@ -707,9 +709,67 @@ func (s *Service) roomForCopy(ctx context.Context, r AppRunner, site, live strin
 		return err
 	}
 	if len(list) >= apps.MaxVersionsPerApp {
-		return errorf(Conflict, "the app runs %d copies right now (the live one, previews and copies that are being replaced), the most it may; nothing was changed, try again in a few seconds", len(list))
+		return s.copyLimitError(site, live, list)
 	}
 	return nil
+}
+
+// copyLimitError says why an app has no room for one more copy: what the
+// copies besides the live one are and what helps. Waiting a few seconds
+// is only suggested while copies are still being replaced or prepared.
+func (s *Service) copyLimitError(site, live string, list []apps.Instance) error {
+	var stopped, previews []string
+	waiting := 0
+	now := time.Now()
+	s.appSites.mu.Lock()
+	s.appSites.init()
+	for _, in := range list {
+		if in.Version == live {
+			continue
+		}
+		k := appKey(site, in.Version)
+		until, draining := s.appSites.draining[k]
+		switch {
+		case s.appSites.switching[site] == in.Version || s.appSites.inFlight[k] || (draining && now.Before(until)):
+			waiting++
+		case in.Desired == apps.DesiredStopped:
+			stopped = append(stopped, appReleaseOf(in.Version))
+		case s.appSites.previews[k] != nil:
+			previews = append(previews, appReleaseOf(in.Version))
+		default:
+			// Not live and not used: the reconcile loop lets it go
+			// within moments.
+			waiting++
+		}
+	}
+	s.appSites.mu.Unlock()
+	msg := fmt.Sprintf("the app already has %d copies, the most it may, so nothing was changed", len(list))
+	if len(stopped) > 0 {
+		msg += "; " + versionsAre(stopped, "was", "were") + " stopped by hand"
+	}
+	if len(previews) > 0 {
+		msg += "; " + versionsAre(previews, "is", "are") + " open as a preview"
+	}
+	switch {
+	case waiting == 1:
+		msg += "; one copy is still being replaced, try again in a few seconds"
+	case waiting > 1:
+		msg += fmt.Sprintf("; %d copies are still being replaced, try again in a few seconds", waiting)
+	case len(stopped) > 0 || len(previews) > 0:
+		msg += fmt.Sprintf("; a stopped version or preview makes room by itself once it has not been used for %d minutes", max(1, int(appPreviewIdle/time.Minute)))
+	}
+	return errorf(Conflict, "%s", msg)
+}
+
+// versionsAre names versions for people: "version a was", "versions a,
+// b and c were".
+func versionsAre(names []string, one, many string) string {
+	slices.Sort(names)
+	names = slices.Compact(names)
+	if len(names) == 1 {
+		return "version " + names[0] + " " + one
+	}
+	return "versions " + strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1] + " " + many
 }
 
 // warnOnce logs msg for a site once per state (a short key); the reconcile
