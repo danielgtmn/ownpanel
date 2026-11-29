@@ -74,10 +74,10 @@ func firstOr(b []panel.BuildService) panel.BuildService {
 var noFollow = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 // fragmentQuery returns the query in the fragment of a redirect to the web
-// app ("/#/settings?…").
+// app ("/#/settings/services?…").
 func fragmentQuery(t *testing.T, location string) url.Values {
 	t.Helper()
-	rest, ok := strings.CutPrefix(location, "/#/settings?")
+	rest, ok := strings.CutPrefix(location, "/#/settings/services?")
 	if !ok {
 		t.Fatalf("redirect to %q", location)
 	}

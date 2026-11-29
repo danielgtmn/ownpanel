@@ -166,6 +166,8 @@ type DNSZone struct {
 	// e-mail, the panel itself); such a zone is in the panel without being
 	// adopted, and stays while it is used.
 	UsedBy []string `json:"used_by"`
+	// Uses is the same as a list for programs.
+	Uses []DomainUse `json:"uses"`
 }
 
 func zoneView(c store.DNSConnection, z dns.Zone) DNSZone {
@@ -173,7 +175,7 @@ func zoneView(c store.DNSConnection, z dns.Zone) DNSZone {
 	if ns == nil {
 		ns = []string{}
 	}
-	return DNSZone{ConnectionID: c.ID, ConnectionName: c.Name, Name: z.Name, ReadOnly: z.ReadOnly, Nameservers: ns, UsedBy: []string{}}
+	return DNSZone{ConnectionID: c.ID, ConnectionName: c.Name, Name: z.Name, ReadOnly: z.ReadOnly, Nameservers: ns, UsedBy: []string{}, Uses: []DomainUse{}}
 }
 
 // DNSProblem says why the zones of a connection could not be listed.
@@ -635,7 +637,7 @@ func (s *Service) listZones(ctx context.Context, a Actor, inPanel bool) (DNSZone
 		for _, z := range zones {
 			v := zoneView(c, z)
 			v.Adopted = adopted[zoneKey{c.ID, z.Name}]
-			v.UsedBy = usersOf(uses, z.Name, true)
+			v.UsedBy, v.Uses = usersOf(uses, z.Name, true)
 			if (v.Adopted || len(v.UsedBy) > 0) == inPanel {
 				out.Zones = append(out.Zones, v)
 			}

@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { dnsConnectionsKey, dnsZonesKey, ownConnections, type Connection, type Zone } from '../../shared/dns/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
 import { useMutation, useQuery } from '../../shared/query/index.ts'
-import { clearQuery, hrefFor, navigate, prefilledDomain, useSearchParams } from '../../shared/routing/index.ts'
+import { clearQuery, navigate, prefilledDomain, settingsHref, useSearchParams } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { PageHeader } from '../../shared/ui/index.ts'
 import type { ModuleProps } from '../types.ts'
@@ -69,7 +69,7 @@ function Overview() {
       />
       <ZonesSection zones={zones} hasAccounts={accounts === null || accounts.length > 0} onAdd={() => setAdding(true)} />
       <p className="muted dns-accounts-note">
-        The accounts at your DNS provider are connected under <a href={hrefFor('settings')}>Settings</a>.
+        The accounts at your DNS provider are connected under <a href={settingsHref('services')}>Settings</a>.
       </p>
       <AddDomainDialog
         open={open}

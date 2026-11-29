@@ -1,6 +1,7 @@
 import { request } from '../api/client.ts'
 import { encodeSegment } from '../api/path.ts'
 import type { AddedDomain, Connection, NewConnection, RemovedDomain, Zone, ZoneList } from './types.ts'
+import { usesOf } from './uses.ts'
 
 export const connectionPath = (id: string) => `/dns/connections/${encodeSegment(id)}`
 
@@ -23,7 +24,13 @@ export function deleteConnection(id: string): Promise<void> {
 }
 
 const zoneOf = (zone: Partial<Zone>): Zone =>
-  ({ ...zone, nameservers: zone.nameservers ?? [], used_by: zone.used_by ?? [], adopted: zone.adopted ?? false }) as Zone
+  ({
+    ...zone,
+    nameservers: zone.nameservers ?? [],
+    used_by: zone.used_by ?? [],
+    uses: usesOf(zone.uses),
+    adopted: zone.adopted ?? false,
+  }) as Zone
 
 async function zoneList(path: string): Promise<ZoneList> {
   const result = await request<Partial<ZoneList>>(path)
@@ -72,7 +79,7 @@ export async function addDomain(name: string): Promise<AddedDomain> {
 /** Removes a domain added by hand. used_by says what of the person still keeps it in the panel. */
 export async function removeAddedDomain(name: string): Promise<RemovedDomain> {
   const removed = await request<RemovedDomain>(`/domains/${encodeSegment(name)}`, { method: 'DELETE' })
-  return { ...removed, used_by: removed.used_by ?? [] }
+  return { ...removed, used_by: removed.used_by ?? [], uses: usesOf(removed.uses) }
 }
 
-const addedOf = (domain: AddedDomain): AddedDomain => ({ ...domain, used_by: domain.used_by ?? [] })
+const addedOf = (domain: AddedDomain): AddedDomain => ({ ...domain, used_by: domain.used_by ?? [], uses: usesOf(domain.uses) })

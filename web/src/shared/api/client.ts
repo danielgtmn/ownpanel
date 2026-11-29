@@ -18,12 +18,15 @@ export class ApiError extends Error {
   status: number
   /** Machine-readable reason the server gave, if any (e.g. "hand_written_filters"). */
   code: string
+  /** The whole answer, for the few errors that carry more (e.g. "uses" with "in_use"); untrusted. */
+  body: unknown
 
-  constructor(status: number, message: string, code = '') {
+  constructor(status: number, message: string, code = '', body: unknown = null) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
+    this.body = body
   }
 }
 
@@ -68,8 +71,10 @@ export function fallbackMessage(status: number): string {
 async function readError(response: Response): Promise<ApiError> {
   let message = ''
   let code = ''
+  let body: unknown = null
   try {
     const data: unknown = await response.json()
+    body = data
     if (data && typeof data === 'object' && 'error' in data && typeof data.error === 'string') {
       message = data.error.trim()
     }
@@ -79,7 +84,7 @@ async function readError(response: Response): Promise<ApiError> {
   } catch {
     // Body was empty or not JSON; fall back to a generic message.
   }
-  return new ApiError(response.status, message || fallbackMessage(response.status), code)
+  return new ApiError(response.status, message || fallbackMessage(response.status), code, body)
 }
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {

@@ -19,6 +19,8 @@ type Domain struct {
 	// (sites, redirects, e-mail; for administrators the panel itself). Such
 	// a domain stays in the panel through that use even without the entry.
 	UsedBy []string `json:"used_by"`
+	// Uses is the same as a list for programs.
+	Uses []DomainUse `json:"uses"`
 }
 
 // RemovedDomain is the outcome of removing an entry.
@@ -27,6 +29,8 @@ type RemovedDomain struct {
 	// UsedBy: what of the actor's own still uses a name in the domain, so it
 	// stays in the panel anyway.
 	UsedBy []string `json:"used_by"`
+	// Uses is the same as a list for programs.
+	Uses []DomainUse `json:"uses"`
 }
 
 // needDomains: a person, not through a token limited to sites.
@@ -70,7 +74,8 @@ func (s *Service) Domains(ctx context.Context, a Actor) ([]Domain, error) {
 	}
 	out := make([]Domain, 0, len(list))
 	for _, d := range list {
-		out = append(out, Domain{Name: d.Domain, CreatedAt: d.CreatedAt, UsedBy: usersOf(uses, d.Domain, true)})
+		text, list := usersOf(uses, d.Domain, true)
+		out = append(out, Domain{Name: d.Domain, CreatedAt: d.CreatedAt, UsedBy: text, Uses: list})
 	}
 	return out, nil
 }
@@ -103,7 +108,7 @@ func (s *Service) AddDomain(ctx context.Context, a Actor, name string) (Domain, 
 			out.CreatedAt = x.CreatedAt
 		}
 	}
-	if out.UsedBy, err = s.zoneUsers(ctx, a, d, true); err != nil {
+	if out.UsedBy, out.Uses, err = s.zoneUsers(ctx, a, d, true); err != nil {
 		return Domain{}, err
 	}
 	return out, nil
@@ -121,9 +126,9 @@ func (s *Service) RemoveDomain(ctx context.Context, a Actor, name string) (Remov
 		return RemovedDomain{}, storeError(err)
 	}
 	s.record(ctx, a, "domain.remove", d, "")
-	uses, err := s.zoneUsers(ctx, a, d, true)
+	uses, list, err := s.zoneUsers(ctx, a, d, true)
 	if err != nil {
 		return RemovedDomain{}, err
 	}
-	return RemovedDomain{Name: d, UsedBy: uses}, nil
+	return RemovedDomain{Name: d, UsedBy: uses, Uses: list}, nil
 }

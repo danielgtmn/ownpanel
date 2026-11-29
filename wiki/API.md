@@ -92,9 +92,9 @@ Domains whose DNS is managed elsewhere: kept in your panel as domains of their o
 |---|---|---|---|---|
 | `GET` | `/api/domains` | anyone, not site-limited | | list of Domain, by name |
 | `POST` | `/api/domains` | password sign-in or unrestricted write | `{"name": "example.com"}` | Domain. Only registrable domains (no subdomains, no IP addresses, non-ASCII in `xn--` form); `400` otherwise. Adding it again is fine |
-| `DELETE` | `/api/domains/{domain}` | same | | `{"name", "used_by"}`. Removes only the entry; nothing changes at any provider. `used_by` lists what of yours still uses a name in the domain, so it stays in the panel through that. `404` if it is not in your list |
+| `DELETE` | `/api/domains/{domain}` | same | | `{"name", "used_by", "uses"}`. Removes only the entry; nothing changes at any provider. `used_by` lists what of yours still uses a name in the domain, so it stays in the panel through that. `404` if it is not in your list |
 
-**Domain:** `{"name", "created_at", "used_by"}`; `used_by` as for Zone below.
+**Domain:** `{"name", "created_at", "used_by", "uses"}`; `used_by` and `uses` as for Zone below.
 
 **Zone:** `{"connection_id", "connection_name", "name", "read_only", "nameservers": [..]}`. `nameservers` are the provider's nameservers to enter at the domain's registrar.
 
@@ -236,7 +236,7 @@ Only when the panel has a domain (see [[MCP|MCP#connect-with-sign-in-oauth]]); o
 | `GET` | `/api/dns/zones` | anyone, not site-limited | | `{"zones": [Zone, …], "problems": [{"connection_id", "connection_name", "error"}]}`: the zones of your connections that are in the panel (chosen, or used by your own site, redirect or mail domain, or for administrators the panel domain) |
 | `GET` | `/api/dns/zones/available` | same | | the same shape: the zones of your connections that are not in the panel yet |
 | `PUT` | `/api/dns/connections/{id}/zones/{zone}/managed` | password sign-in or unrestricted write, your own connection | | Zone. Manages the zone in the panel; nothing changes at the provider. Repeating is fine. `404` if the connection has no such zone |
-| `DELETE` | `/api/dns/connections/{id}/zones/{zone}/managed` | same | | `204`. Stops managing it; nothing is deleted at the provider. `409` while something of yours uses it, `404` if it was not chosen |
+| `DELETE` | `/api/dns/connections/{id}/zones/{zone}/managed` | same | | `204`. Stops managing it; nothing is deleted at the provider. `409` while something of yours uses it (with `"code": "in_use"` and `"uses"`), `404` if it was not chosen |
 | `GET` | `/api/dns/connections/{id}/zones/{zone}/records` | anyone, not site-limited, your own connection | | list of Record set |
 | `PUT` | `/api/dns/connections/{id}/zones/{zone}/records/{name}/{type}` | write, unrestricted, your own connection | `{"ttl": 3600 or null, "values": [..]}` | Record set as written |
 | `DELETE` | `/api/dns/connections/{id}/zones/{zone}/records/{name}/{type}` | same | | `204`; deleting a missing record set is fine |
@@ -247,9 +247,9 @@ Only when the panel has a domain (see [[MCP|MCP#connect-with-sign-in-oauth]]); o
 | `GET` | `/api/dns/domain-status?domain=<domain>` | anyone; a domain of a site you may see or of a domain redirect you may see | | one element of the site domain status list above. `404` for other domains |
 | `POST` | `/api/dns/point` | write; same domains | `{"domain": "www.example.com"}` | `{"changed": [Record set, …]}`, like the site route |
 | `POST` | `/api/dns/connections/{id}/zones` | password sign-in or unrestricted write, your own connection | `{"name": "example.com"}` | `201` Zone, managed in the panel right away. Only registrable domains (no subdomains). `409` if it exists already |
-| `DELETE` | `/api/dns/connections/{id}/zones/{zone}` | same | `{"confirm": "<zone name>"}` | `204`. `400` if `confirm` does not match; `409` while a site, redirect, mail domain or the panel domain (of anyone) uses a domain in the zone, listing them, or if the zone is protected at the provider |
+| `DELETE` | `/api/dns/connections/{id}/zones/{zone}` | same | `{"confirm": "<zone name>"}` | `204`. `400` if `confirm` does not match; `409` while a site, redirect, mail domain or the panel domain (of anyone) uses a domain in the zone, listing them (the answer has `"code": "in_use"` and `"uses"` as in Zone), or if the zone is protected at the provider |
 
-**Zone:** `{"connection_id", "connection_name", "name", "read_only", "nameservers", "adopted", "used_by"}`. `adopted` is true when you chose to manage it here; `used_by` describes what of yours uses a domain in it and so keeps it in the panel; things of other people do not count here (they only block deleting the zone).
+**Zone:** `{"connection_id", "connection_name", "name", "read_only", "nameservers", "adopted", "used_by", "uses"}`. `adopted` is true when you chose to manage it here; `used_by` describes what of yours uses a domain in it and so keeps it in the panel; things of other people do not count here (they only block deleting the zone). `uses` is the same as a list for programs: `[{"kind", "name", "domains"}]`, `kind` `site`, `redirect`, `mail` or `panel`, `name` the site's name, the redirect's or mail domain's domain or the panel domain (empty for things of other people), `domains` the names it uses in the zone.
 
 ### Redirects
 
@@ -303,10 +303,10 @@ Connecting an account is a browser flow with a stop at GitHub ([[GitHub|GitHub]]
 | `GET` | `/api/github` | admin read | | `{"ready", "problem", "apps": [GitHub connection, …], "sites_without_connection": [{"site", "repository", "repository_id", "branch"}, …]}`. `ready` is false (and `problem` says why) without a panel domain with HTTPS; `sites_without_connection` are sites linked to a repository whose connection or installation was removed |
 | `POST` | `/api/github/apps` | admin, signed in | `{"organization": "my-org"}` (`""` for your own account) | `{"url"}`: the panel's page (`/api/github/manifest?state=…`) to open in the browser; it sends you on to GitHub. `409` without a panel domain with HTTPS or when the organisation is already connected |
 | `GET` | `/api/github/manifest?state=…` | admin, signed in, same sign-in | | an HTML page with the form that creates the app on GitHub, with its own content security policy |
-| `GET` | `/api/github/app-created?code=…&state=…` | open (GitHub sends the browser here) | | `303` to `/#/settings?github=created&code=…&state=…`, or `github=failed` for malformed values. Changes nothing |
+| `GET` | `/api/github/app-created?code=…&state=…` | open (GitHub sends the browser here) | | `303` to `/#/settings/services?github=created&code=…&state=…`, or `github=failed` for malformed values. Changes nothing |
 | `POST` | `/api/github/apps/finish` | admin, signed in, same sign-in as the start | `{"code", "state"}` | `201` GitHub connection. `400` for a used, expired, foreign or malformed `state`, or a code GitHub does not accept |
 | `POST` | `/api/github/apps/{id}/install` | admin, signed in | | `{"url"}`: GitHub's page where the app is installed and the repositories are chosen |
-| `GET` | `/api/github/installed?installation_id=…&state=…` | open (GitHub sends the browser here) | | `303` to `/#/settings?github=installed&installation_id=…&state=…` (`github=requested` when an organisation owner must approve first). Changes nothing |
+| `GET` | `/api/github/installed?installation_id=…&state=…` | open (GitHub sends the browser here) | | `303` to `/#/settings/services?github=installed&installation_id=…&state=…` (`github=requested` when an organisation owner must approve first). Changes nothing |
 | `POST` | `/api/github/installations` | admin, signed in, same sign-in as the start | `{"installation_id", "state"}` | GitHub connection. `400` for a bad `state`; `404` if GitHub, asked as that app, does not know the installation |
 | `GET` | `/api/github/installations/{id}/repositories` | admin read | | `{"repositories": [GitHub repository, …], "truncated"}` (at most 3000; kept for a minute) |
 | `POST` | `/api/github/refresh` | admin | | the same as `GET /api/github`, after asking GitHub afresh where each app is installed; problems go into `last_error` |

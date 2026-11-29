@@ -7,7 +7,7 @@ import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { useMutation, useQuery } from '../../shared/query/index.ts'
-import { hrefFor } from '../../shared/routing/index.ts'
+import { settingsHref } from '../../shared/routing/index.ts'
 import { FormDialog, LoadingState } from '../../shared/ui/index.ts'
 import { FolderField } from './FolderField.tsx'
 import { GitSourceForm } from './GitSourceForm.tsx'
@@ -149,7 +149,7 @@ function SourceForm({ site, current, publishingAvailable, onLinked }: FormProps)
         ))}
         <div className="form-actions">
           <DialogClose>Cancel</DialogClose>
-          <Button data-variant="solid" render={<a href={hrefFor('settings')} />}>
+          <Button data-variant="solid" render={<a href={settingsHref('services')} />}>
             Open the settings
           </Button>
         </div>
