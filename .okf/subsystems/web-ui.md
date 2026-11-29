@@ -1,10 +1,10 @@
 ---
 type: Subsystem
 title: Web UI
-description: The React app embedded in ownpaneld, its module layout, lazy-loaded pages, strict CSP, and the self-reload after an update.
+description: The React app embedded in ownpaneld, its module layout, lazy-loaded pages, data loading with TanStack Query, strict CSP, and the self-reload after an update.
 resource: https://github.com/danielgtmn/ownpanel/tree/main/web
-tags: [web, react, csp]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T21:00:00Z }
+tags: [web, react, csp, tanstack-query]
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T15:00:00Z }
 sources:
   - id: web-src
     resource: https://github.com/danielgtmn/ownpanel/tree/main/web/src
@@ -21,6 +21,12 @@ sources:
   - id: wiki-security
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Security.md
     title: wiki/Security.md
+  - id: web-query
+    resource: https://github.com/danielgtmn/ownpanel/tree/main/web/src/shared/query
+    title: web/src/shared/query (query client and its defaults)
+  - id: web-client
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/web/src/shared/api/client.ts
+    title: web/src/shared/api/client.ts (request and onDataChange)
   - id: web-agents
     resource: https://github.com/danielgtmn/ownpanel/blob/main/web/AGENTS.md
     title: web/AGENTS.md
@@ -42,6 +48,30 @@ stays synchronous. This took the entry chunk from 793 kB to 37 kB. A chunk
 that fails to load (old files removed by an update) shows an error with a
 reload action.[^commit-bundle-split]
 
+# Data
+
+Pages load server data with TanStack Query (`useQuery`, imported only from
+`shared/query`). Defaults: `staleTime: 0` (cached data shows at once and loads
+again when a page opens), `retry: false` (failures show at once with a retry
+action), no refetch on window focus except the sidebar. Every request through
+`request()` that changed something (`onDataChange`) marks all queries as
+outdated, so what is on screen loads again; code that needs the fresh data
+before going on awaits `refetch()`. Queries with
+`meta: { refreshAfterChanges: false }` are left out (the backups stored at a
+target, slow to list). Polling uses `refetchInterval`. Keys are arrays that
+start with the area (`['sites', name, 'runs']`); one key always goes with the
+same loader, shared keys live next to the loader in `shared/`.[^web-query] [^web-client]
+
+`request()` over `fetch` stays the transport: it carries the panel's own
+rules (the change header, the reload after an update, sign-in on 401,
+"saved but not applied" on 502), which axios would only move into
+interceptors. A normalized cache (Normy) was left out because many things are
+identified by name rather than an id and the lists are small on a nearby
+server, so loading again is cheap; GraphQL was left out because the REST API
+is public (publish action, tokens) and the MCP server already covers agents.
+The account area has its own `request()` without `onDataChange` and refreshes
+its queries itself.
+
 # Reload after an update
 
 Every API response carries `X-Ownpanel-Build` (a short hash of `index.html`).
@@ -58,6 +88,8 @@ responses get `default-src 'none'; frame-ancestors 'none'` plus `nosniff`.[^comm
 
 [^web-src]: web/src (folder layout)
 [^web-agents]: web/AGENTS.md
+[^web-query]: web/src/shared/query (query client and its defaults)
+[^web-client]: web/src/shared/api/client.ts (request and onDataChange)
 [^commit-bundle-split]: Commit bf59848: perf(web): load module pages on demand and split vendor code
 [^commit-reload]: Commit 98faf8d: fix(web): reload the page when the panel was updated
 [^commit-csp]: Commit 8e39cbf: feat(web): send a strict Content Security Policy

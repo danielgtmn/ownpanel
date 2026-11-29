@@ -1,6 +1,7 @@
 import { Dialog } from '@ui-sdk/react/dialog'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { withQuery } from '../../shared/query/testing.tsx'
 import { applyTemplate, listTemplates, templatePath } from './api.ts'
 import { TemplateDialog } from './TemplateDialog.tsx'
 import { actionLabel, cleanParams, missingParams, summarize, summaryText, valueDiff } from './templates.ts'
@@ -67,9 +68,11 @@ describe('record templates', () => {
 
   it('renders the dialog with its title', () => {
     const html = renderToStaticMarkup(
-      <Dialog open>
-        <TemplateDialog open onOpenChange={() => undefined} connectionId="1" zone="example.com" onApplied={async () => undefined} />
-      </Dialog>,
+      withQuery(
+        <Dialog open>
+          <TemplateDialog open onOpenChange={() => undefined} connectionId="1" zone="example.com" onApplied={async () => undefined} />
+        </Dialog>,
+      ),
     )
     expect(html).toContain('Set up a service')
   })

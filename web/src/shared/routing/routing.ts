@@ -77,6 +77,6 @@ export function useRoute(): Route {
   return useMemo(() => parseRoute(hash), [hash])
 }
 
-export function useQuery(): URLSearchParams {
+export function useSearchParams(): URLSearchParams {
   return useRoute().query
 }

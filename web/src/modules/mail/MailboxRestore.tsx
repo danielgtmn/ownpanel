@@ -2,12 +2,13 @@ import { confirm } from '@ui-sdk/react/alert-dialog'
 import { Button } from '@ui-sdk/react/button'
 import { Meter, MeterIndicator, MeterTrack } from '@ui-sdk/react/meter'
 import { toast } from '@ui-sdk/react/toast'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime } from '../../shared/format/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { StatusBadge } from '../../shared/ui/index.ts'
 import { cancelRestore, getRestore } from './api.ts'
+import { mailKeys } from './queries.ts'
 import { restoreActive, restoreSentence, restoreShare, restoreState } from './restore.ts'
 import type { Mailbox } from './types.ts'
 
@@ -16,17 +17,14 @@ type Target = Pick<Mailbox, 'domain' | 'local_part' | 'address'>
 const POLL_MS = 2000
 
 // MailboxRestore shows the restore of a mailbox under way, or the last one, and asks again while it runs.
-export function MailboxRestore({ target, refreshKey, onSettled }: { target: Target; refreshKey: number; onSettled: () => void }) {
-  const restore = useResource(() => getRestore(target.domain, target.local_part), `restore:${target.address}:${refreshKey}`)
-  const current = restore.status === 'ready' ? restore.data : null
+export function MailboxRestore({ target, onSettled }: { target: Target; onSettled: () => void }) {
+  const restore = useQuery({
+    queryKey: mailKeys.restore(target),
+    queryFn: () => getRestore(target.domain, target.local_part),
+    refetchInterval: (query) => (restoreActive(query.state.data ?? null) ? POLL_MS : false),
+  })
+  const current = restore.status === 'success' ? restore.data : null
   const active = restoreActive(current)
-  const reload = restore.reload
-
-  useEffect(() => {
-    if (!active) return
-    const timer = setInterval(() => void reload(), POLL_MS)
-    return () => clearInterval(timer)
-  }, [active, reload])
 
   const [wasActive, setWasActive] = useState(active)
   if (active !== wasActive) {
@@ -48,7 +46,7 @@ export function MailboxRestore({ target, refreshKey, onSettled }: { target: Targ
     } catch (error) {
       toast.error(errorMessage(error))
     }
-    await reload()
+    await restore.refetch()
   }
 
   if (!current) return null

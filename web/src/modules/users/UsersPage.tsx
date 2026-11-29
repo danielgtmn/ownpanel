@@ -1,10 +1,11 @@
 import { confirm } from '@ui-sdk/react/alert-dialog'
 import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDate, isoTimestamp } from '../../shared/format/index.ts'
-import { usePageTitle, useResource } from '../../shared/hooks/index.ts'
+import { usePageTitle } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { loadSession, ROLE_LABEL, useSession, type Role, type User } from '../../shared/session/index.ts'
 import { ErrorState, LoadingState, PageHeader } from '../../shared/ui/index.ts'
 import { createUser, deleteUser, listUsers, resetTwoFactor, updateUser } from './api.ts'
@@ -74,27 +75,16 @@ function PersonRow({ person, self, onChangeRole, onNewPassword, onEmail, onReset
 
 export function UsersPage() {
   const { user: me } = useSession()
-  const people = useResource(listUsers, 'users')
+  const people = useQuery({ queryKey: ['users'], queryFn: listUsers })
   const [adding, setAdding] = useState(false)
   const [passwordFor, setPasswordFor] = useState<User | null>(null)
   const [emailFor, setEmailFor] = useState<User | null>(null)
   usePageTitle('People')
 
-  // The own address can also change from the account menu; show it here too.
-  const { reload } = people
-  const myEmail = me.email
-  const firstEmail = useRef(myEmail)
-  useEffect(() => {
-    if (firstEmail.current === myEmail) return
-    firstEmail.current = myEmail
-    void reload()
-  }, [myEmail, reload])
-
   async function add(person: { name: string; email: string; password: string; role: Role }) {
     await createUser(person)
     setAdding(false)
     toast.success(`${person.name} was added.`)
-    await people.reload()
   }
 
   async function changeRole(person: User) {
@@ -107,7 +97,7 @@ export function UsersPage() {
     } catch (error) {
       toast.error(errorMessage(error))
     }
-    await people.reload()
+    await people.refetch()
   }
 
   async function setPassword(password: string) {
@@ -126,7 +116,6 @@ export function UsersPage() {
       email ? `The e-mail address of ${emailFor.name} was saved.` : `The e-mail address of ${emailFor.name} was removed.`,
     )
     setEmailFor(null)
-    await people.reload()
   }
 
   async function turnOffTwoFactor(person: User) {
@@ -143,7 +132,7 @@ export function UsersPage() {
     } catch (error) {
       toast.error(errorMessage(error))
     }
-    await people.reload()
+    await people.refetch()
   }
 
   async function remove(person: User) {
@@ -160,7 +149,7 @@ export function UsersPage() {
     } catch (error) {
       toast.error(errorMessage(error))
     }
-    await people.reload()
+    await people.refetch()
   }
 
   return (
@@ -174,11 +163,11 @@ export function UsersPage() {
           </Button>
         }
       />
-      {people.status === 'loading' ? <LoadingState label="Loading people…" /> : null}
+      {people.status === 'pending' ? <LoadingState label="Loading people…" /> : null}
       {people.status === 'error' ? (
-        <ErrorState title="Couldn't load the people" message={errorMessage(people.error)} onRetry={people.retry} />
+        <ErrorState title="Couldn't load the people" message={errorMessage(people.error)} onRetry={() => people.refetch()} />
       ) : null}
-      {people.status === 'ready' ? (
+      {people.status === 'success' ? (
         <ul className="record-list" aria-label="People">
           {people.data.map((person) => (
             <PersonRow

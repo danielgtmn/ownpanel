@@ -5,8 +5,8 @@ import { toast } from '@ui-sdk/react/toast'
 import { useEffect, useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDate, isoTimestamp } from '../../shared/format/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
-import { clearQuery, useQuery } from '../../shared/routing/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
+import { clearQuery, useSearchParams } from '../../shared/routing/index.ts'
 import { EmptyState, ErrorState, ExternalIcon, FormDialog, LoadingState, Section } from '../../shared/ui/index.ts'
 import { hrefFor } from '../../shared/routing/index.ts'
 import { ConnectGitHubDialog } from './ConnectGitHubDialog.tsx'
@@ -201,12 +201,11 @@ async function finishReturn(step: GitHubReturn): Promise<GitHubConnection | null
 
 /** Connecting GitHub accounts and organisations, so sites can be published from their repositories (admins only). */
 export function GitHubSection({ onSetPanelDomain }: { onSetPanelDomain?: () => void }) {
-  const github = useResource(getGitHub, 'github')
-  const query = useQuery()
+  const github = useQuery({ queryKey: ['settings', 'github'], queryFn: getGitHub })
+  const query = useSearchParams()
   const [connecting, setConnecting] = useState(false)
   const [removed, setRemoved] = useState<GitHubRemoved | null>(null)
   const [browsing, setBrowsing] = useState<GitHubInstallation | null>(null)
-  const reload = github.reload
 
   const returned = query.has('github') ? query.toString() : ''
   useEffect(() => {
@@ -216,10 +215,9 @@ export function GitHubSection({ onSetPanelDomain }: { onSetPanelDomain?: () => v
     clearQuery()
     if (handledReturns.has(returned)) return
     handledReturns.add(returned)
-    finishReturn(step)
-      .catch((error: unknown) => toast.error(errorMessage(error)))
-      .finally(() => void reload())
-  }, [returned, reload])
+    // What finishing changed loads again by itself (every change refreshes what is shown).
+    finishReturn(step).catch((error: unknown) => toast.error(errorMessage(error)))
+  }, [returned])
 
   async function remove(connection: GitHubConnection) {
     const yes = await confirm({
@@ -235,7 +233,7 @@ export function GitHubSection({ onSetPanelDomain }: { onSetPanelDomain?: () => v
     } catch (error) {
       toast.error(errorMessage(error))
     }
-    await reload()
+    await github.refetch()
   }
 
   async function checkAgain() {
@@ -244,11 +242,12 @@ export function GitHubSection({ onSetPanelDomain }: { onSetPanelDomain?: () => v
     } catch (error) {
       toast.error(errorMessage(error))
     }
-    await reload()
+    // Keep the button busy until the new state shows.
+    await github.refetch()
   }
 
-  const ready = github.status === 'ready' && github.data.ready
-  const connections = github.status === 'ready' ? github.data.apps : []
+  const ready = github.status === 'success' && github.data.ready
+  const connections = github.status === 'success' ? github.data.apps : []
   const connectButton = (another: boolean) => (
     <Button data-variant={another ? undefined : 'solid'} disabled={!ready} onClick={() => setConnecting(true)}>
       {another ? 'Add another account' : 'Connect GitHub'}
@@ -270,17 +269,17 @@ export function GitHubSection({ onSetPanelDomain }: { onSetPanelDomain?: () => v
         ) : null
       }
     >
-      {github.status === 'loading' ? <LoadingState label="Loading the GitHub connections…" /> : null}
+      {github.status === 'pending' ? <LoadingState label="Loading the GitHub connections…" /> : null}
       {github.status === 'error' ? (
-        <ErrorState title="Couldn't load the GitHub connections" message={errorMessage(github.error)} onRetry={github.retry} />
+        <ErrorState title="Couldn't load the GitHub connections" message={errorMessage(github.error)} onRetry={() => github.refetch()} />
       ) : null}
-      {github.status === 'ready' && !github.data.ready ? (
+      {github.status === 'success' && !github.data.ready ? (
         <div className="notice settings-notice">
           <p>{sentence(github.data.problem ?? '')}</p>
           {onSetPanelDomain ? <Button onClick={onSetPanelDomain}>Set panel domain</Button> : null}
         </div>
       ) : null}
-      {github.status === 'ready' && connections.length === 0 ? (
+      {github.status === 'success' && connections.length === 0 ? (
         <EmptyState
           inSection
           title="GitHub is not connected"
@@ -295,7 +294,7 @@ export function GitHubSection({ onSetPanelDomain }: { onSetPanelDomain?: () => v
           ))}
         </ul>
       ) : null}
-      {github.status === 'ready' ? <SitesWithoutConnection sites={github.data.sites_without_connection ?? []} /> : null}
+      {github.status === 'success' ? <SitesWithoutConnection sites={github.data.sites_without_connection ?? []} /> : null}
       <RepositoriesDialog installation={browsing} onClose={() => setBrowsing(null)} />
       <ConnectGitHubDialog
         open={connecting}

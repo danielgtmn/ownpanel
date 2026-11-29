@@ -13,6 +13,8 @@ import { toast } from '@ui-sdk/react/toast'
 import { errorMessage } from '../../shared/api/index.ts'
 import {
   adoptZone,
+  dnsAvailableZonesKey,
+  dnsConnectionsKey,
   listAvailableZones,
   listConnections,
   ownConnections,
@@ -21,7 +23,8 @@ import {
   zonesNamed,
   type Zone,
 } from '../../shared/dns/index.ts'
-import { usePageTitle, useResource } from '../../shared/hooks/index.ts'
+import { usePageTitle } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import {
   addDomainHref,
   connectAccountHref,
@@ -39,10 +42,8 @@ import type { DomainData } from './useDomainData.ts'
 // Offers to manage the domain's DNS here: from an account that has it, or by creating it at the provider.
 function DnsOffer({ domain }: { domain: string }) {
   const { user } = useSession()
-  const offer = useResource(async () => {
-    const [connections, available] = await Promise.all([listConnections(), listAvailableZones()])
-    return { accounts: ownConnections(connections, user), matches: zonesNamed(available.zones, domain) }
-  }, `dns-offer:${domain}`)
+  const connections = useQuery({ queryKey: dnsConnectionsKey, queryFn: listConnections })
+  const available = useQuery({ queryKey: dnsAvailableZonesKey, queryFn: listAvailableZones })
 
   async function adopt(zone: Zone) {
     try {
@@ -54,11 +55,21 @@ function DnsOffer({ domain }: { domain: string }) {
     }
   }
 
-  if (offer.status === 'loading') return <LoadingState label="Looking for the domain in your accounts…" />
-  if (offer.status === 'error') {
-    return <ErrorState title="Couldn't look at your accounts" message={errorMessage(offer.error)} onRetry={offer.retry} />
+  if (connections.status === 'error' || available.status === 'error') {
+    const failed = [connections, available].filter((query) => query.status === 'error')
+    return (
+      <ErrorState
+        title="Couldn't look at your accounts"
+        message={errorMessage(failed[0].error)}
+        onRetry={() => Promise.all(failed.map((query) => query.refetch()))}
+      />
+    )
   }
-  const { accounts, matches } = offer.data
+  if (connections.status === 'pending' || available.status === 'pending') {
+    return <LoadingState label="Looking for the domain in your accounts…" />
+  }
+  const accounts = ownConnections(connections.data, user)
+  const matches = zonesNamed(available.data.zones, domain)
   if (matches.length > 0) {
     return (
       <div className="offer">

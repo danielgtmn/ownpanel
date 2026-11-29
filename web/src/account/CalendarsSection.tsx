@@ -1,6 +1,7 @@
 import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
+import { useQuery } from '../shared/query/index.ts'
 import { copyText, Section } from '../shared/ui/index.ts'
 import {
   accountErrorMessage,
@@ -12,6 +13,7 @@ import {
   type Collection,
   type Collections,
 } from './api.ts'
+import { collectionsKey } from './queries.ts'
 import { calendarRows, entriesText, importedText, importFileError } from './rules.ts'
 
 // Calendars and address books: the settings for calendar and contacts programs, and the upload and download of
@@ -25,29 +27,13 @@ export function CalendarsSection({
   address: string
   appPasswordsOnly: boolean
 }) {
-  const [data, setData] = useState<Collections | null>(null)
-  const [error, setError] = useState('')
+  const collections = useQuery({ queryKey: collectionsKey, queryFn: loadCollections })
+  const data: Collections | null = collections.data ?? null
+  // A session that ended leads back to signing in (AccountScreen); nothing to say here.
+  const error = collections.isError && !isSessionEnded(collections.error) ? accountErrorMessage(collections.error) : ''
   const [busy, setBusy] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const target = useRef<Collection | null>(null)
-
-  const reload = useCallback(
-    () =>
-      loadCollections().then(
-        (next) => {
-          setData(next)
-          setError('')
-        },
-        (err: unknown) => {
-          if (!isSessionEnded(err)) setError(accountErrorMessage(err))
-        },
-      ),
-    [],
-  )
-
-  useEffect(() => {
-    void reload()
-  }, [reload])
 
   const rows = calendarRows(client, address, appPasswordsOnly)
   if (rows.length === 0) return null
@@ -77,7 +63,8 @@ export function CalendarsSection({
       if (!isSessionEnded(err)) toast.error(accountErrorMessage(err))
     }
     setBusy(null)
-    await reload()
+    // The account's requests don't refresh the page's data by themselves.
+    await collections.refetch()
   }
 
   const calendars = data?.collections.filter((c) => c.kind === 'calendar') ?? []

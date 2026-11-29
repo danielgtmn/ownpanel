@@ -3,10 +3,11 @@ import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage, isNotFound } from '../../shared/api/index.ts'
-import { usePageTitle, useResource } from '../../shared/hooks/index.ts'
+import { usePageTitle } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { hrefFor, navigate } from '../../shared/routing/index.ts'
 import { ArrowLeftIcon, EmptyState, ErrorState, LoadingState, PageHeader, Section } from '../../shared/ui/index.ts'
-import { staysBecause, zonesNamed, providerLabel } from '../../shared/dns/index.ts'
+import { dnsAvailableZonesKey, staysBecause, zonesNamed, providerLabel } from '../../shared/dns/index.ts'
 import { adoptZone, deleteRecord, deleteZone, listAvailableZones, listRecords, listZones, releaseZone, saveRecord } from './api.ts'
 import { DeleteDomainDialog } from './DeleteDomainDialog.tsx'
 import { Nameservers } from './Nameservers.tsx'
@@ -275,12 +276,14 @@ function Loaded({ connectionId, zoneInfo, records, reload }: LoadedProps) {
 // A domain that isn't managed here: offered when one of the person's accounts has it.
 function NotManaged({ connectionId, zone, onAdopted }: { connectionId: string | null; zone: string; onAdopted: () => Promise<void> }) {
   usePageTitle(zone)
-  const available = useResource(
-    async () => (connectionId === null ? [] : zonesNamed((await listAvailableZones()).zones, zone).filter((z) => z.connection_id === connectionId)),
-    `dns-available:${connectionId}:${zone}`,
-  )
-  const match = available.status === 'ready' ? available.data[0] : undefined
-  if (available.status === 'loading') return <LoadingState label="Loading…" />
+  const available = useQuery({
+    queryKey: dnsAvailableZonesKey,
+    queryFn: listAvailableZones,
+    enabled: connectionId !== null,
+    select: (list) => zonesNamed(list.zones, zone).filter((z) => z.connection_id === connectionId),
+  })
+  const match = available.status === 'success' ? available.data[0] : undefined
+  if (available.isLoading) return <LoadingState label="Loading…" />
   if (match) {
     return (
       <EmptyState
@@ -316,24 +319,30 @@ function NotManaged({ connectionId, zone, onAdopted }: { connectionId: string | 
 }
 
 export function ZonePage({ connectionId, zone }: { connectionId: string | null; zone: string }) {
-  const data = useResource(async () => {
-    if (connectionId === null) return null
-    const [zones, records] = await Promise.all([listZones(), listRecords(connectionId, zone)])
-    const zoneInfo = findZone(zones, connectionId, zone)
-    return zoneInfo ? { zoneInfo, records } : null
-  }, `dns-zone:${connectionId}:${zone}`)
+  const data = useQuery({
+    queryKey: ['dns', 'zones', connectionId, zone],
+    queryFn: async () => {
+      if (connectionId === null) return null
+      const [zones, records] = await Promise.all([listZones(), listRecords(connectionId, zone)])
+      const zoneInfo = findZone(zones, connectionId, zone)
+      return zoneInfo ? { zoneInfo, records } : null
+    },
+  })
+  const reload = async () => {
+    await data.refetch()
+  }
 
-  if (data.status === 'loading') return <LoadingState label="Loading records…" />
+  if (data.status === 'pending') return <LoadingState label="Loading records…" />
   if (data.status === 'error' && !isNotFound(data.error)) {
     return (
       <>
         {backLink}
-        <ErrorState title="Couldn't load the records" message={errorMessage(data.error)} onRetry={data.retry} />
+        <ErrorState title="Couldn't load the records" message={errorMessage(data.error)} onRetry={() => data.refetch()} />
       </>
     )
   }
   if (data.status === 'error' || data.data === null || connectionId === null) {
-    return <NotManaged connectionId={connectionId} zone={zone} onAdopted={data.reload} />
+    return <NotManaged connectionId={connectionId} zone={zone} onAdopted={reload} />
   }
-  return <Loaded connectionId={connectionId} zoneInfo={data.data.zoneInfo} records={data.data.records} reload={data.reload} />
+  return <Loaded connectionId={connectionId} zoneInfo={data.data.zoneInfo} records={data.data.records} reload={reload} />
 }

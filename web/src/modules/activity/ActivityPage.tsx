@@ -2,7 +2,8 @@ import { Button } from '@ui-sdk/react/button'
 import { useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
-import { usePageTitle, useResource } from '../../shared/hooks/index.ts'
+import { usePageTitle } from '../../shared/hooks/index.ts'
+import { keepPreviousData, useQuery } from '../../shared/query/index.ts'
 import { EmptyState, ErrorState, LoadingState, PageHeader } from '../../shared/ui/index.ts'
 import { listActivity } from './api.ts'
 import { describeActivity, describeDetail, LIMITS, nextLimit } from './sentences.ts'
@@ -24,20 +25,24 @@ function ActivityRow({ entry }: { entry: Activity }) {
 
 export function ActivityPage() {
   const [limit, setLimit] = useState<number>(LIMITS[0])
-  const entries = useResource(() => listActivity(limit), `activity:${limit}`)
-  const [previous, setPrevious] = useState<Activity[] | null>(null)
+  // The entries shown so far stay while more of them load.
+  const entries = useQuery({
+    queryKey: ['activity', limit],
+    queryFn: () => listActivity(limit),
+    placeholderData: keepPreviousData,
+  })
   usePageTitle('Activity')
 
-  if (entries.status === 'ready' && entries.data !== previous) setPrevious(entries.data)
-  const shown = entries.status === 'ready' ? entries.data : previous
+  const shown = entries.data
+  const loadingMore = entries.isPlaceholderData
   const more = nextLimit(limit)
 
   return (
     <>
       <PageHeader title="Activity" description="What people did in this panel, newest first." />
-      {entries.status === 'loading' && !shown ? <LoadingState label="Loading activity…" /> : null}
+      {entries.status === 'pending' ? <LoadingState label="Loading activity…" /> : null}
       {entries.status === 'error' ? (
-        <ErrorState title="Couldn't load the activity" message={errorMessage(entries.error)} onRetry={entries.retry} />
+        <ErrorState title="Couldn't load the activity" message={errorMessage(entries.error)} onRetry={() => entries.refetch()} />
       ) : null}
       {entries.status !== 'error' && shown && shown.length === 0 ? (
         <EmptyState title="Nothing yet" description="Changes people make in the panel show up here." />
@@ -51,8 +56,8 @@ export function ActivityPage() {
           </ul>
           <div className="activity-more">
             {more !== null && shown.length >= limit ? (
-              <Button disabled={entries.status === 'loading'} onClick={() => setLimit(more)}>
-                {entries.status === 'loading' ? 'Loading…' : 'Show more'}
+              <Button disabled={loadingMore} onClick={() => setLimit(more)}>
+                {loadingMore ? 'Loading…' : 'Show more'}
               </Button>
             ) : null}
             {more === null && shown.length >= limit ? (

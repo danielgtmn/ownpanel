@@ -4,7 +4,8 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
-import { usePageTitle, useResource } from '../../shared/hooks/index.ts'
+import { usePageTitle } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge } from '../../shared/ui/index.ts'
 import { createToken, deleteToken, listTokens } from './api.ts'
 import { accessLabel, expiryLabel, lastUsedLabel, scopeLabel } from './rules.ts'
@@ -42,7 +43,7 @@ function TokenRow({ token, onDelete }: { token: Token; onDelete: (token: Token) 
 }
 
 export function AccessPage() {
-  const tokens = useResource(listTokens, 'tokens')
+  const tokens = useQuery({ queryKey: ['access', 'tokens'], queryFn: listTokens })
   const [creating, setCreating] = useState(false)
   const [secret, setSecret] = useState<string | null>(null)
   const [secretName, setSecretName] = useState('')
@@ -53,7 +54,6 @@ export function AccessPage() {
     setCreating(false)
     setSecretName(result.name)
     setSecret(result.token)
-    await tokens.reload()
   }
 
   async function remove(token: Token) {
@@ -70,7 +70,8 @@ export function AccessPage() {
     } catch (error) {
       toast.error(errorMessage(error))
     }
-    await tokens.reload()
+    // A token that was already gone fails without changing anything: show the list as it is now.
+    await tokens.refetch()
   }
 
   const newTokenButton = (
@@ -84,20 +85,20 @@ export function AccessPage() {
       <PageHeader
         title="Access tokens"
         description="Tokens let programs and scripts act on your behalf without your password."
-        actions={tokens.status === 'ready' && tokens.data.length > 0 ? newTokenButton : null}
+        actions={tokens.status === 'success' && tokens.data.length > 0 ? newTokenButton : null}
       />
-      {tokens.status === 'loading' ? <LoadingState label="Loading your tokens…" /> : null}
+      {tokens.status === 'pending' ? <LoadingState label="Loading your tokens…" /> : null}
       {tokens.status === 'error' ? (
-        <ErrorState title="Couldn't load your tokens" message={errorMessage(tokens.error)} onRetry={tokens.retry} />
+        <ErrorState title="Couldn't load your tokens" message={errorMessage(tokens.error)} onRetry={() => tokens.refetch()} />
       ) : null}
-      {tokens.status === 'ready' && tokens.data.length === 0 ? (
+      {tokens.status === 'success' && tokens.data.length === 0 ? (
         <EmptyState
           title="No access tokens yet"
           description="Create a token when a program or script needs to work with your sites."
           action={newTokenButton}
         />
       ) : null}
-      {tokens.status === 'ready' && tokens.data.length > 0 ? (
+      {tokens.status === 'success' && tokens.data.length > 0 ? (
         <ul className="record-list" aria-label="Your access tokens">
           {tokens.data.map((token) => (
             <TokenRow key={token.id} token={token} onDelete={remove} />

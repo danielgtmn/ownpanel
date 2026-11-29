@@ -2,20 +2,22 @@ import { Button } from '@ui-sdk/react/button'
 import { DialogClose } from '@ui-sdk/react/dialog'
 import { useState, type ReactNode } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
-import { usePageTitle, useResource } from '../../shared/hooks/index.ts'
+import { usePageTitle } from '../../shared/hooks/index.ts'
+import { useQuery, useQueryClient } from '../../shared/query/index.ts'
 import {
   AddressPicker,
   ADDRESSES_PURPOSE,
   announceSaved,
   CERTIFICATE_EMAIL_LABEL,
   CertificateEmailForm,
-  getSettings,
   initialAddressSelection,
   LOCKED_NOTE,
   PanelAddressDetails,
   PanelDomainForm,
   sameAddresses,
   saveSettings,
+  settingsKey,
+  settingsQuery,
   type PanelSettings,
 } from '../../shared/settings/index.ts'
 import { ErrorState, FormDialog, LoadingState, PageHeader, Section } from '../../shared/ui/index.ts'
@@ -211,8 +213,10 @@ function CertificateSection({ settings, onSaved }: { settings: PanelSettings; on
   )
 }
 
-function Loaded({ initial }: { initial: PanelSettings }) {
-  const [settings, setSettings] = useState(initial)
+function Loaded({ settings }: { settings: PanelSettings }) {
+  const queryClient = useQueryClient()
+  // A saved change answers with the new settings: show them at once (they also load again in the background).
+  const setSettings: Saved = (next) => queryClient.setQueryData(settingsKey, next)
   const [panelOpen, setPanelOpen] = useState(false)
   const notice = ipAccessNotice(settings)
 
@@ -251,13 +255,14 @@ function MemberSettings() {
 }
 
 function ServerSettings() {
-  const settings = useResource(getSettings, 'settings')
+  const settings = useQuery(settingsQuery)
 
-  if (settings.status === 'loading') return <LoadingState label="Loading settings…" />
-  if (settings.status === 'error') {
-    return <ErrorState title="Couldn't load the settings" message={errorMessage(settings.error)} onRetry={settings.retry} />
+  // Once loaded, the page stays even if loading again in the background fails, so open dialogs keep what was typed.
+  if (settings.data) return <Loaded settings={settings.data} />
+  if (settings.isError) {
+    return <ErrorState title="Couldn't load the settings" message={errorMessage(settings.error)} onRetry={() => settings.refetch()} />
   }
-  return <Loaded initial={settings.data} />
+  return <LoadingState label="Loading settings…" />
 }
 
 export function SettingsPage() {

@@ -16,7 +16,7 @@ import { Textarea } from '@ui-sdk/react/textarea'
 import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { errorMessage, isNotFound } from '../../shared/api/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import {
   announceSaved,
   LOCKED_NOTE,
@@ -304,8 +304,8 @@ function SpamChecksForm({ settings, onSaved, onDone }: DialogFormProps) {
 }
 
 function MailHealthList({ version }: { version: string }) {
-  const health = useResource(getMailHealth, `mail-health:${version}`)
-  if (health.status === 'loading') return <p className="muted">Checking the mail server…</p>
+  const health = useQuery({ queryKey: ['settings', 'mail-health', version], queryFn: getMailHealth })
+  if (health.status === 'pending') return <p className="muted">Checking the mail server…</p>
   if (health.status === 'error') {
     if (isNotFound(health.error)) return null
     return <p className="muted">Couldn't check the mail server. {errorMessage(health.error)}</p>
@@ -319,14 +319,15 @@ function MailHealthList({ version }: { version: string }) {
     } catch (error) {
       toast.error(errorMessage(error))
     }
-    await health.reload()
+    // Keep the button busy until the new state shows.
+    await health.refetch()
   }
 
   return (
     <div className="mail-health">
       <div className="mail-health-head">
         <h3>How the mail server is doing</h3>
-        <Button pendingAnnouncement="Checking" onClick={() => health.reload()}>
+        <Button pendingAnnouncement="Checking" onClick={() => health.refetch()}>
           Check again
         </Button>
       </div>

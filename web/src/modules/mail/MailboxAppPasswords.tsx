@@ -6,9 +6,10 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
 import { formatDateTime } from '../../shared/format/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { ErrorState, LoadingState } from '../../shared/ui/index.ts'
 import { listAppPasswords, revokeAppPassword, updateMailbox } from './api.ts'
+import { mailKeys } from './queries.ts'
 import { appPasswordUse } from './rules.ts'
 import type { AppPassword, Mailbox } from './types.ts'
 
@@ -28,21 +29,19 @@ async function saved(run: () => Promise<unknown>, success: string) {
 
 // MailboxAppPasswords lists a mailbox's app passwords and holds the switch
 // that lets mail programs sign in with app passwords only. Creating one
-// happens in a dialog of the page (onCreate); refreshKey reloads the list.
+// happens in a dialog of the page (onCreate); the list loads again after it by itself.
 export function MailboxAppPasswords({
   mailbox,
-  refreshKey,
   onCreate,
   onMailboxChanged,
 }: {
   mailbox: Mailbox
-  refreshKey: number
   onCreate: (mailbox: Mailbox) => void
   onMailboxChanged: () => Promise<void>
 }) {
-  const apps = useResource(() => listAppPasswords(mailbox.id), `app-passwords:${mailbox.id}:${refreshKey}`)
+  const apps = useQuery({ queryKey: mailKeys.appPasswords(mailbox.id), queryFn: () => listAppPasswords(mailbox.id) })
   const [switching, setSwitching] = useState(false)
-  const list = apps.status === 'ready' ? apps.data : []
+  const list = apps.status === 'success' ? apps.data : []
 
   async function revoke(app: AppPassword) {
     const last = mailbox.app_passwords_only && list.length === 1
@@ -56,12 +55,12 @@ export function MailboxAppPasswords({
     })
     if (!yes) return
     await saved(() => revokeAppPassword(mailbox.id, app.id), `The app password “${app.name}” was revoked.`)
-    await apps.reload()
+    await apps.refetch()
   }
 
   async function setOnly(next: boolean) {
     if (next) {
-      const none = apps.status === 'ready' && list.length === 0
+      const none = apps.status === 'success' && list.length === 0
       const yes = await confirm({
         title: `Allow only app passwords for ${mailbox.address}?`,
         description: none
@@ -101,11 +100,11 @@ export function MailboxAppPasswords({
           </FieldDescription>
         </div>
       </Field>
-      {apps.status === 'loading' ? <LoadingState label="Loading app passwords…" /> : null}
+      {apps.status === 'pending' ? <LoadingState label="Loading app passwords…" /> : null}
       {apps.status === 'error' ? (
-        <ErrorState title="Couldn't load the app passwords" message={errorMessage(apps.error)} onRetry={apps.retry} />
+        <ErrorState title="Couldn't load the app passwords" message={errorMessage(apps.error)} onRetry={() => apps.refetch()} />
       ) : null}
-      {apps.status === 'ready' && list.length === 0 ? (
+      {apps.status === 'success' && list.length === 0 ? (
         <p className="muted mail-apps-empty">
           No app passwords yet. Create one for each phone or mail program, so you can sign out one device on its own.
         </p>

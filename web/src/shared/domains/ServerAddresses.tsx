@@ -1,16 +1,17 @@
 import { Button } from '@ui-sdk/react/button'
 import { errorMessage, getServerAddresses } from '../api/index.ts'
-import { useResource } from '../hooks/index.ts'
+import { useQuery } from '../query/index.ts'
 import { copyText } from '../ui/index.ts'
+import { serverAddressesKey } from './queries.ts'
 
 export function ServerAddresses() {
-  const addresses = useResource(getServerAddresses, 'server-addresses')
-  if (addresses.status === 'loading') return <p className="muted">Looking up this server's addresses…</p>
+  const addresses = useQuery({ queryKey: serverAddressesKey, queryFn: getServerAddresses })
+  if (addresses.status === 'pending') return <p className="muted">Looking up this server's addresses…</p>
   if (addresses.status === 'error') {
     return (
       <p className="muted">
         Couldn't look up this server's addresses. {errorMessage(addresses.error)}{' '}
-        <Button onClick={addresses.retry}>Try again</Button>
+        <Button onClick={() => addresses.refetch()}>Try again</Button>
       </p>
     )
   }

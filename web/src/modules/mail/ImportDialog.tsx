@@ -496,14 +496,12 @@ export function ImportDialog({
   ready,
   open,
   onOpenChange,
-  onStarted,
 }: {
   target: Target | null
   // A file job that was read already: go straight to choosing folders.
   ready?: MailImport | null
   open: boolean
   onOpenChange: (open: boolean) => void
-  onStarted: () => void
 }) {
   const [way, setWay] = useState<Way>('account')
   const [uploading, setUploading] = useState(false)
@@ -512,7 +510,6 @@ export function ImportDialog({
   function started(job: MailImport) {
     toast.success(`Copying mail into ${target?.address ?? job.address} started. You can close this page; it goes on.`)
     onOpenChange(false)
-    onStarted()
   }
 
   return (

@@ -7,7 +7,7 @@ import { Radio, RadioGroup, RadioIndicator } from '@ui-sdk/react/radio'
 import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent } from 'react'
 import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { ErrorState, FormDialog, LoadingState, Section } from '../../shared/ui/index.ts'
 import {
@@ -17,6 +17,7 @@ import {
   renameOrganisation,
   setDomainOrganisation,
 } from './api.ts'
+import { mailKeys } from './queries.ts'
 import {
   ORGANISATION_NAME_MAX,
   organisationDomainsText,
@@ -81,14 +82,14 @@ function LeaveForm({ mail, onSubmit }: { mail: MailDomain; onSubmit: (organisati
 
 function ChooseForm({ mail, onSubmit }: { mail: MailDomain; onSubmit: (organisation: string) => Promise<void> }) {
   const { isAdmin, user } = useSession()
-  const organisations = useResource(listOrganisations, 'mail-organisations')
+  const organisations = useQuery({ queryKey: mailKeys.organisations, queryFn: listOrganisations })
   const [choice, setChoice] = useState(mail.organisation?.id ?? '')
   const [name, setName] = useState('')
   // An organisation created by an earlier try whose grouping failed; used again instead of a second one.
   const [created, setCreated] = useState<{ name: string; id: string } | null>(null)
   const [errors, setErrors] = useState<{ name?: string; form?: string }>({})
   const [busy, setBusy] = useState(false)
-  const list = organisations.status === 'ready' ? organisations.data : []
+  const list = organisations.status === 'success' ? organisations.data : []
   const me = user.name
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -123,15 +124,15 @@ function ChooseForm({ mail, onSubmit }: { mail: MailDomain; onSubmit: (organisat
 
   return (
     <form className="form" onSubmit={submit} noValidate>
-      {organisations.status === 'loading' ? <LoadingState label="Loading organisations…" /> : null}
+      {organisations.status === 'pending' ? <LoadingState label="Loading organisations…" /> : null}
       {organisations.status === 'error' ? (
         <ErrorState
           title="Couldn't load the organisations"
           message={errorMessage(organisations.error)}
-          onRetry={organisations.retry}
+          onRetry={() => organisations.refetch()}
         />
       ) : null}
-      {organisations.status === 'ready' ? (
+      {organisations.status === 'success' ? (
         <Field>
           <FieldLabel>{mail.domain} belongs to</FieldLabel>
           <RadioGroup value={choice} onValueChange={(value) => typeof value === 'string' && setChoice(value)}>
@@ -187,7 +188,7 @@ function ChooseForm({ mail, onSubmit }: { mail: MailDomain; onSubmit: (organisat
       <FormError message={errors.form} />
       <div className="form-actions">
         <DialogClose disabled={busy}>Cancel</DialogClose>
-        <Button type="submit" data-variant="solid" disabled={busy || organisations.status !== 'ready'}>
+        <Button type="submit" data-variant="solid" disabled={busy || organisations.status !== 'success'}>
           {busy ? 'Saving…' : 'Save'}
         </Button>
       </div>

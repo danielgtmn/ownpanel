@@ -1,6 +1,6 @@
 import { Button } from '@ui-sdk/react/button'
 import { errorMessage } from '../../shared/api/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { LoadingState, Section, StatusBadge } from '../../shared/ui/index.ts'
 import { hrefFor } from '../../shared/routing/index.ts'
 import {
@@ -71,19 +71,21 @@ export function AppsList({ list }: { list: AppOverview[] }) {
 }
 
 export function AppsSection() {
-  const status = useResource(() => getAppAvailability(), 'app status')
-  const list = useResource(() => listApps(), 'apps')
+  const status = useQuery({ queryKey: ['settings', 'apps', 'availability'], queryFn: ({ signal }) => getAppAvailability(signal) })
+  const list = useQuery({ queryKey: ['settings', 'apps', 'list'], queryFn: ({ signal }) => listApps(signal) })
   return (
     <Section title={TITLE} description={DESCRIPTION}>
-      {status.status === 'loading' ? <LoadingState label="Checking…" /> : null}
+      {status.status === 'pending' ? <LoadingState label="Checking…" /> : null}
       {status.status === 'error' ? (
         <div className="notice update-check-failed">
           <span>{errorMessage(status.error)}</span>
-          <Button onClick={status.retry}>Try again</Button>
+          <Button pendingAnnouncement="Loading" onClick={() => status.refetch()}>
+            Try again
+          </Button>
         </div>
       ) : null}
-      {status.status === 'ready' ? <AppsStatus info={status.data} /> : null}
-      {list.status === 'ready' ? <AppsList list={list.data} /> : null}
+      {status.status === 'success' ? <AppsStatus info={status.data} /> : null}
+      {list.status === 'success' ? <AppsList list={list.data} /> : null}
     </Section>
   )
 }

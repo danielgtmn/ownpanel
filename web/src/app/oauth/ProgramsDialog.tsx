@@ -2,9 +2,9 @@ import { confirm } from '@ui-sdk/react/alert-dialog'
 import { Button } from '@ui-sdk/react/button'
 import { DialogClose } from '@ui-sdk/react/dialog'
 import { toast } from '@ui-sdk/react/toast'
-import { useEffect, useState } from 'react'
 import { ApiError, errorMessage } from '../../shared/api/index.ts'
 import { formatDate, isoTimestamp } from '../../shared/format/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { FormDialog, LoadingState } from '../../shared/ui/index.ts'
 import { disconnect, hostOf, listConnections, type Connection } from './oauth.ts'
 import './oauth.css'
@@ -28,34 +28,11 @@ export function ProgramsDialog({ open, onOpenChange }: ProgramsDialogProps) {
   )
 }
 
-type State =
-  | { kind: 'loading' }
-  | { kind: 'failed'; message: string }
-  | { kind: 'unavailable' }
-  | { kind: 'ready'; list: Connection[] }
-
 function ProgramsList() {
-  const [state, setState] = useState<State>({ kind: 'loading' })
-  // Counts up to read the list again.
-  const [version, setVersion] = useState(0)
-
-  useEffect(() => {
-    let current = true
-    listConnections().then(
-      (list) => current && setState({ kind: 'ready', list }),
-      (caught: unknown) =>
-        current &&
-        setState(
-          // Without its own domain the panel can't be connected to.
-          caught instanceof ApiError && caught.status === 404
-            ? { kind: 'unavailable' }
-            : { kind: 'failed', message: errorMessage(caught) },
-        ),
-    )
-    return () => {
-      current = false
-    }
-  }, [version])
+  const programs = useQuery({ queryKey: ['oauth', 'connections'], queryFn: listConnections })
+  // Without its own domain the panel can't be connected to.
+  const unavailable = programs.error instanceof ApiError && programs.error.status === 404
+  const list = programs.status === 'success' ? programs.data : null
 
   async function remove(connection: Connection) {
     const name = connection.client.client_name || 'this program'
@@ -72,28 +49,29 @@ function ProgramsList() {
     } catch (caught) {
       toast.error(errorMessage(caught))
     }
-    setVersion((v) => v + 1)
+    // A program that was already disconnected fails without changing anything: show the list as it is now.
+    await programs.refetch()
   }
 
   return (
     <div className="form">
-      {state.kind === 'loading' ? <LoadingState label="Loading…" /> : null}
-      {state.kind === 'failed' ? (
+      {programs.status === 'pending' ? <LoadingState label="Loading…" /> : null}
+      {programs.status === 'error' && !unavailable ? (
         <p className="form-error" role="alert">
-          {state.message}
+          {errorMessage(programs.error)}
         </p>
       ) : null}
-      {state.kind === 'unavailable' ? (
+      {unavailable ? (
         <p className="muted">
           Programs can connect once the panel has its own domain. An administrator sets it under Settings.
         </p>
       ) : null}
-      {state.kind === 'ready' && state.list.length === 0 ? (
+      {list && list.length === 0 ? (
         <p className="muted">No programs are connected. A program asks for access when you connect it.</p>
       ) : null}
-      {state.kind === 'ready' && state.list.length > 0 ? (
+      {list && list.length > 0 ? (
         <ul className="programs-list" aria-label="Connected programs">
-          {state.list.map((connection) => {
+          {list.map((connection) => {
             const host = connection.client.kind === 'metadata' ? hostOf(connection.client.client_id) : ''
             return (
               <li key={connection.client.client_id}>

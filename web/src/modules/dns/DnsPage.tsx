@@ -1,9 +1,10 @@
 import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
-import { ownConnections, type Connection, type Zone } from '../../shared/dns/index.ts'
-import { usePageTitle, useResource } from '../../shared/hooks/index.ts'
-import { clearQuery, hrefFor, navigate, prefilledDomain, useQuery } from '../../shared/routing/index.ts'
+import { dnsConnectionsKey, dnsZonesKey, ownConnections, type Connection, type Zone } from '../../shared/dns/index.ts'
+import { usePageTitle } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
+import { clearQuery, hrefFor, navigate, prefilledDomain, useSearchParams } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { PageHeader } from '../../shared/ui/index.ts'
 import type { ModuleProps } from '../types.ts'
@@ -15,13 +16,13 @@ import { ZonesSection } from './ZonesSection.tsx'
 
 function Overview() {
   const { user } = useSession()
-  const connections = useResource(listConnections, 'dns-connections')
-  const zones = useResource(listZones, 'dns-zones')
-  const query = useQuery()
+  const connections = useQuery({ queryKey: dnsConnectionsKey, queryFn: listConnections })
+  const zones = useQuery({ queryKey: dnsZonesKey, queryFn: listZones })
+  const query = useSearchParams()
   const [adding, setAdding] = useState(false)
   usePageTitle('DNS')
 
-  const accounts = connections.status === 'ready' ? ownConnections(connections.data, user) : null
+  const accounts = connections.status === 'success' ? ownConnections(connections.data, user) : null
   const open = adding || query.has('add')
 
   function close() {
@@ -39,7 +40,6 @@ function Overview() {
   async function create(connection: Connection, name: string): Promise<Zone> {
     const zone = await createZone(connection.id, name)
     toast.success(`${zone.name} was added to ${connection.name}.`)
-    void zones.reload()
     return zone
   }
 

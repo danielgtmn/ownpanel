@@ -6,7 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { hrefFor } from '../../shared/routing/index.ts'
 import { FormDialog, LoadingState } from '../../shared/ui/index.ts'
 import { FolderField } from './FolderField.tsx'
@@ -46,8 +46,11 @@ function BranchField({
   onChange: (branch: string) => void
   error?: string
 }) {
-  const branches = useResource(() => listSourceBranches(site, repository), `branches:${site}:${repositoryKey(repository)}`)
-  const loaded = branches.status === 'ready' ? branches.data : null
+  const branches = useQuery({
+    queryKey: ['sites', site, 'branches', repositoryKey(repository)],
+    queryFn: () => listSourceBranches(site, repository),
+  })
+  const loaded = branches.status === 'success' ? branches.data : null
   const choices = loaded ? branchChoices(loaded, current).filter((name) => loaded.branches.includes(name)) : []
   const selected = loaded ? (value && choices.includes(value) ? value : initialBranch(loaded, current)) : value
   // The preselected branch becomes the form's value once the list is there.
@@ -55,7 +58,7 @@ function BranchField({
     if (selected !== value) onChange(selected)
   }, [selected, value, onChange])
 
-  if (branches.status === 'loading') return <LoadingState label="Loading branches…" />
+  if (branches.status === 'pending') return <LoadingState label="Loading branches…" />
   if (branches.status === 'error') {
     return (
       <p className="form-error" role="alert">
@@ -93,7 +96,7 @@ function BranchField({
 }
 
 function SourceForm({ site, current, publishingAvailable, onLinked }: FormProps) {
-  const repositories = useResource(() => listLinkableRepositories(site), `linkable:${site}`)
+  const repositories = useQuery({ queryKey: ['sites', site, 'linkable-repositories'], queryFn: () => listLinkableRepositories(site) })
   const [chosen, setChosen] = useState(current ? repositoryKey(current) : '')
   const [branch, setBranch] = useState(current?.branch ?? '')
   const [publishOnPush, setPublishOnPush] = useState(current?.publish_on_push ?? true)
@@ -105,7 +108,7 @@ function SourceForm({ site, current, publishingAvailable, onLinked }: FormProps)
     setErrors((e) => ({ ...e, branch: undefined, form: undefined }))
   }, [])
 
-  if (repositories.status === 'loading') return <LoadingState label="Loading repositories…" />
+  if (repositories.status === 'pending') return <LoadingState label="Loading repositories…" />
   if (repositories.status === 'error') {
     return (
       <>
