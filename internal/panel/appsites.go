@@ -163,6 +163,8 @@ type appSites struct {
 	// started is when this panel started: previews it finds running are
 	// let go after appPreviewIdle from then.
 	started time.Time
+	// warned: site → the last state warned about (warnOnce).
+	warned map[string]string
 }
 
 type appPreview struct {
@@ -1276,9 +1278,10 @@ func (s *Service) reconcileApp(ctx context.Context, r AppRunner, site string, se
 			// The app service lost it (or never had it): run it again.
 			env, err := s.appEnvOf(envRow)
 			if err != nil {
-				slog.Warn("running the live version of an app again", "site", site, "version", cur, "err", err)
+				s.warnOnce(site, "unreadable variables", "the live version of an app cannot run again until its variables are entered again", "site", site, "version", cur)
 				break
 			}
+			s.warnOnce(site, "", "")
 			started, err := r.Run(ctx, site, inst, appSpec(set, row, env))
 			if err != nil {
 				slog.Warn("running the live version of an app again", "site", site, "version", cur, "err", err)

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
@@ -844,5 +845,21 @@ func TestInterruptedSwitchLeavesNoStaleName(t *testing.T) {
 	}
 	if got, _ := svc.appLiveInstance(ctx, "acme"); got != v1 || !runner.running("acme", v1) {
 		t.Fatalf("live %s", got)
+	}
+}
+
+func TestWarnOnce(t *testing.T) {
+	svc, _, _ := newService(t)
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	for range 3 {
+		svc.warnOnce("acme", "unreadable variables", "cannot run")
+	}
+	svc.warnOnce("acme", "", "")
+	svc.warnOnce("acme", "unreadable variables", "cannot run")
+	if n := strings.Count(buf.String(), "cannot run"); n != 2 {
+		t.Fatalf("logged %d times: %s", n, buf.String())
 	}
 }

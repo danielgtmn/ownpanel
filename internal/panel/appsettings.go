@@ -151,11 +151,11 @@ func (e appEnv) sameRun(o appEnv) bool {
 }
 
 // deniedAppEnv are names an app's variable cannot have: PORT is the
-// port setting; HOSTNAME, HOME and container are set by the container
+// port setting; HOSTNAME and HOME are set by the container
 // runtime; PATH and the dynamic linker's variables would change which
 // program of the image starts, invisibly; OWNPANEL_* is the panel's.
 var (
-	deniedAppEnv         = map[string]bool{"PORT": true, "HOSTNAME": true, "HOME": true, "PATH": true, "container": true, "GCONV_PATH": true}
+	deniedAppEnv         = map[string]bool{"PORT": true, "HOSTNAME": true, "HOME": true, "PATH": true, "GCONV_PATH": true}
 	deniedAppEnvPrefixes = []string{"LD_", "OWNPANEL_"}
 )
 
@@ -231,7 +231,8 @@ func cleanAppVariables(in []AppVariableInput, old []appVar) ([]appVar, error) {
 			return nil, errorf(Invalid, "the value of %s is longer than %d KB", v.Name, MaxAppVariableBytes>>10)
 		case !utf8.ValidString(av.Value) || strings.ContainsAny(av.Value, "\x00\r\n"):
 			return nil, errorf(Invalid, "the value of %s must be one line of text", v.Name)
-		case av.Secret && len(av.Value) < apps.MinSecretMask:
+		case av.Secret && utf8.RuneCountInString(av.Value) < apps.MinSecretMask:
+			// At least as many bytes, so the app service blanks it out.
 			return nil, errorf(Invalid, "%s: a secret value needs at least %d characters", v.Name, apps.MinSecretMask)
 		}
 		total += len(av.Name) + len(av.Value)
@@ -693,4 +694,25 @@ func (s *Service) roomForCopy(ctx context.Context, r AppRunner, site, live strin
 		return errorf(Conflict, "the app runs %d copies right now (the live one, previews and copies that are being replaced), the most it may; nothing was changed, try again in a few seconds", len(list))
 	}
 	return nil
+}
+
+// warnOnce logs msg for a site once per state (a short key); the reconcile
+// loop runs every few seconds and would repeat it. An empty state ends
+// the last one, so the next problem is logged again.
+func (s *Service) warnOnce(site, state, msg string, args ...any) {
+	s.appSites.mu.Lock()
+	s.appSites.init()
+	if s.appSites.warned == nil {
+		s.appSites.warned = map[string]string{}
+	}
+	same := s.appSites.warned[site] == state
+	if state == "" {
+		delete(s.appSites.warned, site)
+	} else {
+		s.appSites.warned[site] = state
+	}
+	s.appSites.mu.Unlock()
+	if !same && state != "" {
+		slog.Warn(msg, args...)
+	}
 }
