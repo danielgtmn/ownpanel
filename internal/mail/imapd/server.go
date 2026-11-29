@@ -66,6 +66,7 @@ type Server struct {
 
 	mu       sync.Mutex
 	ln       *smtpd.LimitListener
+	served   chan struct{} // closed when Serve returns; set with ln
 	sessions map[*session]struct{}
 	stopping bool
 	closed   bool
@@ -118,16 +119,25 @@ func New(opts Options) *Server {
 }
 
 // Serve accepts connections on l (plain TCP; TLS is added here) until
-// Shutdown or Close. It returns nil after those.
+// Shutdown or Close. It returns nil after those, also when they came
+// first (then it closes l at once).
 func (s *Server) Serve(l net.Listener) error {
 	s.mu.Lock()
-	if s.ln != nil || s.stopping {
+	if s.ln != nil {
 		s.mu.Unlock()
-		return errors.New("imapd: already serving or stopped")
+		return errors.New("imapd: already serving")
+	}
+	if s.stopping {
+		s.mu.Unlock()
+		l.Close()
+		return nil
 	}
 	lim := smtpd.NewLimitListener(l, s.opts.Directory().Limits().ConnectionsPerIP, s.opts.MaxConnections, 0, "")
 	s.ln = &lim
+	served := make(chan struct{})
+	s.served = served
 	s.mu.Unlock()
+	defer close(served)
 	tc := s.opts.TLSConfig.Clone()
 	tc.MinVersion = tls.VersionTLS12
 	err := s.imap.Serve(tls.NewListener(lim, tc))
@@ -206,16 +216,22 @@ func (s *Server) Close() error {
 	s.stopping = true
 	closed := s.closed
 	s.closed = true
-	ln := s.ln
+	ln, served := s.ln, s.served
 	s.mu.Unlock()
 	if closed {
 		return nil
 	}
-	err := s.imap.Close()
+	// The listener is closed and Serve has returned before the library's
+	// Close runs. go-imap (v2.0.0-beta.9) counts a running Serve in a
+	// WaitGroup only after registering the listener, outside its lock, and
+	// Close waits on that WaitGroup: closing right after Serve started
+	// (shutdown right after a reload opened the port) raced Add with Wait
+	// (#202). Once Serve has returned, no Add can come anymore.
 	if ln != nil {
-		ln.Close() // in case Serve has not registered it with the library yet
+		ln.Close()
+		<-served
 	}
-	return err
+	return s.imap.Close() // ends the sessions
 }
 
 func (s *Server) newSession(c *imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
