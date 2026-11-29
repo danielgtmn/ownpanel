@@ -420,6 +420,7 @@ export function AccountPage({
           address={me.address}
           appPasswordsOnly={me.app_passwords_only}
           freeBusyShown={me.free_busy_shown}
+          notifyInvitations={me.notify_invitations}
           onChange={onChange}
         />
 

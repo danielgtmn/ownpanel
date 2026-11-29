@@ -30,17 +30,25 @@ describe('calendars and contacts', () => {
     ])
     expect(calendarRows({ ...client, dav_url: undefined }, 'anna@example.com', false)).toEqual([])
     expect(calendarRows(client, 'anna@example.com', true)[2].value).toBe('An app password')
-    const html = renderToStaticMarkup(withQuery(<CalendarsSection client={client} address="anna@example.com" appPasswordsOnly={false} freeBusyShown onChange={noop} />))
+    const html = renderToStaticMarkup(withQuery(<CalendarsSection client={client} address="anna@example.com" appPasswordsOnly={false} freeBusyShown notifyInvitations onChange={noop} />))
     expect(html).toContain('Calendars and contacts')
     expect(html).toContain('https://mail.example.com/dav/')
     expect(html).not.toMatch(/CalDAV|CardDAV|WebDAV|vCard|iCalendar|free\/busy/i)
     expect(html).toContain('Others in my organisation can see when I’m busy')
     expect(html).toMatch(/role="switch"[^>]*aria-checked="true"/)
     const off = renderToStaticMarkup(
-      withQuery(<CalendarsSection client={client} address="anna@example.com" appPasswordsOnly={false} freeBusyShown={false} onChange={noop} />),
+      withQuery(<CalendarsSection client={client} address="anna@example.com" appPasswordsOnly={false} freeBusyShown={false} notifyInvitations={false} onChange={noop} />),
     )
     expect(off).toMatch(/role="switch"[^>]*aria-checked="false"/)
-    expect(renderToStaticMarkup(withQuery(<CalendarsSection client={{ ...client, dav_url: undefined }} address="a@b.c" appPasswordsOnly={false} freeBusyShown onChange={noop} />))).toBe('')
+    // The mail about invitations: on by default, its own switch.
+    expect(html).toContain('Tell me by mail about invitations from my organisation')
+    expect(html.match(/role="switch"[^>]*aria-checked="true"/g)).toHaveLength(2)
+    expect(off.match(/role="switch"[^>]*aria-checked="false"/g)).toHaveLength(2)
+    const mixed = renderToStaticMarkup(
+      withQuery(<CalendarsSection client={client} address="anna@example.com" appPasswordsOnly={false} freeBusyShown notifyInvitations={false} onChange={noop} />),
+    )
+    expect(mixed.match(/aria-checked="(true|false)"/g)).toEqual(['aria-checked="true"', 'aria-checked="false"'])
+    expect(renderToStaticMarkup(withQuery(<CalendarsSection client={{ ...client, dav_url: undefined }} address="a@b.c" appPasswordsOnly={false} freeBusyShown notifyInvitations onChange={noop} />))).toBe('')
   })
 
   it('lists the calendars and address books once they are loaded', () => {
@@ -62,7 +70,7 @@ describe('calendars and contacts', () => {
     }
     queries.setQueryData(collectionsKey, loaded)
     const html = renderToStaticMarkup(
-      withQuery(<CalendarsSection client={client} address="anna@example.com" appPasswordsOnly={false} freeBusyShown onChange={noop} />, queries),
+      withQuery(<CalendarsSection client={client} address="anna@example.com" appPasswordsOnly={false} freeBusyShown notifyInvitations onChange={noop} />, queries),
     )
     expect(html).toContain('Home')
     expect(html).toContain('2 entries · Only you')
@@ -90,7 +98,7 @@ describe('calendars and contacts', () => {
     ]
     queries.setQueryData(receivedCollectionsKey, received)
     const html = renderToStaticMarkup(
-      withQuery(<CalendarsSection client={client} address="anna@example.com" appPasswordsOnly={false} freeBusyShown onChange={noop} />, queries),
+      withQuery(<CalendarsSection client={client} address="anna@example.com" appPasswordsOnly={false} freeBusyShown notifyInvitations onChange={noop} />, queries),
     )
     expect(html).toContain('Shared with you')
     expect(html).toContain('Holidays (Ben)')
