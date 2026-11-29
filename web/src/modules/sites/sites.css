@@ -681,3 +681,33 @@
   outline: 2px solid var(--ui-ring);
   outline-offset: 2px;
 }
+
+.app-facts {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.app-fact {
+  display: grid;
+  grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
+.app-fact dt {
+  color: var(--ui-muted-foreground);
+  overflow-wrap: anywhere;
+}
+
+.app-fact dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 40rem) {
+  .app-fact {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.125rem;
+  }
+}

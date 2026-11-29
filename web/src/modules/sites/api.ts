@@ -1,4 +1,5 @@
 import { request } from '../../shared/api/index.ts'
+import type { BuildVariableInput } from './builds.ts'
 import type { AppSettings, BackupVersion, BackupVersions, Publication, Site } from './types.ts'
 
 const sitePath = (name: string) => `/sites/${encodeURIComponent(name)}`
@@ -20,8 +21,13 @@ export function createAppSite(name: string, domains: string[], app: AppSettings)
   return request<Site>(sitePath(name), { method: 'PUT', body: { domains, kind: 'app', app } })
 }
 
-export function saveAppSettings(name: string, app: AppSettings): Promise<Site> {
+export function saveAppSettings(name: string, app: Omit<AppSettings, 'variables'>): Promise<Site> {
   return request<Site>(`${sitePath(name)}/app/settings`, { method: 'PUT', body: app })
+}
+
+/** Replaces what a running app gets as its environment; a variable without a value keeps the one it has. */
+export function saveAppVariables(name: string, variables: BuildVariableInput[]): Promise<Site> {
+  return request<Site>(`${sitePath(name)}/app/variables`, { method: 'PUT', body: { variables } })
 }
 
 /** Whether sites that run as an app can be created on this server. */

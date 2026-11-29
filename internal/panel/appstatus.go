@@ -50,7 +50,11 @@ const (
 
 // AppVersion is the state of one version of a site's app.
 type AppVersion struct {
+	// Version is the name the service runs it under: the version's id, or
+	// "<id>-s<n>" for the live version started again with new settings
+	// (#144); Release is the version's id.
 	Version string `json:"version"`
+	Release string `json:"release"`
 	// Live: the version visitors get (the site's live release).
 	Live bool `json:"live"`
 	// State is one of running, starting, restarting (it ended without being
@@ -168,19 +172,26 @@ func (s *Service) appVersions(ctx context.Context, site string) ([]AppVersion, b
 		slog.Warn("listing the apps", "err", err)
 		return nil, false
 	}
-	out := s.appViews(list)[site]
+	out := s.appViews(ctx, list)[site]
 	return out, len(out) > 0
 }
 
 // appViews groups instances by app, each app's live version first, then
 // the newest.
-func (s *Service) appViews(list []apps.Instance) map[string][]AppVersion {
+func (s *Service) appViews(ctx context.Context, list []apps.Instance) map[string][]AppVersion {
 	out := map[string][]AppVersion{}
+	var names []string
+	for _, in := range list {
+		if apps.ValidApp(in.App) && !slices.Contains(names, in.App) {
+			names = append(names, in.App)
+		}
+	}
+	live := s.appLiveInstances(ctx, names)
 	for _, in := range list {
 		if !apps.ValidApp(in.App) || !apps.ValidVersion(in.Version) {
 			continue
 		}
-		out[in.App] = append(out[in.App], s.appView(in))
+		out[in.App] = append(out[in.App], s.appView(in, live[in.App]))
 	}
 	for app, vs := range out {
 		slices.SortFunc(vs, func(a, b AppVersion) int {
@@ -197,10 +208,13 @@ func (s *Service) appViews(list []apps.Instance) map[string][]AppVersion {
 	return out
 }
 
-func (s *Service) appView(in apps.Instance) AppVersion {
+// appView is the view of an instance; live is the name the live version
+// runs under.
+func (s *Service) appView(in apps.Instance, live string) AppVersion {
 	v := AppVersion{
 		Version: in.Version,
-		Live:    in.Version == s.deploys.Current(in.App),
+		Release: appReleaseOf(in.Version),
+		Live:    live != "" && in.Version == live,
 		State:   in.State,
 		Since:   cleanStamp(in.Since), StartedAt: cleanStamp(in.StartedAt), RetryAt: cleanStamp(in.RetryAt),
 		Stopped:  in.Desired == apps.DesiredStopped,
@@ -265,6 +279,12 @@ func (s *Service) appVersion(ctx context.Context, a Actor, name, version string)
 			return app, v, nil
 		}
 	}
+	// The live version by its id, when it runs under another name.
+	for _, v := range app.Versions {
+		if v.Live && v.Release == version {
+			return app, v, nil
+		}
+	}
 	return SiteApp{}, AppVersion{}, errorf(NotFound, "version not found: the app of this site has no version %s", version)
 }
 
@@ -294,23 +314,38 @@ func (s *Service) RestartApp(ctx context.Context, a Actor, name, version string)
 	if st, err := s.apps.Status(ctx); err != nil || !st.Available {
 		return AppVersion{}, errorf(Unavailable, "apps cannot be started on this server right now; the app was left as it is")
 	}
-	if !v.Stopped {
-		if _, err := c.Stop(ctx, app.Site, v.Version); err != nil {
-			return AppVersion{}, appError(err)
+	var in apps.Instance
+	stopped := false
+	if live, ok, lerr := s.liveAppSpec(ctx, app.Site); v.Live && ok {
+		// The live version of an app site starts with the settings stored
+		// now (#144): they may have changed while it was stopped. They are
+		// read before anything is stopped.
+		if lerr != nil {
+			return AppVersion{}, lerr
 		}
-		s.record(ctx, a, "app.stop", app.Site, v.Version)
+		in, stopped, err = s.restartLive(ctx, a, app.Site, v, live)
+	} else {
+		if !v.Stopped {
+			if _, err := c.Stop(ctx, app.Site, v.Version); err != nil {
+				return AppVersion{}, appError(err)
+			}
+			s.record(ctx, a, "app.stop", app.Site, v.Version)
+			stopped = true
+		}
+		if in, err = c.Start(ctx, app.Site, v.Version); err != nil {
+			err = appError(err)
+		}
 	}
-	in, err := c.Start(ctx, app.Site, v.Version)
 	if err != nil {
-		if v.Stopped {
-			return AppVersion{}, appError(err)
+		if !stopped {
+			return AppVersion{}, err
 		}
-		return AppVersion{}, errorf(KindOf(appError(err)), "the app was stopped but could not be started again: %v", appError(err))
+		return AppVersion{}, errorf(KindOf(err), "the app was stopped but could not be started again: %s", errorMessage(err))
 	}
 	s.record(ctx, a, "app.start", app.Site, v.Version)
 	s.appStartedByHand(app.Site, v.Version, in.Upstream)
 	s.appRouteChanged(ctx)
-	return s.appView(in), nil
+	return s.appView(in, s.liveInstanceOrEmpty(ctx, app.Site)), nil
 }
 
 // StopApp stops a version of a site's app ("" for the live one); it stays
@@ -333,7 +368,7 @@ func (s *Service) StopApp(ctx context.Context, a Actor, name, version string) (A
 	}
 	s.record(ctx, a, "app.stop", app.Site, v.Version)
 	s.appRouteChanged(ctx)
-	return s.appView(in), nil
+	return s.appView(in, s.liveInstanceOrEmpty(ctx, app.Site)), nil
 }
 
 // AppLogLine is one line of what an app printed.
@@ -486,7 +521,7 @@ func (s *Service) AppsOverview(ctx context.Context, a Actor) ([]AppOverview, err
 	if err != nil {
 		return nil, err
 	}
-	for app, vs := range s.appViews(list) {
+	for app, vs := range s.appViews(ctx, list) {
 		site, known := sites[app]
 		out = append(out, AppOverview{Site: app, Owner: site.Owner, Known: known, Versions: vs})
 	}

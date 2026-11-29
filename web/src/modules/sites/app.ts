@@ -19,7 +19,10 @@ export type AppUsage = {
 }
 
 export type AppVersion = {
+  /** The name it runs under: the version, or the version started again after its settings changed. */
   version: string
+  /** The version it runs. Older panels don't send it. */
+  release?: string
   live: boolean
   state: string
   since?: string
@@ -278,4 +281,10 @@ export function parseLogEvent(data: string): AppLogLine | null {
     // not one
   }
   return null
+}
+
+/** The version a running copy belongs to, for people. */
+export function versionLabel(v: Pick<AppVersion, 'version' | 'release'>): string {
+  if (v.release && v.release !== v.version) return `Version ${v.release}, with its earlier settings`
+  return `Version ${v.release || v.version}`
 }

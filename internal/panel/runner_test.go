@@ -402,6 +402,15 @@ func TestBuildSettings(t *testing.T) {
 	if len(full.Env) != 1 || full.Env[0].Value != buildSecret || full.Image != "node-24" {
 		t.Fatalf("kept: %v", full)
 	}
+	// A secret cannot be made plain without its value: that would show
+	// the stored one.
+	if _, err := b.svc.SetSiteBuildSettings(ctx, bobSess, "bobsite", SiteBuildSettingsInput{Command: "npm run build", Output: "dist",
+		Variables: []BuildVariableInput{{Name: "API_KEY"}}}); KindOf(err) != Invalid || strings.Contains(err.Error(), buildSecret) {
+		t.Fatalf("secret made plain without a value: %v", err)
+	}
+	if got, _ := b.svc.GetSiteBuildSettings(ctx, bobSess, "bobsite"); strings.Contains(asJSON(t, got), buildSecret) {
+		t.Fatal("secret shown after making it plain")
+	}
 	// Refusals; none repeats a value.
 	for name, in := range map[string]SiteBuildSettingsInput{
 		"new variable without value": {Output: "dist", Variables: []BuildVariableInput{{Name: "NEW"}}},

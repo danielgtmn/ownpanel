@@ -206,6 +206,10 @@ func (s *Service) SetSiteBuildSettings(ctx context.Context, a Actor, site string
 		switch {
 		case v.Value != nil:
 			ev.Value = *v.Value
+		case old[v.Name].Secret && !v.Secret:
+			// Keeping a secret's value while making it plain would show
+			// it: a plain variable needs its value sent.
+			return SiteBuildSettings{}, errorf(Invalid, "enter a value for %s to make it a variable that is not secret", v.Name)
 		case old[v.Name].Name != "":
 			ev.Value = old[v.Name].Value
 		default:

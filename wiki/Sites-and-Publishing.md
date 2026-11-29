@@ -142,8 +142,15 @@ A site can be an **app** instead of files: a server program (for example an Astr
 - **Settings** (on the site page under **Starting new versions**, `PUT /api/sites/{name}/app/settings`, MCP `set_site_app_settings`):
   - **Address to check** (`health_path`, default `/`): the page a new version must answer (any answer from 200 to 399) before it goes live.
   - **Seconds to wait** (`health_timeout_seconds`, default 60, 5 to 600): how long a new version may take to answer.
+  - **Port** (`port`): the port the app listens on; the app also gets it as `PORT`. Empty: the port its image declares (`EXPOSE`, the first one), or 8080 (the presets listen on `PORT`, 8080 unless set).
   - **Kind of app** (`preset`): Astro or Next.js for a source without a `Dockerfile`; empty to recognise it.
-- **The app listens** on the port its image declares (`EXPOSE`, the first one), or 8080 (the presets set `PORT=8080`).
+- **Variables of the running app** (on the site page, `PUT /api/sites/{name}/app/variables`, MCP `set_site_app_variables`): values the app reads while it runs, such as keys of other services or the address mail is sent from. They are not the build's variables (those reach only the build). A variable without a value keeps the value it has, except a secret one that is made plain: that needs its value again, so a stored secret is never shown. A variable can be **secret**: its value is stored encrypted with the server's key, never shown again (only its name), never written to the activity log or an error, and hidden as `***` in the app's output. Names the server sets for every app cannot be used (`PORT`, `HOSTNAME`, `HOME`, `PATH`, `LD_…`, `OWNPANEL_…`); at most 50 variables, each one line of up to 32 KB.
+
+### Changing what a running app gets
+
+A new port or new variables restart the live version **without downtime**, the same way a new version goes live: the live version's image starts a second time with the new settings next to the one that runs, and visitors move over once it answers on the address to check; the old one finishes its requests and stops 10 seconds later. If it does not answer in time (for example because a variable is wrong), nothing changes: the old settings stay, the app keeps running with them, and the answer says why. A change of the address to check, the seconds to wait or the kind of app restarts nothing. An app stopped on purpose stays stopped and starts with the new settings when it is started again; without a live version the settings are used by the first one that goes live. Previews of other versions run with the settings saved when they start.
+
+If the stored variables cannot be read any more (the server's secret key was replaced, see [[Backup and Restore|Backup-and-Restore]]), the live app keeps running as it is, and the site page says so. Until all variables are entered again, new versions do not go live, going back and previews are refused, and other settings cannot be changed; the port is kept. Entering them again starts the app next to the running one as above.
 
 ### Going live without downtime
 

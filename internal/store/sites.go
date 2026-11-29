@@ -94,16 +94,16 @@ func querySites(ctx context.Context, r repos, where ablage.Cond) ([]Site, error)
 // CreateSite adds a site owned by ownerID ("" for nobody). Domains are
 // normalized and must not belong to another site.
 func (s *Store) CreateSite(ctx context.Context, name string, domains []string, ownerID string) (Site, error) {
-	return s.createSite(ctx, name, domains, ownerID, nil)
+	return s.createSite(ctx, name, domains, ownerID, nil, 0)
 }
 
-// CreateAppSite adds a site that runs as an app (#143), with its settings,
-// like CreateSite.
-func (s *Store) CreateAppSite(ctx context.Context, name string, domains []string, ownerID string, app SiteApp) (Site, error) {
-	return s.createSite(ctx, name, domains, ownerID, &app)
+// CreateAppSite adds a site that runs as an app (#143), with its settings
+// and the port it listens on (0: its image's, #144), like CreateSite.
+func (s *Store) CreateAppSite(ctx context.Context, name string, domains []string, ownerID string, app SiteApp, port int) (Site, error) {
+	return s.createSite(ctx, name, domains, ownerID, &app, port)
 }
 
-func (s *Store) createSite(ctx context.Context, name string, domains []string, ownerID string, app *SiteApp) (Site, error) {
+func (s *Store) createSite(ctx context.Context, name string, domains []string, ownerID string, app *SiteApp, port int) (Site, error) {
 	if err := ValidateName(name); err != nil {
 		return Site{}, err
 	}
@@ -130,6 +130,13 @@ func (s *Store) createSite(ctx context.Context, name string, domains []string, o
 			if err := r.siteApps.Create(ctx, &siteAppRow{SiteName: name, HealthPath: app.HealthPath,
 				HealthTimeoutSeconds: app.HealthTimeoutSeconds, Preset: app.Preset, UpdatedAt: s.now()}); err != nil {
 				return err
+			}
+			if port != 0 {
+				if err := s.putAppEnv(ctx, r, name, func(row *appEnvRow) {
+					row.Port, row.UpdatedBy, row.UpdatedAt = port, optional(ownerID), s.now()
+				}); err != nil {
+					return err
+				}
 			}
 		}
 		site, err = siteIn(ctx, r, name)

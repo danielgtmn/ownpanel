@@ -6,6 +6,19 @@ export type AppSettings = {
   health_timeout_seconds: number
   /** How a source without its own recipe is built: "", "astro" or "nextjs". */
   preset: string
+  /** The port the app listens on; 0 or missing: the one the app declares. */
+  port?: number
+  /** What the running app gets as its environment. Only in answers; secret values are never sent. */
+  variables?: AppVariable[]
+  /** The stored variables can't be read (the server's key changed): they must be entered again. */
+  variables_unreadable?: boolean
+}
+
+/** A variable of a running app as shown: secret ones come without their value. */
+export type AppVariable = {
+  name: string
+  value?: string
+  secret: boolean
 }
 
 /** The state of a version of an app. */
