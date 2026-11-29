@@ -173,7 +173,7 @@ systemctl status ownpanel-build-setup ownpanel-build
 
 ## Running apps
 
-Sites will be able to run a program of their own that keeps running and answers requests, such as a Node.js server ([#32](https://github.com/danielgtmn/ownpanel/issues/32)). The installer sets up the service that runs them; how it keeps apps away from the panel, from each other and from the server is described in [[Security|Security#apps]]. Sites that run as an app come in a later version (#143); until then the panel only shows, under **Settings → Running apps**, whether this server can run them.
+Sites can run a program of their own that keeps running and answers requests, such as a Node.js server ([[Sites that run as an app|Sites-and-Publishing#sites-that-run-as-an-app]]). The installer sets up the service that runs them; how it keeps apps away from the panel, from each other and from the server is described in [[Security|Security#apps]]. **Settings → Running apps** shows whether this server can run them; creating a site offers an app only when it can.
 
 - It needs what builds need (the same packages, Podman 4.3 or newer, control groups version 2, user namespaces, loop devices). Where these are missing, the panel is installed as usual and apps are reported as unavailable, with the reason.
 - It creates the user `ownpanel-apps` with 200 ranges of 65536 subordinate ids (one per app, after every range already in use), and `/etc/ownpanel/apps.env`: up to 20 apps with 128 MB of disk space each, the rest of the disk for their images, and the ports 20000–20999 on 127.0.0.1.
