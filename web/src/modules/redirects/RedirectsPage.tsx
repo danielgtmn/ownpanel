@@ -61,7 +61,7 @@ export function RedirectsPage() {
     mutationFn: ({ id, input }: { id: string | null; input: RedirectInput }) =>
       id ? updateRedirect(id, input) : createRedirect(input),
   })
-  const removeRedirect = useMutation({ mutationFn: deleteRedirect, meta: { errorToast: true } })
+  const removeRedirect = useMutation({ mutationFn: deleteRedirect, meta: { errorToast: true, notAppliedWarning: true } })
 
   async function save(input: RedirectInput) {
     const existing = dialog.existing

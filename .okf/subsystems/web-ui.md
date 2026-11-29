@@ -63,8 +63,10 @@ target, slow to list). Polling uses `refetchInterval`. Changes go through `useMu
 (`gcTime: 0` by default), since their variables and answers can hold secrets, and signing out
 passes `changesNoData` so nothing loads again just before the session ends.
 Failures of changes started from a button or a confirmation are shown as a
-toast by the mutation cache (`meta.errorToast`, `shared/query/failures.ts`;
-502 as a warning); changes in a form show the failure at the fields instead,
+toast by the mutation cache (`meta.errorToast`, `shared/query/failures.ts`).
+The server answers 502 both for "saved, but the web server not updated" and
+for an outside service that failed (nothing saved), so only changes marked
+`notAppliedWarning` show a 502 as a warning; changes in a form show the failure at the fields instead,
 so a toast never repeats a form error. Loads that fail show `ErrorState` in
 place. Keys are arrays that
 start with the area (`['sites', name, 'runs']`); one key always goes with the

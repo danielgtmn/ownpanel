@@ -35,11 +35,11 @@ export function MailboxAppPasswords({
   const [switching, setSwitching] = useState(false)
   const revokeApp = useMutation({
     mutationFn: ({ id, appId }: { id: string; appId: string }) => revokeAppPassword(id, appId),
-    meta: { errorToast: true },
+    meta: { errorToast: true, notAppliedWarning: true },
   })
   const onlyAppPasswords = useMutation({
     mutationFn: ({ id, only }: { id: string; only: boolean }) => updateMailbox(id, { app_passwords_only: only }),
-    meta: { errorToast: true },
+    meta: { errorToast: true, notAppliedWarning: true },
   })
   const list = apps.status === 'success' ? apps.data : []
 

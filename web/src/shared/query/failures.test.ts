@@ -10,11 +10,11 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-async function fail(error: unknown, errorToast?: ErrorToast) {
+async function fail(error: unknown, errorToast?: ErrorToast, notAppliedWarning?: boolean) {
   const client = createTestQueryClient()
   const mutation = client.getMutationCache().build(client, {
     mutationFn: () => Promise.reject(error),
-    meta: errorToast ? { errorToast } : undefined,
+    meta: errorToast ? { errorToast, notAppliedWarning } : undefined,
   })
   return wentThrough(mutation.execute(undefined))
 }
@@ -25,10 +25,16 @@ describe('failed changes', () => {
     expect(toast.error).toHaveBeenCalledWith('That name is taken.')
   })
 
-  it('show "saved, but not applied" as a warning', async () => {
-    await fail(new ApiError(502, 'Saved, but the web server was not updated.'), true)
+  it('show "saved, but not applied" as a warning for changes the panel saves first', async () => {
+    await fail(new ApiError(502, 'Saved, but the web server was not updated.'), true, true)
     expect(toast.warning).toHaveBeenCalledWith('Saved, but the web server was not updated.')
     expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('show a 502 of other changes as an error (an outside service failed, nothing changed)', async () => {
+    await fail(new ApiError(502, "The DNS provider couldn't be reached."), true)
+    expect(toast.error).toHaveBeenCalledWith("The DNS provider couldn't be reached.")
+    expect(toast.warning).not.toHaveBeenCalled()
   })
 
   it('use a message of their own, or the server\'s when it gives none', async () => {
