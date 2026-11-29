@@ -14,4 +14,4 @@ export {
   useRoute,
   type Route,
 } from './routing.ts'
-export { addDomainHref, connectAccountHref, newMailHref, newRedirectHref, newSiteHref, prefilledDomain } from './prefill.ts'
+export { addDomainHref, connectAccountHref, mailSettingsHref, newMailHref, newRedirectHref, newSiteHref, prefilledDomain } from './prefill.ts'

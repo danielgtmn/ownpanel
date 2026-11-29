@@ -14,9 +14,10 @@ import { Radio, RadioGroup, RadioIndicator } from '@ui-sdk/react/radio'
 import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
 import { Textarea } from '@ui-sdk/react/textarea'
 import { toast } from '@ui-sdk/react/toast'
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { errorMessage, isNotFound } from '../../shared/api/index.ts'
 import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
+import { clearQuery, useSearchParams } from '../../shared/routing/index.ts'
 import {
   announceSaved,
   LOCKED_NOTE,
@@ -25,8 +26,8 @@ import {
   validateEmail,
   type PanelSettings,
 } from '../../shared/settings/index.ts'
-import { FormDialog, Section, StatusBadge } from '../../shared/ui/index.ts'
-import { getMailHealth, healthLine, setUpMailHostSPF, validateMailHost } from './mailHealth.ts'
+import { FormDialog, scrollToSection, Section, StatusBadge } from '../../shared/ui/index.ts'
+import { getMailHealth, healthLine, mailInstalled, pointMailHost, setUpMailHostSPF, validateMailHost } from './mailHealth.ts'
 import {
   JUNK_MAX,
   JUNK_MIN,
@@ -44,6 +45,8 @@ type FormProps = { settings: PanelSettings; onSaved: (settings: PanelSettings) =
 type DialogFormProps = FormProps & { onDone: () => void }
 
 const HOST_LABEL = 'Name of the mail server'
+// mailSettingsHref() scrolls to the section with this id.
+const SECTION_ID = 'settings-mail'
 
 function MailHostForm({ settings, onSaved, onDone }: DialogFormProps) {
   const [draft, setDraft] = useState(settings.mail_host)
@@ -213,7 +216,7 @@ function SpamChecksForm({ settings, onSaved, onDone }: DialogFormProps) {
             </Radio>
             <div className="choice-text">
               <FieldLabel>Use the recommended list</FieldLabel>
-              <FieldDescription>The list most mail servers use, zen.spamhaus.org.</FieldDescription>
+              <FieldDescription>The list most mail servers use.</FieldDescription>
             </div>
           </Field>
           <Field>
@@ -306,13 +309,32 @@ function SpamChecksForm({ settings, onSaved, onDone }: DialogFormProps) {
   )
 }
 
-function MailHealthList({ version }: { version: string }) {
+function NotInstalled() {
+  return (
+    <p className="notice" role="status">
+      E-mail isn't installed on this server. Installing or updating ownpanel on the server sets it up.
+    </p>
+  )
+}
+
+export function MailHealthList({ version }: { version: string }) {
+  const installed = useQuery({ queryKey: ['settings', 'mail-installed'], queryFn: mailInstalled })
   // Looks up the mail server's DNS records: changes don't wait for it.
-  const health = useQuery({ queryKey: ['settings', 'mail-health', version], queryFn: getMailHealth, meta: { slow: true } })
+  const health = useQuery({
+    queryKey: ['settings', 'mail-health', version],
+    queryFn: getMailHealth,
+    meta: { slow: true },
+    enabled: installed.data === true,
+  })
   const addSPF = useMutation({ mutationFn: setUpMailHostSPF, meta: { errorToast: true } })
-  if (health.status === 'pending') return <p className="muted">Checking the mail server…</p>
+  const addAddress = useMutation({ mutationFn: pointMailHost, meta: { errorToast: true } })
+  if (installed.data === false || (installed.status === 'error' && isNotFound(installed.error))) return <NotInstalled />
+  if (installed.status === 'error') {
+    return <p className="muted">Couldn't check the mail server. {errorMessage(installed.error)}</p>
+  }
+  if (installed.status === 'pending' || health.status === 'pending') return <p className="muted">Checking the mail server…</p>
   if (health.status === 'error') {
-    if (isNotFound(health.error)) return null
+    if (isNotFound(health.error)) return <NotInstalled />
     return <p className="muted">Couldn't check the mail server. {errorMessage(health.error)}</p>
   }
   const host = health.data.mail_host
@@ -320,6 +342,13 @@ function MailHealthList({ version }: { version: string }) {
   async function addHostRecord() {
     if (await wentThrough(addSPF.mutateAsync())) toast.success(`The record for ${host} was added. It can take a while until other servers see it.`)
     // Keep the button busy until the new state shows.
+    await health.refetch()
+  }
+
+  async function addHostAddress() {
+    if (await wentThrough(addAddress.mutateAsync())) {
+      toast.success(`${host} now points to this server. It can take a while until other servers see it.`)
+    }
     await health.refetch()
   }
 
@@ -349,6 +378,13 @@ function MailHealthList({ version }: { version: string }) {
                   </Button>
                 </div>
               ) : null}
+              {check.id === 'mail_host_dns' && check.can_apply ? (
+                <div>
+                  <Button pendingAnnouncement="Adding" onClick={addHostAddress}>
+                    Add the records
+                  </Button>
+                </div>
+              ) : null}
             </li>
           )
         })}
@@ -359,6 +395,9 @@ function MailHealthList({ version }: { version: string }) {
 
 type RowProps = {
   label: string
+  // Given when the dialog is also opened from outside, like a link to Settings.
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   description: string
   locked?: boolean
   dialog: { title: string; description: string }
@@ -367,8 +406,10 @@ type RowProps = {
 }
 
 /** One setting: its current value on the page, changed in a dialog. */
-function SettingRow({ label, description, locked, dialog, children, form }: RowProps) {
-  const [open, setOpen] = useState(false)
+function SettingRow({ label, description, locked, dialog, children, form, ...control }: RowProps) {
+  const [ownOpen, setOwnOpen] = useState(false)
+  const open = control.open ?? ownOpen
+  const setOpen = control.onOpenChange ?? setOwnOpen
   return (
     <li className="mail-setting">
       <div className="mail-setting-main">
@@ -389,8 +430,23 @@ function SettingRow({ label, description, locked, dialog, children, form }: RowP
 }
 
 export function MailSection({ settings, onSaved }: FormProps) {
+  const wanted = useSearchParams().get('mail')
+  const [nameOpen, setNameOpen] = useState(false)
+  // A link from an e-mail page: show this section and, when it asks for the name, open its dialog.
+  const [seen, setSeen] = useState<string | null>(null)
+  if (wanted !== seen) {
+    setSeen(wanted)
+    if (wanted === 'name' && !settings.mail_host_locked) setNameOpen(true)
+  }
+  useEffect(() => {
+    if (!wanted) return
+    scrollToSection(SECTION_ID)
+    clearQuery()
+  }, [wanted])
+
   return (
     <Section
+      id={SECTION_ID}
       title="E-mail"
       description="The mail server that receives and sends the mail of the domains with e-mail turned on."
     >
@@ -400,6 +456,8 @@ export function MailSection({ settings, onSaved }: FormProps) {
             label={HOST_LABEL}
             description="Mail programs connect to this name, and the mail records of your domains point to it."
             locked={settings.mail_host_locked}
+            open={nameOpen}
+            onOpenChange={setNameOpen}
             dialog={{
               title: HOST_LABEL,
               description: 'Mail programs connect to this name, and the mail records of your domains point to it.',

@@ -28,6 +28,11 @@ export function addDomainHref(domain?: string): string {
   return hrefWithQuery(['dns'], domain ? { add: '1', domain } : { add: '1' })
 }
 
+// Opens Settings at the E-mail section; with name, also the dialog that names the mail server.
+export function mailSettingsHref(options: { name?: boolean } = {}): string {
+  return hrefWithQuery(['settings'], { mail: options.name ? 'name' : '1' })
+}
+
 // Opens the dialog that connects an account at a DNS provider.
 export function connectAccountHref(): string {
   return hrefWithQuery(['settings'], { connect: '1' })

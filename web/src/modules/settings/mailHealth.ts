@@ -9,7 +9,7 @@ export type HealthCheck = {
   found: string[]
   expected: string[]
   detail: string
-  // Only for mail_host_spf: the panel can add the record through your DNS account.
+  // Only for mail_host_dns and mail_host_spf: the panel can add the records through your DNS account.
   can_apply?: boolean
 }
 
@@ -30,6 +30,15 @@ export async function getMailHealth(): Promise<MailHealth> {
 }
 
 export const setUpMailHostSPF = () => request<unknown>('/mail/host-spf', { method: 'POST' })
+
+// Points the mail server's name at this server through the admin's DNS account.
+export const pointMailHost = () => request<unknown>('/mail/host-address', { method: 'POST' })
+
+// Whether the mail service is part of this server at all.
+export async function mailInstalled(): Promise<boolean> {
+  const status = await request<{ service_set_up?: boolean }>('/mail/status')
+  return status.service_set_up ?? false
+}
 
 // ownDetail: the hint already says what the server's detail says, in plainer words.
 export type HealthLine = {

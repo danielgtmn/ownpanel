@@ -71,9 +71,9 @@ export function MailDomainsList() {
               return (
                 <li className="record-row" key={mail.domain}>
                   <div className="record-main">
-                    <h2 className="record-title">
+                    <h3 className="record-title">
                       <a href={hrefFor('mail', mail.domain)}>{mail.domain}</a>
-                    </h2>
+                    </h3>
                     <ul className="record-facts">
                       <li>{plural(mail.mailboxes, 'mailbox', 'mailboxes')}</li>
                       <li>{plural(mail.aliases, 'forwarding address', 'forwarding addresses')}</li>
@@ -94,6 +94,7 @@ export function MailDomainsList() {
           if (!next) clearQuery()
         }}
         initialDomain={prefilled}
+        isAdmin={isAdmin}
         onSubmit={enable}
       />
     </>

@@ -16,6 +16,7 @@ import {
   validateOrganisationName,
   changesToConfirm,
   clientRows,
+  mailDomainChoices,
   domainState,
   formatBytes,
   limitsChange,
@@ -136,10 +137,38 @@ describe('settings for mail programs', () => {
       smtp_starttls_port: 587,
       user_name_is_address: true,
     })
-    expect(rows[0]).toEqual({ label: 'Server (incoming and outgoing)', value: 'mail.example.com', copy: true })
+    expect(rows[0]).toEqual({ label: 'Server (incoming and outgoing)', value: 'mail.example.com', copy: 'the server name' })
     expect(rows.map((row) => row.value)).toContain('Port 993, SSL/TLS')
     expect(rows.map((row) => row.value)).toContain('Port 465, SSL/TLS, or port 587, STARTTLS')
     expect(rows.map((row) => row.value)).toContain('The full e-mail address')
+  })
+
+  it('names what each Copy button copies, and the user name for one mailbox', () => {
+    const client = {
+      server: 'mail.example.com',
+      imap_port: 993,
+      smtp_port: 465,
+      smtp_starttls_port: 587,
+      user_name_is_address: true,
+      dav_url: 'https://mail.example.com/dav/',
+    }
+    const copies = clientRows(client).filter((row) => row.copy).map((row) => row.copy)
+    expect(new Set(copies).size).toBe(copies.length)
+    const user = clientRows(client, 'info@example.com').find((row) => row.label === 'User name')
+    expect(user).toEqual({ label: 'User name', value: 'info@example.com', copy: 'the user name' })
+  })
+})
+
+describe('domains e-mail can be turned on for', () => {
+  it('offers sites, redirects and zones once, without those that have e-mail', () => {
+    expect(
+      mailDomainChoices({
+        sites: ['www.example.com', 'example.com', 'Shop.Example.com.'],
+        redirects: ['old.example.org', 'www.other.net'],
+        zones: ['example.com', 'example.org'],
+        taken: ['example.org'],
+      }),
+    ).toEqual(['example.com', 'shop.example.com', 'www.other.net', 'old.example.org'])
   })
 })
 
