@@ -38,6 +38,11 @@ export function navigate(...segments: string[]) {
   window.location.hash = hrefFor(...segments)
 }
 
+// Opens an address of the panel, like hrefWithQuery(...) gives, with a history entry.
+export function navigateTo(href: string) {
+  window.location.hash = href
+}
+
 // Drops the query (like ?new) once a page has acted on it, without a new history entry.
 export function clearQuery() {
   const hash = window.location.hash
@@ -64,7 +69,8 @@ function getHash() {
 }
 
 export function useHash(): string {
-  return useSyncExternalStore(subscribe, getHash)
+  // No address when rendered outside a browser (tests render to markup).
+  return useSyncExternalStore(subscribe, getHash, () => '')
 }
 
 export function usePathSegments(): string[] {

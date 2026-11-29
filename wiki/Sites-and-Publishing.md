@@ -29,6 +29,30 @@ Changing domains replaces the whole list: domains not listed stop being served.
 
 For HTTPS the domain must point at the server so a certificate can be issued. With `-tls acme` certificates are requested automatically; HTTP requests are redirected to HTTPS. See [[DNS|DNS]] for checking and fixing where a domain points.
 
+### The site page
+
+The **Sites** list shows one row per site: whether visitors get it (for an app, whether its live version runs: Live, Stopped, Keeps crashing, …), the main address as a link to open it, the kind (website or app), the owner (for administrators) and when the live version was published.
+
+A site's page starts with an **overview**: its status, the main address as a link, the live version, where it comes from (files you upload, or the repository and branch), its kind and owner. For an app it also shows the state of the running program with **Start**, **Restart** and **Stop**. Next to the name is the one action that fits the site:
+
+| Site | Action | More |
+|---|---|---|
+| Website without a repository | **Upload files** (a dialog) | |
+| Website with a repository and build settings | **Build now** | **Upload files** |
+| Website with a repository, not set up yet | **Set up the build** | **Upload files** |
+| App without a source | **Link the source** | |
+| App with a source | **Build now** | |
+
+A site without a version and without a source shows its first step there: upload files or link a repository; for an app, link the source.
+
+Below are tabs, and the tab is part of the page's address (`#/sites/<name>/domains`), so links and Back work:
+
+- **Versions:** the kept versions, and older versions in backups when backup targets are set up.
+- **Domains:** the domains and where they point, the main address and the site's redirects.
+- **Builds:** the runs of the site (only with a repository, and for apps).
+- **Output:** what the app prints, and its other versions on the server (apps only).
+- **Settings:** the source, the build settings (websites with a repository), how an app starts, its variables and stored data, leaving the site out of backups, and deleting it.
+
 ## Archives
 
 A version is created from an archive:
@@ -111,7 +135,7 @@ curl --fail-with-body -H "Authorization: Bearer $TOKEN" \
 
 ### Building from the linked repository
 
-A site [linked to a repository](#source-repository-and-branch) with **publish on push** on is built on every push to its branch, and whenever someone presses **Build now** in the **Builds** section of the site page. Each is a **run** ([[GitHub|GitHub#what-happens-on-a-push]]):
+A site [linked to a repository](#source-repository-and-branch) with **publish on push** on is built on every push to its branch, and whenever someone presses **Build now** at the top of the site page. Each is a **run** ([[GitHub|GitHub#what-happens-on-a-push]]):
 
 1. The panel downloads the commit from GitHub with a token that may only read that one repository (at most about 1 GB, within 15 minutes).
 2. It builds it with the site's [build settings](#build-settings). A site without a command is published as it is, still through the build environment, so its files get the same checks.
@@ -119,7 +143,7 @@ A site [linked to a repository](#source-repository-and-branch) with **publish on
 
 - **One build per site at a time.** A push while a build runs waits; a newer one replaces it before it starts.
 - **Output:** **Details** of a run shows what the build printed, live while it builds. The panel keeps it with the run (the last 30 runs per site), up to 1 MB; a longer output keeps its beginning and its last 64 KB. Secret values are hidden as `***`.
-- **Cancel** in the Builds section (or in the details) stops a run that waits or builds; the site stays as it is.
+- **Cancel** in the Builds tab (or in the details) stops a run that waits or builds; the site stays as it is.
 - **Who may:** building, cancelling and changing the build settings need the same rights as changing the site (its owner or an administrator, a `write` token, a token limited to sites only for its sites). Seeing runs, their output and the build settings (never secret values) needs the right to see the site. The build runs isolated from the panel and from other sites ([[Security|Security#builds]]), which is what lets owners who are not administrators choose its commands.
 - Without the build environment on the server, runs wait and the site page says so.
 
@@ -139,7 +163,7 @@ A site can be an **app** instead of files: a server program (for example an Astr
 
 - **Creating:** choose **An app** when creating the site (`PUT /api/sites/{name}` with `"kind": "app"`, MCP `create_site` with `kind: "app"`). The choice is offered only when the server can run apps and build their images (`GET /api/apps/offered`), and it cannot be changed later. Existing sites stay sites of files.
 - **Versions come from builds.** Link the site's source ([below](#source-repository-and-branch)); every push (and **Build now**) builds a new version ([how](#apps-images-built-from-the-source)). An app needs no build settings. Uploading files to an app is refused, and versions of apps are not offered from backups (build them again instead).
-- **Settings** (on the site page under **Starting new versions**, `PUT /api/sites/{name}/app/settings`, MCP `set_site_app_settings`):
+- **Settings** (on the site page under **Settings → Starting new versions**, `PUT /api/sites/{name}/app/settings`, MCP `set_site_app_settings`):
   - **Address to check** (`health_path`, default `/`): the page a new version must answer (any answer from 200 to 399) before it goes live.
   - **Seconds to wait** (`health_timeout_seconds`, default 60, 5 to 600): how long a new version may take to answer.
   - **Port** (`port`): the port the app listens on; the app also gets it as `PORT`. Empty: the port its image declares (`EXPOSE`, the first one), or 8080 (the presets listen on `PORT`, 8080 unless set).
@@ -157,7 +181,7 @@ If the stored variables cannot be read any more (the server's secret key was rep
 Every app has one folder for what it saves, **`/data`** inside the app: uploads, a SQLite database, caches. It is the app's, not a version's: a new version, going back, a restart of the app, the panel or the server keep it, and it is deleted only with the site.
 
 - **Both versions use it during a switch.** While a new version starts next to the live one, and for 10 seconds after the switch, two versions of the app run with the same `/data`; a preview of another version uses it too while it runs. Apps must cope with that: open a database so that two processes may use it (SQLite in WAL mode does), and don't keep a lock file forever.
-- **Limit.** The space it may take is limited (shown on the site page under **Stored data** as "12 MB of 1 GB used", with the number of files and folders, `GET /api/sites/{name}/app/data`). A new app gets its share of the room for apps' data on this server (at most 1 GB); administrators change it there (`PUT /api/sites/{name}/app/data` with `{"limit_bytes": n}`, at least 16 MB, never below what the app keeps). When it is full, writing fails in the app ("disk quota exceeded"); nothing else is affected. Files and folders are limited too (one per 16 KB of the limit, at least 1000).
+- **Limit.** The space it may take is limited (shown on the site page under **Settings → Stored data** as "12 MB of 1 GB used", with the number of files and folders, `GET /api/sites/{name}/app/data`). A new app gets its share of the room for apps' data on this server (at most 1 GB); administrators change it there (`PUT /api/sites/{name}/app/data` with `{"limit_bytes": n}`, at least 16 MB, never below what the app keeps). When it is full, writing fails in the app ("disk quota exceeded"); nothing else is affected. Files and folders are limited too (one per 16 KB of the limit, at least 1000).
 - **Who sees it.** Everyone who sees the site sees how much it uses. Nobody but the app can read the files: not the panel, other apps or other users of the server. Files in `/data` cannot be run (`noexec`).
 - **Backups.** It is backed up with the sites, and can be restored on the site page (**Stored data → Restore from a backup**; `GET /api/sites/{name}/app/data/backups`, `POST /api/sites/{name}/app/data/restore` with `{"target", "backup"}`): the app stops for a moment while the data is replaced. See [[Backup and Restore|Backup-and-Restore#the-data-of-apps]].
 
@@ -170,7 +194,7 @@ Making a version of an app live (a new build, **Make live**, or going back):
 3. It answers: the web server sends visitors to it. Requests already under way finish on the old version, which keeps running for 10 more seconds and then stops. Its image is kept, so going back starts it again.
 4. It does not answer in time, or keeps crashing: nothing changes for visitors. The live version keeps serving, and the new one is stopped and marked **Didn't start** with the reason. It can be tried again.
 
-Only one switch runs per site at a time. If the panel restarts while it waits, the new version is marked as not started ("interrupted by a restart") and the live one stays. The panel checks every 15 seconds that the live version of every app runs, and starts it again if the app service lost it; versions that are neither live nor in use as a preview are stopped (their images stay). Someone who stops an app on purpose ([[the App section|Sites-and-Publishing#what-visitors-see]]) keeps it stopped.
+Only one switch runs per site at a time. If the panel restarts while it waits, the new version is marked as not started ("interrupted by a restart") and the live one stays. The panel checks every 15 seconds that the live version of every app runs, and starts it again if the app service lost it; versions that are neither live nor in use as a preview are stopped (their images stay). Someone who stops an app on purpose (on the [site page](#the-site-page)) keeps it stopped.
 
 ### What visitors of an app see
 
@@ -211,7 +235,7 @@ Going back with no id returns to the last version before the live one that was l
 
 A version that is no longer kept on the server can still be in a backup, when the server makes [[scheduled backups|Backup-and-Restore#scheduled-backups-in-the-panel]]. Whoever may publish to a site may look for them and get one back:
 
-- Web interface: on the site's page, **Older versions in backups** → **Look in backups**. It lists each version that is in a backup but not on the server, newest first, with the newest backup that holds it, its number of files and size. **Restore** gets one back. (The section is only there when backup targets are set up.)
+- Web interface: on the site's page, **Versions → Older versions in backups** → **Look in backups**. It lists each version that is in a backup but not on the server, newest first, with the newest backup that holds it, its number of files and size. **Restore** gets one back. (The section is only there when backup targets are set up.)
 - API: `GET /api/sites/{name}/backup-versions`, then `POST /api/sites/{name}/backup-versions/restore` with `{"target", "backup", "version"}` (see [[API|API#sites]]).
 - MCP: `list_site_versions_in_backups`, then `restore_site_version_from_backup`.
 
@@ -224,7 +248,7 @@ Only the versions published **since the site was created** are offered. A site n
 ### Leaving a site out of backups
 
 A site that is built again from its repository anyway does not need to be
-in backups. On the site's page, **Backups** → **Leave out of backups**
+in backups. On the site's page, **Settings → Backups** → **Leave out of backups**
 leaves its files out of every backup made from now on, so its versions
 cannot be brought back from there; backups made before keep what they
 hold. Switch it off to back it up again from the next backup on. The switch
@@ -261,14 +285,14 @@ A site linked to a GitHub repository builds every pull request against its branc
 - **Pull requests from forks** are built only with **Also from forks** on (off by default), and then without the site's variables and with an empty cache of their own ([[GitHub|GitHub#pull-requests-from-forks]]).
 - Every new commit of the pull request builds a new preview that replaces the previous one: **one preview per pull request**. Its address changes with every build.
 - **Closing or merging** the pull request removes its preview. The live version and the one to go back to are never removed; a preview someone made live stays as a normal version.
-- The versions list marks such versions **Preview of pull request #n**; the Builds section has **Open preview** on the pull request's newest run.
+- The versions list marks such versions **Preview of pull request #n**; the Builds tab has **Open preview** on the pull request's newest run.
 - **The link on the pull request:** with the key for private repositories; for public repositories a link to the run in the panel, where whoever may see the site finds the preview's link ([[GitHub|GitHub#who-sees-the-preview-link]]).
 - A failed build of a pull request changes nothing; its comment on GitHub says that it failed.
 - Without a [domain for previews](#previews), pull requests are still built, but their versions have no address.
 
 ## Source: repository and branch
 
-A site can be linked to a **repository and branch** its code comes from, with **publish on push** on or off, and optionally a **folder** of the repository the site is in. On the site page, the **Source** section shows the repository (with a link to it), the branch, the folder, whether a push publishes, and who linked it; **Link repository** or **Change** opens a dialog to choose the repository, one of its branches and the folder, **Unlink** removes the link.
+A site can be linked to a **repository and branch** its code comes from, with **publish on push** on or off, and optionally a **folder** of the repository the site is in. On the site page, **Settings → Source** shows the repository (with a link to it), the branch, the folder, whether a push publishes, and who linked it; **Link a repository** or **Change** opens a dialog to choose the repository, one of its branches and the folder, **Unlink** removes the link.
 
 A push to the linked branch is recorded as a run of the site and built with the site's [build settings](#build-settings) ([above](#building-from-the-linked-repository)). On a server without the build environment, runs wait: the answers of the API and MCP say so with `"publishing_available": false`, and you publish files as before.
 
@@ -292,7 +316,7 @@ Several sites can come from one repository, each from its own folder, as in a mo
 
 ## Recognised kinds of sites
 
-**Build settings** on the site page (and `GET /api/sites/{name}/build-settings/proposal`, MCP `propose_site_build_settings`) looks at the newest commit of the linked branch, recognises how the site is made and proposes a build command, the folder with the finished site and the build environment, with notes on what to check. A site without saved settings gets the proposal filled in when the dialog opens. The proposal is a starting point you confirm or change; nothing is saved until you do.
+**Set up the build** or **Settings → Build → Change** on the site page (and `GET /api/sites/{name}/build-settings/proposal`, MCP `propose_site_build_settings`) looks at the newest commit of the linked branch, recognises how the site is made and proposes a build command, the folder with the finished site and the build environment, with notes on what to check. A site without saved settings gets the proposal filled in when the dialog opens. The proposal is a starting point you confirm or change; nothing is saved until you do.
 
 | Kind | Recognised by | Proposed folder | Built on this server |
 |---|---|---|---|
@@ -311,7 +335,7 @@ Several sites can come from one repository, each from its own folder, as in a mo
 
 ### Build settings
 
-Each site has its own build settings, kept apart from its link to a repository (unlinking keeps them). Change them in **Build settings** in the Builds section, with `PUT /api/sites/{name}/build-settings` or MCP `set_site_build_settings`. Until they are saved, runs of the site fail and ask for them.
+Each site has its own build settings, kept apart from its link to a repository (unlinking keeps them). Change them on the site page under **Settings → Build** (or **Set up the build** at the top, before the first build), with `PUT /api/sites/{name}/build-settings` or MCP `set_site_build_settings`. Until they are saved, runs of the site fail and ask for them.
 
 - **Variables** are stored encrypted as a whole. Values of **secret** variables are never shown again, in the web interface, the API or MCP: only their names. To keep a stored value, save the variable without a value; to change it, enter a new one. Changes appear in the activity log with the variable names only.
 

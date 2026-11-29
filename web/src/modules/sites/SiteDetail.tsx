@@ -1,7 +1,9 @@
 import { confirm } from '@ui-sdk/react/alert-dialog'
 import { Button } from '@ui-sdk/react/button'
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu'
+import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs'
 import { toast } from '@ui-sdk/react/toast'
-import { useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import {
   errorMessage,
   isNotFound,
@@ -11,33 +13,55 @@ import {
 } from '../../shared/api/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
 import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
-import { hrefFor, navigate } from '../../shared/routing/index.ts'
+import { hrefFor, hrefWithQuery, navigate, navigateTo, replaceHash, useSearchParams } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import {
   ArrowLeftIcon,
   EmptyState,
   ErrorState,
+  ExternalIcon,
   LoadingState,
-  PageHeader,
   Section,
   StatusBadge,
 } from '../../shared/ui/index.ts'
 import { deleteSite, getSite, saveSite } from './api.ts'
-import { AppSection } from './AppSection.tsx'
+import { AppOutputSection, AppOverview } from './AppSection.tsx'
+import { useSiteApp } from './useSiteApp.ts'
 import { AppDataSection } from './AppDataSection.tsx'
 import { AppSettingsSection, AppVariablesSection } from './AppSettingsSection.tsx'
 import { deleteDataText, getAppData } from './appData.ts'
 import { BackupExclusionSection } from './BackupExclusionSection.tsx'
 import { showsSiteBackupSwitch } from './backupExclusion.ts'
 import { BackupVersionsSection } from './BackupVersionsSection.tsx'
+import { getBuildSettings, startBuild } from './builds.ts'
+import { BuildSettingsDialog } from './BuildSettingsDialog.tsx'
+import { BuildSettingsSection } from './BuildSettingsSection.tsx'
 import { DomainsStatus } from './DomainsStatus.tsx'
 import { MainAddressSection } from './MainAddressSection.tsx'
 import { PathRedirectsSection } from './PathRedirectsSection.tsx'
-import { PublishSection } from './PublishSection.tsx'
-import { formatReleaseDate, hasContent, isApp } from './releases.ts'
+import { isApp, releaseTimestamp } from './releases.ts'
 import { RunsSection } from './RunsSection.tsx'
 import { SiteFormDialog } from './SiteFormDialog.tsx'
+import {
+  appVersionsOf,
+  firstStep,
+  kindText,
+  mainAddress,
+  publishedText,
+  selectedTab,
+  siteActions,
+  siteStatus,
+  siteTabs,
+  sourceKnown,
+  sourceText,
+  tabLabels,
+  tabSegments,
+  type SiteAction,
+  type SiteTab,
+} from './sitePage.ts'
+import { getSiteSource } from './source.ts'
 import { SourceSection } from './SourceSection.tsx'
+import { UploadDialog } from './UploadDialog.tsx'
 import { VersionsSection } from './VersionsSection.tsx'
 import type { Site } from './types.ts'
 
@@ -48,14 +72,41 @@ const backLink = (
   </a>
 )
 
-function Loaded({ site }: { site: Site }) {
+const actionLabels: Record<SiteAction, string> = {
+  upload: 'Upload files',
+  build: 'Build now',
+  'setup-build': 'Set up the build',
+  'link-source': 'Link the source',
+}
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="site-fact">
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  )
+}
+
+function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
   const [editing, setEditing] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [settingUpBuild, setSettingUpBuild] = useState(false)
   const { isAdmin } = useSession()
-  const live = hasContent(site)
   const app = isApp(site)
+  const query = useSearchParams()
+  const source = useQuery({ queryKey: ['sites', site.name, 'source'], queryFn: () => getSiteSource(site.name) })
+  const known = sourceKnown(source)
+  const buildSettings = useQuery({
+    queryKey: ['sites', site.name, 'build-settings'],
+    queryFn: () => getBuildSettings(site.name),
+    enabled: !app && known === 'repository',
+  })
+  const appState = useSiteApp(site.name, { enabled: app })
   const redirects = useQuery({ queryKey: ['redirects'], queryFn: listRedirects })
   const pathRedirects = useQuery({ queryKey: ['sites', site.name, 'redirects'], queryFn: () => listSiteRedirects(site.name) })
   const saveSiteDomains = useMutation({ mutationFn: (domains: string[]) => saveSite(site.name, domains) })
+  const buildSite = useMutation({ mutationFn: () => startBuild(site.name), meta: { errorToast: true } })
   // Leaves the page as soon as the site is gone, before the refresh after the change would load it again
   // and find nothing. Saved but not applied yet: the site is gone anyway.
   const removeSite = useMutation({
@@ -66,6 +117,54 @@ function Loaded({ site }: { site: Site }) {
       if (isSavedButNotApplied(error)) navigate('sites')
     },
   })
+
+  const tabs = siteTabs(app, known)
+  // A link to a build (from the Git host) has no tab: it belongs to Builds.
+  const runLink = requestedTab === undefined && query.has('run')
+  const tab = selectedTab(runLink ? 'builds' : requestedTab, tabs)
+  useEffect(() => {
+    if (runLink) replaceHash(hrefWithQuery(tabSegments(site.name, 'builds'), Object.fromEntries(query)))
+  }, [runLink, site.name, query])
+
+  const status = siteStatus(
+    site,
+    app ? appVersionsOf(appState) : undefined,
+  )
+  const address = mainAddress(site.domains)
+  const published = publishedText(site)
+  const actions = siteActions({
+    app,
+    source: known,
+    publishingAvailable: source.data?.publishing_available,
+    buildSettings: buildSettings.data,
+  })
+  const step = firstStep(site, known)
+
+  function openTab(next: SiteTab, replace = false) {
+    const href = hrefFor(...tabSegments(site.name, next))
+    if (replace) replaceHash(href)
+    else navigateTo(href)
+  }
+
+  async function run(action: SiteAction) {
+    switch (action) {
+      case 'upload':
+        setUploading(true)
+        return
+      case 'setup-build':
+        setSettingUpBuild(true)
+        return
+      case 'link-source':
+        navigateTo(hrefWithQuery(tabSegments(site.name, 'settings'), { link: '1' }))
+        return
+      case 'build': {
+        const started = await buildSite.mutateAsync().catch(() => undefined)
+        if (!started) return
+        toast.success(`Building ${site.name} from commit ${started.short_commit}.`)
+        navigateTo(hrefWithQuery(tabSegments(site.name, 'builds'), { run: started.id }))
+      }
+    }
+  }
 
   async function saveDomains(_name: string, domains: string[]) {
     try {
@@ -93,72 +192,185 @@ function Loaded({ site }: { site: Site }) {
     if (await wentThrough(removeSite.mutateAsync())) toast.success(`${site.name} was deleted.`)
   }
 
+  let sourceFact: ReactNode
+  if (source.status === 'pending') sourceFact = <span className="muted">Loading…</span>
+  else if (source.status === 'error') sourceFact = <span className="muted">Couldn't load it</span>
+  else if (source.data.source) {
+    const linked = source.data.source
+    sourceFact = linked.url ? (
+      <a className="inline-link" href={linked.url} target="_blank" rel="noreferrer noopener">
+        {sourceText(linked)}
+        <span className="visually-hidden"> (opens in a new tab)</span>
+        <ExternalIcon />
+      </a>
+    ) : (
+      sourceText(linked)
+    )
+  } else sourceFact = app ? 'Not linked yet' : 'Files you upload'
+
   return (
     <>
-      <PageHeader
-        back={backLink}
-        title={site.name}
-        meta={
-          <>
-            <StatusBadge tone={live ? 'positive' : 'neutral'}>{live ? 'Live' : 'No content yet'}</StatusBadge>
-            {live ? <span className="muted">Published {formatReleaseDate(site.current_release)}</span> : null}
-            {app ? <span className="muted">App</span> : null}
-            {isAdmin ? <span className="muted">Owner: {site.owner}</span> : null}
-          </>
-        }
-      />
-      <AppSection site={site.name} />
-      {app ? null : (
-        <PublishSection name={site.name} previewAddresses={site.preview_addresses === true} />
-      )}
-      <VersionsSection site={site} />
-      {app ? <AppDataSection site={site.name} /> : null}
-      {app ? <AppSettingsSection site={site} /> : null}
-      {app ? <AppVariablesSection site={site} /> : null}
-      {site.backups && !app ? (
-        <BackupVersionsSection
-          key={site.backup_excluded ? 'left-out' : 'backed-up'}
-          site={site.name}
-          excluded={site.backup_excluded === true}
-        />
-      ) : null}
-      <SourceSection site={site.name} />
-      <RunsSection site={site.name} app={app} />
-      <Section
-        title="Domains"
-        description="Visitors reach this site on these domains."
-        actions={
-          <Button onClick={() => setEditing(true)}>
-            Change<span className="visually-hidden"> domains</span>
-          </Button>
-        }
+      <header className="page-header site-header">
+        {backLink}
+        <div className="page-header-row">
+          <div className="page-header-text">
+            <h1>{site.name}</h1>
+          </div>
+          <div className="page-header-actions">
+            {actions.primary ? (
+              <Button
+                data-variant="solid"
+                pendingAnnouncement={actions.primary === 'build' ? 'Starting the build' : undefined}
+                onClick={() => run(actions.primary as SiteAction)}
+              >
+                {actionLabels[actions.primary]}
+              </Button>
+            ) : null}
+            {actions.more.length > 0 ? (
+              <Menu>
+                <MenuTrigger render={<Button />}>
+                  More<span className="visually-hidden"> actions</span>
+                </MenuTrigger>
+                <MenuContent align="end">
+                  {actions.more.map((action) => (
+                    <MenuItem key={action} onSelect={() => void run(action)}>
+                      {actionLabels[action]}
+                    </MenuItem>
+                  ))}
+                </MenuContent>
+              </Menu>
+            ) : null}
+          </div>
+        </div>
+      </header>
+
+      <section className="site-overview" aria-label="Overview">
+        <dl className="site-facts">
+          <Fact label="Status">
+            <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+          </Fact>
+          <Fact label="Address">
+            {address ? (
+              <a className="inline-link" href={address} target="_blank" rel="noreferrer noopener">
+                {site.domains[0]}
+                <span className="visually-hidden"> (opens in a new tab)</span>
+                <ExternalIcon />
+              </a>
+            ) : (
+              <a className="inline-link" href={hrefFor(...tabSegments(site.name, 'domains'))}>
+                Add a domain
+              </a>
+            )}
+          </Fact>
+          <Fact label="Live version">
+            {published ? (
+              <time dateTime={releaseTimestamp(site.current_release)}>{published}</time>
+            ) : (
+              <span className="muted">None yet</span>
+            )}
+          </Fact>
+          <Fact label="Source">{sourceFact}</Fact>
+          <Fact label="Kind">{kindText(site)}</Fact>
+          {isAdmin ? <Fact label="Owner">{site.owner}</Fact> : null}
+        </dl>
+        {app ? <AppOverview site={site.name} /> : null}
+        {step ? (
+          <div className="site-first-step">
+            <p>
+              {step === 'link-source'
+                ? 'Next: link the repository your app comes from. Every push to its branch builds a new version.'
+                : 'Next: upload the files of your site, or link a repository to publish it from a branch.'}
+            </p>
+            {step === 'upload-or-link' ? (
+              <div className="site-first-step-actions">
+                <Button onClick={() => run('link-source')}>Link a repository</Button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </section>
+
+      <Tabs
+        className="site-tabs"
+        value={tab}
+        onValueChange={(next, details) => {
+          // Arrow keys replace the address; choosing a tab adds a step to go back to.
+          if (next) openTab(next as SiteTab, details.reason !== 'item-press')
+        }}
       >
-        {site.domains.length > 0 ? (
-          <DomainsStatus siteName={site.name} domains={site.domains} />
-        ) : (
-          <p className="muted">No domains yet. Add one so visitors can find your site.</p>
-        )}
-      </Section>
-      <MainAddressSection
-        site={site}
-        redirects={redirects}
-        pathRedirects={pathRedirects.status === 'success' ? pathRedirects.data : []}
-      />
-      <PathRedirectsSection site={site} redirects={pathRedirects} />
-      {showsSiteBackupSwitch(site) ? <BackupExclusionSection site={site} /> : null}
-      <Section
-        title="Delete site"
-        description={
-          app
-            ? 'Takes the site offline and removes the app, all its versions and the data it stores.'
-            : 'Takes the site offline and removes its files and all versions.'
-        }
-        tone="danger"
-      >
-        <Button data-variant="destructive" onClick={remove}>
-          Delete site
-        </Button>
-      </Section>
+        <TabsList aria-label={`Parts of ${site.name}`}>
+          {tabs.map((t) => (
+            <TabsTab key={t} value={t}>
+              {tabLabels[t]}
+            </TabsTab>
+          ))}
+        </TabsList>
+        <TabsPanel value="versions">
+          <VersionsSection site={site} />
+          {site.backups && !app ? (
+            <BackupVersionsSection
+              key={site.backup_excluded ? 'left-out' : 'backed-up'}
+              site={site.name}
+              excluded={site.backup_excluded === true}
+            />
+          ) : null}
+        </TabsPanel>
+        <TabsPanel value="domains">
+          <Section
+            title="Domains"
+            description="Visitors reach this site on these domains."
+            actions={
+              <Button onClick={() => setEditing(true)}>
+                Change<span className="visually-hidden"> domains</span>
+              </Button>
+            }
+          >
+            {site.domains.length > 0 ? (
+              <DomainsStatus siteName={site.name} domains={site.domains} />
+            ) : (
+              <p className="muted">No domains yet. Add one so visitors can find your site.</p>
+            )}
+          </Section>
+          <MainAddressSection
+            site={site}
+            redirects={redirects}
+            pathRedirects={pathRedirects.status === 'success' ? pathRedirects.data : []}
+          />
+          <PathRedirectsSection site={site} redirects={pathRedirects} />
+        </TabsPanel>
+        {tabs.includes('builds') ? (
+          <TabsPanel value="builds">
+            <RunsSection site={site.name} app={app} />
+          </TabsPanel>
+        ) : null}
+        {app ? (
+          <TabsPanel value="output">
+            <AppOutputSection site={site.name} />
+          </TabsPanel>
+        ) : null}
+        <TabsPanel value="settings">
+          <SourceSection site={site.name} app={app} />
+          {!app && known === 'repository' ? <BuildSettingsSection site={site.name} /> : null}
+          {app ? <AppSettingsSection site={site} /> : null}
+          {app ? <AppVariablesSection site={site} /> : null}
+          {app ? <AppDataSection site={site.name} /> : null}
+          {showsSiteBackupSwitch(site) ? <BackupExclusionSection site={site} /> : null}
+          <Section
+            title="Delete site"
+            description={
+              app
+                ? 'Takes the site offline and removes the app, all its versions and the data it stores.'
+                : 'Takes the site offline and removes its files and all versions.'
+            }
+            tone="danger"
+          >
+            <Button data-variant="destructive" onClick={remove}>
+              Delete site
+            </Button>
+          </Section>
+        </TabsPanel>
+      </Tabs>
+
       <SiteFormDialog
         open={editing}
         onOpenChange={setEditing}
@@ -167,11 +379,31 @@ function Loaded({ site }: { site: Site }) {
         initialDomains={site.domains}
         onSubmit={saveDomains}
       />
+      {app ? null : (
+        <UploadDialog
+          open={uploading}
+          onOpenChange={setUploading}
+          name={site.name}
+          previewAddresses={site.preview_addresses === true}
+        />
+      )}
+      {buildSettings.data ? (
+        <BuildSettingsDialog
+          open={settingUpBuild}
+          onOpenChange={setSettingUpBuild}
+          site={site.name}
+          settings={buildSettings.data}
+          onSaved={() => {
+            setSettingUpBuild(false)
+            toast.success(`The build settings of ${site.name} are saved.`)
+          }}
+        />
+      ) : null}
     </>
   )
 }
 
-export function SiteDetail({ name }: { name: string }) {
+export function SiteDetail({ name, tab }: { name: string; tab?: string }) {
   const site = useQuery({ queryKey: ['sites', name], queryFn: () => getSite(name) })
   usePageTitle(site.status === 'success' ? site.data.name : null)
 
@@ -193,5 +425,5 @@ export function SiteDetail({ name }: { name: string }) {
       </>
     )
   }
-  return <Loaded site={site.data} />
+  return <Loaded site={site.data} tab={tab} />
 }

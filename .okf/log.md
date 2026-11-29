@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-11-29
+* **Update**: dense pages (#212) and the site page as overview card plus tabs in the address (#213); address changes inside a page keep focus — [UI patterns](/conventions/ui-patterns.md).
 * **Update**: every change refreshes the data on screen by itself (also after a failure) and resolves once it is fresh; the API marks saved-but-not-applied 502s with `not_applied` — [Web UI](/subsystems/web-ui.md).
 * **Update**: re-check of #147 — names read count against a copy's budget, strict tree order, `app-data drop` after a restore — [Apps runtime](/subsystems/apps-runtime.md).
 * **Update**: review of #147 — data stream format 1 (`files/`, `format-1`, `key-<key>`, `owners`), copies that cannot fail or explode, restores bound to the site's key and creation time — [Apps runtime](/subsystems/apps-runtime.md), [Backup](/subsystems/backup.md).

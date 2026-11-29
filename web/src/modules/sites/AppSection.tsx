@@ -2,14 +2,14 @@ import { confirm } from '@ui-sdk/react/alert-dialog'
 import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { errorMessage, isNotFound } from '../../shared/api/index.ts'
-import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
-import { Section, StatusBadge } from '../../shared/ui/index.ts'
+import { errorMessage } from '../../shared/api/index.ts'
+import { useMutation, wentThrough } from '../../shared/query/index.ts'
+import { ErrorState, LoadingState, Section, StatusBadge } from '../../shared/ui/index.ts'
+import { REFRESH_MS, useSiteApp } from './useSiteApp.ts'
 import {
   appStateText,
   formatLogSize,
   getAppLog,
-  getSiteApp,
   keepNewest,
   lastProblemText,
   lineTime,
@@ -23,34 +23,12 @@ import {
   versionLabel,
   type AppLogLine,
   type AppVersion,
-  type SiteApp,
 } from './app.ts'
 
 // How often the state is read again while the page is open, and how many
 // lines of output the page holds.
-const REFRESH_MS = 5000
 const MAX_LINES = 2000
 const MAX_CHARS = 1_000_000
-
-/** Reads the site's app again and again; null while it isn't one (or not known yet). */
-function useSiteApp(site: string): SiteApp | null {
-  const query = useQuery({
-    queryKey: ['sites', site, 'app'],
-    queryFn: async ({ signal }) => {
-      try {
-        return await getSiteApp(site, signal)
-      } catch (error) {
-        // Not an app (or no longer): nothing to show.
-        if (isNotFound(error)) return null
-        throw error
-      }
-    },
-    // Read again while the page is visible. Other errors keep what is shown.
-    refetchInterval: REFRESH_MS,
-  })
-
-  return query.data ?? null
-}
 
 export function UsageMeters({ version }: { version: AppVersion }) {
   const rows = usageRows(version)
@@ -221,8 +199,8 @@ function AppOutput({ site, version }: { site: string; version: AppVersion }) {
   return (
     <section className="run-log app-log" aria-label="Output of the app">
       <div className="app-log-head">
-        <h3 className="run-log-title">Output</h3>
-        <span className="muted app-log-live" aria-live="polite">
+        <h3 className="run-log-title">{version.live ? 'The live version' : versionLabel(version)}</h3>
+        <span className="muted app-log-live">
           {log.live ? 'Live' : 'Not live, trying again…'}
         </span>
       </div>
@@ -283,19 +261,59 @@ function VersionControls({
   )
 }
 
-export function AppSection({ site }: { site: string }) {
-  const app = useSiteApp(site)
-  const [shown, setShown] = useState<string | null>(null)
+/** The state of the newest version and its controls, for the overview of the site. */
+export function AppOverview({ site }: { site: string }) {
+  const app = useSiteApp(site).data
   if (!app || app.versions.length === 0) return null
+  const version = app.versions[0]
+  const state = appStateText(version)
+  const problem = lastProblemText(version)
+  const restarts = restartsText(version)
+  return (
+    <div className="app-version site-overview-app">
+      <div className="app-state">
+        {version.live ? null : <p className="muted">{versionLabel(version)}</p>}
+        <p>{state.text}</p>
+        {restarts ? <p className="muted">{restarts}</p> : null}
+        {problem && version.state !== 'stopped' ? <p className="muted">{problem}</p> : null}
+        <UsageMeters version={version} />
+      </div>
+      <VersionControls site={site} version={version} />
+    </div>
+  )
+}
+
+/** The output of the app, and the other versions still on the server. */
+export function AppOutputSection({ site }: { site: string }) {
+  const query = useSiteApp(site)
+  const [shown, setShown] = useState<string | null>(null)
+  const app = query.data
+  if (query.status === 'pending') {
+    return (
+      <Section title="Output" description="What the app prints while it runs.">
+        <LoadingState label="Loading the app…" />
+      </Section>
+    )
+  }
+  if (query.status === 'error' && !app) {
+    return (
+      <Section title="Output" description="What the app prints while it runs.">
+        <ErrorState title="Couldn't load the app" message={errorMessage(query.error)} onRetry={() => query.refetch()} />
+      </Section>
+    )
+  }
+  if (!app || app.versions.length === 0) {
+    return (
+      <Section title="Output" description="What the app prints while it runs.">
+        <p className="muted">Nothing runs yet. Once a version is built and started, its output shows here.</p>
+      </Section>
+    )
+  }
   const current = app.versions.find((v) => v.version === shown) ?? app.versions[0]
   const others = app.versions.filter((v) => v !== app.versions[0])
 
   return (
-    <Section title="App" description="The program of this site that answers visitors. It keeps running on the server.">
-      <div className="app-version">
-        <AppVersionState version={app.versions[0]} />
-        <VersionControls site={site} version={app.versions[0]} />
-      </div>
+    <Section title="Output" description="What the app prints while it runs.">
       {others.length > 0 ? (
         <details className="app-others">
           <summary>Other versions on the server ({others.length})</summary>

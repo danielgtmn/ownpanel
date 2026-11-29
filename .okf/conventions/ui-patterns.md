@@ -3,7 +3,7 @@ type: Convention
 title: UI patterns
 description: Pages show state and dialogs change it; UI text describes the effect for the person, never the technology.
 tags: [web, ui, copy]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T21:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T19:00:00Z }
 sources:
   - id: commit-settings-dialogs
     resource: https://github.com/danielgtmn/ownpanel/commit/c62ee85
@@ -20,6 +20,15 @@ sources:
   - id: commit-sidebar
     resource: https://github.com/danielgtmn/ownpanel/commit/b824a6a
     title: "Commit b824a6a: feat(web): keep the sidebar's top and bottom in place while the domains scroll"
+  - id: issue-212
+    resource: https://github.com/danielgtmn/ownpanel/issues/212
+    title: "Issue #212: UX pass: denser pages, first run with e-mail and apps"
+  - id: issue-213
+    resource: https://github.com/danielgtmn/ownpanel/issues/213
+    title: "Issue #213: Site page: overview card, tabs and only what fits the source and kind"
+  - id: site-page
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/web/src/modules/sites/sitePage.ts
+    title: web/src/modules/sites/sitePage.ts (tabs, actions and status of a site)
   - id: agents
     resource: https://github.com/danielgtmn/ownpanel/blob/main/AGENTS.md
     title: AGENTS.md
@@ -37,6 +46,28 @@ the page itself.[^commit-settings-dialogs] [^commit-mail-dialogs]
 
 Once a dialog's change is confirmed, the page keeps showing it even if the next
 read from a slow provider still lags.[^commit-dns-shown]
+
+# Dense pages
+
+Summaries come first: a compact key-value grid instead of one section per
+fact, list rows that carry the important facts (status, address, kind, last
+change), section descriptions of one sentence. A page has one primary action;
+rarer ones go into a "More" menu. Long pages split into tabs, and the tab is
+part of the address (`#/sites/<name>/<tab>`, the first tab is the plain
+address) so links and Back work; choosing a tab adds a history entry, arrow
+keys replace it.[^issue-212]
+
+The site page is the first page built this way: an overview card (status,
+main address, live version, source, kind, owner; for apps the running state
+with Start/Restart/Stop), then Versions · Domains · Builds · Output ·
+Settings. Which tabs and which primary action a site gets for its source and
+kind is one pure function with unit tests, not conditions spread over the
+page. An app's status comes from its live running version, never only from
+having a version.[^issue-213] [^site-page]
+
+Changing the address inside a page leaves focus where it is (the shell only
+moves focus to the page when the focused element went away), so keyboard
+users stay on the tab they chose.
 
 # Text
 
@@ -56,5 +87,8 @@ one dialog.[^commit-address-dialog]
 [^commit-dns-shown]: Commit dbf8ecf: fix(web): show DNS record changes right away
 [^web-agents]: web/AGENTS.md
 [^agents]: AGENTS.md
+[^issue-212]: Issue #212: UX pass: denser pages, first run with e-mail and apps
+[^issue-213]: Issue #213: Site page: overview card, tabs and only what fits the source and kind
+[^site-page]: web/src/modules/sites/sitePage.ts (tabs, actions and status of a site)
 [^commit-sidebar]: Commit b824a6a: feat(web): keep the sidebar's top and bottom in place while the domains scroll
 [^commit-address-dialog]: Commit ad0723b: feat(web): set up a domain's addresses in a dialog

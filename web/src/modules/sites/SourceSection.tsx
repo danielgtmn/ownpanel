@@ -1,10 +1,11 @@
 import { confirm } from '@ui-sdk/react/alert-dialog'
 import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDate, isoTimestamp } from '../../shared/format/index.ts'
 import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
+import { clearQuery, useSearchParams } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { ErrorState, ExternalIcon, LoadingState, Section } from '../../shared/ui/index.ts'
 import { GitSourceDetails, NotifySecretDialog, type ShownSecret } from './GitSourceDetails.tsx'
@@ -78,10 +79,20 @@ function SourceRow({ site, source, publishingAvailable, onSecret }: RowProps) {
   )
 }
 
-export function SourceSection({ site }: { site: string }) {
+export function SourceSection({ site, app = false }: { site: string; app?: boolean }) {
   const { isAdmin } = useSession()
   const state = useQuery({ queryKey: ['sites', site, 'source'], queryFn: () => getSiteSource(site) })
   const [editing, setEditing] = useState(false)
+  // "Link the source" on the overview opens the dialog here once (?link).
+  const wantsLink = useSearchParams().has('link')
+  const [linkAsked, setLinkAsked] = useState(false)
+  if (wantsLink && !linkAsked && state.status === 'success') {
+    setLinkAsked(true)
+    setEditing(true)
+  }
+  useEffect(() => {
+    if (linkAsked) clearQuery()
+  }, [linkAsked])
   // A notification secret just made: shown once, dropped when its dialog closes.
   const [secret, setSecret] = useState<ShownSecret | null>(null)
   const [previews, setPreviews] = useState(false)
@@ -134,7 +145,7 @@ export function SourceSection({ site }: { site: string }) {
             Change<span className="visually-hidden"> the source</span>
           </>
         ) : (
-          'Link repository'
+          'Link a repository'
         )}
       </Button>
       {source?.kind === 'github' ? (
@@ -161,8 +172,9 @@ export function SourceSection({ site }: { site: string }) {
         />
       ) : (
         <p className="muted">
-          Not linked to a repository. Link one to choose the branch this site is published from, once building on the
-          server is available.
+          {app
+            ? 'Not linked yet. Link the repository your app comes from; every push to its branch builds a new version.'
+            : 'Not linked to a repository. Link one to publish the site from a branch instead of uploading files.'}
         </p>
       )}
       {source?.kind === 'github' ? (
