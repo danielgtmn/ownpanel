@@ -201,7 +201,10 @@ type BackupsState =
 
 function DataBackups({ site, onRestored }: { site: string; onRestored: () => Promise<void> }) {
   const [state, setState] = useState<BackupsState>({ kind: 'idle' })
-  const restore = useMutation({ mutationFn: (b: AppDataBackup) => restoreAppData(site, b) })
+  const restore = useMutation({
+    mutationFn: (b: AppDataBackup) => restoreAppData(site, b),
+    meta: { errorToast: true },
+  })
 
   async function look() {
     setState({ kind: 'loading' })
@@ -224,8 +227,8 @@ function DataBackups({ site, onRestored }: { site: string; onRestored: () => Pro
     try {
       await restore.mutateAsync(b)
       toast.success(`The data from the backup of ${when} is back.`)
-    } catch (err) {
-      toast.error(errorMessage(err))
+    } catch {
+      // The toast is already shown (meta.errorToast).
     }
     await onRestored()
   }
