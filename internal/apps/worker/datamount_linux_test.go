@@ -39,3 +39,24 @@ func TestDataMountOK(t *testing.T) {
 		t.Error("accepted")
 	}
 }
+
+// The mount the data comes from is the whole app disk, once, without
+// programs.
+func TestCheckDataMountInfo(t *testing.T) {
+	work := "1 2 7:1 / /w rw,nosuid,nodev - ext4 /dev/loop1 rw,prjquota\n"
+	good := work + "3 2 7:1 / /m rw,nosuid,nodev,noexec - ext4 /dev/loop1 rw,prjquota\n"
+	if err := checkDataMountInfo(good, "/w", "/m"); err != nil {
+		t.Fatal(err)
+	}
+	for name, info := range map[string]string{
+		"missing":   work,
+		"exec":      work + "3 2 7:1 / /m rw,nosuid,nodev - ext4 /dev/loop1 rw\n",
+		"subfolder": work + "3 2 7:1 /data /m rw,nosuid,nodev,noexec - ext4 /dev/loop1 rw\n",
+		"other dev": work + "3 2 8:1 / /m rw,nosuid,nodev,noexec - ext4 /dev/sda1 rw\n",
+		"twice":     good + "4 3 0:9 / /m rw,nosuid,nodev - tmpfs t rw\n",
+	} {
+		if err := checkDataMountInfo(info, "/w", "/m"); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

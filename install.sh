@@ -1804,8 +1804,8 @@ do_uninstall() {
       userdel "$BACKUP_USER" && say "Removed user $BACKUP_USER"
     fi
     if getent group "$BACKUP_USER" >/dev/null; then groupdel "$BACKUP_USER" 2>/dev/null || true; fi
-    if mountpoint -q "$APPS_BASE/work" 2>/dev/null; then
-      warn "$APPS_BASE/work is still mounted; $APPS_BASE was kept"
+    if mountpoint -q "$APPS_BASE/work" 2>/dev/null || mountpoint -q "$APPS_BASE/data" 2>/dev/null; then
+      warn "the app disk is still mounted ($APPS_BASE/work or $APPS_BASE/data); $APPS_BASE was kept"
     elif [ -d "$APPS_BASE" ]; then
       rm -rf -- "${APPS_BASE:?}" && say "Deleted $APPS_BASE (the app disk)"
     fi

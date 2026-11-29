@@ -226,7 +226,7 @@ function DataBackups({ site, onRestored }: { site: string; onRestored: () => Pro
     const when = formatDateTime(b.backup_time)
     const yes = await confirm({
       title: 'Replace the stored data?',
-      description: `The data the app keeps now is replaced with the data from the backup of ${when}. Everything saved since then is lost. The app stops for a moment while the data is swapped.`,
+      description: `The data the app keeps now is replaced with the data from the backup of ${when}. Everything saved since then is lost. Until it is swapped in, the restored data needs room next to the data the app keeps now, within the app's limit. The app stops for a moment while the data is swapped.`,
       confirmLabel: 'Replace data',
       cancelLabel: 'Cancel',
     })

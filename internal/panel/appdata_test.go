@@ -473,7 +473,7 @@ func TestAppDataMessagesForOwners(t *testing.T) {
 	for msg, want := range map[string]string{
 		"the data does not fit within the app's limit (it needs room)": "does not fit",
 		"the data of bobapp is being copied, restored or removed":      "right now",
-		"podman unshare: exit status 1 /run/ownpanel-apps-runtime":    "could not be changed",
+		"podman unshare: exit status 1 /run/ownpanel-apps-runtime":     "could not be changed",
 	} {
 		if got := dataMessage(bobActor, msg); !strings.Contains(got, want) || strings.Contains(got, "/run") {
 			t.Errorf("%q → %q", msg, got)
