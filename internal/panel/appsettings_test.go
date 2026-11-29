@@ -642,6 +642,11 @@ func TestAppSettingsRaces(t *testing.T) {
 func TestAppSettingsWithUnreadableVariables(t *testing.T) {
 	svc, runner, _, v1 := appSettingsService(t)
 	ctx := context.Background()
+	// The copies the two changes below replace drain. With the short drain
+	// of appSiteService, letting one go (a call to the app service) could
+	// fall between counting the calls and checking them; here they keep
+	// draining.
+	appDrain = time.Hour
 	if _, err := svc.SetSiteAppSettings(ctx, admin, "acme", AppSettingsInput{HealthPath: "/", HealthTimeoutSeconds: 5, Port: portOf(4000)}); err != nil {
 		t.Fatal(err)
 	}
