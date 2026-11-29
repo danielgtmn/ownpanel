@@ -166,7 +166,7 @@ Only one switch runs per site at a time. If the panel restarts while it waits, t
 
 ### Previews of apps
 
-The [preview](#previews) of a version of an app that is not live **starts it when someone opens the link**: the page says that it is starting and reloads by itself until the version answers. A preview without visits for 15 minutes is stopped again (its image stays). At most two previews of an app run at once; opening a third stops the one used longest ago. The preview of the live version is the live version.
+The [preview](#previews) of a version of an app that is not live **starts it when someone opens the link**: the page says that it is starting and reloads by itself until the version answers. A preview without visits for 15 minutes is stopped again (its image stays). At most two previews of an app run at once; opening a third stops the one used longest ago. The preview of the live version is the live version. When versions are [kept no longer](#versions), their preview address goes at once; a version that still ran as a preview, or still served requests after a switch, is stopped as soon as that ends.
 
 ## Versions
 

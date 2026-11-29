@@ -867,3 +867,34 @@ func TestSecondDrainIsNotCutShort(t *testing.T) {
 		t.Fatal("the live version was stopped")
 	}
 }
+
+// L2: a preview stopped to make room for another leaves the web server's
+// config even when the other one then fails to start.
+func TestPreviewLimitSyncs(t *testing.T) {
+	svc, runner, web := appSiteService(t)
+	ctx := context.Background()
+	svc.opts.PanelUpstream = "127.0.0.1:8600"
+	svc.settingsMu.Lock()
+	svc.settings.previewDomain = "preview.example.net"
+	svc.settingsMu.Unlock()
+	buildApp(t, svc, true)
+	var vs []string
+	for range 3 {
+		v, _ := buildApp(t, svc, false)
+		vs = append(vs, v)
+	}
+	open := func(v string) {
+		svc.AppPreview(ctx, svc.previewLabel("acme", v), svc.previewKey("acme", v), "none")
+	}
+	for _, v := range vs[:2] {
+		open(v)
+		waitFor(t, func() bool { return runner.running("acme", v) })
+		time.Sleep(10 * time.Millisecond)
+	}
+	first, _ := runner.Get(ctx, "acme", vs[0])
+	waitFor(t, func() bool { return strings.Contains(appConfig(web), first.Upstream) })
+	runner.behave[vs[2]] = "crash"
+	open(vs[2])
+	waitFor(t, func() bool { return !runner.running("acme", vs[0]) })
+	waitFor(t, func() bool { return !strings.Contains(appConfig(web), first.Upstream) })
+}

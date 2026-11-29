@@ -912,12 +912,17 @@ func (s *Service) startPreview(site, version string) {
 		fail("the site does not run as an app")
 		return
 	}
-	s.limitPreviews(ctx, r, site, version)
+	limited := s.limitPreviews(ctx, r, site, version)
 	in, err := s.startHealthy(ctx, r, site, v, set)
 	if err != nil {
 		s.letGo(ctx, r, site, version)
 		unlock()
 		fail(errorMessage(err))
+		if limited {
+			if err := s.syncSaved(ctx); err != nil {
+				slog.Warn("taking a stopped preview out of the web server's config", "site", site, "err", err)
+			}
+		}
 		return
 	}
 	s.appSites.mu.Lock()
@@ -932,8 +937,10 @@ func (s *Service) startPreview(site, version string) {
 }
 
 // limitPreviews lets go of the previews of a site used longest ago so one
-// more fits. The caller holds the site's lock.
-func (s *Service) limitPreviews(ctx context.Context, r AppRunner, site, starting string) {
+// more fits, and tells whether it let one go (the web server's config then
+// has to follow). The caller holds the site's lock.
+func (s *Service) limitPreviews(ctx context.Context, r AppRunner, site, starting string) bool {
+	limited := false
 	cur := s.deploys.Current(site)
 	type seen struct {
 		version string
@@ -949,12 +956,15 @@ func (s *Service) limitPreviews(ctx context.Context, r AppRunner, site, starting
 	s.appSites.mu.Unlock()
 	slices.SortFunc(running, func(a, b seen) int { return a.at.Compare(b.at) })
 	for len(running) >= appMaxPreviews {
-		s.letGo(ctx, r, site, running[0].version)
+		if s.letGo(ctx, r, site, running[0].version) {
+			limited = true
+		}
 		s.appSites.mu.Lock()
 		delete(s.appSites.previews, appKey(site, running[0].version))
 		s.appSites.mu.Unlock()
 		running = running[1:]
 	}
+	return limited
 }
 
 // appStartedByHand counts a version someone started by hand as used, like
