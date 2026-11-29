@@ -147,7 +147,9 @@ function GrantDialog({
       description={
         existing
           ? `What ${existing.address} may do with ${mailbox.address}.`
-          : `${mailbox.address} shows up in the person’s mail program next to their own mailbox.`
+          : mailbox.kind === 'resource'
+            ? `With Read the person sees the calendar of ${mailbox.address} with every booking; with Write they also accept, decline and cancel bookings.`
+            : `${mailbox.address} shows up in the person’s mail program next to their own mailbox.`
       }
     >
       <GrantForm mailbox={mailbox} existing={existing} onSubmit={onSubmit} />

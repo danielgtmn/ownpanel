@@ -8,7 +8,8 @@ export const mayUseAI = (item: Pick<Mailbox | MailDomain, 'may_use_ai'>) => item
 // The line under the mailbox's switch: what the switch does, or why it has no effect now.
 export function mailboxAIText(mailbox: Pick<Mailbox, 'kind' | 'domain'>, domainAllowed: boolean): string {
   if (!domainAllowed) return `Turned off for every mailbox of ${mailbox.domain}.`
-  return mailbox.kind === 'shared'
+  // Nobody signs in to a shared mailbox or a room or equipment: only the people with access.
+  return mailbox.kind !== 'personal'
     ? "Programs such as AI assistants of the people with access can read and organise this mailbox's mail."
     : "Programs such as AI assistants can read and organise this mailbox's mail with an app password."
 }

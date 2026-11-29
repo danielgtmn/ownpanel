@@ -471,7 +471,7 @@ function MailboxesSection({ domain, active, aiAllowed }: { domain: string; activ
     )
     setCreating(false)
     // The next step for a personal mailbox: a device to read it on.
-    if (result.created && mailbox.kind !== 'shared') setConnect({ mailbox: result.created, created: true })
+    if (result.created && mailbox.kind === 'personal') setConnect({ mailbox: result.created, created: true })
   }
 
   async function makeShared(mailbox: Mailbox) {
