@@ -1,6 +1,7 @@
 # Decisions
 
 * [Typed ablage repositories instead of hand-written SQL](ablage-store.md) - internal/store moved from SQL migrations and joins to typed ablage repositories with string ids, converted once at startup.
+* [Project quotas for the data of apps](app-data-project-quota.md) - Each app's /data is limited by an ext4 project quota on the existing app disk, set by root from limits the app service asks for, instead of a loop image per app or a FUSE layer.
 * [Backups in two layers](backup-two-layers.md) - Blob transport (depot) is a separate module from the backup format (internal/backup/repo), so the transport can be reused beyond backups.
 * [The panel manages only chosen DNS zones](chosen-dns-zones.md) - Connecting a DNS account only grants access; zones appear in the panel when a person chooses them or their own sites use them.
 * [DNS templates are all or nothing](dns-templates-all-or-nothing.md) - A DNS record template is applied completely or not at all, after a preview, because a half-applied mail setup is worse than none.

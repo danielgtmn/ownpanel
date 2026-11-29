@@ -29,6 +29,12 @@ sources:
   - id: wiki-sites
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Sites-and-Publishing.md
     title: wiki/Sites-and-Publishing.md
+  - id: issue-147
+    resource: https://github.com/danielgtmn/ownpanel/issues/147
+    title: "Issue #147: persistent data for apps (design comment on the issue)"
+  - id: worker-data-go
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/apps/worker/data.go
+    title: internal/apps/worker/data.go
   - id: deploy-dir
     resource: https://github.com/danielgtmn/ownpanel/tree/main/deploy
     title: deploy/ (systemd units, incl. ownpanel-apps-runtime.service)
@@ -39,8 +45,8 @@ sources:
 
 Epic #32, milestone v0.5.0. The runtime (#141), source folders (#146),
 images (#142), logs and status (#145) and sites that run as an app with
-zero-downtime switching (#143) are in; runtime settings and secrets (#144)
-and persistent data (#147) follow.
+zero-downtime switching (#143) and persistent data (#147) are in; runtime
+settings and secrets (#144) follow.
 Marked `draft` because the epic is still in progress.[^issue-32]
 
 # Design
@@ -99,6 +105,30 @@ Marked `draft` because the epic is still in progress.[^issue-32]
   sites, and keeps the stored upstream when the service does not
   answer.[^appsites-go]
 
+# Data of apps (#147)
+
+* One folder per app, `data/<app>/files` on the app disk, mounted at `/data`
+  (`rw,nosuid,nodev,noexec`) in every version; it belongs to the app, not a
+  version, and keeps the app's slot (project and id range) until the panel
+  removes it with the site.[^issue-147] [^worker-data-go]
+* Size: project quota 2000 + slot, set only by root
+  (`ownpanel-apps-data.path` → `ownpanel-apps-setup data-quotas` →
+  `ownpaneld apps-data-quotas`, which reads `state/data-quotas` without
+  following links and caps the sum at `OWNPANEL_APPS_DATA_SIZE`). A version
+  starts only once statfs shows its limit. New apps get room ÷ max apps, at
+  most 1 GB; admins change it per app.[^wiki-security] [^wiki-config]
+* `data/<app>` and `files/` belong to the app's root id; pack / unpack /
+  swap run as `ownpaneld app-data` inside `podman unshare`, started by the
+  runtime agent, never as root, opening everything without following
+  links.[^worker-data-go] [^wiki-security]
+* Specs carry `DataKey` = the id of the site's `site_apps` row, so a new site
+  with an old name never gets old data; the reconcile loop removes data of
+  gone sites and stale keys.[^issue-147]
+* Adoption (`Verify`) expects exactly that one mount, also in the kernel's
+  mountinfo (path on the app disk, its device, options).[^wiki-security]
+
+[^issue-147]: Issue #147: persistent data for apps (design comment on the issue)
+[^worker-data-go]: internal/apps/worker/data.go
 [^issue-32]: Issue #32: apps in containers, with sub-issues #141–#148
 [^issue-143]: Issue #143: sites that run as an app (design comment on the issue)
 [^appsites-go]: internal/panel/appsites.go

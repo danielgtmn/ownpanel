@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-11-29
+* **Update**: persistent data of apps (#147) — `/data` per app with a project quota set by root, pack/unpack in the app user's namespace, the `app-data` backup part and per-app restore — [Apps runtime](/subsystems/apps-runtime.md), [Backup](/subsystems/backup.md), [Project quotas for the data of apps](/decisions/app-data-project-quota.md).
 * **Update**: review of #143 — in-flight hand-overs, `letGo` guard, switch holds the sync lock, preview upstream check, port rotation in the app service — [Apps runtime](/subsystems/apps-runtime.md).
 * **Update**: sites that run as an app (#143) — site kind, app versions as releases plus `app_versions` rows, zero-downtime switching, Caddy routes and app previews, the reconcile loop — [Apps runtime](/subsystems/apps-runtime.md), [Sites, versions and previews](/concepts/sites-and-versions.md).
 * **Update**: app images (#142) — Dockerfile check, base image pre-pull, the isolated view of each image build and the hand-over to the app service — [Build isolation](/subsystems/build-isolation.md).
