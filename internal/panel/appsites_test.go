@@ -1,0 +1,598 @@
+package panel
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/danielgtmn/ownpanel/internal/appimage"
+	"github.com/danielgtmn/ownpanel/internal/appimage/appimagetest"
+	"github.com/danielgtmn/ownpanel/internal/apps"
+	"github.com/danielgtmn/ownpanel/internal/build"
+	"github.com/danielgtmn/ownpanel/internal/build/buildtest"
+	"github.com/danielgtmn/ownpanel/internal/store"
+)
+
+// fakeRunner is an app service that runs versions in memory. behave says
+// how a version does once run: "healthy" (the default), "unhealthy" or
+// "crash".
+type fakeRunner struct {
+	mu        sync.Mutex
+	instances map[string]*apps.Instance
+	kept      map[string]string // app/version → image
+	sizes     map[string]int64  // image → bytes
+	behave    map[string]string // version → behaviour
+	budget    int64
+	down      bool
+	nextPort  int
+	calls     []string
+}
+
+func newFakeRunner() *fakeRunner {
+	return &fakeRunner{instances: map[string]*apps.Instance{}, kept: map[string]string{}, sizes: map[string]int64{},
+		behave: map[string]string{}, nextPort: 20000}
+}
+
+var errDown = errors.New("app service: connection refused")
+
+func (f *fakeRunner) call(c string) {
+	f.calls = append(f.calls, c)
+}
+
+func (f *fakeRunner) Status(context.Context) (apps.Status, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.down {
+		return apps.Status{}, errDown
+	}
+	return apps.Status{Available: true, AppImagesBytes: f.budget}, nil
+}
+
+func (f *fakeRunner) List(context.Context) ([]apps.Instance, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.down {
+		return nil, errDown
+	}
+	var out []apps.Instance
+	for _, in := range f.instances {
+		out = append(out, *in)
+	}
+	return out, nil
+}
+
+func (f *fakeRunner) Images(context.Context) ([]apps.Image, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.down {
+		return nil, errDown
+	}
+	by := map[string][]string{}
+	for k, id := range f.kept {
+		by[id] = append(by[id], k)
+	}
+	var out []apps.Image
+	for id, n := range f.sizes {
+		out = append(out, apps.Image{ID: id, Bytes: n, Kept: by[id]})
+	}
+	return out, nil
+}
+
+func (f *fakeRunner) LoadImage(_ context.Context, app, version string, r io.Reader) (apps.Image, error) {
+	info, err := appimage.Copy(io.Discard, r, appimage.Limits{MaxBytes: apps.MaxImageArchiveBytes, MaxLayers: apps.MaxImageLayers})
+	if err != nil {
+		return apps.Image{}, &apps.Error{Status: http.StatusBadRequest, Message: err.Error()}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.call("load " + app + "/" + version)
+	f.kept[app+"/"+version] = info.ID
+	f.sizes[info.ID] = info.Bytes
+	return apps.Image{ID: info.ID, Bytes: info.Bytes, Kept: []string{app + "/" + version}}, nil
+}
+
+func (f *fakeRunner) Run(_ context.Context, app, version string, spec apps.Spec) (apps.Instance, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.down {
+		return apps.Instance{}, errDown
+	}
+	f.call("run " + app + "/" + version)
+	k := app + "/" + version
+	if in := f.instances[k]; in != nil && in.Desired == apps.DesiredRunning {
+		return *in, nil
+	}
+	in := &apps.Instance{App: app, Version: version, Image: spec.Image, Port: spec.Port, Desired: apps.DesiredRunning,
+		State: apps.StateRunning, Upstream: fmt.Sprintf("127.0.0.1:%d", f.nextPort)}
+	f.nextPort++
+	switch f.behave[version] {
+	case "unhealthy":
+		in.Health, in.HealthMessage = apps.HealthUnhealthy, "the answer was 500"
+	case "crash":
+		in.State, in.Upstream, in.Message = apps.StateCrashLoop, "", "it ended with exit code 1"
+	default:
+		in.Health = apps.HealthHealthy
+	}
+	f.instances[k] = in
+	return *in, nil
+}
+
+func (f *fakeRunner) Get(_ context.Context, app, version string) (apps.Instance, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.down {
+		return apps.Instance{}, errDown
+	}
+	in := f.instances[app+"/"+version]
+	if in == nil {
+		return apps.Instance{}, &apps.Error{Status: 404, Message: "unknown version"}
+	}
+	return *in, nil
+}
+
+func (f *fakeRunner) Forget(_ context.Context, app, version string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.call("forget " + app + "/" + version)
+	delete(f.instances, app+"/"+version)
+	return nil
+}
+
+func (f *fakeRunner) Remove(_ context.Context, app, version string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.call("remove " + app + "/" + version)
+	delete(f.instances, app+"/"+version)
+	delete(f.kept, app+"/"+version)
+	return nil
+}
+
+func (f *fakeRunner) running(app, version string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	in := f.instances[app+"/"+version]
+	return in != nil && in.State == apps.StateRunning
+}
+
+func (f *fakeRunner) keeps(app, version string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.kept[app+"/"+version]
+	return ok
+}
+
+// appSiteService is a panel with a build service that builds images, an
+// app service, and the app site "acme" of the admin.
+func appSiteService(t *testing.T) (*Service, *fakeRunner, *fakeWeb) {
+	t.Helper()
+	oldDrain, oldPoll := appDrain, appPoll
+	appDrain, appPoll = 30*time.Millisecond, 5*time.Millisecond
+	t.Cleanup(func() { appDrain, appPoll = oldDrain, oldPoll })
+	svc, web, _ := newService(t)
+	fake := buildtest.Start(t)
+	svc.builds = fake.Client()
+	svc.build.poll = 5 * time.Millisecond
+	archive, id := appimagetest.Archive(appimagetest.Image{Ports: []int{3000}})
+	fake.Result = func(spec build.Spec) buildtest.Result {
+		return buildtest.Result{Image: archive, ImageID: id, Recipe: build.RecipeDockerfile, Log: "built\n"}
+	}
+	runner := newFakeRunner()
+	svc.apps = runner
+	if _, err := svc.CreateAppSite(context.Background(), admin, "acme", []string{"acme.example.com"}, AppSettings{HealthTimeoutSeconds: 5}); err != nil {
+		t.Fatal(err)
+	}
+	return svc, runner, web
+}
+
+func buildApp(t *testing.T, svc *Service, live bool) (string, error) {
+	t.Helper()
+	res, err := svc.BuildSite(context.Background(), admin, BuildRequest{Site: "acme", Tree: source(), Settings: settings, Live: live})
+	if res.AppImage == nil {
+		t.Fatalf("no image: %+v %v", res, err)
+	}
+	return res.AppImage.Version, err
+}
+
+func appConfig(web *fakeWeb) string {
+	web.mu.Lock()
+	defer web.mu.Unlock()
+	return web.cfgs[len(web.cfgs)-1]
+}
+
+func TestCreateAppSite(t *testing.T) {
+	svc, web, _ := newService(t)
+	ctx := context.Background()
+	addUser(t, svc, "bob", store.RoleMember)
+	// No app service: not offered, not created.
+	if ok, _ := svc.AppsOffered(ctx, bob); ok {
+		t.Fatal("offered without an app service")
+	}
+	if _, err := svc.CreateAppSite(ctx, bob, "shop", nil, AppSettings{}); KindOf(err) != Unavailable {
+		t.Fatalf("without apps: %v", err)
+	}
+	svc.builds = buildtest.Start(t).Client()
+	runner := newFakeRunner()
+	svc.apps = runner
+	if ok, _ := svc.AppsOffered(ctx, bob); !ok {
+		t.Fatal("not offered")
+	}
+	if _, err := svc.AppsOffered(ctx, Actor{}); KindOf(err) != Unauthenticated {
+		t.Fatalf("anonymous: %v", err)
+	}
+	for _, bad := range []AppSettings{{HealthPath: "health"}, {HealthTimeoutSeconds: 1}, {HealthTimeoutSeconds: 601}, {Preset: "rails"}} {
+		if _, err := svc.CreateAppSite(ctx, bob, "shop", nil, bad); KindOf(err) != Invalid {
+			t.Errorf("%+v: %v", bad, err)
+		}
+	}
+	if _, err := svc.CreateAppSite(ctx, Actor{UserID: "2", Name: "bob", Via: ViaToken, ReadOnly: true}, "shop", nil, AppSettings{}); KindOf(err) != Forbidden {
+		t.Errorf("read-only token: %v", err)
+	}
+	site, err := svc.CreateAppSite(ctx, bob, "shop", []string{"shop.example.com"}, AppSettings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if site.Kind != "app" || site.App == nil || site.App.HealthPath != "/" || site.App.HealthTimeoutSeconds != DefaultAppHealthTimeout {
+		t.Fatalf("%+v", site)
+	}
+	// No live version yet: the domain answers that there is no content.
+	if cfg := appConfig(web); !strings.Contains(cfg, "shop.example.com") || !strings.Contains(cfg, "no content yet") {
+		t.Errorf("config %s", cfg)
+	}
+	// The name is taken, by an app or a static site.
+	if _, err := svc.CreateAppSite(ctx, bob, "shop", nil, AppSettings{}); KindOf(err) != Conflict {
+		t.Errorf("twice: %v", err)
+	}
+	// Others see nothing of it.
+	if _, err := svc.SetSiteAppSettings(ctx, Actor{UserID: "3", Name: "eve", Via: ViaSession}, "shop", AppSettings{}); KindOf(err) != NotFound {
+		t.Errorf("other user: %v", err)
+	}
+	if _, err := svc.MakeLive(ctx, Actor{UserID: "3", Name: "eve", Via: ViaSession}, "shop", ""); KindOf(err) != NotFound {
+		t.Errorf("other user make live: %v", err)
+	}
+	// Files are not uploaded to an app.
+	if _, err := svc.Publish(ctx, bob, "shop", tarGz(t, map[string]string{"index.html": "x"})); KindOf(err) != Conflict {
+		t.Errorf("publish files: %v", err)
+	}
+	// Static sites have no app settings.
+	if _, err := svc.SaveSite(ctx, bob, "blog", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetSiteAppSettings(ctx, bob, "blog", AppSettings{}); KindOf(err) != NotFound {
+		t.Errorf("static: %v", err)
+	}
+	got, err := svc.SetSiteAppSettings(ctx, bob, "shop", AppSettings{HealthPath: "/health", HealthTimeoutSeconds: 30, Preset: "astro"})
+	if err != nil || got.App.HealthPath != "/health" || got.App.Preset != "astro" {
+		t.Fatalf("settings: %+v %v", got.App, err)
+	}
+	// Existing static sites stay static.
+	b, _ := svc.Site(ctx, bob, "blog")
+	if b.Kind != "static" || b.App != nil {
+		t.Errorf("static site: %+v", b)
+	}
+}
+
+func TestAppSwitch(t *testing.T) {
+	svc, runner, web := appSiteService(t)
+	ctx := context.Background()
+
+	v1, err := buildApp(t, svc, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cur := svc.deploys.Current("acme"); cur != v1 {
+		t.Fatalf("live %q, want %q", cur, v1)
+	}
+	row, _ := svc.store.AppVersion(ctx, "acme", v1)
+	if row.Port != appDefaultPort || row.Upstream == "" || row.State != store.AppVersionReady {
+		t.Fatalf("row %+v", row)
+	}
+	if cfg := appConfig(web); !strings.Contains(cfg, `"dial":"`+row.Upstream+`"`) {
+		t.Fatalf("config does not reach v1: %s", cfg)
+	}
+	loaded := web.count()
+
+	v2, err := buildApp(t, svc, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row2, _ := svc.store.AppVersion(ctx, "acme", v2)
+	if svc.deploys.Current("acme") != v2 || !strings.Contains(appConfig(web), row2.Upstream) {
+		t.Fatal("not switched to v2")
+	}
+	// Every config loaded since v1 went live reaches a running version.
+	web.mu.Lock()
+	for _, cfg := range web.cfgs[loaded-1:] {
+		if !strings.Contains(cfg, row.Upstream) && !strings.Contains(cfg, row2.Upstream) {
+			t.Errorf("a config without the app: %s", cfg)
+		}
+	}
+	web.mu.Unlock()
+	// The old version drains, then goes; its image stays.
+	if !runner.running("acme", v1) {
+		t.Fatal("v1 stopped before it drained")
+	}
+	waitFor(t, func() bool { return !runner.running("acme", v1) })
+	if !runner.keeps("acme", v1) {
+		t.Fatal("v1's image is gone")
+	}
+
+	// Going back starts the kept image.
+	site, err := svc.MakeLive(ctx, admin, "acme", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if site.Current != v1 || !runner.running("acme", v1) {
+		t.Fatalf("went back to %q", site.Current)
+	}
+	waitFor(t, func() bool { return !runner.running("acme", v2) })
+
+	// A version that never answers: the live one keeps serving.
+	runner.behave = map[string]string{}
+	v3, err := buildApp(t, svc, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner.behave[v3] = "crash"
+	before := web.count()
+	_, err = svc.MakeLive(ctx, admin, "acme", v3)
+	if KindOf(err) != Conflict || CodeOf(err) != CodeAppUnhealthy || !strings.Contains(err.Error(), "keeps serving") {
+		t.Fatalf("crashing version: %v", err)
+	}
+	if svc.deploys.Current("acme") != v1 || !runner.running("acme", v1) || runner.running("acme", v3) || web.count() != before {
+		t.Fatal("the live version was touched")
+	}
+	row3, _ := svc.store.AppVersion(ctx, "acme", v3)
+	if row3.State != store.AppVersionFailed || !strings.Contains(row3.Message, "exit code 1") {
+		t.Errorf("v3 %+v", row3)
+	}
+	view, _ := svc.Site(ctx, admin, "acme")
+	for _, v := range view.Versions {
+		if v.ID == v3 && (v.App == nil || v.App.State != store.AppVersionFailed) {
+			t.Errorf("view of v3 %+v", v.App)
+		}
+	}
+
+	// Unhealthy until the time is up.
+	v4, _ := buildApp(t, svc, false)
+	runner.behave[v4] = "unhealthy"
+	start := time.Now()
+	_, err = svc.MakeLive(ctx, admin, "acme", v4)
+	if CodeOf(err) != CodeAppUnhealthy || !strings.Contains(err.Error(), "the answer was 500") || time.Since(start) < 5*time.Second {
+		t.Fatalf("unhealthy: %v after %v", err, time.Since(start))
+	}
+	if svc.deploys.Current("acme") != v1 || !runner.running("acme", v1) {
+		t.Fatal("the live version was touched")
+	}
+
+	// The web server refuses the new config: back to the old one.
+	runner.behave[v4] = ""
+	web.mu.Lock()
+	web.fail = errors.New("caddy said no")
+	web.mu.Unlock()
+	if _, err := svc.MakeLive(ctx, admin, "acme", v4); err == nil {
+		t.Fatal("switched without the web server")
+	}
+	web.mu.Lock()
+	web.fail = nil
+	web.mu.Unlock()
+	if svc.deploys.Current("acme") != v1 || !runner.running("acme", v1) || runner.running("acme", v4) {
+		t.Fatal("not put back after the web server refused")
+	}
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// Going back while the old version still drains keeps it running.
+func TestAppSwitchBackWhileDraining(t *testing.T) {
+	svc, runner, _ := appSiteService(t)
+	appDrain = 300 * time.Millisecond
+	ctx := context.Background()
+	v1, _ := buildApp(t, svc, true)
+	v2, _ := buildApp(t, svc, true)
+	if _, err := svc.MakeLive(ctx, admin, "acme", v1); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(appDrain + 200*time.Millisecond)
+	if !runner.running("acme", v1) {
+		t.Fatal("the live version was stopped by the drain of the switch before")
+	}
+	waitFor(t, func() bool { return !runner.running("acme", v2) })
+}
+
+func TestAppUntrustedAndRebuild(t *testing.T) {
+	svc, runner, _ := appSiteService(t)
+	ctx := context.Background()
+	_, err := svc.BuildSite(ctx, admin, BuildRequest{Site: "acme", Tree: source(), Settings: settings, Tag: "pr-1", Untrusted: true})
+	if KindOf(err) != Invalid || !strings.Contains(err.Error(), "untrusted") {
+		t.Fatalf("fork: %v", err)
+	}
+
+	// Room for two images: the third drops the oldest that is neither
+	// live nor the one going back returns to.
+	v1, _ := buildApp(t, svc, true)
+	v2, _ := buildApp(t, svc, true)
+	v3, _ := buildApp(t, svc, false)
+	runner.mu.Lock()
+	var size int64
+	for _, n := range runner.sizes {
+		size = n
+	}
+	runner.budget = 3*size - 1
+	runner.mu.Unlock()
+	// Each version has its own image here (the fake counts per version).
+	runner.mu.Lock()
+	for i, k := range []string{"acme/" + v1, "acme/" + v2, "acme/" + v3} {
+		id := fmt.Sprintf("sha256:%064d", i)
+		runner.kept[k], runner.sizes[id] = id, size
+	}
+	runner.mu.Unlock()
+	waitFor(t, func() bool { return !runner.running("acme", v1) })
+	v4, _ := buildApp(t, svc, false)
+	if runner.keeps("acme", v3) {
+		t.Fatal("the oldest spare version kept its image")
+	}
+	for _, v := range []string{v1, v2, v4} {
+		if !runner.keeps("acme", v) {
+			t.Errorf("%s lost its image", v)
+		}
+	}
+	_, err = svc.MakeLive(ctx, admin, "acme", v3)
+	if CodeOf(err) != CodeAppRebuild {
+		t.Fatalf("dropped version: %v", err)
+	}
+	view, _ := svc.Site(ctx, admin, "acme")
+	for _, v := range view.Versions {
+		if v.ID == v3 && (v.App == nil || !v.App.ImageGone) {
+			t.Errorf("v3 %+v", v.App)
+		}
+	}
+}
+
+func TestReconcileApps(t *testing.T) {
+	svc, runner, web := appSiteService(t)
+	ctx := context.Background()
+	v1, _ := buildApp(t, svc, true)
+	v2, _ := buildApp(t, svc, false)
+
+	// A switch interrupted by a restart of the panel.
+	if _, err := svc.store.UpdateAppVersion(ctx, "acme", v2, func(v *store.AppVersion) { v.State = store.AppVersionSwitching }); err != nil {
+		t.Fatal(err)
+	}
+	// The app service lost the live version (its state was gone).
+	runner.mu.Lock()
+	delete(runner.instances, "acme/"+v1)
+	runner.mu.Unlock()
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if row, _ := svc.store.AppVersion(ctx, "acme", v2); row.State != store.AppVersionFailed || !strings.Contains(row.Message, "restart") {
+		t.Errorf("interrupted switch: %+v", row)
+	}
+	if !runner.running("acme", v1) {
+		t.Fatal("the live version was not run again")
+	}
+	row, _ := svc.store.AppVersion(ctx, "acme", v1)
+	if !strings.Contains(appConfig(web), `"dial":"`+row.Upstream+`"`) {
+		t.Fatal("the web server does not reach the new address")
+	}
+
+	// The app service does not answer: nothing changes, the stored address
+	// stays in the config.
+	runner.mu.Lock()
+	runner.down = true
+	runner.mu.Unlock()
+	n := web.count()
+	if err := svc.reconcileApps(ctx); err == nil {
+		t.Fatal("no error while the service is down")
+	}
+	if web.count() != n {
+		t.Fatal("config changed while the app service was down")
+	}
+	if err := svc.Sync(ctx, System); err != nil || !strings.Contains(appConfig(web), row.Upstream) {
+		t.Fatalf("sync without the app service lost the app: %v", err)
+	}
+	runner.mu.Lock()
+	runner.down = false
+	// A version that runs without being live, busy or a preview (left from
+	// before) and an app of a site that no longer exists.
+	runner.instances["acme/"+v2] = &apps.Instance{App: "acme", Version: v2, State: apps.StateRunning, Desired: apps.DesiredRunning}
+	runner.instances["gone/v1"] = &apps.Instance{App: "gone", Version: "v1", State: apps.StateRunning}
+	runner.kept["gone/v1"] = "sha256:x"
+	runner.mu.Unlock()
+	svc.appSites.mu.Lock()
+	svc.appSites.started = time.Now().Add(-time.Hour)
+	svc.appSites.mu.Unlock()
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if runner.running("acme", v2) || !runner.keeps("acme", v2) {
+		t.Error("the spare version was not let go, or lost its image")
+	}
+	if runner.running("gone", "v1") || runner.keeps("gone", "v1") {
+		t.Error("the app of a deleted site stayed")
+	}
+	if !runner.running("acme", v1) {
+		t.Error("the live version was stopped")
+	}
+
+	// Deleting the site removes its versions and images.
+	if err := svc.DeleteSite(ctx, admin, "acme"); err != nil {
+		t.Fatal(err)
+	}
+	if runner.running("acme", v1) || runner.keeps("acme", v1) || runner.keeps("acme", v2) {
+		t.Error("the deleted site's app stayed")
+	}
+}
+
+func TestAppPreview(t *testing.T) {
+	svc, runner, web := appSiteService(t)
+	ctx := context.Background()
+	svc.opts.PanelUpstream = "127.0.0.1:8600"
+	svc.settingsMu.Lock()
+	svc.settings.previewDomain = "preview.example.net"
+	svc.settingsMu.Unlock()
+	v1, _ := buildApp(t, svc, true)
+	v2, _ := buildApp(t, svc, false)
+	label, key := svc.previewLabel("acme", v2), svc.previewKey("acme", v2)
+
+	if _, err := svc.AppPreview(ctx, label, "wrong"); KindOf(err) != NotFound {
+		t.Fatalf("wrong key: %v", err)
+	}
+	if _, err := svc.AppPreview(ctx, "abc", key); KindOf(err) != NotFound {
+		t.Fatalf("wrong label: %v", err)
+	}
+	ans, err := svc.AppPreview(ctx, label, key)
+	if err != nil || ans.Pass || ans.Status != 503 || !strings.Contains(ans.Page, "starting") {
+		t.Fatalf("first: %+v %v", ans, err)
+	}
+	waitFor(t, func() bool {
+		a, _ := svc.AppPreview(ctx, label, key)
+		return a.Pass
+	})
+	in, _ := runner.Get(ctx, "acme", v2)
+	if !strings.Contains(appConfig(web), in.Upstream) {
+		t.Fatal("the preview is not in the config")
+	}
+	// The live version's preview passes to the live one.
+	if a, _ := svc.AppPreview(ctx, svc.previewLabel("acme", v1), svc.previewKey("acme", v1)); !a.Pass {
+		t.Errorf("live preview: %+v", a)
+	}
+	// Used lately: it keeps running.
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !runner.running("acme", v2) {
+		t.Fatal("a preview in use was stopped")
+	}
+	// Idle: let go, and out of the config.
+	svc.appSites.mu.Lock()
+	svc.appSites.previews["acme/"+v2].lastSeen = time.Now().Add(-appPreviewIdle - time.Minute)
+	svc.appSites.mu.Unlock()
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if runner.running("acme", v2) || !runner.keeps("acme", v2) {
+		t.Fatal("the idle preview was not let go, or lost its image")
+	}
+	if strings.Contains(appConfig(web), in.Upstream) {
+		t.Fatal("the idle preview is still in the config")
+	}
+	if !runner.running("acme", v1) {
+		t.Fatal("the live version was stopped")
+	}
+}

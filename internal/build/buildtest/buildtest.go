@@ -184,6 +184,10 @@ func (f *Fake) handler() http.Handler {
 		}
 		return fb
 	}
+	mux.HandleFunc("GET "+build.PathStatus, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"available":true}`)
+	})
 	mux.HandleFunc("GET /builds", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()

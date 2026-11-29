@@ -26,16 +26,28 @@ type versionInfo struct {
 	NeverLive    bool   `json:"never_live" jsonschema:"published without being made live, and not live since"`
 	PreviewURL   string `json:"preview_url" jsonschema:"address where this version can be opened, live or not; anyone with it can open the version, so share it only with people who should see it. Empty when the administrator has not set a domain for previews"`
 	RestoredFrom string `json:"restored_from,omitempty" jsonschema:"id of the version in a backup this one was restored from (restore_site_version_from_backup)"`
+	// App versions only.
+	AppState     string `json:"app_state,omitempty" jsonschema:"apps only: ready, switching (being made live) or failed (making it live failed, see app_message)"`
+	AppMessage   string `json:"app_message,omitempty" jsonschema:"apps only: why making the version live failed"`
+	AppImageGone bool   `json:"app_needs_build,omitempty" jsonschema:"apps only: the version was removed to make room and must be built again before it can go live"`
+}
+
+type appSettingsInfo struct {
+	HealthPath           string `json:"health_path" jsonschema:"path asked for to see whether a new version answers (any answer from 200 to 399 counts), e.g. / or /health"`
+	HealthTimeoutSeconds int    `json:"health_timeout_seconds" jsonschema:"how long a new version may take to answer before going live is given up and the live version stays (5 to 600)"`
+	Preset               string `json:"preset" jsonschema:"how a source without a Dockerfile is built: astro, nextjs, or empty to recognise it"`
 }
 
 type siteInfo struct {
-	Name                   string        `json:"name" jsonschema:"site name"`
-	Domains                []string      `json:"domains" jsonschema:"domains the site is served on"`
-	Owner                  string        `json:"owner" jsonschema:"user who owns the site"`
-	LiveVersion            string        `json:"live_version" jsonschema:"id of the live version; empty until something was published"`
-	Versions               []versionInfo `json:"versions" jsonschema:"all kept versions, newest first"`
-	BackupExcluded         bool          `json:"backup_excluded" jsonschema:"whether the site's versions are left out of backups (set_site_backup_excluded)"`
-	BackupExclusionOffered bool          `json:"backup_exclusion_offered" jsonschema:"whether leaving the site out of backups applies: you may change the site and a backup target backs up sites, or it is left out already"`
+	Name                   string           `json:"name" jsonschema:"site name"`
+	Domains                []string         `json:"domains" jsonschema:"domains the site is served on"`
+	Owner                  string           `json:"owner" jsonschema:"user who owns the site"`
+	LiveVersion            string           `json:"live_version" jsonschema:"id of the live version; empty until something was published"`
+	Versions               []versionInfo    `json:"versions" jsonschema:"all kept versions, newest first"`
+	BackupExcluded         bool             `json:"backup_excluded" jsonschema:"whether the site's versions are left out of backups (set_site_backup_excluded)"`
+	BackupExclusionOffered bool             `json:"backup_exclusion_offered" jsonschema:"whether leaving the site out of backups applies: you may change the site and a backup target backs up sites, or it is left out already"`
+	Kind                   string           `json:"kind" jsonschema:"static (files) or app (a program that keeps running and answers requests)"`
+	App                    *appSettingsInfo `json:"app,omitempty" jsonschema:"settings of an app site"`
 }
 
 type siteOutput struct {
@@ -48,13 +60,19 @@ type sitesOutput struct {
 
 func siteView(s panel.Site) siteInfo {
 	out := siteInfo{Name: s.Name, Domains: s.Domains, Owner: s.Owner, LiveVersion: s.Current, Versions: []versionInfo{},
-		BackupExcluded: s.BackupExcluded, BackupExclusionOffered: s.BackupExclusionOffered}
+		BackupExcluded: s.BackupExcluded, BackupExclusionOffered: s.BackupExclusionOffered, Kind: s.Kind}
+	if s.App != nil {
+		out.App = &appSettingsInfo{HealthPath: s.App.HealthPath, HealthTimeoutSeconds: s.App.HealthTimeoutSeconds, Preset: s.App.Preset}
+	}
 	if out.Domains == nil {
 		out.Domains = []string{}
 	}
 	for _, pv := range s.Versions { // newest first
 		id := pv.ID
 		v := versionInfo{ID: id, Live: pv.Live, NeverLive: pv.Pending, PreviewURL: pv.PreviewURL, RestoredFrom: pv.RestoredFrom}
+		if pv.App != nil {
+			v.AppState, v.AppMessage, v.AppImageGone = pv.App.State, pv.App.Message, pv.App.ImageGone
+		}
 		if len(id) >= len(stampLayout) {
 			if t, err := time.Parse(stampLayout, id[:len(stampLayout)]); err == nil {
 				v.CreatedAt = t.UTC().Format(time.RFC3339)
@@ -131,8 +149,15 @@ type siteInput struct {
 }
 
 type createSiteInput struct {
-	Name    string   `json:"name" jsonschema:"new site name: lowercase letters, digits and hyphens, at most 63 characters; it identifies the site in every other tool and is not a domain"`
-	Domains []string `json:"domains" jsonschema:"domains to serve the site on, e.g. example.com and www.example.com; may be empty. Each domain can belong to only one site and must point at this server through DNS"`
+	Name    string           `json:"name" jsonschema:"new site name: lowercase letters, digits and hyphens, at most 63 characters; it identifies the site in every other tool and is not a domain"`
+	Domains []string         `json:"domains" jsonschema:"domains to serve the site on, e.g. example.com and www.example.com; may be empty. Each domain can belong to only one site and must point at this server through DNS"`
+	Kind    string           `json:"kind,omitempty" jsonschema:"static (default): files are published to it; app: a program built from the site's source (its Dockerfile, or an Astro or Next.js project) that keeps running. Apps exist only when the server can run them"`
+	App     *appSettingsInfo `json:"app,omitempty" jsonschema:"settings of an app site (kind app only); empty fields get their defaults"`
+}
+
+type appSettingsInput struct {
+	Site string `json:"site" jsonschema:"name of an app site"`
+	appSettingsInfo
 }
 
 type setDomainsInput struct {
@@ -266,7 +291,36 @@ func newServer(p *panel.Service, version string) *sdk.Server {
 		} else if panel.KindOf(err) != panel.NotFound {
 			return siteOutput{}, err
 		}
+		switch in.Kind {
+		case "", "static":
+			if in.App != nil {
+				return siteOutput{}, plainError(`app settings are only for kind "app"`)
+			}
+		case "app":
+			var set panel.AppSettings
+			if in.App != nil {
+				set = panel.AppSettings{HealthPath: in.App.HealthPath, HealthTimeoutSeconds: in.App.HealthTimeoutSeconds, Preset: in.App.Preset}
+			}
+			site, err := p.CreateAppSite(ctx, c.actor, in.Name, in.Domains, set)
+			return siteOutput{siteView(site)}, err
+		default:
+			return siteOutput{}, plainError(`kind must be "static" or "app"`)
+		}
 		site, err := p.SaveSite(ctx, c.actor, in.Name, in.Domains)
+		return siteOutput{siteView(site)}, err
+	})
+
+	add(s, &sdk.Tool{
+		Name:  "set_site_app_settings",
+		Title: "Change the settings of an app site",
+		Description: "Set how a site that runs as an app is checked when a new version goes live (health_path, " +
+			"health_timeout_seconds) and how a source without a Dockerfile is built (preset). Every field is " +
+			"replaced; empty ones get their defaults. A new check reaches the running version without a restart. " +
+			"Returns the site.",
+		Annotations: annotations("Change the settings of an app site", false, true, true),
+	}, func(ctx context.Context, c call, in appSettingsInput) (siteOutput, error) {
+		site, err := p.SetSiteAppSettings(ctx, c.actor, in.Site, panel.AppSettings{HealthPath: in.HealthPath,
+			HealthTimeoutSeconds: in.HealthTimeoutSeconds, Preset: in.Preset})
 		return siteOutput{siteView(site)}, err
 	})
 
@@ -310,7 +364,9 @@ func newServer(p *panel.Service, version string) *sdk.Server {
 		Description: "Switch a site to one of its kept versions, for example to undo a bad publish or to make a version " +
 			"live that was published with live false. Without a version it goes back to the last version before the live " +
 			"one that was live itself. Takes effect immediately and keeps all versions. Safe to repeat. Get version ids " +
-			"from get_site.",
+			"from get_site. For an app site the version is started first and must answer its health check; only then " +
+			"do visitors reach it and the old one is stopped. If it does not answer in time, the live version stays " +
+			"and the version is marked failed (this can take up to the site's health_timeout_seconds).",
 		Annotations: annotations("Make a version live", false, false, true),
 	}, func(ctx context.Context, c call, in makeLiveInput) (siteOutput, error) {
 		site, err := p.MakeLive(ctx, c.actor, in.Site, in.Version)

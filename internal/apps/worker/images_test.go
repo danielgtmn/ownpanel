@@ -115,6 +115,45 @@ func TestKeptImageRunsAndGoesWithItsVersion(t *testing.T) {
 	}
 }
 
+// Forgetting a version (#143: the old one after a switch) frees its port
+// and container but keeps its image, so it can run again.
+func TestForgetKeepsTheImage(t *testing.T) {
+	e := start(t, t.TempDir(), nil)
+	ctx := context.Background()
+	archive, id := archiveOf(t, "acme forget", 10<<20)
+	if _, err := e.w.LoadVersionImage(ctx, "acme", "v3", bytes.NewReader(archive)); err != nil {
+		t.Fatal(err)
+	}
+	s := spec()
+	s.Image = id
+	if _, err := e.w.RunVersion(ctx, "acme", "v3", s); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.w.ForgetVersion(ctx, "acme", "v3"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.w.Get("acme", "v3"); !isStatus(err, statusNotFound) {
+		t.Fatalf("still known: %v", err)
+	}
+	if has, _ := e.rt.HasImage(ctx, id); !has || !e.w.keepsImage("acme", "v3") {
+		t.Fatal("the image of a forgotten version went")
+	}
+	// Again: a version that only keeps an image is fine.
+	if err := e.w.ForgetVersion(ctx, "acme", "v3"); err != nil {
+		t.Fatalf("forgetting twice: %v", err)
+	}
+	// It runs again from its image.
+	if in, err := e.w.RunVersion(ctx, "acme", "v3", s); err != nil || in.State != apps.StateRunning {
+		t.Fatalf("again: %+v %v", in, err)
+	}
+	if err := e.w.RemoveVersion(ctx, "acme", "v3"); err != nil {
+		t.Fatal(err)
+	}
+	if has, _ := e.rt.HasImage(ctx, id); has {
+		t.Error("the image of a removed version stayed")
+	}
+}
+
 func TestImageShareAndNoReplace(t *testing.T) {
 	e := start(t, t.TempDir(), nil) // images area 1 GB, a quarter per app
 	ctx := context.Background()

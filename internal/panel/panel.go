@@ -373,15 +373,15 @@ func New(cfg Config) (*Service, error) {
 
 // Site is what callers see of a site.
 type Site struct {
-	Name     string   `json:"name"`
-	Domains  []string `json:"domains"`
-	Owner    string   `json:"owner"`
+	Name    string   `json:"name"`
+	Domains []string `json:"domains"`
+	Owner   string   `json:"owner"`
 	// Kind is "static" (files) or "app" (a program that keeps running).
 	Kind string `json:"kind"`
 	// App are the settings of an app site (nil for static sites).
 	App      *AppSettings `json:"app,omitempty"`
 	Current  string       `json:"current_release"`
-	Releases []string `json:"releases"`
+	Releases []string     `json:"releases"`
 	// Versions are the kept releases, newest first, with their state.
 	Versions []Version `json:"versions"`
 	// PreviewAddresses: versions can be opened on their own address (an
