@@ -168,7 +168,7 @@ function Wizard({ initial }: { initial: PanelSettings }) {
   const [panelErrors, setPanelErrors] = useState<PanelErrors>({})
   const [finished, setFinished] = useState<Finished | null>(null)
   const saveStep = useMutation({ mutationFn: saveSettings })
-  const finishSetup = useMutation({ mutationFn: finishWizard })
+  const finishSetup = useMutation({ mutationFn: finishWizard, meta: { errorToast: true } })
   const headingRef = useRef<HTMLHeadingElement>(null)
   const firstRender = useRef(true)
 
@@ -234,21 +234,30 @@ function Wizard({ initial }: { initial: PanelSettings }) {
   }
 
   async function finish() {
-    try {
-      const done = await runFinish(settings, { loadChecks: getPanelChecks, ask: confirm, complete: () => finishSetup.mutateAsync() })
-      if (done.status === 'cancelled') return
-      warnIfNotApplied(done.result)
-      if (done.outcome === 'app') {
-        toast.success('Setup finished.')
-        window.location.hash = ''
-        markSetupComplete()
-        return
-      }
-      const domain = done.result.settings.panel_domain
-      setFinished({ outcome: done.outcome, domain, url: panelUrl(domain, window.location.port) })
-    } catch (error) {
-      toast.error(errorMessage(error))
+    // A failed finish is already on screen as a toast (meta.errorToast); anything else is unexpected.
+    let finishFailed = false
+    const done = await runFinish(settings, {
+      loadChecks: getPanelChecks,
+      ask: confirm,
+      complete: () =>
+        finishSetup.mutateAsync().catch((error: unknown) => {
+          finishFailed = true
+          throw error
+        }),
+    }).catch((error: unknown) => {
+      if (finishFailed) return null
+      throw error
+    })
+    if (!done || done.status === 'cancelled') return
+    warnIfNotApplied(done.result)
+    if (done.outcome === 'app') {
+      toast.success('Setup finished.')
+      window.location.hash = ''
+      markSetupComplete()
+      return
     }
+    const domain = done.result.settings.panel_domain
+    setFinished({ outcome: done.outcome, domain, url: panelUrl(domain, window.location.port) })
   }
 
   // The panel step is one form, so Enter in a field continues like the Continue button.

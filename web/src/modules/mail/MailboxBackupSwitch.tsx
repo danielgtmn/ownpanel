@@ -9,17 +9,18 @@ import type { Mailbox } from './types.ts'
 // MailboxBackupSwitch leaves a mailbox out of every backup, or takes it in
 // again. The page shows it only where the panel offers it
 // (mailbox.backup_exclusion_offered).
-export function MailboxBackupSwitch({ mailbox, onChanged }: { mailbox: Mailbox; onChanged: () => Promise<void> }) {
+export function MailboxBackupSwitch({ mailbox }: { mailbox: Mailbox }) {
   const [busy, setBusy] = useState(false)
   const saveBackup = useMutation({
     mutationFn: ({ id, excluded }: { id: string; excluded: boolean }) => setMailboxBackupExcluded(id, excluded),
+    meta: { errorToast: true },
   })
   const excluded = mailbox.backup_excluded === true
 
   async function change(next: boolean) {
     setBusy(true)
     try {
-      await changeMailboxBackup(mailbox, next, onChanged, (excluded) =>
+      await changeMailboxBackup(mailbox, next, (excluded) =>
         saveBackup.mutateAsync({ id: mailbox.id, excluded }),
       )
     } finally {

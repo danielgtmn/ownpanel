@@ -15,7 +15,7 @@ import {
 import { DomainCheck } from '../../shared/domains/index.ts'
 import { registrableDomain } from '../../shared/families/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import { domainRedirects, RedirectDialog, RedirectSummary, sortRedirects } from '../../shared/redirects/index.ts'
 import { clearQuery, hrefFor, prefilledDomain, useSearchParams } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
@@ -61,7 +61,7 @@ export function RedirectsPage() {
     mutationFn: ({ id, input }: { id: string | null; input: RedirectInput }) =>
       id ? updateRedirect(id, input) : createRedirect(input),
   })
-  const removeRedirect = useMutation({ mutationFn: deleteRedirect })
+  const removeRedirect = useMutation({ mutationFn: deleteRedirect, meta: { errorToast: true } })
 
   async function save(input: RedirectInput) {
     const existing = dialog.existing
@@ -74,7 +74,6 @@ export function RedirectsPage() {
     }
     setDialog((current) => ({ ...current, open: false }))
     clearQuery()
-    await redirects.refetch()
   }
 
   async function remove(redirect: Redirect) {
@@ -85,14 +84,7 @@ export function RedirectsPage() {
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      await removeRedirect.mutateAsync(redirect.id)
-      toast.success(`${redirect.source_domain} no longer redirects.`)
-    } catch (error) {
-      if (isSavedButNotApplied(error)) toast.warning(errorMessage(error))
-      else toast.error(errorMessage(error))
-    }
-    await redirects.refetch()
+    if (await wentThrough(removeRedirect.mutateAsync(redirect.id))) toast.success(`${redirect.source_domain} no longer redirects.`)
   }
 
   const addButton = (

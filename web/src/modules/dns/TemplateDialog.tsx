@@ -243,7 +243,7 @@ function TemplateFlow({
 }: {
   connectionId: string
   zone: string
-  onApplied: (title: string, result: TemplateResult) => Promise<void>
+  onApplied: (title: string, result: TemplateResult) => void
 }) {
   const templates = useQuery({ queryKey: ['dns', 'templates'], queryFn: listTemplates })
   const [chosen, setChosen] = useState<{ id: string; values: Record<string, string> }>({ id: '', values: {} })
@@ -266,7 +266,7 @@ function TemplateFlow({
         onBack={() => setPreview(null)}
         onApply={async () => {
           const result = await runTemplate.mutateAsync({ template: preview.template.id, params: preview.params, confirm: true })
-          await onApplied(preview.template.title, result)
+          onApplied(preview.template.title, result)
         }}
       />
     )
@@ -292,7 +292,7 @@ type TemplateDialogProps = {
   onOpenChange: (open: boolean) => void
   connectionId: string
   zone: string
-  onApplied: (title: string, result: TemplateResult) => Promise<void>
+  onApplied: (title: string, result: TemplateResult) => void
 }
 
 export function TemplateDialog({ open, onOpenChange, connectionId, zone, onApplied }: TemplateDialogProps) {

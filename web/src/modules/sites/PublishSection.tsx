@@ -23,10 +23,9 @@ type PublishSectionProps = {
   name: string
   /** Versions can be opened on an address of their own. */
   previewAddresses: boolean
-  onPublished: () => Promise<void>
 }
 
-export function PublishSection({ name, previewAddresses, onPublished }: PublishSectionProps) {
+export function PublishSection({ name, previewAddresses }: PublishSectionProps) {
   const [files, setFiles] = useState<File[]>([])
   const [live, setLive] = useState(true)
   const [rejection, setRejection] = useState<string | null>(null)
@@ -53,7 +52,6 @@ export function PublishSection({ name, previewAddresses, onPublished }: PublishS
       }
     }
     setFiles([])
-    await onPublished()
   }
 
   return (

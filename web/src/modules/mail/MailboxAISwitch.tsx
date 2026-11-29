@@ -8,25 +8,18 @@ import type { Mailbox } from './types.ts'
 
 // MailboxAISwitch lets the domain owner keep one mailbox from AI programs. While the whole domain is
 // kept from them (domainAllowed false), the switch shows that and can't be changed here.
-export function MailboxAISwitch({
-  mailbox,
-  domainAllowed,
-  onChanged,
-}: {
-  mailbox: Mailbox
-  domainAllowed: boolean
-  onChanged: () => Promise<void>
-}) {
+export function MailboxAISwitch({ mailbox, domainAllowed }: { mailbox: Mailbox; domainAllowed: boolean }) {
   const [busy, setBusy] = useState(false)
   const allowAI = useMutation({
     mutationFn: ({ id, allowed }: { id: string; allowed: boolean }) => setMailboxMayUseAI(id, allowed),
+    meta: { errorToast: true },
   })
   const allowed = mayUseAI(mailbox)
 
   async function change(next: boolean) {
     setBusy(true)
     try {
-      await changeAIAccess(mailbox.address, next, (value) => allowAI.mutateAsync({ id: mailbox.id, allowed: value }), onChanged)
+      await changeAIAccess(mailbox.address, next, (value) => allowAI.mutateAsync({ id: mailbox.id, allowed: value }))
     } finally {
       setBusy(false)
     }

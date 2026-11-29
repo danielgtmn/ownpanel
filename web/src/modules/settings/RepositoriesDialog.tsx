@@ -80,6 +80,8 @@ function Repositories({ installation }: { installation: GitHubInstallation }) {
   const list = useQuery({
     queryKey: ['settings', 'github', 'repositories', installation.id],
     queryFn: () => listInstallationRepositories(installation.id),
+    // Asks GitHub: changes don't wait for it.
+    meta: { slow: true },
   })
   if (list.status === 'pending') return <LoadingState label="Loading the repositories…" />
   if (list.status === 'error') {

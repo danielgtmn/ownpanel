@@ -500,24 +500,28 @@ func TestErrorMapping(t *testing.T) {
 		err    error
 		status int
 		want   string
+		code   string
 	}{
-		{"not found", &panel.Error{Kind: panel.NotFound, Msg: "site not found"}, 404, "Site not found"},
-		{"invalid", &panel.Error{Kind: panel.Invalid, Msg: "invalid site name"}, 400, "Invalid site name"},
-		{"conflict", &panel.Error{Kind: panel.Conflict, Msg: "no such release: x"}, 409, "No such release: x"},
-		{"forbidden", &panel.Error{Kind: panel.Forbidden, Msg: "no"}, 403, "No"},
-		{"unauthenticated", &panel.Error{Kind: panel.Unauthenticated, Msg: "please sign in"}, 401, "Please sign in"},
-		{"throttled", &panel.Error{Kind: panel.Throttled, Msg: "too many"}, 429, "Too many"},
+		{"not found", &panel.Error{Kind: panel.NotFound, Msg: "site not found"}, 404, "Site not found", ""},
+		{"invalid", &panel.Error{Kind: panel.Invalid, Msg: "invalid site name"}, 400, "Invalid site name", ""},
+		{"conflict", &panel.Error{Kind: panel.Conflict, Msg: "no such release: x"}, 409, "No such release: x", ""},
+		{"forbidden", &panel.Error{Kind: panel.Forbidden, Msg: "no"}, 403, "No", ""},
+		{"unauthenticated", &panel.Error{Kind: panel.Unauthenticated, Msg: "please sign in"}, 401, "Please sign in", ""},
+		{"throttled", &panel.Error{Kind: panel.Throttled, Msg: "too many"}, 429, "Too many", ""},
 		{"not synced", &panel.Error{Kind: panel.NotSynced, Msg: "saved, but the web server could not be updated yet: down"}, 502,
-			"Saved, but the web server could not be updated yet: down"},
-		{"unavailable", &panel.Error{Kind: panel.Unavailable, Msg: "Hetzner could not be reached"}, 502, "Hetzner could not be reached"},
-		{"internal hides details", &panel.Error{Kind: panel.Internal, Msg: "open /secret/path: denied"}, 500, "Something went wrong on the server"},
-		{"unclassified hides details", errors.New("open /secret/path: denied"), 500, "Something went wrong on the server"},
+			"Saved, but the web server could not be updated yet: down", "not_applied"},
+		{"unavailable", &panel.Error{Kind: panel.Unavailable, Msg: "Hetzner could not be reached"}, 502, "Hetzner could not be reached", ""},
+		{"internal hides details", &panel.Error{Kind: panel.Internal, Msg: "open /secret/path: denied"}, 500, "Something went wrong on the server", ""},
+		{"unclassified hides details", errors.New("open /secret/path: denied"), 500, "Something went wrong on the server", ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			writeFailure(rec, tc.err)
 			wantBody := `{"error":"` + tc.want + `"}` + "\n"
+			if tc.code != "" {
+				wantBody = `{"code":"` + tc.code + `","error":"` + tc.want + `"}` + "\n"
+			}
 			if rec.Code != tc.status || rec.Body.String() != wantBody {
 				t.Fatalf("got %d %q, want %d %q", rec.Code, rec.Body.String(), tc.status, wantBody)
 			}

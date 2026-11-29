@@ -4,7 +4,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent } from 'react'
 import { ApiError, errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime } from '../../shared/format/index.ts'
-import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import {
   formatDay,
   forwardingBody,
@@ -240,6 +240,7 @@ export function MailboxRulesForms({
   const [switching, setSwitching] = useState(false)
   const allowForwarding = useMutation({
     mutationFn: ({ id, allowed }: { id: string; allowed: boolean }) => setMailboxMayForward(id, allowed),
+    meta: { errorToast: true },
   })
 
   async function setMayForward(allowed: boolean) {
@@ -254,14 +255,11 @@ export function MailboxRulesForms({
       if (!yes) return
     }
     setSwitching(true)
-    try {
-      await allowForwarding.mutateAsync({ id: mailbox.id, allowed })
+    if (await wentThrough(allowForwarding.mutateAsync({ id: mailbox.id, allowed }))) {
       onRules({ ...rules, may_forward: allowed })
       toast.success(
         allowed ? `${mailbox.address} may forward mail again.` : `${mailbox.address} no longer forwards mail.`,
       )
-    } catch (error) {
-      toast.error(errorMessage(error))
     }
     setSwitching(false)
   }
@@ -293,7 +291,7 @@ export function MailboxRulesForms({
 }
 
 // The out-of-office reply and forwarding of a mailbox, for the domain owner (opened below its actions).
-export function MailboxRulesPanel({ mailbox, onChanged }: { mailbox: Mailbox; onChanged: () => void }) {
+export function MailboxRulesPanel({ mailbox }: { mailbox: Mailbox }) {
   const resource = useQuery({
     queryKey: mailKeys.rules(mailbox.id),
     queryFn: () => getMailboxRules(mailbox.id),
@@ -321,10 +319,7 @@ export function MailboxRulesPanel({ mailbox, onChanged }: { mailbox: Mailbox; on
     <MailboxRulesForms
       mailbox={mailbox}
       rules={rules}
-      onRules={(next) => {
-        setLatest(next)
-        onChanged()
-      }}
+      onRules={setLatest}
     />
   )
 }

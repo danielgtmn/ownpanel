@@ -83,6 +83,10 @@ const (
 	// CodeHandWrittenFilters: the mailbox's filters were written in a mail
 	// program; the change replaces them only with "replace".
 	CodeHandWrittenFilters = "hand_written_filters"
+	// CodeNotApplied: answered with every NotSynced error, so programs can
+	// tell "saved, the web or mail server catches up" from an outside service
+	// that failed (Unavailable), which shares the HTTP status 502.
+	CodeNotApplied = "not_applied"
 )
 
 // CodeOf returns the code of err, or "".

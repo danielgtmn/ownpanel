@@ -34,7 +34,6 @@ type PairProps = {
   showHeading: boolean
   result: PlanResult | null
   onResult: (result: PlanResult | null) => void
-  onChanged: () => Promise<void>
 }
 
 type Failed = NonNullable<PlanResult['failed']>
@@ -65,7 +64,7 @@ function ResultNotice({ result, failed, siteName }: { result: PlanResult; failed
 
 type ChooserProps = Omit<PairProps, 'showHeading'> & { onDone: () => void }
 
-function PairChooser({ site, pair, redirects, pathRedirects, result, onResult, onChanged, onDone }: ChooserProps) {
+function PairChooser({ site, pair, redirects, pathRedirects, result, onResult, onDone }: ChooserProps) {
   const state = pairState(pair, site.domains, redirects)
   const current = currentSetup(state)
   const currentChoice = current.kind === 'choice' ? current.choice : null
@@ -99,7 +98,6 @@ function PairChooser({ site, pair, redirects, pathRedirects, result, onResult, o
       toast.success('Main address saved.')
       onDone()
     }
-    await onChanged()
   }
 
   return (
@@ -184,7 +182,7 @@ function summary(current: CurrentSetup, pair: AddressPair): string {
   return `${current.main} is the main address. Visitors of ${current.other} are sent there.`
 }
 
-function PairRow({ site, pair, redirects, pathRedirects, showHeading, result, onResult, onChanged }: PairProps) {
+function PairRow({ site, pair, redirects, pathRedirects, showHeading, result, onResult }: PairProps) {
   const [open, setOpen] = useState(false)
   const current = currentSetup(pairState(pair, site.domains, redirects))
   const redirectDomain = current.kind === 'choice' && current.choice !== 'none' ? current.other : null
@@ -223,7 +221,6 @@ function PairRow({ site, pair, redirects, pathRedirects, showHeading, result, on
           pathRedirects={pathRedirects}
           result={result}
           onResult={onResult}
-          onChanged={onChanged}
           onDone={() => setOpen(false)}
         />
       </FormDialog>
@@ -235,10 +232,9 @@ type Props = {
   site: Site
   redirects: UseQueryResult<Redirect[]>
   pathRedirects: Redirect[]
-  onChanged: () => Promise<void>
 }
 
-export function MainAddressSection({ site, redirects, pathRedirects, onChanged }: Props) {
+export function MainAddressSection({ site, redirects, pathRedirects }: Props) {
   const [results, setResults] = useState<Record<string, PlanResult | null>>({})
   const pairs = addressPairs(site.domains)
   if (pairs.length === 0) return null
@@ -262,7 +258,6 @@ export function MainAddressSection({ site, redirects, pathRedirects, onChanged }
               showHeading={pairs.length > 1}
               result={results[pair.bare] ?? null}
               onResult={(result) => setResults((current) => ({ ...current, [pair.bare]: result }))}
-              onChanged={onChanged}
             />
           ))
         : null}

@@ -13,6 +13,8 @@ export function panelChecksQuery(...about: string[]) {
   return {
     queryKey: [...panelChecksKey, ...about],
     queryFn: ({ signal }: { signal: AbortSignal }) => getPanelChecks(signal),
+    // Looks up DNS answers and certificates outside the panel: changes don't wait for it.
+    meta: { slow: true },
   }
 }
 

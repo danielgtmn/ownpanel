@@ -1,6 +1,7 @@
+import { MutationObserver } from '@tanstack/react-query'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { withQuery } from '../../shared/query/testing.tsx'
+import { createTestQueryClient, withQuery } from '../../shared/query/testing.tsx'
 import { AIAccessSection } from './AIAccessSection.tsx'
 import { changeAIAccess, mailboxAIText, mayUseAI } from './aiAccess.ts'
 import { setMailboxMayUseAI, setMailDomainMayUseAI } from './api.ts'
@@ -17,7 +18,6 @@ vi.mock('../../shared/api/index.ts', async (original) => ({
   request: ui.request,
 }))
 
-const done = async () => undefined
 
 const mailbox: Mailbox = {
   id: '7',
@@ -68,31 +68,36 @@ describe('whether AI programs may use a mailbox', () => {
   })
 
   it('shows the mailbox switch on, off, and off for the whole domain', () => {
-    let html = renderToStaticMarkup(withQuery(<MailboxAISwitch mailbox={mailbox} domainAllowed onChanged={done} />))
+    let html = renderToStaticMarkup(withQuery(<MailboxAISwitch mailbox={mailbox} domainAllowed />))
     expect(html).toContain('<span class="visually-hidden">info@example.com </span>May be used from AI programs')
     expect(html).toContain('aria-checked="true"')
     expect(html).not.toContain('Turned off for every mailbox')
     html = renderToStaticMarkup(
-      withQuery(<MailboxAISwitch mailbox={{ ...mailbox, may_use_ai: false }} domainAllowed onChanged={done} />),
+      withQuery(<MailboxAISwitch mailbox={{ ...mailbox, may_use_ai: false }} domainAllowed />),
     )
     expect(html).toContain('aria-checked="false"')
-    html = renderToStaticMarkup(withQuery(<MailboxAISwitch mailbox={mailbox} domainAllowed={false} onChanged={done} />))
+    html = renderToStaticMarkup(withQuery(<MailboxAISwitch mailbox={mailbox} domainAllowed={false} />))
     expect(html).toContain('aria-checked="false"')
     expect(html).toContain('Turned off for every mailbox of example.com.')
     expect(html).toContain('aria-disabled="true"')
   })
 
   it('shows the domain switch', () => {
-    let html = renderToStaticMarkup(withQuery(<AIAccessSection mail={domain} onChange={done} />))
+    let html = renderToStaticMarkup(withQuery(<AIAccessSection mail={domain} />))
     expect(html).toContain('Mailboxes of this domain may be used from AI programs')
     expect(html).toContain('aria-checked="true"')
-    html = renderToStaticMarkup(withQuery(<AIAccessSection mail={{ ...domain, may_use_ai: false }} onChange={done} />))
+    html = renderToStaticMarkup(withQuery(<AIAccessSection mail={{ ...domain, may_use_ai: false }} />))
     expect(html).toContain('aria-checked="false"')
   })
 })
 
 describe('switching AI programs on and off', () => {
-  const reload = vi.fn(async () => undefined)
+  // The switch's mutation, which shows a failure as a toast itself.
+  const save = (allowed: boolean) =>
+    new MutationObserver(createTestQueryClient(), {
+      mutationFn: (next: boolean) => setMailboxMayUseAI(mailbox.id, next),
+      meta: { errorToast: true },
+    }).mutate(allowed)
   beforeEach(() => {
     vi.clearAllMocks()
     ui.request.mockResolvedValue({ ...mailbox, may_use_ai: false })
@@ -113,19 +118,18 @@ describe('switching AI programs on and off', () => {
     expect(next.may_use_ai).toBe(false)
   })
 
-  it('saves, says so and reloads', async () => {
-    const save = vi.fn(async () => undefined)
-    await changeAIAccess('info@example.com', false, save, reload)
-    expect(save).toHaveBeenCalledWith(false)
+  it('saves and says so', async () => {
+    expect(await changeAIAccess('info@example.com', false, save)).toBe(true)
+    expect(ui.request).toHaveBeenCalledWith('/mail/mailboxes/7/may-use-ai', { method: 'PUT', body: { allowed: false } })
     expect(ui.toast.success).toHaveBeenCalledWith('AI programs can no longer use info@example.com.')
-    expect(reload).toHaveBeenCalledOnce()
-    await changeAIAccess('info@example.com', true, save, reload)
+    await changeAIAccess('info@example.com', true, save)
     expect(ui.toast.success).toHaveBeenLastCalledWith('AI programs may use info@example.com again.')
   })
 
-  it('says what went wrong and still reloads', async () => {
-    await changeAIAccess('info@example.com', true, () => Promise.reject(new Error('the panel did not answer')), reload)
+  it('says what went wrong, once', async () => {
+    ui.request.mockRejectedValue(new Error('the panel did not answer'))
+    expect(await changeAIAccess('info@example.com', true, save)).toBe(false)
     expect(ui.toast.error).toHaveBeenCalledOnce()
-    expect(reload).toHaveBeenCalledOnce()
+    expect(ui.toast.success).not.toHaveBeenCalled()
   })
 })

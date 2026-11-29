@@ -1,5 +1,5 @@
 import { toast } from '@ui-sdk/react/toast'
-import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
+import { wentThrough } from '../../shared/query/index.ts'
 import type { MailDomain, Mailbox } from './types.ts'
 
 // Older panels don't send may_use_ai: then it is allowed, as on a new panel.
@@ -13,22 +13,15 @@ export function mailboxAIText(mailbox: Pick<Mailbox, 'kind' | 'domain'>, domainA
     : "Programs such as AI assistants can read and organise this mailbox's mail with an app password."
 }
 
-// changeAIAccess saves the switch, says so and reloads, also when it failed. save sends the change;
-// components pass their mutation.
+// changeAIAccess saves the switch and says so when it went through. save sends the change: the
+// component's mutation, which shows a failure itself (meta.errorToast) and refreshes the page when it
+// settles.
 export async function changeAIAccess(
   name: string,
   allowed: boolean,
   save: (allowed: boolean) => Promise<unknown>,
-  onChanged: () => Promise<void> | void,
-): Promise<void> {
-  try {
-    await save(allowed)
-    toast.success(
-      allowed ? `AI programs may use ${name} again.` : `AI programs can no longer use ${name}.`,
-    )
-  } catch (error) {
-    if (isSavedButNotApplied(error)) toast.warning(errorMessage(error))
-    else toast.error(errorMessage(error))
-  }
-  await onChanged()
+): Promise<boolean> {
+  if (!(await wentThrough(save(allowed)))) return false
+  toast.success(allowed ? `AI programs may use ${name} again.` : `AI programs can no longer use ${name}.`)
+  return true
 }
