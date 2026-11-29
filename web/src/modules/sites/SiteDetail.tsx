@@ -23,7 +23,7 @@ import {
 } from '../../shared/ui/index.ts'
 import { deleteSite, getSite, saveSite } from './api.ts'
 import { AppSection } from './AppSection.tsx'
-import { AppSettingsSection } from './AppSettingsSection.tsx'
+import { AppSettingsSection, AppVariablesSection } from './AppSettingsSection.tsx'
 import { BackupExclusionSection } from './BackupExclusionSection.tsx'
 import { showsSiteBackupSwitch } from './backupExclusion.ts'
 import { BackupVersionsSection } from './BackupVersionsSection.tsx'
@@ -116,7 +116,8 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
         <PublishSection name={site.name} previewAddresses={site.preview_addresses === true} onPublished={reload} />
       )}
       <VersionsSection site={site} onChanged={reload} />
-      {app ? <AppSettingsSection key={JSON.stringify(site.app)} site={site} onChanged={reload} /> : null}
+      {app ? <AppSettingsSection site={site} onChanged={reload} /> : null}
+      {app ? <AppVariablesSection site={site} onChanged={reload} /> : null}
       {site.backups && !app ? (
         <BackupVersionsSection
           key={site.backup_excluded ? 'left-out' : 'backed-up'}

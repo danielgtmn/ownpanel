@@ -19,6 +19,7 @@ import {
   stopApp,
   usageRows,
   usedPercent,
+  versionLabel,
   type AppLogLine,
   type AppVersion,
   type SiteApp,
@@ -109,7 +110,7 @@ export function AppVersionState({ version, now }: { version: AppVersion; now?: n
     <div className="app-state">
       <div className="app-state-head">
         <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
-        {version.live ? null : <span className="muted">Version {version.version}</span>}
+        {version.live ? null : <span className="muted">{versionLabel(version)}</span>}
       </div>
       <p>{state.text}</p>
       {restarts ? <p className="muted">{restarts}</p> : null}
@@ -350,7 +351,7 @@ export function AppSection({ site }: { site: string }) {
       ) : null}
       {current !== app.versions[0] ? (
         <p className="muted">
-          Output of version {current.version}.{' '}
+          Output of {versionLabel(current).replace(/^Version/, 'version')}.{' '}
           <button type="button" className="app-link-button" onClick={() => setShown(null)}>
             Show the output of the {app.versions[0].live ? 'live' : 'newest'} version
           </button>
