@@ -40,7 +40,7 @@ describe('stored data of apps', () => {
   })
 
   it('says what deleting the site deletes', () => {
-    expect(deleteDataText(data)).toContain('12 MB of data it keeps (42 files and folders)')
+    expect(deleteDataText(data)).toContain('with all the data it keeps (12 MB, 42 files and folders)')
     expect(deleteDataText(null)).toBe('The app and all its versions and stored data are deleted.')
     expect(deleteDataText({ ...data, state: 'new', used_bytes: 0 })).toBe('The app and all its versions and stored data are deleted.')
   })

@@ -90,5 +90,5 @@ export function deleteDataText(data: AppData | null): string {
   if (!data || data.state === 'none' || data.state === 'new' || data.used_bytes === 0) {
     return 'The app and all its versions and stored data are deleted.'
   }
-  return `The app and all its versions are deleted, with the ${formatDataSize(data.used_bytes)} of data it keeps (${data.files} files and folders).`
+  return `The app and all its versions are deleted, with all the data it keeps (${formatDataSize(data.used_bytes)}, ${data.files} files and folders).`
 }

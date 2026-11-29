@@ -172,7 +172,7 @@ function LimitForm({ site, data, onSaved }: { site: string; data: AppData; onSav
   }
 
   return (
-    <form className="form" onSubmit={save} noValidate>
+    <form className="form app-data-part" onSubmit={save} noValidate>
       <Field name="data_limit" invalid={error ? true : undefined}>
         <FieldLabel>Limit in MB</FieldLabel>
         <Input
@@ -241,8 +241,9 @@ function DataBackups({ site, onRestored }: { site: string; onRestored: () => Pro
   }
 
   return (
-    <div className="app-data-backups">
-      <div className="form-actions">
+    <div className="app-data-part">
+      <div className="app-data-row">
+        <p className="muted">Get the data back as it was in a backup.</p>
         <Button onClick={look} disabled={state.kind === 'loading'}>
           {state.kind === 'idle' ? 'Restore from a backup' : 'Look in backups again'}
         </Button>
