@@ -101,7 +101,7 @@ func dataHostile() {
 	// Things that would make a copy huge: a sparse file of 1 TB and a
 	// thousand names of one file.
 	if f, err := os.Create(d + "/sparse"); err == nil {
-		probe("data:sparse", errText(f.Truncate(1<<40)))
+		probe("data:sparse", fmt.Sprint(f.Truncate(1 << 40)))
 		f.Close()
 	}
 	os.WriteFile(d+"/one", bytes.Repeat([]byte("x"), 1<<20), 0o644)
