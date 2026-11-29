@@ -229,12 +229,14 @@ function Runs({ target }: { target: BackupTarget }) {
 }
 
 function Snapshots({ target }: { target: BackupTarget }) {
-  // Looked at again when a newer backup succeeded; the list so far stays meanwhile.
+  // Looked at again when a newer backup succeeded, not after every change in the panel (looking at
+  // the storage is slow); the list so far stays meanwhile.
   const lastSuccess = target.last_success?.id ?? ''
   const query = useQuery({
     queryKey: ['backups', target.id, 'snapshots', lastSuccess],
     queryFn: () => listSnapshots(target.id),
     placeholderData: keepPreviousData,
+    meta: { refreshAfterChanges: false },
   })
   const snapshots = query.data ?? null
   const error = query.isError ? errorMessage(query.error) : null

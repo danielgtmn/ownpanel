@@ -25,6 +25,14 @@ describe('queryClient', () => {
     expect(outdated()).toEqual([true, true])
   })
 
+  it('leaves out data marked as not changed by the panel', async () => {
+    queryClient.getQueryCache().build(queryClient, { queryKey: ['stored'], meta: { refreshAfterChanges: false } })
+    queryClient.setQueryData(['stored'], [])
+    vi.stubGlobal('fetch', vi.fn(async () => json({})))
+    await request('/redirects', { method: 'POST', body: {} })
+    expect(queryClient.getQueryState(['stored'])?.isInvalidated).toBe(false)
+  })
+
   it('shows failures at once instead of retrying them', () => {
     expect(queryClient.getDefaultOptions().queries?.retry).toBe(false)
   })

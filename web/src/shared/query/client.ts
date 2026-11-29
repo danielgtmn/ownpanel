@@ -19,9 +19,19 @@ export function createQueryClient(): QueryClient {
 
 export const queryClient = createQueryClient()
 
+declare module '@tanstack/react-query' {
+  interface Register {
+    queryMeta: {
+      // false for data that is slow or costly to look at and can't change by a change in the panel
+      // (the backups stored at a target): it is left out of the refresh after every change.
+      refreshAfterChanges?: boolean
+    }
+  }
+}
+
 // Every request that changed something marks all data as outdated: what is on screen loads again,
 // everything else when it is shown next. Code that needs the fresh data before going on awaits
 // `refetch()` of its query (or `queryClient.invalidateQueries`) itself.
 onDataChange(() => {
-  void queryClient.invalidateQueries()
+  void queryClient.invalidateQueries({ predicate: (query) => query.meta?.refreshAfterChanges !== false })
 })
