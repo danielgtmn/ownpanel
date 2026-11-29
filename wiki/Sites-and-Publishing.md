@@ -152,6 +152,15 @@ A new port or new variables restart the live version **without downtime**, the s
 
 If the stored variables cannot be read any more (the server's secret key was replaced, see [[Backup and Restore|Backup-and-Restore]]), the live app keeps running as it is, and the site page says so. Until all variables are entered again, new versions do not go live, going back and previews are refused, and other settings cannot be changed; the port is kept. Entering them again starts the app next to the running one as above.
 
+### Data of an app
+
+Every app has one folder for what it saves, **`/data`** inside the app: uploads, a SQLite database, caches. It is the app's, not a version's: a new version, going back, a restart of the app, the panel or the server keep it, and it is deleted only with the site.
+
+- **Both versions use it during a switch.** While a new version starts next to the live one, and for 10 seconds after the switch, two versions of the app run with the same `/data`; a preview of another version uses it too while it runs. Apps must cope with that: open a database so that two processes may use it (SQLite in WAL mode does), and don't keep a lock file forever.
+- **Limit.** The space it may take is limited (shown on the site page under **Stored data** as "12 MB of 1 GB used", with the number of files and folders, `GET /api/sites/{name}/app/data`). A new app gets its share of the room for apps' data on this server (at most 1 GB); administrators change it there (`PUT /api/sites/{name}/app/data` with `{"limit_bytes": n}`, at least 16 MB, never below what the app keeps). When it is full, writing fails in the app ("disk quota exceeded"); nothing else is affected. Files and folders are limited too (one per 16 KB of the limit, at least 1000).
+- **Who sees it.** Everyone who sees the site sees how much it uses. Nobody but the app can read the files: not the panel, other apps or other users of the server. Files in `/data` cannot be run (`noexec`).
+- **Backups.** It is backed up with the sites, and can be restored on the site page (**Stored data → Restore from a backup**; `GET /api/sites/{name}/app/data/backups`, `POST /api/sites/{name}/app/data/restore` with `{"target", "backup"}`): the app stops for a moment while the data is replaced. See [[Backup and Restore|Backup-and-Restore#the-data-of-apps]].
+
 ### Going live without downtime
 
 Making a version of an app live (a new build, **Make live**, or going back):
@@ -317,7 +326,7 @@ Some variable names are refused because the build environment sets them itself o
 
 ## Deleting
 
-`DELETE /api/sites/{name}` (MCP: `delete_site`, which also needs `confirm_name` equal to the name) stops serving the site, then removes all its files and versions. This cannot be undone. If the web server cannot be updated at that moment, the files are removed by the next successful update; a new site of the same name always starts empty. Access tokens limited to certain sites cannot delete sites, and the site name is removed from the lists of tokens that named it.
+`DELETE /api/sites/{name}` (MCP: `delete_site`, which also needs `confirm_name` equal to the name) stops serving the site, then removes all its files and versions; for an app, also its versions in the app service and its data (`/data`; `GET /api/sites/{name}/app/data` tells how much that is, and the web interface says it before you confirm). This cannot be undone. If the web server cannot be updated at that moment, the files are removed by the next successful update; a new site of the same name always starts empty. Access tokens limited to certain sites cannot delete sites, and the site name is removed from the lists of tokens that named it.
 
 A user who still owns sites cannot be deleted; delete the sites first (there is no way to change a site's owner; see [[Users and Access|Users-and-Access]]).
 

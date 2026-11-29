@@ -15,7 +15,7 @@ import (
 const (
 	// PartPanel is the panel's database and secret.key; always backed up.
 	PartPanel = "panel"
-	// PartSites is the files of the sites.
+	// PartSites is the files of the sites and the data of the apps.
 	PartSites = "sites"
 	// PartMail is the mail service's data (messages, calendars, contacts).
 	PartMail = "mail"
@@ -36,12 +36,15 @@ const (
 	RepoCaddy   = "caddy"
 	RepoMailTLS = "mail-tls"
 	RepoMail    = "mail"
+	// RepoAppData is the data of the apps (#147), backed up with the
+	// sites.
+	RepoAppData = "app-data"
 )
 
 // RepoParts are the parts of a snapshot each part stands for.
 var RepoParts = map[string][]string{
 	PartPanel:        {RepoDB, RepoKey},
-	PartSites:        {RepoSites},
+	PartSites:        {RepoSites, RepoAppData},
 	PartMail:         {RepoMail},
 	PartCertificates: {RepoCaddy, RepoMailTLS},
 }

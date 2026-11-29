@@ -7,6 +7,7 @@ package backup
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -78,6 +79,10 @@ type Sources struct {
 	// CaddyStorage is Caddy's certificate storage; "" means CaddyDir in the
 	// data directory.
 	CaddyStorage string
+	// AppData is the data of the apps (#147); nil means none. AppDataDone,
+	// if set, gets what was written.
+	AppData     *AppDataSource
+	AppDataDone func(AppDataStats)
 }
 
 // CreateFrom writes a backup of dataDir to out like Create, with the parts
@@ -132,6 +137,15 @@ func CreateFrom(dataDir, out string, src Sources) (err error) {
 	if src.Mail != nil {
 		if err := embedMail(tw, src.Mail); err != nil {
 			return fmt.Errorf("mail: %w", err)
+		}
+	}
+	if src.AppData != nil {
+		st, err := WriteAppData(context.Background(), tw, *src.AppData, false, nil)
+		if err != nil {
+			return fmt.Errorf("apps' data: %w", err)
+		}
+		if src.AppDataDone != nil {
+			src.AppDataDone(st)
 		}
 	}
 	if err := tw.Close(); err != nil {

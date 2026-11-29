@@ -63,7 +63,7 @@ IOWeight=50
 # each container instead gets no-new-privileges, no capabilities and a
 # system call filter of its own.
 ProtectSystem=strict
-ReadWritePaths=/var/lib/ownpanel-apps/home /var/lib/ownpanel-apps/work
+ReadWritePaths=/var/lib/ownpanel-apps/home /var/lib/ownpanel-apps/work -/var/lib/ownpanel-apps/data
 ProtectHome=true
 PrivateTmp=true
 BindReadOnlyPaths=/run/ownpanel-apps-setup/resolv.conf:/etc/resolv.conf

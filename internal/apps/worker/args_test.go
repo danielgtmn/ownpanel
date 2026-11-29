@@ -47,7 +47,8 @@ func TestRunArgs(t *testing.T) {
 		Limits:    apps.Limits{CPUMillis: 1500, MemoryBytes: 512 << 20, Processes: 256, LogBytes: 10 << 20},
 		Resolvers: []netip.Addr{netip.MustParseAddr("192.0.2.53"), netip.MustParseAddr("2001:db8::53")},
 		LogPath:   "/w/apps/shop/logs/20261128T120000.000Z-abc123.log", EnvFile: "/w/state/env/shop_v.env",
-		Spec: strings.Repeat("ab", 32),
+		DataDir: "/w/data/shop/files",
+		Spec:    strings.Repeat("ab", 32),
 	}
 	got := runArgs(s, "/system.slice/ownpanel-apps-runtime.service/apps/ownpanel-app-shop_20261128T120000.000Z-abc123", "/run/ownpanel-apps-runtime/podman/conf/seccomp.json")
 	want := []string{
@@ -65,6 +66,7 @@ func TestRunArgs(t *testing.T) {
 		"--security-opt", "seccomp=/run/ownpanel-apps-runtime/podman/conf/seccomp.json",
 		"--read-only", "--read-only-tmpfs=false", "--image-volume", "tmpfs",
 		"--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777,size=536870912",
+		"--volume", "/w/data/shop/files:/data:rw,nosuid,nodev,noexec,rprivate",
 		"--ipc", "private", "--pid", "private", "--uts", "private", "--cgroupns", "private",
 		"--cgroups", "enabled", "--cgroup-parent", "/system.slice/ownpanel-apps-runtime.service/apps/ownpanel-app-shop_20261128T120000.000Z-abc123",
 		"--memory", "536870912", "--memory-swap", "536870912",
@@ -79,8 +81,12 @@ func TestRunArgs(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("run arguments:\n%q\nwant\n%q", got, want)
 	}
+	// The data folder is the only mount (#147).
+	if n := strings.Count(strings.Join(got, "\x00"), "--volume"); n != 1 {
+		t.Errorf("%d mounts", n)
+	}
 	for _, a := range got {
-		for _, bad := range []string{"--privileged", "--volume", "--mount", "--device", "--cap-add", "--network=host", "host", "--env=", "seccomp=unconfined"} {
+		for _, bad := range []string{"--privileged", "--mount", "--device", "--cap-add", "--network=host", "host", "--env=", "seccomp=unconfined"} {
 			if a == bad {
 				t.Errorf("the command line has %s", bad)
 			}
