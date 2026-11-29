@@ -1,7 +1,10 @@
 package panel
 
 import (
+	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -206,5 +209,74 @@ func TestBackupExclusionCap(t *testing.T) {
 	}
 	if _, err := w.svc.SetSiteBackupExcluded(ctx, bob, "bobother", true); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A change that would make the job too large for the backup service is
+// refused before it is stored (#194): what is stored and the job the
+// backup service has stay as they were.
+func TestBackupJobTooLarge(t *testing.T) {
+	w := newSiteBackupWorld(t)
+	ctx := context.Background()
+	path := filepath.Join(w.svc.backups.cfg.Dir, worker.JobFile)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := maxJobSize
+	maxJobSize = len(before)
+	t.Cleanup(func() { maxJobSize = old })
+
+	_, err = w.svc.SetSiteBackupExcluded(ctx, bob, "bobsite", true)
+	if KindOf(err) != Conflict || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("%v", err)
+	}
+	if site, _ := w.svc.store.Site(ctx, "bobsite"); site.BackupExcluded {
+		t.Fatal("left out although refused")
+	}
+	_, err = w.svc.SetBackupSchedule(ctx, admin, w.target, BackupSchedule{Times: []string{"01:00", "02:00", "03:00"}})
+	if KindOf(err) != Conflict {
+		t.Fatalf("%v", err)
+	}
+	if tg, _ := w.svc.store.BackupTarget(ctx, w.target); tg.Schedule != backupDefaultTime {
+		t.Fatalf("schedule %q stored although refused", tg.Schedule)
+	}
+	_, err = w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "Second", Settings: s3Settings("b2")})
+	if KindOf(err) != Conflict {
+		t.Fatalf("%v", err)
+	}
+	if list, _ := w.svc.store.BackupTargets(ctx); len(list) != 1 {
+		t.Fatalf("%d targets", len(list))
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
+		t.Fatal("the job changed")
+	}
+
+	// A change that keeps it as large (or makes it smaller) goes through.
+	if _, err := w.svc.SetBackupSchedule(ctx, admin, w.target, BackupSchedule{Times: []string{"04:00"}}); err != nil {
+		t.Fatal(err)
+	}
+	maxJobSize = old
+	if _, err := w.svc.SetSiteBackupExcluded(ctx, bob, "bobsite", true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The same for a mailbox left out of backups.
+func TestBackupJobTooLargeMailbox(t *testing.T) {
+	ctx := context.Background()
+	w := newRestoreWorld(t)
+	before, err := os.ReadFile(filepath.Join(w.svc.backups.cfg.Dir, worker.JobFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := maxJobSize
+	maxJobSize = len(before)
+	t.Cleanup(func() { maxJobSize = old })
+	if _, err := w.svc.SetMailboxBackupExcluded(ctx, bob, w.bobBox, true); KindOf(err) != Conflict {
+		t.Fatalf("%v", err)
+	}
+	if m, _ := w.svc.store.Mailbox(ctx, w.bobBox); m.BackupExcluded {
+		t.Fatal("left out although refused")
 	}
 }
