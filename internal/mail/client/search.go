@@ -151,6 +151,8 @@ func (b *budget) spent() bool { return b.bytes <= 0 || !time.Now().Before(b.dead
 
 // Search finds messages, newest first, PageSize at most per page.
 func (c *Client) Search(ctx context.Context, q Query) (Page, error) {
+	// The budget includes listing and sorting the mailbox's messages.
+	b := c.newBudget()
 	t, _, err := c.resolve(q.Mailbox)
 	if err != nil {
 		return Page{}, err
@@ -170,7 +172,6 @@ func (c *Client) Search(ctx context.Context, q Query) (Page, error) {
 	since, before := day(q.Since), day(q.Before)
 	pattern := strings.ToLower(q.Text)
 	needBody := pattern != "" || q.HasAttachment
-	b := c.newBudget()
 	page := Page{Messages: []Summary{}}
 	var last *entry // the last message looked at
 	for i := range all {
@@ -182,11 +183,10 @@ func (c *Client) Search(ctx context.Context, q Query) (Page, error) {
 			page.Cursor = encodeCursor(*last)
 			return page, nil
 		}
-		if b.spent() {
-			page.Cursor, page.Stopped = q.Cursor, true
-			if last != nil {
-				page.Cursor = encodeCursor(*last)
-			}
+		// At least one message per call, so the cursor always moves on even
+		// when listing used up the time.
+		if b.spent() && last != nil {
+			page.Cursor, page.Stopped = encodeCursor(*last), true
 			return page, nil
 		}
 		if err := ctx.Err(); err != nil {
@@ -247,99 +247,114 @@ func day(t time.Time) time.Time {
 // mailbox (by Message-ID, In-Reply-To and References), oldest first, at
 // most MaxThread. It reads only headers, within one call's budget; Stopped
 // tells that it could not look at every message.
+// maxThreadIDs bounds the message ids a conversation lookup collects.
+const maxThreadIDs = 1000
+
+// threadIDs are the ids one message names: its own and those it refers to.
+type threadIDs struct {
+	own  []string
+	refs []string
+}
+
+// readThreadIDs reads only the header of a message (no body is parsed) and
+// keeps its Message-ID, In-Reply-To and References (each capped).
+func (c *Client) readThreadIDs(m storage.Message) (threadIDs, int64, error) {
+	p, n, err := c.read(m, msgtext.MaxHeaderBytes, parseOptions{skipBody: true})
+	if err != nil || !p.headerOK {
+		return threadIDs{}, n, err
+	}
+	return threadIDs{own: messageIDs(p.header, "Message-Id"),
+		refs: append(messageIDs(p.header, "In-Reply-To"), messageIDs(p.header, "References")...)}, n, nil
+}
+
+// Thread lists the messages of the conversation of a message in its
+// mailbox (by Message-ID, In-Reply-To and References), oldest first, at
+// most MaxThread. It reads only headers, within one call's budget (which
+// includes listing the mailbox); Stopped tells that it could not look at
+// every message. Only the messages found are read for their summary.
 func (c *Client) Thread(ctx context.Context, id string) ([]Summary, bool, error) {
+	b := c.newBudget()
 	l, err := c.locate(ctx, id)
 	if err != nil {
 		return nil, false, err
 	}
-	p, _, err := c.read(l.msg, summaryBytes, parseOptions{textLimit: snippetBytes})
+	self, n, err := c.readThreadIDs(l.msg)
+	b.bytes -= n
 	if err != nil {
 		return nil, false, err
 	}
 	ids := map[string]bool{}
-	addIDs := func(p *parsed) {
-		for _, k := range []string{"Message-Id", "In-Reply-To", "References"} {
-			for _, x := range messageIDs(p.header, k) {
-				ids[x] = true
+	add := func(t threadIDs) bool {
+		grew := false
+		for _, x := range append(slices.Clone(t.own), t.refs...) {
+			if !ids[x] && len(ids) < maxThreadIDs {
+				ids[x], grew = true, true
 			}
 		}
+		return grew
 	}
-	if p.headerOK {
-		addIDs(p)
-	}
-	self := summaryOf(l.id, l.msg, p)
-	if len(ids) == 0 {
-		return []Summary{self}, false, nil
-	}
-	all, err := c.entries(ctx, l.t, "")
-	if err != nil {
-		return nil, false, err
-	}
-	b := c.newBudget()
-	type hit struct {
-		e entry
-		p *parsed
-	}
-	found := map[string]hit{}
-	headers := map[string]*parsed{}
+	add(self)
+	selfKey := l.folder.Name + "\x00" + strconv.FormatUint(uint64(l.id.UID), 10)
+	found := map[string]entry{selfKey: {folder: l.folder, msg: l.msg}}
 	stopped := false
-	// Two rounds: a reply found late can name messages passed before.
-	for round := 0; round < 2 && !stopped; round++ {
-		grew := false
-		for _, e := range all {
-			key := e.folder.Name + "\x00" + strconv.FormatUint(uint64(e.msg.UID), 10)
-			if _, ok := found[key]; ok {
-				continue
-			}
-			hp, ok := headers[key]
-			if !ok {
-				if b.spent() || ctx.Err() != nil {
-					stopped = true
-					break
-				}
-				var n int64
-				hp, n, err = c.read(e.msg, summaryBytes, parseOptions{textLimit: snippetBytes})
-				b.bytes -= n
-				if err != nil {
+	if len(ids) > 0 {
+		all, err := c.entries(ctx, l.t, "")
+		if err != nil {
+			return nil, false, err
+		}
+		headers := map[string]threadIDs{}
+		// Two rounds: a reply found late can name messages passed before.
+		for round := 0; round < 2 && !stopped; round++ {
+			grew := false
+			for _, e := range all {
+				key := e.folder.Name + "\x00" + strconv.FormatUint(uint64(e.msg.UID), 10)
+				if _, ok := found[key]; ok {
 					continue
 				}
-				headers[key] = hp
-			}
-			if !hp.headerOK {
-				continue
-			}
-			match := false
-			for _, k := range []string{"Message-Id", "In-Reply-To", "References"} {
-				for _, x := range messageIDs(hp.header, k) {
-					if ids[x] {
-						match = true
+				h, ok := headers[key]
+				if !ok {
+					if b.spent() || ctx.Err() != nil {
+						stopped = true
+						break
 					}
+					var n int64
+					h, n, err = c.readThreadIDs(e.msg)
+					b.bytes -= n
+					if err != nil {
+						continue
+					}
+					headers[key] = h
+				}
+				if slices.ContainsFunc(h.own, func(x string) bool { return ids[x] }) ||
+					slices.ContainsFunc(h.refs, func(x string) bool { return ids[x] }) {
+					found[key] = e
+					grew = add(h) || grew
 				}
 			}
-			if match {
-				found[key] = hit{e, hp}
-				before := len(ids)
-				addIDs(hp)
-				grew = grew || len(ids) > before
+			if !grew {
+				break
 			}
 		}
-		if !grew {
-			break
+	}
+	hits := make([]entry, 0, len(found))
+	for _, e := range found {
+		hits = append(hits, e)
+	}
+	// Newest first, so the cut keeps the latest messages.
+	slices.SortFunc(hits, func(a, b entry) int { return b.msg.InternalDate.Compare(a.msg.InternalDate) })
+	if len(hits) > MaxThread {
+		hits = hits[:MaxThread]
+	}
+	out := make([]Summary, 0, len(hits))
+	for _, e := range hits {
+		p, _, err := c.read(e.msg, summaryBytes, parseOptions{textLimit: snippetBytes})
+		if err == ErrNotFound {
+			continue
+		} else if err != nil {
+			return nil, false, err
 		}
-	}
-	out := make([]Summary, 0, len(found)+1)
-	selfIn := false
-	for _, h := range found {
-		s := summaryOf(ID{Mailbox: l.t.box.Address, Folder: h.e.folder.Name, UIDValidity: h.e.folder.UIDValidity, UID: h.e.msg.UID}, h.e.msg, h.p)
-		selfIn = selfIn || s.ID == self.ID
-		out = append(out, s)
-	}
-	if !selfIn {
-		out = append(out, self)
+		out = append(out, summaryOf(ID{Mailbox: l.t.box.Address, Folder: e.folder.Name, UIDValidity: e.folder.UIDValidity, UID: e.msg.UID}, e.msg, p))
 	}
 	slices.SortFunc(out, func(a, b Summary) int { return a.Date.Compare(b.Date) })
-	if len(out) > MaxThread {
-		out = out[len(out)-MaxThread:]
-	}
 	return out, stopped, nil
 }

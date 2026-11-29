@@ -24,8 +24,10 @@ const (
 	maxDepth = 20
 	// maxParts bounds the parts of one message looked at.
 	maxParts = 500
-	// maxHTMLBytes is the most HTML read to turn into text.
+	// maxHTMLBytes is the most HTML read to turn into text, and at most
+	// htmlPerText times the text wanted (a snippet needs only the start).
 	maxHTMLBytes = 4 << 20
+	htmlPerText  = 16
 	// snippetRunes is the length of a summary's snippet.
 	snippetRunes = 200
 	// maxScanBytes is the most of one message a full read looks at (as
@@ -154,12 +156,14 @@ func (w *walker) walk(e *gomessage.Entity, depth int) {
 	isText := strings.HasPrefix(ct, "text/")
 	attachment := disp == "attachment" || filename != "" || (!isText && ct != "")
 	if !attachment && ct == "text/plain" && !w.plainSet {
-		buf, cut := w.read(e.Body, w.o.textLimit)
+		buf, cut, _ := w.read(e.Body, w.o.textLimit)
 		w.plain, w.plainSet, w.plainCut = toUTF8(buf), true, cut
 		return
 	}
 	if !attachment && ct == "text/html" && !w.htmlSet {
-		buf, cut := w.read(e.Body, maxHTMLBytes)
+		// HTML shrinks when turned into text; a snippet needs only the start.
+		keep := min(maxHTMLBytes, w.o.textLimit*htmlPerText)
+		buf, cut, _ := w.read(e.Body, keep)
 		w.html, w.htmlSet, w.htmlCut = toUTF8(buf), true, cut
 		return
 	}
@@ -179,29 +183,58 @@ func (w *walker) walk(e *gomessage.Entity, depth int) {
 			a.Size += n
 		}
 	} else if w.o.pattern != "" && (isText || strings.HasPrefix(ct, "message/")) {
-		buf, _ := w.read(e.Body, 0)
-		a.Size = int64(len(buf))
+		_, _, a.Size = w.read(e.Body, 0)
 	} else {
 		a.Size, _ = io.Copy(io.Discard, e.Body)
 	}
 	w.p.atts = append(w.p.atts, a)
 }
 
-// read reads a text part, looks for the pattern in all of it (bounded by
-// the caller's reader) and keeps up to keep bytes.
-func (w *walker) read(r io.Reader, keep int) (string, bool) {
-	if w.o.pattern == "" || w.p.matched {
-		buf, cut := w.readAll(r, keep)
-		return string(buf), cut
+// readChunk is how much of a part is looked at at once.
+const readChunk = 64 << 10
+
+// read reads a text part to its end (bounded by the caller's reader),
+// keeps up to keep bytes and, while the pattern was not found yet, looks
+// for it chunk by chunk with an overlap, so it is found across chunk
+// borders without holding the whole part. It returns the kept text,
+// whether there was more, and the part's size.
+func (w *walker) read(r io.Reader, keep int) (string, bool, int64) {
+	search := w.o.pattern != "" && !w.p.matched
+	pat := []byte(w.o.pattern)
+	overlap := len(pat) + utf8.UTFMax
+	var kept, tail []byte
+	var total int64
+	buf := make([]byte, readChunk)
+	for {
+		if !search && len(kept) > keep {
+			n, _ := io.Copy(io.Discard, r)
+			total += n
+			break
+		}
+		n, err := r.Read(buf)
+		chunk := buf[:n]
+		total += int64(n)
+		if room := keep + 1 - len(kept); room > 0 {
+			kept = append(kept, chunk[:min(n, room)]...)
+		}
+		if search && n > 0 {
+			window := append(tail, chunk...)
+			if bytes.Contains(bytes.ToLower(window), pat) {
+				w.p.matched, search = true, false
+			}
+			tail = append([]byte(nil), window[max(0, len(window)-overlap):]...)
+		}
+		if err != nil {
+			break
+		}
 	}
-	all, _ := io.ReadAll(r)
-	if bytes.Contains(bytes.ToLower(all), []byte(w.o.pattern)) {
-		w.p.matched = true
+	if keep <= 0 {
+		return "", false, total
 	}
-	if len(all) > keep {
-		return string(all[:keep]), true
+	if len(kept) > keep {
+		return string(kept[:keep]), true, total
 	}
-	return string(all), false
+	return string(kept), false, total
 }
 
 // readAll reads up to limit bytes; cut tells whether there was more.
