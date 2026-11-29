@@ -53,7 +53,7 @@ function restartNote(site: Site): string | null {
 
 /** Where the list of Dockerfiles stands, said under the field; null once it is there. */
 function DockerfileSearch({ site, open }: { site: Site; open: boolean }) {
-  const linked = useLinked(site)
+  const linked = useLinkedSource(site) != null
   const found = useDockerfiles(site, open)
   if (!linked) return null
   if (found.isPending && open) return <p className="muted">Looking for Dockerfiles in the repository…</p>
@@ -70,24 +70,25 @@ function DockerfileSearch({ site, open }: { site: Site; open: boolean }) {
   return null
 }
 
-/** Whether the site is linked to a repository (the site page loads this already). */
-function useLinked(site: Site) {
+/** The repository the site is linked to, null if none (the site page loads this already). */
+function useLinkedSource(site: Site) {
   const state = useQuery({ queryKey: ['sites', site.name, 'source'], queryFn: () => getSiteSource(site.name) })
-  return state.data?.source != null
+  return state.data?.source ?? null
 }
 
 /**
  * The Dockerfiles in the newest commit of the linked branch; asked for only while the dialog is open and the site
- * is linked. Each lookup downloads the repository, so a found list is kept for a few minutes and changes in the
- * panel don't ask again: it depends on the branch, not on the panel.
+ * is linked. Each lookup downloads the repository, so a found list is kept for a few minutes per repository, branch
+ * and folder, and other changes in the panel don't ask again.
  */
 function useDockerfiles(site: Site, open: boolean) {
-  const linked = useLinked(site)
+  const source = useLinkedSource(site)
   return useQuery({
-    queryKey: buildProposalKey(site.name),
+    // Another repository, branch or folder is another list.
+    queryKey: [...buildProposalKey(site.name), source?.repository, source?.branch, source?.folder],
     queryFn: () => proposeBuildSettings(site.name),
     select: (proposal) => proposal.dockerfiles ?? [],
-    enabled: open && linked,
+    enabled: open && source != null,
     staleTime: 5 * 60_000,
     meta: { slow: true, refreshAfterChanges: false },
   })

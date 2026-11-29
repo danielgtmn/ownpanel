@@ -134,9 +134,12 @@ describe('app sites', () => {
     const chosen: Site = { ...site, app: { ...site.app!, dockerfile: 'old/Dockerfile' } }
     const client = createTestQueryClient()
     const proposal: Partial<BuildProposal> = { dockerfiles: ['apps/web/Dockerfile'] }
-    client.setQueryData(buildProposalKey('acme'), proposal)
+    client.setQueryData([...buildProposalKey('acme'), 'acme/mono', 'main', 'apps/web'], proposal)
     const linked = (c: ReturnType<typeof createTestQueryClient>) => {
-      c.setQueryData(['sites', 'acme', 'source'], { site: 'acme', source: { repository: 'acme/mono' } })
+      c.setQueryData(['sites', 'acme', 'source'], {
+        site: 'acme',
+        source: { repository: 'acme/mono', branch: 'main', folder: 'apps/web' },
+      })
       return c
     }
     linked(client)
