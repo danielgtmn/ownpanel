@@ -530,7 +530,8 @@ func (t *tools) register(s *sdk.Server) {
 		References []string `json:"references,omitempty" jsonschema:"message ids of the conversation, oldest first"`
 	}
 	type draftOut struct {
-		ID string `json:"id" jsonschema:"the draft's id; pass it as draft_id to replace it"`
+		ID      string `json:"id" jsonschema:"the draft's id; pass it as draft_id to replace it"`
+		Warning string `json:"warning,omitempty" jsonschema:"set when the draft was saved but something around it did not work, e.g. the earlier draft could not be removed"`
 	}
 	add(t, s, &sdk.Tool{
 		Name: "save_draft",
@@ -540,6 +541,11 @@ func (t *tools) register(s *sdk.Server) {
 	}, func(ctx context.Context, c call, in draftInput) (draftOut, error) {
 		id, err := c.c.SaveDraft(ctx, in.Mailbox, client.Draft{From: in.From, To: in.To, Cc: in.Cc, Bcc: in.Bcc, Subject: in.Subject,
 			Text: in.Text, HTML: in.HTML, InReplyTo: in.InReplyTo, References: in.References}, in.DraftID)
+		var kept *client.DraftKept
+		if errors.As(err, &kept) {
+			t.log.Warn("mcp: earlier draft not removed", "err", kept.Err)
+			return draftOut{ID: id, Warning: sentence(kept.Error())}, nil
+		}
 		return draftOut{ID: id}, err
 	})
 	add(t, s, &sdk.Tool{

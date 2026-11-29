@@ -185,7 +185,8 @@ func (c *Client) sender(dir *directory.Directory, t target, from string) (string
 
 // SaveDraft stores a draft in the Drafts folder of a mailbox ("" for the
 // own) and returns its id. With replace (the id of an earlier draft in the
-// same Drafts folder) that one is removed once the new one is stored.
+// same Drafts folder) that one is removed once the new one is stored; if
+// only that removal fails, the new id comes with a *DraftKept error.
 // Needs write.
 func (c *Client) SaveDraft(ctx context.Context, mailbox string, d Draft, replace string) (string, error) {
 	t, dir, err := c.resolve(mailbox)
@@ -229,14 +230,30 @@ func (c *Client) SaveDraft(ctx context.Context, mailbox string, d Draft, replace
 	if err != nil {
 		return "", storeErr(err)
 	}
+	id := ID{Mailbox: t.box.Address, Folder: drafts.Name, UIDValidity: res.UIDValidity, UID: res.UID}.String()
 	if old != nil {
 		g := &group{t: old.t, folder: old.folder, uids: []uint32{old.id.UID}}
-		if _, err := c.expunge(ctx, g); err != nil {
-			return "", err
+		if _, err := c.expungeFn(ctx, g); err != nil {
+			// The new draft is stored: say so rather than fail, or the
+			// caller would save it again.
+			return id, &DraftKept{Old: replace, Err: err}
 		}
 	}
-	return ID{Mailbox: t.box.Address, Folder: drafts.Name, UIDValidity: res.UIDValidity, UID: res.UID}.String(), nil
+	return id, nil
 }
+
+// DraftKept: SaveDraft stored the new draft (its id is returned with this
+// error) but could not remove the one it replaces.
+type DraftKept struct {
+	Old string
+	Err error
+}
+
+func (e *DraftKept) Error() string {
+	return "the draft was saved, but the earlier draft could not be removed; delete it with delete_draft"
+}
+
+func (e *DraftKept) Unwrap() error { return e.Err }
 
 // DeleteDraft deletes a draft (a message in a Drafts folder) for good.
 // Needs write.
