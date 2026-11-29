@@ -90,6 +90,8 @@ export function SourceSection({ site, app = false }: { site: string; app?: boole
     setLinkAsked(true)
     setEditing(true)
   }
+  // Ready for the next ?link once the address dropped it (the section stays mounted on its tab).
+  if (!wantsLink && linkAsked) setLinkAsked(false)
   useEffect(() => {
     if (linkAsked) clearQuery()
   }, [linkAsked])

@@ -37,11 +37,11 @@ A site's page starts with an **overview**: its status, the main address as a lin
 
 | Site | Action | More |
 |---|---|---|
-| Website without a repository | **Upload files** (a dialog) | |
-| Website with a repository and build settings | **Build now** | **Upload files** |
+| Website without a repository (or while this server doesn't build) | **Upload files** (a dialog) | |
+| Website with a repository and build settings, when this server builds | **Build now** | **Upload files** |
 | Website with a repository, not set up yet | **Set up the build** | **Upload files** |
 | App without a source | **Link the source** | |
-| App with a source | **Build now** | |
+| App with a source, when this server builds | **Build now** | |
 
 A site without a version and without a source shows its first step there: upload files or link a repository; for an app, link the source.
 
