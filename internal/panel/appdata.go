@@ -257,8 +257,9 @@ func keylessOlder(d apps.Data, set store.SiteApp) bool {
 // data of apps (cmd/ownpaneld's childTargets).
 type BackupAppData interface {
 	// AppDataBackups lists the backups on the target that hold the data
-	// of app.
-	AppDataBackups(ctx context.Context, t target.Config, key, app string) (BackupAppDataScan, error)
+	// of app; with backup set, only that one is read (none listed: it is
+	// not there or does not hold the data).
+	AppDataBackups(ctx context.Context, t target.Config, key, app, backup string) (BackupAppDataScan, error)
 	// RestoreAppData writes the data of app in a backup to w as its data
 	// stream (apps.PathData). Untrusted.
 	RestoreAppData(ctx context.Context, t target.Config, key, backup, app string, w io.Writer) error
@@ -358,7 +359,7 @@ func (s *Service) SiteAppDataBackups(ctx context.Context, a Actor, name string) 
 			continue
 		}
 		lctx, cancel := context.WithTimeout(ctx, backupListTimeout)
-		scan, err := targets.AppDataBackups(lctx, c, key, site.Name)
+		scan, err := targets.AppDataBackups(lctx, c, key, site.Name, "")
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil {
@@ -435,8 +436,9 @@ func (s *Service) RestoreSiteAppData(ctx context.Context, a Actor, name string, 
 	key := k.Reveal()
 	// The backup must be one the list offers: of this site (its key) and
 	// made since it exists, by the target's own word, not the request's.
+	// Only that backup is read.
 	lctx, lcancel := context.WithTimeout(ctx, backupListTimeout)
-	scan, err := targets.AppDataBackups(lctx, c, key, site.Name)
+	scan, err := targets.AppDataBackups(lctx, c, key, site.Name, in.Backup)
 	lcancel()
 	if err != nil {
 		if ctx.Err() != nil {

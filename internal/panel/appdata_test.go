@@ -269,10 +269,22 @@ type dataTargets struct {
 	*fakeTargets
 	rows    []BackupAppDataRow
 	streams map[string][]byte // backup → stream
+	// asked are the backups single scans were asked for.
+	asked []string
 }
 
-func (d *dataTargets) AppDataBackups(_ context.Context, c target.Config, key, app string) (BackupAppDataScan, error) {
-	return BackupAppDataScan{Backups: d.rows}, nil
+func (d *dataTargets) AppDataBackups(_ context.Context, c target.Config, key, app, backup string) (BackupAppDataScan, error) {
+	if backup == "" {
+		return BackupAppDataScan{Backups: d.rows}, nil
+	}
+	d.asked = append(d.asked, backup)
+	var out BackupAppDataScan
+	for _, r := range d.rows {
+		if r.Snapshot == backup {
+			out.Backups = append(out.Backups, r)
+		}
+	}
+	return out, nil
 }
 
 func (d *dataTargets) RestoreAppData(_ context.Context, c target.Config, key, backup, app string, w io.Writer) error {
@@ -369,6 +381,10 @@ func TestRestoreAppData(t *testing.T) {
 	dr.dmu.Unlock()
 	if !bytes.Contains(got, []byte("app-data/acme/files/db")) || !bytes.Contains(got, []byte("/etc/passwd")) {
 		t.Errorf("restored %q", got)
+	}
+	// The restore read only the backup it was asked for (#147 re-check L-c).
+	if strings.Join(dt.asked, ",") != "20990102T030000Z-0002" {
+		t.Errorf("scanned for the restore: %v", dt.asked)
 	}
 	if acts := activities(t, svc, "site.app-data-restored"); len(acts) != 1 || !strings.Contains(acts[0].Detail, "Box") {
 		t.Errorf("activity %+v", acts)

@@ -663,7 +663,7 @@ func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writ
 			return resp, err
 		}
 	case "app-data-backups":
-		rows, unread, err := appDataBackups(ctx, r, req.Site)
+		rows, unread, err := appDataBackups(ctx, r, req.Site, req.Snapshot)
 		if err != nil {
 			return resp, err
 		}

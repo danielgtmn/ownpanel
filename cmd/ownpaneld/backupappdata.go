@@ -198,20 +198,33 @@ type appDataRow struct {
 	Key string `json:"key,omitempty"`
 }
 
-// appDataBackups lists the backups that hold the data of app.
-func appDataBackups(ctx context.Context, r *backuprepo.Repo, app string) ([]appDataRow, int, error) {
+// appDataBackups lists the backups that hold the data of app; with only
+// set, just that backup is read (a restore checks the one it was asked
+// for, without reading through all of them).
+func appDataBackups(ctx context.Context, r *backuprepo.Repo, app, only string) ([]appDataRow, int, error) {
 	rows := []appDataRow{}
 	if !apps.ValidApp(app) {
 		return rows, 0, errors.New("not a valid app")
 	}
-	infos, err := r.Snapshots(ctx)
-	if err != nil {
-		return rows, 0, err
+	var ids []string
+	if only != "" {
+		ids = []string{only}
+	} else {
+		infos, err := r.Snapshots(ctx)
+		if err != nil {
+			return rows, 0, err
+		}
+		for _, info := range infos {
+			ids = append(ids, info.ID)
+		}
 	}
 	top, owners := appdata.Top(app), apps.DataOwnersName(app)
 	unread := 0
-	for _, info := range infos {
-		s, err := r.Snapshot(ctx, info.ID)
+	for _, id := range ids {
+		s, err := r.Snapshot(ctx, id)
+		if only != "" && errors.Is(err, backuprepo.ErrSnapshotNotFound) {
+			return rows, 0, nil
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return rows, unread, ctx.Err()
@@ -230,7 +243,7 @@ func appDataBackups(ctx context.Context, r *backuprepo.Repo, app string) ([]appD
 				break
 			}
 			if e.Path == top {
-				row = &appDataRow{Snapshot: info.ID, SnapshotTime: s.Time}
+				row = &appDataRow{Snapshot: id, SnapshotTime: s.Time}
 				continue
 			}
 			if row == nil {
@@ -287,8 +300,8 @@ func restoreAppData(ctx context.Context, r *backuprepo.Repo, req targetRequest) 
 // childTargets' side (panel.BackupAppData).
 var _ panel.BackupAppData = childTargets{}
 
-func (childTargets) AppDataBackups(ctx context.Context, c target.Config, key, app string) (panel.BackupAppDataScan, error) {
-	resp, err := runTargetChild(ctx, targetRequest{Op: "app-data-backups", Target: c, Key: key, Site: app}, nil)
+func (childTargets) AppDataBackups(ctx context.Context, c target.Config, key, app, backup string) (panel.BackupAppDataScan, error) {
+	resp, err := runTargetChild(ctx, targetRequest{Op: "app-data-backups", Target: c, Key: key, Site: app, Snapshot: backup}, nil)
 	if err != nil {
 		return panel.BackupAppDataScan{}, err
 	}
