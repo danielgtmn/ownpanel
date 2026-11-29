@@ -308,6 +308,8 @@ func (s *Service) RestartApp(ctx context.Context, a Actor, name, version string)
 		return AppVersion{}, errorf(KindOf(appError(err)), "the app was stopped but could not be started again: %v", appError(err))
 	}
 	s.record(ctx, a, "app.start", app.Site, v.Version)
+	s.appStartedByHand(app.Site, v.Version, in.Upstream)
+	s.appRouteChanged(ctx)
 	return s.appView(in), nil
 }
 
@@ -330,6 +332,7 @@ func (s *Service) StopApp(ctx context.Context, a Actor, name, version string) (A
 		return AppVersion{}, appError(err)
 	}
 	s.record(ctx, a, "app.stop", app.Site, v.Version)
+	s.appRouteChanged(ctx)
 	return s.appView(in), nil
 }
 

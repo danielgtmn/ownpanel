@@ -2,11 +2,13 @@ package api
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 
+	"github.com/danielgtmn/ownpanel/internal/caddy"
 	"github.com/danielgtmn/ownpanel/internal/panel"
 	"github.com/danielgtmn/ownpanel/internal/timeouts"
 )
@@ -23,6 +25,60 @@ func (s *Server) siteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/sites/{name}/backup-versions/restore", s.restoreSiteVersion)
 	mux.HandleFunc("PUT /api/sites/{name}/backup", s.setSiteBackup)
 	mux.HandleFunc("GET "+panel.PreviewPermissionPath, s.previewCertificateAllowed)
+	mux.HandleFunc("PUT /api/sites/{name}/app/settings", s.putSiteAppSettings)
+	mux.HandleFunc("GET /api/apps/offered", s.appsOffered)
+}
+
+// appPreviewRoutes are reached without a session: the web server asks them
+// before it passes a request to the preview of an app (caddy.Preview).
+func (s *Server) appPreviewRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET "+caddy.AppPreviewPath+"{label}", s.appPreview)
+}
+
+// appPreview answers the web server about a request to the preview of an
+// app version: 204 lets it pass, anything else is what the visitor sees.
+// The web server sends the preview's key itself; without the right one
+// the answer is 404, as for a preview that does not exist.
+func (s *Server) appPreview(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !peerIsLoopback(r) {
+		writeError(w, http.StatusNotFound, "no such API endpoint")
+		return
+	}
+	ans, err := s.Panel.AppPreview(r.Context(), r.PathValue("label"), r.Header.Get(caddy.AppPreviewKeyHeader),
+		r.Header.Get(caddy.AppPreviewUpstreamHeader))
+	if err != nil {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, "Unknown preview.\n")
+		return
+	}
+	if ans.Pass {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+	h.Set("Retry-After", "3")
+	w.WriteHeader(ans.Status)
+	io.WriteString(w, ans.Page)
+}
+
+func (s *Server) putSiteAppSettings(w http.ResponseWriter, r *http.Request) {
+	var body panel.AppSettings
+	if !decodeJSON(w, r, &body, `{"health_path": "/", "health_timeout_seconds": 60, "preset": ""}`) {
+		return
+	}
+	site, err := s.Panel.SetSiteAppSettings(r.Context(), actorOf(r), r.PathValue("name"), body)
+	answer(w, http.StatusOK, site, err)
+}
+
+func (s *Server) appsOffered(w http.ResponseWriter, r *http.Request) {
+	ok, err := s.Panel.AppsOffered(r.Context(), actorOf(r))
+	answer(w, http.StatusOK, struct {
+		Offered bool `json:"offered"`
+	}{ok}, err)
 }
 
 // setSiteBackup leaves a site's files out of backups, or takes them in
@@ -86,11 +142,33 @@ func (s *Server) getSite(w http.ResponseWriter, r *http.Request) {
 func (s *Server) putSite(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Domains []string `json:"domains"`
+		// Kind "app" creates a site that runs as an app, with App as its
+		// settings; "" or "static" a site of files.
+		Kind string             `json:"kind"`
+		App  *panel.AppSettings `json:"app"`
 	}
 	if !decodeJSON(w, r, &body, `{"domains": ["example.com"]}`) {
 		return
 	}
-	site, err := s.Panel.SaveSite(r.Context(), actorOf(r), r.PathValue("name"), body.Domains)
+	var site panel.Site
+	var err error
+	switch body.Kind {
+	case "", "static":
+		if body.App != nil {
+			writeError(w, http.StatusBadRequest, `app settings are only for "kind": "app"`)
+			return
+		}
+		site, err = s.Panel.SaveSite(r.Context(), actorOf(r), r.PathValue("name"), body.Domains)
+	case "app":
+		var set panel.AppSettings
+		if body.App != nil {
+			set = *body.App
+		}
+		site, err = s.Panel.CreateAppSite(r.Context(), actorOf(r), r.PathValue("name"), body.Domains, set)
+	default:
+		writeError(w, http.StatusBadRequest, `kind must be "static" or "app"`)
+		return
+	}
 	if err != nil {
 		writeFailure(w, err)
 		return
@@ -146,6 +224,8 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request) {
 	}
 	// An empty body means "previous release".
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBytes)).Decode(&body)
+	// An app's new version may take minutes to answer its health check.
+	timeouts.Extend(w)
 	site, err := s.Panel.MakeLive(r.Context(), actorOf(r), r.PathValue("name"), body.Release)
 	if err != nil {
 		writeFailure(w, err)

@@ -20,9 +20,35 @@ export function siteVersions(site: Site): Version[] {
 /** What a version is for visitors right now. */
 export function versionState(version: Version): { text: string; tone: 'positive' | 'neutral' | 'warning' } {
   if (version.live) return { text: 'Live', tone: 'positive' }
+  if (version.app?.image_gone) return { text: 'Needs a new build', tone: 'neutral' }
+  if (version.app?.state === 'switching') return { text: 'Starting', tone: 'warning' }
+  if (version.app?.state === 'failed') return { text: "Didn't start", tone: 'warning' }
   if (version.pull_request) return { text: `Preview of pull request #${version.pull_request}`, tone: 'neutral' }
   if (version.pending) return { text: 'Not live yet', tone: 'warning' }
   return { text: 'Not live', tone: 'neutral' }
+}
+
+/** The site runs as an app. */
+export function isApp(site: Site): boolean {
+  return site.kind === 'app'
+}
+
+/** Names of the kinds of app a source without its own recipe can be. */
+export const appPresets: { value: string; label: string }[] = [
+  { value: '', label: 'Recognise it' },
+  { value: 'astro', label: 'Astro' },
+  { value: 'nextjs', label: 'Next.js' },
+]
+
+export const DEFAULT_APP_SETTINGS = { health_path: '/', health_timeout_seconds: 60, preset: '' }
+
+/** Checks app settings as the server does; an error for people, or null. */
+export function validateAppSettings(path: string, seconds: number): string | null {
+  if (!path.startsWith('/') || path.startsWith('//') || !/^\/[A-Za-z0-9\-._~!$&'()*+,;=:@/%?]*$/.test(path) || path.length > 512) {
+    return 'The address to check starts with / and holds only the characters of a web address, like /health.'
+  }
+  if (!Number.isInteger(seconds) || seconds < 5 || seconds > 600) return 'Wait between 5 and 600 seconds.'
+  return null
 }
 
 export function hasContent(site: Site): boolean {

@@ -154,8 +154,10 @@ type version struct {
 
 // Worker keeps the apps.
 type Worker struct {
-	cfg Config
-	log *slog.Logger
+	// lastPort is the port handed out last (freePortLocked).
+	lastPort int
+	cfg      Config
+	log      *slog.Logger
 
 	mu        sync.Mutex
 	slots     map[string]int // app → slot (its project and id range)

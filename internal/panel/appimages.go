@@ -27,6 +27,9 @@ type AppBuild struct {
 	// Preset is used when the source has no Dockerfile (build.Presets, ""
 	// to recognise the framework).
 	Preset string
+	// record: the build is a new version of an app site (#143), recorded
+	// as one after the hand-over and, with BuildRequest.Live, made live.
+	record bool
 }
 
 // AppImage is the image a successful app build handed to the app service.
@@ -70,6 +73,12 @@ func (r *buildRun) handOver(ctx context.Context) (BuildResult, error) {
 		res, _ := r.fail(build.ReasonImage, "the image cannot be handed to the app service")
 		return res, err
 	}
+	if r.req.App.record {
+		defer r.s.appInFlight(r.spec.Site, r.req.App.Version)()
+		if b, err := src.Get(ctx, r.spec.ID); err == nil {
+			r.s.makeRoomForImage(ctx, r.spec.Site, b.ImageArchiveBytes)
+		}
+	}
 	img, err := appimage.HandOver(ctx, src, sink, r.spec.ID, r.spec.Site, r.req.App.Version)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -86,7 +95,50 @@ func (r *buildRun) handOver(ctx context.Context) (BuildResult, error) {
 		return r.fail(build.ReasonInternal, "the image could not be handed to the app service")
 	}
 	b, _ := src.Get(ctx, r.spec.ID)
+	ai := &AppImage{ID: img.ID, Version: r.req.App.Version, Bytes: img.Bytes, Ports: b.ImagePorts, Recipe: b.Recipe}
+	if r.req.App.record {
+		return r.addAppVersion(ctx, ai)
+	}
 	res, _ := r.end(RunSucceeded, "", "", nil)
-	res.AppImage = &AppImage{ID: img.ID, Version: r.req.App.Version, Bytes: img.Bytes, Ports: b.ImagePorts, Recipe: b.Recipe}
+	res.AppImage = ai
+	return res, nil
+}
+
+// addAppVersion records the image of an app site's build as a new version
+// and, for a live build, makes it live (makeAppLive). A version that does
+// not become healthy stays as a version that is not live; the run fails
+// and says why.
+func (r *buildRun) addAppVersion(ctx context.Context, ai *AppImage) (BuildResult, error) {
+	site, ver := r.spec.Site, ai.Version
+	if err := r.s.appVersionAdded(ctx, site, ver, r.req.Tag, *ai); err != nil {
+		if r.s.appRunner() != nil {
+			_ = r.s.appRunner().Remove(context.WithoutCancel(ctx), site, ver)
+		}
+		slog.Error("recording an app version", "site", site, "version", ver, "err", err)
+		return r.fail(build.ReasonInternal, "the new version could not be recorded")
+	}
+	r.s.record(ctx, r.a, "site.build-publish-not-live", site, ver)
+	r.update.Release = ver
+	if r.req.Live {
+		st, err := r.s.store.Site(ctx, site)
+		if err == nil {
+			err = r.s.makeAppLive(ctx, r.a, st, ver)
+		}
+		if err != nil {
+			res, _ := r.end(RunFailed, CodeAppUnhealthy, "built as version "+ver+", but it did not go live: "+errorMessage(err), nil)
+			res.AppImage = ai
+			return res, &Error{Kind: Invalid, Code: CodeBuildFailed, Msg: "the build did not go live: " + errorMessage(err), Err: err}
+		}
+		r.update.Live = true
+	} else if r.s.previewsServed() {
+		_ = r.s.syncSaved(ctx)
+	}
+	res, _ := r.end(RunSucceeded, "", "", nil)
+	res.AppImage = ai
+	if st, err := r.s.store.Site(ctx, site); err == nil {
+		v := r.s.view(st)
+		r.s.withApp(ctx, &v)
+		res.Publication = &Publication{Site: v, Release: ver, Live: r.update.Live, PreviewURL: r.s.previewURL(site, ver)}
+	}
 	return res, nil
 }

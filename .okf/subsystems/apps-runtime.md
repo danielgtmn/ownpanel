@@ -5,7 +5,7 @@ description: Sites that run as a server process; each app version runs isolated 
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/apps
 tags: [apps, podman, isolation]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T21:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T12:00:00Z }
 stale_after: 2027-01-31
 sources:
   - id: issue-32
@@ -20,6 +20,15 @@ sources:
   - id: wiki-config
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Configuration.md
     title: wiki/Configuration.md
+  - id: issue-143
+    resource: https://github.com/danielgtmn/ownpanel/issues/143
+    title: "Issue #143: sites that run as an app (design comment on the issue)"
+  - id: appsites-go
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/appsites.go
+    title: internal/panel/appsites.go
+  - id: wiki-sites
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Sites-and-Publishing.md
+    title: wiki/Sites-and-Publishing.md
   - id: deploy-dir
     resource: https://github.com/danielgtmn/ownpanel/tree/main/deploy
     title: deploy/ (systemd units, incl. ownpanel-apps-runtime.service)
@@ -28,9 +37,10 @@ sources:
 
 # Status
 
-Epic #32, milestone v0.5.0. The runtime (#141, PR #157) and source folders
-(#146) are merged; images (#142), app sites with version switching (#143),
-runtime settings (#144), logs (#145) and persistent data (#147) follow.
+Epic #32, milestone v0.5.0. The runtime (#141), source folders (#146),
+images (#142), logs and status (#145) and sites that run as an app with
+zero-downtime switching (#143) are in; runtime settings and secrets (#144)
+and persistent data (#147) follow.
 Marked `draft` because the epic is still in progress.[^issue-32]
 
 # Design
@@ -57,7 +67,42 @@ Marked `draft` because the epic is still in progress.[^issue-32]
   never shrinks, kept on `--uninstall`. Install flags `--apps`, `--no-apps`,
   `--apps-disk`. Availability: `GET /api/apps/status`, Settings → Running apps.[^wiki-install] [^wiki-config]
 
+
+# Sites that run as an app (#143)
+
+* `store.Site.Kind` is `""` (files) or `"app"`, fixed at creation; app
+  settings (`site_apps`: health path, time to wait, preset) and one
+  `app_versions` row per version (image, port, upstream, state ready /
+  switching / failed, image gone). Each version is also a release of
+  `internal/deploy` holding only a marker, so live, pending, tags, retention,
+  previews and going back are shared with static sites.[^issue-143] [^appsites-go]
+* `appSpec` in `internal/panel/appsites.go` is the one place that builds the
+  `apps.Spec`; #144 and #147 extend it.[^appsites-go]
+* Going live: run the new version, wait until healthy (site's timeout),
+  point `current` at it, load Caddy, then let the old one go after 10 s
+  (`Client.Forget`: stop and forget, image kept). Failure at any step leaves
+  the live version untouched and marks the new one failed. One switch per
+  site (a per-site lock); every stop re-checks live / switching / draining
+  under it, and `letGo` itself refuses those. The switch holds the sync
+  lock from pointing `current` at the new version until its own Caddy load,
+  so a refused load leaves the old config; a version being handed over is
+  marked in flight and never removed by the reconcile loop.[^appsites-go] [^wiki-sites]
+* Caddy routes a site's domains only to the live version's
+  `127.0.0.1:port` (validated), strips client forwarding headers, 100 MB
+  bodies, WebSockets kept across reloads. Previews of app versions ask the
+  panel first (forward-auth with the preview key and the upstream the
+  config names; the panel passes only when that is where the version runs),
+  which starts them on demand; idle 15 min → let go. The app service hands
+  out ports in turn, so a freed port is not reused at once.[^wiki-sites] [^wiki-security]
+* A reconcile loop (15 s) runs the live version if the service lost it,
+  lets go of unused ones, removes pruned versions and apps of deleted
+  sites, and keeps the stored upstream when the service does not
+  answer.[^appsites-go]
+
 [^issue-32]: Issue #32: apps in containers, with sub-issues #141–#148
+[^issue-143]: Issue #143: sites that run as an app (design comment on the issue)
+[^appsites-go]: internal/panel/appsites.go
+[^wiki-sites]: wiki/Sites-and-Publishing.md
 [^wiki-security]: wiki/Security.md
 [^deploy-dir]: deploy/ (systemd units, incl. ownpanel-apps-runtime.service)
 [^wiki-install]: wiki/Installation.md

@@ -23,6 +23,7 @@ import {
 } from '../../shared/ui/index.ts'
 import { deleteSite, getSite, saveSite } from './api.ts'
 import { AppSection } from './AppSection.tsx'
+import { AppSettingsSection } from './AppSettingsSection.tsx'
 import { BackupExclusionSection } from './BackupExclusionSection.tsx'
 import { showsSiteBackupSwitch } from './backupExclusion.ts'
 import { BackupVersionsSection } from './BackupVersionsSection.tsx'
@@ -30,7 +31,7 @@ import { DomainsStatus } from './DomainsStatus.tsx'
 import { MainAddressSection } from './MainAddressSection.tsx'
 import { PathRedirectsSection } from './PathRedirectsSection.tsx'
 import { PublishSection } from './PublishSection.tsx'
-import { formatReleaseDate, hasContent } from './releases.ts'
+import { formatReleaseDate, hasContent, isApp } from './releases.ts'
 import { RunsSection } from './RunsSection.tsx'
 import { SiteFormDialog } from './SiteFormDialog.tsx'
 import { SourceSection } from './SourceSection.tsx'
@@ -48,6 +49,7 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
   const [editing, setEditing] = useState(false)
   const { isAdmin } = useSession()
   const live = hasContent(site)
+  const app = isApp(site)
   const domainKey = site.domains.join(',')
   const redirects = useResource(listRedirects, `redirects:${site.name}:${domainKey}`)
   const pathRedirects = useResource(() => listSiteRedirects(site.name), `site-redirects:${site.name}:${domainKey}`)
@@ -104,14 +106,18 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
           <>
             <StatusBadge tone={live ? 'positive' : 'neutral'}>{live ? 'Live' : 'No content yet'}</StatusBadge>
             {live ? <span className="muted">Published {formatReleaseDate(site.current_release)}</span> : null}
+            {app ? <span className="muted">App</span> : null}
             {isAdmin ? <span className="muted">Owner: {site.owner}</span> : null}
           </>
         }
       />
       <AppSection site={site.name} />
-      <PublishSection name={site.name} previewAddresses={site.preview_addresses === true} onPublished={reload} />
+      {app ? null : (
+        <PublishSection name={site.name} previewAddresses={site.preview_addresses === true} onPublished={reload} />
+      )}
       <VersionsSection site={site} onChanged={reload} />
-      {site.backups ? (
+      {app ? <AppSettingsSection key={JSON.stringify(site.app)} site={site} onChanged={reload} /> : null}
+      {site.backups && !app ? (
         <BackupVersionsSection
           key={site.backup_excluded ? 'left-out' : 'backed-up'}
           site={site.name}
@@ -120,7 +126,7 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
         />
       ) : null}
       <SourceSection site={site.name} />
-      <RunsSection site={site.name} />
+      <RunsSection site={site.name} app={app} />
       <Section
         title="Domains"
         description="Visitors reach this site on these domains."

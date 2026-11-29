@@ -57,7 +57,9 @@ const StateFile = "/etc/ownpanel/apps"
 //	GET    /apps/{app}/{version}            Instance
 //	POST   /apps/{app}/{version}/stop       Instance: stop it, keep it known
 //	POST   /apps/{app}/{version}/start      Instance: run a stopped one again
-//	DELETE /apps/{app}/{version}            204: stop it and forget it
+//	DELETE /apps/{app}/{version}            204: stop it and forget it;
+//	                                        ?keep=image keeps its image
+//	                                        (Client.Forget)
 //	GET    /apps/{app}/{version}/log        the end of its log as text;
 //	                                        ?bytes=N (default 64 KB, at most 1 MB)
 //	GET    /apps/{app}/{version}/log/follow the same, then new lines as they
@@ -468,6 +470,9 @@ type Status struct {
 	// FreeBytes what is free on it.
 	AppBytes    int64 `json:"app_bytes"`
 	ImagesBytes int64 `json:"images_bytes"`
-	DiskBytes   int64 `json:"disk_bytes"`
-	FreeBytes   int64 `json:"free_bytes"`
+	// AppImagesBytes is the share of the images area the images of one
+	// app's versions may take together (kept or running).
+	AppImagesBytes int64 `json:"app_images_bytes,omitempty"`
+	DiskBytes      int64 `json:"disk_bytes"`
+	FreeBytes      int64 `json:"free_bytes"`
 }

@@ -8,7 +8,7 @@ export function siteRows(family: Family): FamilyRow[] {
   return family.sites.map((site) => ({
     key: `site:${site.name}`,
     label: site.name,
-    hint: site.otherFamilies.length > 0 ? `Website, also on ${site.otherFamilies.join(', ')}` : 'Website',
+    hint: site.otherFamilies.length > 0 ? `${site.app ? 'App' : 'Website'}, also on ${site.otherFamilies.join(', ')}` : site.app ? 'App' : 'Website',
     href: hrefFor('sites', site.name),
     icon: GlobeIcon,
     status: site.live ? 'live' : 'attention',

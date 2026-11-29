@@ -104,6 +104,7 @@ func (s *Server) Handler() http.Handler {
 	outer := http.NewServeMux()
 	s.webhookRoutes(outer)
 	s.oauthSesamRoutes(outer)
+	s.appPreviewRoutes(outer)
 	outer.Handle("/", s.authenticate(mux))
 	return apiHeaders(s.Build, outer)
 }

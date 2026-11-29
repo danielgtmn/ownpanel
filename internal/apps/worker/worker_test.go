@@ -979,3 +979,40 @@ func TestUnverifiedContainerIsNotAdopted(t *testing.T) {
 		t.Error("the unverified container was not removed first")
 	}
 }
+
+// A port freed by a removed version goes to another version only after
+// every other port was used (#143 review M3), also after a restart.
+func TestFreedPortIsNotHandedOutAgainAtOnce(t *testing.T) {
+	work := t.TempDir()
+	e := start(t, work, nil)
+	ctx := context.Background()
+	a, err := e.w.RunVersion(ctx, "acme", "v1", spec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.w.RemoveVersion(ctx, "acme", "v1"); err != nil {
+		t.Fatal(err)
+	}
+	e.rt.mu.Lock()
+	e.rt.images[testImage] = true // pruned with the last version that used it
+	e.rt.mu.Unlock()
+	b, err := e.w.RunVersion(ctx, "other", "v1", spec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Upstream == b.Upstream {
+		t.Fatalf("the freed port %s went to another app at once", a.Upstream)
+	}
+	e.close()
+	e2 := start(t, work, e.rt)
+	e.rt.mu.Lock()
+	e.rt.images[testImage] = true // pruned with the last version that used it
+	e.rt.mu.Unlock()
+	c, err := e2.w.RunVersion(ctx, "third", "v1", spec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Upstream == a.Upstream || c.Upstream == b.Upstream {
+		t.Fatalf("after a restart: %s (had %s and %s)", c.Upstream, a.Upstream, b.Upstream)
+	}
+}

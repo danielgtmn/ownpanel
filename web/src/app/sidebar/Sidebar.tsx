@@ -46,7 +46,6 @@ import {
 import { hrefWithQuery } from '../../shared/routing/index.ts'
 import { ROLE_LABEL, useSession } from '../../shared/session/index.ts'
 import {
-  AppsIcon,
   CopyIcon,
   ExternalIcon,
   PanelCollapseIcon,
@@ -88,7 +87,9 @@ const EXPAND_SHORTCUT = '['
 // content shows the toggle's current text: it changes on a click or the shortcut while the tooltip is open.
 const NAMES_TOGGLE: Tip = { title: 'Show or hide names' }
 
-const placeholders = [{ key: 'apps', label: 'Apps', icon: AppsIcon }]
+// Areas that are planned but not there yet, shown greyed out (none at the
+// moment: apps became sites that run as an app).
+const placeholders: { key: string; label: string; icon: () => import('react').ReactNode }[] = []
 
 function capitalize(text: string) {
   return text.charAt(0).toUpperCase() + text.slice(1)
@@ -512,7 +513,7 @@ function Column({ column }: SidebarProps) {
           ))}
         </NavigationMenuList>
       </NavigationMenu>
-      {column.placeholders ? (
+      {column.placeholders && placeholders.length > 0 ? (
         <ul className="column-later" aria-label="Coming later">
           {placeholders.map((item) => (
             <li key={item.key} className="nav-row" aria-disabled="true">

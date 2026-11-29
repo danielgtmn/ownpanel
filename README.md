@@ -112,7 +112,7 @@ made with the cookie must send `X-Ownpanel-Request: 1`.
 | `GET` `POST` | `/api/tokens` | your access tokens; create with `{"name", "access": "read"\|"write", "sites": [..] \| null}` |
 | `DELETE` | `/api/tokens/{id}` | revoke a token |
 | `GET` | `/api/sites` | list sites |
-| `GET` `PUT` | `/api/sites/{name}` | show; create or update with `{"domains": ["example.com"]}` |
+| `GET` `PUT` | `/api/sites/{name}` | show; create or update with `{"domains": ["example.com"]}`; `"kind": "app"` creates a site that runs as an app |
 | `DELETE` | `/api/sites/{name}` | remove site and its files |
 | `POST` | `/api/sites/{name}/deployments` | upload a `.zip` or `tar.gz` (max 512 MB); its root becomes the web root (a single top-level folder is unwrapped); `?live=false` adds the version without making it live |
 | `POST` | `/api/uploads/{id}` | upload a `.zip` or `tar.gz` through a one-time upload link (the link is the credential; see MCP) |

@@ -1,6 +1,6 @@
 # Sites and Publishing
 
-A **site** is a set of static files (HTML, CSS, JavaScript, images) served on one or more domains with automatic HTTPS.
+A **site** is a set of static files (HTML, CSS, JavaScript, images) served on one or more domains with automatic HTTPS, or an **app**: a program built from the site's source that keeps running and answers every request ([below](#sites-that-run-as-an-app)).
 
 ## Sites
 
@@ -125,12 +125,48 @@ A site [linked to a repository](#source-repository-and-branch) with **publish on
 
 ### Apps: images built from the source
 
-Sites will be able to run as an app ([#32](https://github.com/danielgtmn/ownpanel/issues/32)); this part is not available yet (#143). The build of an app makes a **container image** instead of a folder of files, in the same isolated build environment ([[Security|Security#app-images]]):
+The build of a [site that runs as an app](#sites-that-run-as-an-app) makes a **container image** instead of a folder of files, in the same isolated build environment ([[Security|Security#app-images]]):
 
 - **With a `Dockerfile`** (or `Containerfile`) at the root of the source, it is built as it is. `FROM` and `COPY --from` name images in registries on the Internet (short names such as `node:24-slim` mean Docker Hub) or earlier stages, without variables (also not in `FROM --platform=$BUILDPLATFORM`); images with `ONBUILD` triggers are refused. The build's variables reach the steps as secrets only: `RUN --mount=type=secret,id=NAME` puts the value in `/run/secrets/NAME` for that step, and it is never stored in the image. A few options are refused, with the line: `RUN --network`, `RUN --security`, `RUN --device`, `RUN --mount` of any type but `secret` (no bind or cache mounts), `ADD` of a Git repository, parser directives such as `# syntax=` or `# escape=`, heredocs (`RUN <<EOF`), names of files or stores on the server (`oci-archive:` and the like) anywhere in the file, and carriage returns, vertical tabs or form feeds outside line ends. A step runs like a build command (same limits, no access to the server or private networks) but may change file owners and switch users, as package managers need. A `HEALTHCHECK` of the image is not run; the panel checks the app itself.
 - **Without one**, a preset writes it: **Astro with the Node adapter** (`@astrojs/node` in `standalone` mode) or **Next.js** (`next start`, or the smaller standalone server with `output: 'standalone'`). It installs the packages with the site's package manager (npm, pnpm or Yarn, from the lock file), runs the `build` script, and puts only `package.json`, the production packages and the build output on a slim, pinned Node.js image. The app runs as the user `node` and listens on port 8080 (`PORT`). The Dockerfile used is in the build's log.
-- An image may take at most 1 GB. It is handed to the app service, which keeps it for its version, so the version can be run again later, and removes it with the version; a version's image is never replaced. The images of one app's versions share a part of the server's space for images ([[Configuration|Configuration#apps]]); when a new one does not fit, the build fails and says so.
+- An image may take at most 1 GB. It is handed to the app service, which keeps it for its version, so the version can be run again later, and removes it with the version; a version's image is never replaced. The images of one app's versions share a part of the server's space for images ([[Configuration|Configuration#apps]]). When a new one does not fit, the panel first removes the images of the oldest versions that are not live, not the one going back returns to, and not running; those versions stay listed as **Needs a new build** and cannot go live again until they are built again. If it still does not fit, the build fails and says so.
+- Apps are **never built from untrusted sources**: a pull request from a fork of an app site's repository is not built (the run fails and says so), whatever **Also from forks** says.
 - Image builds keep no cache: every build fetches its base image and packages again.
+
+## Sites that run as an app
+
+A site can be an **app** instead of files: a server program (for example an Astro site with the Node adapter, a Next.js site, or anything with a `Dockerfile`) that the server keeps running, isolated from the panel and from other apps ([[Security|Security#apps]]). Domains, certificates, versions, previews and "make live" work as for a site of files.
+
+- **Creating:** choose **An app** when creating the site (`PUT /api/sites/{name}` with `"kind": "app"`, MCP `create_site` with `kind: "app"`). The choice is offered only when the server can run apps and build their images (`GET /api/apps/offered`), and it cannot be changed later. Existing sites stay sites of files.
+- **Versions come from builds.** Link the site's source ([below](#source-repository-and-branch)); every push (and **Build now**) builds a new version ([how](#apps-images-built-from-the-source)). An app needs no build settings. Uploading files to an app is refused, and versions of apps are not offered from backups (build them again instead).
+- **Settings** (on the site page under **Starting new versions**, `PUT /api/sites/{name}/app/settings`, MCP `set_site_app_settings`):
+  - **Address to check** (`health_path`, default `/`): the page a new version must answer (any answer from 200 to 399) before it goes live.
+  - **Seconds to wait** (`health_timeout_seconds`, default 60, 5 to 600): how long a new version may take to answer.
+  - **Kind of app** (`preset`): Astro or Next.js for a source without a `Dockerfile`; empty to recognise it.
+- **The app listens** on the port its image declares (`EXPOSE`, the first one), or 8080 (the presets set `PORT=8080`).
+
+### Going live without downtime
+
+Making a version of an app live (a new build, **Make live**, or going back):
+
+1. The new version starts next to the live one.
+2. The panel waits until it answers on the address to check, at most the seconds to wait.
+3. It answers: the web server sends visitors to it. Requests already under way finish on the old version, which keeps running for 10 more seconds and then stops. Its image is kept, so going back starts it again.
+4. It does not answer in time, or keeps crashing: nothing changes for visitors. The live version keeps serving, and the new one is stopped and marked **Didn't start** with the reason. It can be tried again.
+
+Only one switch runs per site at a time. If the panel restarts while it waits, the new version is marked as not started ("interrupted by a restart") and the live one stays. The panel checks every 15 seconds that the live version of every app runs, and starts it again if the app service lost it; versions that are neither live nor in use as a preview are stopped (their images stay). Someone who stops an app on purpose ([[the App section|Sites-and-Publishing#what-visitors-see]]) keeps it stopped.
+
+### What visitors of an app see
+
+| Situation | Answer |
+|---|---|
+| The live version runs | the app's answer. Requests up to 100 MB, WebSockets, answers that start within 5 minutes. The app gets the visitor's address in `X-Forwarded-For` and `X-Real-Ip`, the original `Host`, `X-Forwarded-Host` and `X-Forwarded-Proto`; such headers sent by the visitor are replaced or removed, never passed on. |
+| The live version is stopped or does not run | `502` with "This site is not running right now." |
+| No version is live yet | `503` with "This site has no content yet." |
+
+### Previews of apps
+
+The [preview](#previews) of a version of an app that is not live **starts it when someone opens the link**: the page says that it is starting and reloads by itself until the version answers. A preview without visits for 15 minutes is stopped again (its image stays). At most two previews of an app run at once; opening a third stops the one used longest ago. The preview of the live version is the live version. When versions are [kept no longer](#versions), their preview address goes at once; a version that still ran as a preview, or still served requests after a switch, is stopped as soon as that ends.
 
 ## Versions
 
@@ -145,7 +181,7 @@ Older versions are removed when a new one is published. So a burst of versions t
 
 **Previews of pull requests** ([below](#previews-of-pull-requests)) do not count against these five: each site keeps the newest preview of each pull request, for at most 10 pull requests (those built most recently), besides its normal versions. However many pull requests there are, they cannot push out the live version, the one to go back to or the newest normal versions. A preview that is made live becomes a normal version.
 
-Making a version live is an atomic switch of a symlink (`current`), so visitors never see a half-written site, and no web server reload is needed.
+Making a version live is an atomic switch of a symlink (`current`), so visitors never see a half-written site, and no web server reload is needed. For apps, see [Going live without downtime](#going-live-without-downtime).
 
 ### Making a version live
 

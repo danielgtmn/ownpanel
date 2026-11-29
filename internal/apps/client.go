@@ -221,6 +221,21 @@ func (c *Client) Remove(ctx context.Context, app, version string) error {
 	return err
 }
 
+// Forget stops a version and forgets it like Remove, but the image it
+// keeps stays kept: the version can be run again later (Run with the same
+// image). Unknown versions are fine.
+func (c *Client) Forget(ctx context.Context, app, version string) error {
+	p, err := versionPath(app, version, "?keep=image")
+	if err != nil {
+		return err
+	}
+	err = c.json(ctx, http.MethodDelete, p, nil, nil)
+	if IsNotFound(err) {
+		return nil
+	}
+	return err
+}
+
 // Log returns the last bytes of a version's log (0 for the default). It is
 // what the app printed, with the values of Spec.Secrets blanked out: show
 // it as text, never interpret it.

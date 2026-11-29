@@ -3,7 +3,7 @@ type: Core Concept
 title: Sites, versions and previews
 description: A site is a named web property whose uploads become immutable versions; going live or back is an atomic symlink switch, and every kept version has a secret preview address.
 tags: [sites, deploy, previews]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T21:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T12:00:00Z }
 sources:
   - id: commit-unpack
     resource: https://github.com/danielgtmn/ownpanel/commit/9fbf89b
@@ -32,7 +32,10 @@ without any version answers 503. **Redirects** are a separate site-like object
 for domains that forward instead of serving.[^wiki-sites] [^wiki-redirects]
 
 A site is either static (files) or an **app** (a long-running server process,
-see [Apps runtime](/subsystems/apps-runtime.md)).
+see [Apps runtime](/subsystems/apps-runtime.md)); the kind is fixed when it
+is created. An app's versions are releases too (holding only a marker) and
+come only from image builds; going live waits for the new version's health
+check instead of being a plain symlink switch.[^wiki-sites]
 
 # Versions
 
