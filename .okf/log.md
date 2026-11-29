@@ -1,5 +1,8 @@
 # Update Log
 
+## 2026-11-30
+* **Update**: apps start again with Podman 5.2 and later — `podman run` gets a `TMPDIR` the apps' user ids can enter (the runtime's private `/tmp`); loading images keeps `TMPDIR` in the images area — [Apps runtime](/subsystems/apps-runtime.md).
+
 ## 2026-11-29
 * **Update**: one table of area names, Add/Delete/Remove rules, headings of lists and states, focus on the page heading, the phone's top bar and drawer, links to the guide where the panel stops, activity entries linked (#218) — [UI patterns](/conventions/ui-patterns.md).
 * **Update**: flaky `TestAppSettingsWithUnreadableVariables` (#226) — a drain goroutine from the setup let an old copy go while the test counted calls; habit for tests that count calls to fakes — [Testing](/conventions/testing.md).
