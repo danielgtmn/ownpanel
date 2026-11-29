@@ -202,3 +202,21 @@ func (d *Directory) GroupAllows(g *config.Alias, sender string, boxes ...*config
 	}
 	return false
 }
+
+// MayShareCollection tells whether a calendar or address book of the
+// mailbox owner may be shared with the mailbox receiver (both storage
+// ids), checked again on every request (G4b): both exist, are personal,
+// are not the same and belong to the same organisation.
+func (d *Directory) MayShareCollection(owner, receiver string) bool {
+	if owner == receiver {
+		return false
+	}
+	o, ok := d.byStorage[owner]
+	r, ok2 := d.byStorage[receiver]
+	if !ok || !ok2 || o.Shared() || r.Shared() {
+		return false
+	}
+	oo, ok := d.OrganisationOf(owner)
+	ro, ok2 := d.OrganisationOf(receiver)
+	return ok && ok2 && oo == ro
+}

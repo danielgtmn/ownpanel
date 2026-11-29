@@ -187,6 +187,9 @@ signed in with the full address and the mailbox password. There they can
 - see their **calendars and address books**, download each as a file and
   import an `.ics` or `.vcf` file (up to 10 MB) into one, see
   [Calendars and contacts](#calendars-and-contacts);
+- **share a calendar or address book** with colleagues and remove one
+  shared with them from their list (see
+  [Sharing calendars and address books](#sharing-calendars-and-address-books));
 - **share their mailbox** with colleagues and see which mailboxes they have
   access to (see [Sharing your own mailbox](#sharing-your-own-mailbox));
 - find the address and example settings for **AI programs** (see
@@ -333,13 +336,48 @@ like Thunderbird can turn into `.vcf`), then import the files on the
 mailbox's own page. An entry that is there already (same UID) is replaced,
 so the same file can be imported again.
 
+#### Sharing calendars and address books
+
+On the mailbox's own page, **Share** next to a calendar or address book
+opens the list of people it is shared with: add someone of the same
+organisation by address (the page suggests the organisation's people),
+choose **Can view** or **Can view and change**, change or remove people, and
+**Save**. The page shows next to each calendar who it is shared with.
+
+The people it is shared with see it in their calendar or contacts program
+next to their own, with their own sign-in, named "Calendar (Anna)" until
+they rename it; their name and colour for it are their own and change
+nothing for anyone else. With **Can view and change** they add, change and
+delete entries; these count towards the storage of the mailbox it belongs
+to. Under **Shared with you** they see what others shared with them;
+**Remove from my list** (or deleting it in their program) takes it away
+from them only, the calendar and its entries stay with its owner, who sees
+the person disappear from the list.
+
+Sharing works only between mailboxes of one organisation. If that changes
+(a domain moves to another organisation, a mailbox becomes a shared one),
+the sharing stops at once and is kept: the owner sees it as **Not in
+effect**, and it works again once the mailboxes are in one organisation
+again. Deleting a calendar, an address book or a mailbox deletes what it
+shared and what was shared with it. Removing someone or making their access
+**Can view** takes effect with their program's next request.
+
+**Shared mailboxes** have a calendar "Calendar" and an address book
+"Contacts" too (a team calendar). Everyone who may read the shared mailbox
+sees them in their programs, named "Calendar (Team name)"; those who may
+change its mail may also change the entries. Entries count towards the
+shared mailbox's storage.
+
+Limits: a calendar or address book can be shared with 100 people, and a
+mailbox can receive 200 shared calendars and address books.
+
 ### Organisations
 
 By default every mail domain stands on its own. When several domains belong
 to one company (for example `example.com` and `example.de`), group them on a
 domain's page under **Organisation → Change**: choose an organisation of
 yours or create one. Mailboxes can only share mail, calendars and contacts
-with mailboxes of the same organisation (once sharing exists), and the
+with mailboxes of the same organisation, and the
 **Directory** address book lists the mailboxes of the organisation;
 nothing else is shared just by grouping.
 

@@ -22,6 +22,8 @@ type collectionView struct {
 	Color       string `json:"color"`
 	Objects     int    `json:"objects"`
 	Bytes       int64  `json:"bytes"`
+	// Shares are the mailboxes it is shared with.
+	Shares []shareView `json:"shares"`
 }
 
 func (h *Handler) collections(w http.ResponseWriter, r *http.Request, s *session) {
@@ -35,16 +37,25 @@ func (h *Handler) collections(w http.ResponseWriter, r *http.Request, s *session
 		h.fail(w, err)
 		return
 	}
+	shares, err := st.DAVSharesOf(r.Context(), s.mailbox.StorageID)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	byColl := sharesByCollection(shares)
+	dir := h.opts.Backend.Directory()
 	out := struct {
 		Collections []collectionView `json:"collections"`
 		MaxFileSize int              `json:"max_file_bytes"`
-	}{Collections: []collectionView{}, MaxFileSize: davobj.MaxFileBytes}
+		MaxShares   int              `json:"max_shares"`
+	}{Collections: []collectionView{}, MaxFileSize: davobj.MaxFileBytes, MaxShares: storage.MaxDAVSharesPerCollection}
 	for _, c := range list {
 		name := c.DisplayName
 		if name == "" {
 			name = c.Name
 		}
-		out.Collections = append(out.Collections, collectionView{Kind: c.Kind, Name: c.Name, DisplayName: name, Color: c.Color, Objects: c.Objects, Bytes: c.Bytes})
+		out.Collections = append(out.Collections, collectionView{Kind: c.Kind, Name: c.Name, DisplayName: name, Color: c.Color, Objects: c.Objects, Bytes: c.Bytes,
+			Shares: h.shareViews(dir, s.mailbox.StorageID, byColl[c.ID])})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

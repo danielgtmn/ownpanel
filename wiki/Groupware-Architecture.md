@@ -89,7 +89,7 @@ It all works with standard programs: Thunderbird, Apple Mail/Calendar/Contacts, 
 | G2 | Filters and out-of-office (Sieve, ManageSieve) (built) | L | G1 | [#87](https://github.com/danielgtmn/ownpanel/issues/87) |
 | G3 | Shared mailboxes, send as / on behalf, distribution groups (built) | XL | G1 | [#88](https://github.com/danielgtmn/ownpanel/issues/88) |
 | G4a | Own calendars and contacts, discovery, sync, directory (built) | XL | G1 | [#89](https://github.com/danielgtmn/ownpanel/issues/89) |
-| G4b | Sharing calendars and address books | M | G4a | [#90](https://github.com/danielgtmn/ownpanel/issues/90) |
+| G4b | Sharing calendars and address books (built) | M | G4a | [#90](https://github.com/danielgtmn/ownpanel/issues/90) |
 | G5a | Free/busy, sending invitations, accepting replies | L | G4a | [#91](https://github.com/danielgtmn/ownpanel/issues/91) |
 | G5b | Server-side scheduling between mailboxes, rooms | XL | G5a | [#92](https://github.com/danielgtmn/ownpanel/issues/92) |
 | G6 | Webmail, web calendar and contacts | XL | G1–G4, G7 | [#30](https://github.com/danielgtmn/ownpanel/issues/30) |
@@ -778,8 +778,9 @@ Synchronizer add-on.
   5 minutes, then `429` with `Retry-After`.
 - **Authorisation:** `dav.Authorizer` (`Home`, `Collection` returning a
   privilege set) decides on every request; G4a's `OwnOnly` gives a mailbox
-  all privileges on its own homes and nothing on others (404). G4b plugs a
-  share-aware implementation in there. The directory is always read-only.
+  all privileges on its own homes and nothing on others (404). G4b
+  replaced the interface (see "Built (G4b)"). The directory is always
+  read-only.
 - **Storage:** files under `dav/<storage_id>/<collection id>/` in the mail
   data directory with the same durability as messages (temporary file,
   fsync, rename, fsync of the directory, then the index commit); replaced
@@ -951,6 +952,91 @@ support.
   (`CS:invite`, `share-resource`), calendar-proxy delegation, sharing with
   addresses outside the organisation, public read-only links. Programs see
   shares only as collections in their home.
+
+**Built (G4b)** — how it turned out, and where it differs from the plan:
+
+- **Storage** (`internal/mail/storage/dav_shares.go`): an ablage repository
+  `dav_shares` (collection id with cascade, owner, receiver, access `read`
+  or `read-write`, the receiver's display name and colour, created; unique
+  per collection and receiver). `SetDAVShares` replaces a collection's list
+  and keeps the receivers' names and colours; at most 100 per collection
+  and 200 received per mailbox, counting only the receiver's shares in
+  effect (those it sees and can remove; the others are never shown to it,
+  as that would show something of other organisations). Whether a new
+  share may be made is decided inside the write transaction
+  (`directory.MayShareCollection` passed in), so a share removed by a
+  concurrent request is not made anew for a mailbox that may no longer
+  receive; shares kept while not in effect stay. Deleting a collection deletes its shares
+  (cascade); deleting a mailbox deletes the shares it made and received.
+  No events, nothing pushed, no activity entries: shares are user data.
+- **Who can receive** (`directory.MayShareCollection`): both mailboxes
+  exist, are personal, differ and belong to one organisation, checked on
+  every DAV and account request. Deviation: a share whose **owner** became
+  a shared mailbox is not in effect either (its collections then reach
+  people through grants as team collections).
+- **Authorizer** (`internal/mail/dav/authz.go`): replaced by
+  `Collection(ctx, store, dir, user, kind, name) → (View, ok, err)` and
+  `List(ctx, store, dir, user, kind) → []View`; a `View` carries the view
+  name (the URL segment in the receiver's home), the owner, the owner's
+  collection, the privileges and the share or team flag. Homes are only
+  ever one's own (G4a's `Home` and `OwnOnly` are gone; `Shares` is the
+  only implementation). Every href (PROPFIND, multiget, queries,
+  sync-collection, `no-uid-conflict`) is built from the receiver's
+  collection URL; every write takes the owner's collection, so data,
+  quota (507 when the owner's is full), object limits, ETags, ctags and
+  sync tokens are the owner's and the same on both URLs.
+- **Names:** `shared~<share id>` and `shared~<storage id>~<name>`.
+  Deviations: the plan's G4b paragraph on shared mailboxes says
+  `shared-…-…`; the `~` form is used for both. And `~` *is* allowed by
+  G4a's name check: MKCALENDAR and MKCOL now refuse names starting with
+  `shared~` (any case); an own collection of such a name made before stays
+  reachable unless its name resolves to a share or team collection, which
+  wins (ids are random, so this is theoretical).
+- **Privileges:** read shares report `read`,
+  `read-current-user-privilege-set`, `read-free-busy`; read-write adds
+  `write`, `write-content`, `write-properties`, `bind`, `unbind`; `all` and
+  `write-acl` never (a new internal `PrivOwner` bit keeps `all` to the
+  owner). `owner`, `quota-used-bytes` and `quota-available-bytes` are left
+  out on received and team collections (both quota properties, not only
+  the available bytes), and `owner` on their objects.
+- **PROPPATCH by a receiver** (read-write only): `displayname` and
+  `calendar-color` change the share row; Apple's calendar-order and the
+  other accepted-and-ignored properties stay accepted; anything else is
+  403. Read-only receivers get 403 for every property. Address books have
+  no colour property (as in G4a).
+- **DELETE** of a received collection, read-only or not, removes only the
+  share row (`DeleteReceivedDAVShare`); the owner's collection stays.
+- **Team collections:** created on first use (default calendar and address
+  book) for **shared mailboxes only**, listed for holders of Read (`read`)
+  or Write (`read-write`) through `directory.Rights`; a delegated personal
+  mailbox's calendars are not shown to its delegates. Their display name
+  is "<name> (<team>)"; a Write holder's PROPPATCH changes the team
+  collection itself (shared by all holders), and a name set back loses the
+  " (<team>)" suffix. Holders cannot delete a team collection over DAV
+  (403). **Not built:** creating and deleting further team collections by
+  Manage holders in the self-service area.
+- **Account API** (`internal/mail/account/shares.go`, session and CSRF
+  rules as the other routes): `GET/PUT /account/api/collections/{kind}/{name}/shares`,
+  `GET /account/api/collections/received`,
+  `DELETE /account/api/collections/received/{id}`, plus
+  `GET /account/api/collections/people` (the organisation's personal
+  mailboxes) for the suggestions — the plan's "autocomplete from the
+  directory" uses this list, not the directory address book. `GET
+  /collections` lists each collection's shares with `active`. A share kept
+  but not in effect may stay in a `PUT` list; new ones must fit. An
+  address outside the organisation, unknown or a shared mailbox of another
+  organisation, gets the same "There is no mailbox … in your
+  organisation"; only a shared mailbox of the own organisation is named
+  as such. The received list shows only shares in effect; team
+  collections are not in it.
+- **Web** (`web/src/account/CalendarsSection.tsx`,
+  `CollectionShareDialog.tsx`): each calendar and address book shows who
+  it is shared with ("Only you", "Shared with …", a badge when some
+  sharing is not in effect) and a **Share** button; the dialog edits the
+  whole list (add by address with suggestions, Enter adds, "Can view" /
+  "Can view and change", remove, "Not in effect" with a hint) and saves
+  it at once. **Shared with you** lists received collections with
+  **Remove from my list** (confirmed).
 
 ## G5a — Free/busy and invitations to and from outside
 

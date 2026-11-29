@@ -3,5 +3,11 @@
 // which refresh what is shown once they settle. Tests fill them in with `setQueryData`.
 export const collectionsKey = ['account', 'collections'] as const
 
+// Calendars and address books others shared with the person.
+export const receivedCollectionsKey = ['account', 'received-collections'] as const
+
+// The people of the organisation a calendar or address book may be shared with (suggestions).
+export const sharePeopleKey = ['account', 'share-people'] as const
+
 // The filters of the own mailbox (mailbox undefined) or of one the person manages.
 export const filtersKey = (mailbox?: string) => ['account', 'filters', mailbox ?? ''] as const
