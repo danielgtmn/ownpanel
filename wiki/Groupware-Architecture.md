@@ -1620,10 +1620,39 @@ dropped, with the result `skipped`.
   that leaves what copies show unchanged (only `DTSTAMP`, alarms, the
   server's own parameters) writes none; a job whose merge gives the stored
   copy back writes nothing.
-- **Deviation, "occurrence exists":** not computed by expansion. The
-  attendee's `EXDATE`s are kept while the series' `DTSTART`, `RRULE` and
-  `RDATE` are the copy's; the attendee's own overrides only when the
-  change is no reschedule as well.
+- **Attendee's `EXDATE`s:** an attendee's PUT marks the `EXDATE`s they
+  added (new ones, and ones marked before, also when a program drops the
+  mark) with `X-OWNPANEL-DECLINED=TRUE` (`MarkAttendeeExdates`); every
+  other `EXDATE` of a copy is the organiser's and is replaced by the
+  organiser's on each update, so an occurrence the organiser restores shows
+  again. A marked `EXDATE` is dropped when the organiser invites the
+  attendee to an override of that occurrence. `X-OWNPANEL-` parameters of
+  any property never leave in iMIP or copies.
+- **Deviation, "occurrence exists":** not computed by expansion. Marked
+  `EXDATE`s are kept while the series' `DTSTART`, `RRULE` and `RDATE` are
+  the copy's; the attendee's own overrides only when the change is no
+  reschedule as well.
+- **Bounded jobs (security review):** a reply job carries only `UID`,
+  `RECURRENCE-ID`, `SEQUENCE`, `DTSTAMP`, the `ORGANIZER`'s address and the
+  replying `ATTENDEE` with `PARTSTAT` (and `SENT-BY`), plus the time zones
+  the `RECURRENCE-ID`s name. A waiting reply of the same attendee mailbox
+  to the same event takes the new one in place (answers per occurrence
+  joined, the newer wins), and finished ones of that pair are deleted, so
+  an attendee changing their answer over and over keeps at most one
+  waiting, one running and one finished job. Each mailbox may have at most
+  500 unfinished jobs (refreshes aside, `source_sid`): more refuse the PUT
+  or DELETE with `429` and `Retry-After`; a job body over 256 KiB refuses
+  it with `413`. Claiming reads the ready jobs page by page against the
+  first unfinished job of every event, so jobs waiting behind another of
+  their event never hide runnable ones.
+- **New copies:** counted once per job and recipient (`counted` in the
+  recipient), however often the job is tried. A name taken by another
+  object gives way to `<uid>-<random>.ics`; the recipient's program
+  storing the UID meanwhile makes the job try again later. A copy is not
+  changed into a component its calendar does not take (`5.1`).
+- **`SENT-BY`:** a reply from a holder of a team calendar writes
+  `SENT-BY` onto the shared mailbox's `ATTENDEE` in the organiser's copy (an
+  answer without removes it).
 - **Statuses:** internal attendees get `1.2` when the job is written; the
   job writes only `3.7` and `5.1` back (with `KeepScheduleTag`). Addresses
   of our domains that lead to no mailbox stay G5a (iMIP by local delivery,
