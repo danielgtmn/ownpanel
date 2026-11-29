@@ -864,6 +864,32 @@ func (s *Service) limitPreviews(ctx context.Context, r AppRunner, site, starting
 	}
 }
 
+// appStartedByHand counts a version someone started by hand as used, like
+// an opened preview, so it is not let go before appPreviewIdle.
+func (s *Service) appStartedByHand(site, version, upstream string) {
+	s.appSites.mu.Lock()
+	defer s.appSites.mu.Unlock()
+	s.appSites.init()
+	p := s.appSites.previews[appKey(site, version)]
+	if p == nil {
+		p = &appPreview{}
+		s.appSites.previews[appKey(site, version)] = p
+	}
+	p.lastSeen = time.Now()
+	if caddy.ValidAppUpstream(upstream) {
+		p.upstream = upstream
+	}
+}
+
+// appRouteChanged brings the web server in line at once after a version
+// was stopped or started by hand (its address comes or goes), instead of
+// at the next round of runApps.
+func (s *Service) appRouteChanged(ctx context.Context) {
+	if err := s.reconcileApps(context.WithoutCancel(ctx)); err != nil {
+		slog.Debug("app sites not in line with the app service yet", "err", err)
+	}
+}
+
 // runApps keeps the app service in line with the panel: at start and then
 // every appReconcileEvery.
 func (s *Service) runApps(ctx context.Context) {
