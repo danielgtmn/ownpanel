@@ -446,8 +446,17 @@ func (h *Handler) schedulePut(rq *request, res *resource, cal *ical.Calendar) (*
 		} else if err != nil {
 			return nil, err
 		}
+		// Book jobs are the request's own for BookInline: the worker, woken
+		// by the commit, must not take them first, or the PUT would answer
+		// before the room did. The inline run claims them regardless; a run
+		// that runs out of time hands them back at once.
+		for i := range jobs {
+			if jobs[i].Kind == storage.SchedBook {
+				jobs[i].NotBefore = now.Add(sched.BookInline)
+				s.book = true
+			}
+		}
 		s.jobs = jobs
-		s.book = slices.ContainsFunc(jobs, func(j storage.SchedJob) bool { return j.Kind == storage.SchedBook })
 	}
 	if changed {
 		s.data = sched.Encode(cal)

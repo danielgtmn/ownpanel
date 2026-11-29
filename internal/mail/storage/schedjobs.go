@@ -307,9 +307,11 @@ func (s *Store) ClaimSchedJob(ctx context.Context, now time.Time) (job SchedJob,
 
 // ClaimSchedJobFor claims the first unfinished job of the event
 // (organiser, uid) when it is of kind and may run at now (pending, or
-// running with an expired lease; not_before reached), as ClaimSchedJob
-// would; ok is false otherwise. The request handler uses it to run the
-// book jobs of a change it just stored.
+// running with an expired lease; not_before reached, except for book
+// jobs, whose not_before only keeps the worker away while the request
+// that wrote them runs them), as ClaimSchedJob would; ok is false
+// otherwise. The request handler uses it to run the book jobs of a change
+// it just stored.
 func (s *Store) ClaimSchedJobFor(ctx context.Context, organiser, uid, kind string, now time.Time) (job SchedJob, ok bool, err error) {
 	err = s.write(ctx, func(tx *repos, _ *changes) error {
 		r, err := tx.schedJobs.First(ctx, ablage.Query{Where: ablage.And(ablage.Eq("organiser_sid", organiser), ablage.Eq("uid", uid),
@@ -320,7 +322,9 @@ func (s *Store) ClaimSchedJobFor(ctx context.Context, organiser, uid, kind strin
 		if err != nil {
 			return err
 		}
-		if r.Kind != kind || r.NotBefore.After(now) || r.State == JobRunning && !r.LeaseUntil.Before(now) {
+		// not_before does not hold the request back: a book job waits only
+		// for the worker, so the request that wrote it can run it first.
+		if r.Kind != kind || kind != SchedBook && r.NotBefore.After(now) || r.State == JobRunning && !r.LeaseUntil.Before(now) {
 			return nil
 		}
 		lease := sec(now.Add(SchedLease))

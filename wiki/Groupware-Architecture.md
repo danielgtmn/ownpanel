@@ -2071,8 +2071,12 @@ booked or answered. Answering would send backscatter.
   (G5b-1a's deliver `CANCEL`); it counts as free.
 - **Inline:** the PUT claims the event's first unfinished job only when it
   is a `book` job (`ClaimSchedJobFor`); a waiting job of the same event from
-  before leaves the booking to the worker. When the 2 s run out, the job
-  goes back to pending with its results and the worker is woken. A PUT
+  before leaves the booking to the worker. Book jobs are written with
+  `not_before` 2 s ahead, which keeps the worker (woken by the very commit)
+  away while the request runs them; `ClaimSchedJobFor` ignores it for book
+  jobs. When the 2 s run out, the job goes back to pending with its results
+  and no wait, and the worker is woken; a request that dies leaves the job
+  to the worker after the 2 s. A PUT
   whose booking changed the organiser's copy answers without ETag.
 - **Directory:** resources were listed already; their vCard keeps the
   display name whole (no given/family split).

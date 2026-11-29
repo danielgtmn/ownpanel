@@ -33,3 +33,22 @@ func TestSchedClaimFor(t *testing.T) {
 		t.Fatalf("not claimed again: %+v", again)
 	}
 }
+
+// A book job held back for the request that wrote it: the worker leaves it
+// until not_before, the request claims it at once.
+func TestSchedBookJobHeldForTheRequest(t *testing.T) {
+	ctx := context.Background()
+	s := open(t, t.TempDir(), 0)
+	now := time.Now()
+	j := job(SchedBook, "h")
+	j.NotBefore = now.Add(2 * time.Second)
+	if err := s.AddSchedJobs(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := s.ClaimSchedJob(ctx, now); ok {
+		t.Fatal("the worker took a book job held for its request")
+	}
+	if got, ok, _ := s.ClaimSchedJobFor(ctx, idA, "h", SchedBook, now); !ok || got.UID != "h" {
+		t.Fatalf("the request could not claim its book job: %+v", got)
+	}
+}
