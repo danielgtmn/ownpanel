@@ -42,6 +42,8 @@ export type Me = {
   ai_programs: AIPrograms
   // Others in the organisation can see when the person is busy (only the times, never what).
   free_busy_shown: boolean
+  // The person gets a mail when an invitation, a change or a cancellation from their organisation reaches their calendar.
+  notify_invitations: boolean
 }
 
 export type AIPrograms = { allowed: boolean; url: string }
@@ -161,6 +163,8 @@ export const setAppPasswordsOnly = (on: boolean) =>
   account('/app-passwords-only', { method: 'PUT', body: { app_passwords_only: on } })
 
 export const setFreeBusyShown = (shown: boolean) => account('/free-busy', { method: 'PUT', body: { shown } })
+
+export const setInvitationMail = (on: boolean) => account('/invitation-mail', { method: 'PUT', body: { on } })
 
 export const createAppPassword = (name: string) =>
   request<NewAppPassword>('/app-passwords', { method: 'POST', body: { name } })

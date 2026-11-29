@@ -1,6 +1,7 @@
 package account
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -9,6 +10,10 @@ import (
 func TestCollectionsImportExport(t *testing.T) {
 	e := newEnv(t)
 	cookie := e.signIn(address, password)
+	// The scheduling inbox is no calendar to list.
+	if _, err := e.srv.Store().EnsureDAVInbox(context.Background(), e.mailbox().StorageID); err != nil {
+		t.Fatal(err)
+	}
 	rec := e.do(req{method: "GET", path: "/account/api/collections", cookie: cookie})
 	want(t, rec, 200, `"name":"calendar"`)
 	var list struct {

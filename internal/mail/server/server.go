@@ -589,6 +589,10 @@ func (s *Server) Sender() *submission.Pipeline { return s.pipe }
 // Queue is the outbound queue.
 func (s *Server) Queue() *queue.Queue { return s.queue }
 
+// Deliverer stores mail for mailboxes of this server (with their filters),
+// for mail the server writes itself (calendar notifications).
+func (s *Server) Deliverer() *maildeliver.Deliverer { return s.deliver }
+
 // IMAPSAddr is the address the IMAPS listener is bound to ("" if none).
 func (s *Server) IMAPSAddr() string { return s.boundAddr(&s.imaps) }
 
