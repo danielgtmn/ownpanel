@@ -313,3 +313,45 @@ func TestWithdrawnFileStaysWithdrawn(t *testing.T) {
 		t.Errorf("ok: %q", data)
 	}
 }
+
+// Unpack keeps only the chain of folders it is in (#147 re-check L-b):
+// every folder still gets its mode and time, also those it left early,
+// and an entry in a folder it left is refused.
+func TestUnpackClosesFoldersItLeaves(t *testing.T) {
+	mt := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	dir := func(name string, mode int64) entry {
+		return entry{name: "app-data/acme/files/" + name + "/", typ: tar.TypeDir, mode: mode, mt: mt}
+	}
+	file := func(name string) entry {
+		return entry{name: "app-data/acme/files/" + name, typ: tar.TypeReg, body: name}
+	}
+	entries := whole("acme", "", dir("a", 0o750), dir("a/b", 0o555), file("a/b/x"), file("a/y"), dir("a.c", 0o700), file("a.c/z"), dir("d", 0o711))
+	out := filepath.Join(t.TempDir(), "restore")
+	if _, err := Unpack(bytes.NewReader(stream(t, entries...)), out, "acme", 0, false); err != nil {
+		t.Fatal(err)
+	}
+	for name, mode := range map[string]os.FileMode{"a": 0o750, "a/b": 0o555, "a.c": 0o700, "d": 0o711} {
+		fi, err := os.Lstat(filepath.Join(out, name))
+		if err != nil || fi.Mode().Perm() != mode || !fi.ModTime().Equal(mt) {
+			t.Errorf("%s: %v %v %v", name, fi.Mode(), fi.ModTime(), err)
+		}
+	}
+	for _, f := range []string{"a/b/x", "a/y", "a.c/z"} {
+		if data, _ := os.ReadFile(filepath.Join(out, f)); string(data) != f {
+			t.Errorf("%s: %q", f, data)
+		}
+	}
+	os.Chmod(filepath.Join(out, "a", "b"), 0o755)
+
+	// Past Check (which refuses it already), into a folder it left.
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	for _, e := range []entry{dir("a", 0o755), dir("b", 0o755), file("a/x")} {
+		tw.WriteHeader(&tar.Header{Name: e.name, Typeflag: e.typ, Mode: 0o755, Size: int64(len(e.body)), Format: tar.FormatPAX})
+		tw.Write([]byte(e.body))
+	}
+	tw.Close()
+	if _, err := unpackChecked(bytes.NewReader(b.Bytes()), filepath.Join(t.TempDir(), "r"), "acme", 0, false); err == nil || !strings.Contains(err.Error(), "does not hold before it") {
+		t.Errorf("an entry in a folder left: %v", err)
+	}
+}

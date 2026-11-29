@@ -478,7 +478,7 @@ func unpackChecked(r io.Reader, dir, app string, idBase int, chown bool) (Stats,
 		return st, err
 	}
 	defer unix.Close(root)
-	u := &unpacker{root: root, base: idBase, chown: chown, dirs: map[string]bool{"": true}}
+	u := &unpacker{root: root, base: idBase, chown: chown}
 	if err := u.own(root, "", 0, 0); err != nil {
 		return st, err
 	}
@@ -545,16 +545,61 @@ type unpacker struct {
 	root  int
 	base  int
 	chown bool
-	// dirs are the folders this restore made: nothing is written into
-	// anything else.
-	dirs  map[string]bool
-	times []dirTime
+	// The folders this restore made that later entries may still go
+	// into: Check passed the stream strictly in tree order, so they are
+	// the chain of folders of the last entry, outermost first. cur is the
+	// innermost one's path, open[i] where the path of folder i ends in it.
+	// Nothing is written into any other folder; a folder's mode and time
+	// are set when the stream leaves it. Memory: one path and its depth.
+	cur  string
+	open []openDir
 }
 
-type dirTime struct {
-	rel  string
+type openDir struct {
+	end  int
 	mode uint32
 	mt   time.Time
+}
+
+// enter checks that the folder of rel is one this restore made and the
+// stream is in (closing the folders it left).
+func (u *unpacker) enter(rel string) error {
+	dirPart, _ := path.Split(rel)
+	dirPart = strings.TrimSuffix(dirPart, "/")
+	for len(u.open) > 0 {
+		top := u.cur[:u.open[len(u.open)-1].end]
+		if dirPart == top || strings.HasPrefix(dirPart, top+"/") {
+			break
+		}
+		if err := u.close(); err != nil {
+			return err
+		}
+	}
+	inner := ""
+	if len(u.open) > 0 {
+		inner = u.cur[:u.open[len(u.open)-1].end]
+	}
+	if dirPart != inner {
+		return fmt.Errorf("the data holds an entry %q in a folder it does not hold before it", rel)
+	}
+	return nil
+}
+
+// close sets the mode and time of the innermost open folder and leaves it.
+func (u *unpacker) close() error {
+	d := u.open[len(u.open)-1]
+	rel := u.cur[:d.end]
+	u.open = u.open[:len(u.open)-1]
+	fd, name, err := u.parent(rel)
+	if err != nil {
+		return err
+	}
+	defer u.done(fd)
+	if err := unix.Fchmodat(fd, name, d.mode, 0); err != nil {
+		return err
+	}
+	ts := []unix.Timespec{unix.NsecToTimespec(d.mt.UnixNano()), unix.NsecToTimespec(d.mt.UnixNano())}
+	return unix.UtimesNanoAt(fd, name, ts, unix.AT_SYMLINK_NOFOLLOW)
 }
 
 // parent opens the folder an entry goes into, one folder at a time,
@@ -562,9 +607,6 @@ type dirTime struct {
 func (u *unpacker) parent(rel string) (int, string, error) {
 	dirPart, base := path.Split(rel)
 	dirPart = strings.TrimSuffix(dirPart, "/")
-	if !u.dirs[dirPart] {
-		return -1, "", fmt.Errorf("the data holds an entry %q in a folder it does not hold before it", rel)
-	}
 	if dirPart == "" {
 		return u.root, base, nil
 	}
@@ -602,6 +644,9 @@ func (u *unpacker) own(fd int, name string, uid, gid int) error {
 func perm(mode int64) uint32 { return uint32(mode) & 0o1777 }
 
 func (u *unpacker) add(hdr *tar.Header, r io.Reader, rel string) error {
+	if err := u.enter(rel); err != nil {
+		return err
+	}
 	fd, name, err := u.parent(rel)
 	if err != nil {
 		return err
@@ -615,8 +660,8 @@ func (u *unpacker) add(hdr *tar.Header, r io.Reader, rel string) error {
 		if err := u.own(fd, name, 0, 0); err != nil {
 			return err
 		}
-		u.dirs[rel] = true
-		u.times = append(u.times, dirTime{rel: rel, mode: perm(hdr.Mode), mt: hdr.ModTime})
+		u.cur = rel
+		u.open = append(u.open, openDir{end: len(rel), mode: perm(hdr.Mode), mt: hdr.ModTime})
 	case tar.TypeReg:
 		f, err := unix.Openat(fd, name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 		if err != nil {
@@ -690,21 +735,11 @@ func (u *unpacker) setOwner(o Owner) error {
 	return err
 }
 
-// finish sets the modes and times of the folders, innermost first.
+// finish sets the modes and times of the folders still open, innermost
+// first.
 func (u *unpacker) finish() error {
-	for i := len(u.times) - 1; i >= 0; i-- {
-		d := u.times[i]
-		fd, name, err := u.parent(d.rel)
-		if err != nil {
-			return err
-		}
-		err = unix.Fchmodat(fd, name, d.mode, 0)
-		if err == nil {
-			ts := []unix.Timespec{unix.NsecToTimespec(d.mt.UnixNano()), unix.NsecToTimespec(d.mt.UnixNano())}
-			err = unix.UtimesNanoAt(fd, name, ts, unix.AT_SYMLINK_NOFOLLOW)
-		}
-		u.done(fd)
-		if err != nil {
+	for len(u.open) > 0 {
+		if err := u.close(); err != nil {
 			return err
 		}
 	}

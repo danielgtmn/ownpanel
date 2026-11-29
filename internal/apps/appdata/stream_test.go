@@ -15,6 +15,8 @@ type entry struct {
 	typ              byte
 	pax              map[string]string
 	uid              int
+	mode             int64     // 0: 0o644
+	mt               time.Time // zero: a fixed time
 }
 
 func stream(t *testing.T, entries ...entry) []byte {
@@ -26,6 +28,12 @@ func stream(t *testing.T, entries ...entry) []byte {
 			ModTime: time.Unix(1700000000, 0), Uid: e.uid, PAXRecords: e.pax, Format: tar.FormatPAX}
 		if e.typ == tar.TypeDir || e.typ == tar.TypeSymlink {
 			hdr.Size = 0
+		}
+		if e.mode != 0 {
+			hdr.Mode = e.mode
+		}
+		if !e.mt.IsZero() {
+			hdr.ModTime = e.mt
 		}
 		if err := tw.WriteHeader(hdr); err != nil {
 			t.Fatal(err)
