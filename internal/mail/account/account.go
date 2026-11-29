@@ -454,6 +454,16 @@ type meView struct {
 	// (self-delegation); Access the mailboxes it may use.
 	SharedWith []delegateView `json:"shared_with"`
 	Access     []accessView   `json:"access"`
+	// AIPrograms is how programs set up by hand reach the mailbox (its MCP
+	// endpoint, G7).
+	AIPrograms aiProgramsView `json:"ai_programs"`
+}
+
+// aiProgramsView: Allowed is false when the domain owner kept the mailbox
+// or its domain from AI programs; URL is the endpoint's address.
+type aiProgramsView struct {
+	Allowed bool   `json:"allowed"`
+	URL     string `json:"url"`
 }
 
 // delegateView is a mailbox the signed-in one is shared with.
@@ -491,6 +501,7 @@ func (h *Handler) view(ctx context.Context, m *config.Mailbox) (meView, error) {
 		AppPasswordsAvailable: dir.Config().AppPasswordKey != "",
 		UsesKnownDays:         int(storage.EventRetention / (24 * time.Hour)),
 		Client:                mailsetup.Settings(dir.Hostname()).WithDAV(),
+		AIPrograms:            aiProgramsView{Allowed: dir.MayUseAI(m), URL: "https://" + dir.Hostname() + "/mcp"},
 	}
 	v.SharedWith, v.Access = []delegateView{}, []accessView{}
 	for _, g := range dir.Grantees(m.StorageID) {
