@@ -324,7 +324,7 @@ func orAuto(p string) string {
 }
 
 // appSpec is the one place that says how a version of an app site runs.
-// #144 adds its variables, secrets and port here, #147 its data.
+// #144 adds its variables, secrets and port here; #147 the key of its data.
 func appSpec(set store.SiteApp, v store.AppVersion) apps.Spec {
 	timeout := min(max(set.HealthTimeoutSeconds, MinAppHealthTimeout), MaxAppHealthTimeout)
 	return apps.Spec{
@@ -336,6 +336,8 @@ func appSpec(set store.SiteApp, v store.AppVersion) apps.Spec {
 			// for the first good answer anyway.
 			StartSeconds: timeout,
 		},
+		// The app's data belongs to this app site (#147, appdata.go).
+		DataKey: set.ID,
 	}
 }
 
@@ -1133,6 +1135,7 @@ func (s *Service) reconcileApps(ctx context.Context) error {
 			}
 		}
 	}
+	s.reconcileAppData(ctx, appSites, sets)
 	if changed {
 		return s.syncSaved(ctx)
 	}

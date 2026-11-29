@@ -15,6 +15,9 @@ import (
 
 // SiteApp is the settings of an app site.
 type SiteApp struct {
+	// ID is the row's own id, new for every app site (also one with the
+	// name of a deleted one): the key of the app's data (#147).
+	ID   string
 	Site string
 	// HealthPath is asked for to see whether a version answers;
 	// HealthTimeoutSeconds is how long going live waits for that.
@@ -91,7 +94,7 @@ func (s *Store) SiteApps(ctx context.Context, sites []string) (map[string]SiteAp
 }
 
 func siteAppOf(row siteAppRow) SiteApp {
-	return SiteApp{Site: row.SiteName, HealthPath: row.HealthPath, HealthTimeoutSeconds: row.HealthTimeoutSeconds,
+	return SiteApp{ID: row.ID, Site: row.SiteName, HealthPath: row.HealthPath, HealthTimeoutSeconds: row.HealthTimeoutSeconds,
 		Preset: row.Preset, UpdatedAt: row.UpdatedAt}
 }
 

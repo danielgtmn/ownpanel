@@ -650,6 +650,7 @@ func (s *Service) DeleteSite(ctx context.Context, a Actor, name string) error {
 	}
 	if site.Kind == store.SiteKindApp {
 		s.removeAppOf(ctx, name)
+		s.removeAppDataOf(ctx, name)
 	}
 	return nil
 }

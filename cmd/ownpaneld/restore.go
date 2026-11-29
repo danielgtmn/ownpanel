@@ -104,8 +104,11 @@ func runRestore(args []string) error {
 		layout.CaddyUser = layout.DataUser
 	}
 	req.Op, req.Snapshot = "restore", *snapshot
+	// The apps' data goes back app by app once the apps run again (from
+	// the panel, or ownpaneld restore-app-data).
+	req.Exclude = []string{backup.AppDataDir}
 	if *noMail {
-		req.Exclude = []string{backup.MailDir}
+		req.Exclude = append(req.Exclude, backup.MailDir)
 	}
 	start := time.Now()
 	last := start
