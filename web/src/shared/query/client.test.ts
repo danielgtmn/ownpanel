@@ -46,4 +46,8 @@ describe('queryClient', () => {
   it('shows failures at once instead of retrying them', () => {
     expect(queryClient.getDefaultOptions().queries?.retry).toBe(false)
   })
+
+  it('keeps no finished change, whose variables can hold secrets', () => {
+    expect(queryClient.getDefaultOptions().mutations?.gcTime).toBe(0)
+  })
 })

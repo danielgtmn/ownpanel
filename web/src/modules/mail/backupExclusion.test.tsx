@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { withQuery } from '../../shared/query/testing.tsx'
 import { changeMailboxBackup } from './backupExclusion.ts'
 import { MailboxBackupSwitch } from './MailboxBackupSwitch.tsx'
 import { showsBackupSwitch } from './rules.ts'
@@ -50,11 +51,13 @@ describe('leaving a mailbox out of backups', () => {
   })
 
   it('says in plain words what leaving out means, and shows the state', () => {
-    let html = renderToStaticMarkup(<MailboxBackupSwitch mailbox={mailbox} onChanged={done} />)
+    let html = renderToStaticMarkup(withQuery(<MailboxBackupSwitch mailbox={mailbox} onChanged={done} />))
     expect(html).toContain('out of backups</label>')
     expect(html).toContain('mail, calendars and contacts are not in backups')
     expect(html).toContain('aria-checked="false"')
-    html = renderToStaticMarkup(<MailboxBackupSwitch mailbox={{ ...mailbox, backup_excluded: true }} onChanged={done} />)
+    html = renderToStaticMarkup(
+      withQuery(<MailboxBackupSwitch mailbox={{ ...mailbox, backup_excluded: true }} onChanged={done} />),
+    )
     expect(html).toContain('aria-checked="true"')
   })
 })
@@ -102,7 +105,7 @@ describe('switching a mailbox out of backups and back', () => {
   })
 
   it('names the mailbox for screen readers', () => {
-    const html = renderToStaticMarkup(<MailboxBackupSwitch mailbox={mailbox} onChanged={reload} />)
+    const html = renderToStaticMarkup(withQuery(<MailboxBackupSwitch mailbox={mailbox} onChanged={reload} />))
     expect(html).toContain('Leave<span class="visually-hidden"> info@example.com</span> out of backups')
   })
 })

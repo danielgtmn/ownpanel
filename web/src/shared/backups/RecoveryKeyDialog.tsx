@@ -4,6 +4,7 @@ import { Dialog, DialogBackdrop, DialogContent, DialogDescription, DialogTitle }
 import { Field, FieldLabel } from '@ui-sdk/react/field'
 import { toast } from '@ui-sdk/react/toast'
 import { useEffect, useState } from 'react'
+import { useMutation } from '../query/index.ts'
 import { replaceHash } from '../routing/index.ts'
 import { copyText } from '../ui/index.ts'
 import { finishRecoveryKey, getRecoveryKey, hashWhileKeyPending, recoveryKeyGroups, usePendingRecoveryKey } from './recoveryKey.ts'
@@ -22,10 +23,11 @@ export function RecoveryKeyView({ recoveryKey }: { recoveryKey: string }) {
 function RecoveryKeyContent({ recoveryKey, serverName }: { recoveryKey: string; serverName: string }) {
   const [saved, setSaved] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  const confirmSaved = useMutation({ mutationFn: finishRecoveryKey })
 
   async function done() {
     setProblem(null)
-    const result = await finishRecoveryKey()
+    const result = await confirmSaved.mutateAsync()
     if (result.ok) toast.success('Backups are set up. The first one runs at the next scheduled time, or start one now.')
     else if (result.signedOut) toast.info('Sign in again to finish setting up backups. The recovery key is shown again then.')
     else setProblem(result.message)

@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { withQuery } from '../../shared/query/testing.tsx'
 import { setMailboxForwarding, setMailboxMayForward, setMailboxOutOfOffice } from './api.ts'
 import { MailboxRulesForms } from './MailboxRulesPanel.tsx'
 import { forwardingStatus, outOfOfficeStatus } from './rules.ts'
@@ -53,7 +54,7 @@ describe('out-of-office and forwarding in the panel', () => {
 
   it('shows the forms with the notes on replacing and on forwarding being off', () => {
     const html = renderToStaticMarkup(
-      <MailboxRulesForms mailbox={mailbox} rules={rules} onRules={() => undefined} />,
+      withQuery(<MailboxRulesForms mailbox={mailbox} rules={rules} onRules={() => undefined} />),
     ).replaceAll('&#x27;', "'")
     expect(html).toContain('the activity log records it')
     expect(html).toContain("The person's filters were written in a mail program.")

@@ -3,6 +3,7 @@ import { DialogClose } from '@ui-sdk/react/dialog'
 import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../shared/api/index.ts'
+import { useMutation } from '../shared/query/index.ts'
 import { changePassword, PASSWORD_MIN, validatePasswordPair } from '../shared/session/index.ts'
 import { FormDialog, PasswordField } from '../shared/ui/index.ts'
 
@@ -14,6 +15,9 @@ function ChangePasswordForm({ onDone }: { onDone: () => void }) {
   const [repeat, setRepeat] = useState('')
   const [errors, setErrors] = useState<Errors>({})
   const [busy, setBusy] = useState(false)
+  const savePassword = useMutation({
+    mutationFn: (input: { current: string; password: string }) => changePassword(input.current, input.password),
+  })
 
   function clear(field: keyof Errors) {
     setErrors((existing) => ({ ...existing, [field]: undefined, form: undefined }))
@@ -30,7 +34,7 @@ function ChangePasswordForm({ onDone }: { onDone: () => void }) {
     setErrors({})
     setBusy(true)
     try {
-      await changePassword(current, password)
+      await savePassword.mutateAsync({ current, password })
       toast.success('Your password was changed.')
       onDone()
     } catch (caught) {

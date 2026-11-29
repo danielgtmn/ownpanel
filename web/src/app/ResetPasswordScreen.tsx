@@ -3,6 +3,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent } from 'react'
 import { ApiError, errorMessage } from '../shared/api/index.ts'
 import { usePageTitle } from '../shared/hooks/index.ts'
+import { useMutation } from '../shared/query/index.ts'
 import { hrefFor, replaceHash } from '../shared/routing/index.ts'
 import {
   getSessionState,
@@ -31,6 +32,7 @@ export function ResetPasswordScreen({ token, canAskAgain, signedIn }: ResetPassw
   const [errors, setErrors] = useState<Errors>(token ? {} : { form: MISSING_LINK })
   const [linkFailed, setLinkFailed] = useState(!token)
   const [busy, setBusy] = useState(false)
+  const saveNewPassword = useMutation({ mutationFn: (next: string) => resetPassword(token, next) })
   usePageTitle('Choose a new password')
 
   function clear(field: keyof Errors) {
@@ -48,7 +50,7 @@ export function ResetPasswordScreen({ token, canAskAgain, signedIn }: ResetPassw
     setErrors({})
     setBusy(true)
     try {
-      await resetPassword(token, password)
+      await saveNewPassword.mutateAsync(password)
     } catch (caught) {
       // A 400 is either the link or the password; only the server's message tells them apart.
       setLinkFailed(caught instanceof ApiError && caught.status === 400 && /link/i.test(caught.message))

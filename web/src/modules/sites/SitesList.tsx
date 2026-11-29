@@ -3,7 +3,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { clearQuery, hrefFor, navigate, prefilledDomain, useSearchParams } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge } from '../../shared/ui/index.ts'
@@ -53,6 +53,10 @@ export function SitesList() {
   const wantsNew = query.has('new')
   const domain = prefilledDomain(query)
   usePageTitle('Sites')
+  const createSite = useMutation({
+    mutationFn: ({ name, domains, kind }: { name: string; domains: string[]; kind: SiteKind }) =>
+      kind === 'app' ? createAppSite(name, domains, DEFAULT_APP_SETTINGS) : saveSite(name, domains),
+  })
 
   const newSiteButton = (
     <Button data-variant="solid" onClick={() => setCreating(true)}>
@@ -62,8 +66,7 @@ export function SitesList() {
 
   async function create(name: string, domains: string[], kind: SiteKind) {
     try {
-      if (kind === 'app') await createAppSite(name, domains, DEFAULT_APP_SETTINGS)
-      else await saveSite(name, domains)
+      await createSite.mutateAsync({ name, domains, kind })
     } catch (error) {
       if (!isSavedButNotApplied(error)) throw error
       toast.warning(errorMessage(error))

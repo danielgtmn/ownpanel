@@ -163,6 +163,15 @@ describe('onDataChange', () => {
     await request('/sites/a', { method: 'DELETE' })
     expect(listener).toHaveBeenCalledTimes(2)
   })
+
+  it('stays quiet about changes that alter no data on the pages', async () => {
+    const listener = vi.fn()
+    const stop = onDataChange(listener)
+    mockFetch(new Response(null, { status: 204 }))
+    await request('/logout', { method: 'POST', changesNoData: true })
+    stop()
+    expect(listener).not.toHaveBeenCalled()
+  })
 })
 
 describe('error helpers', () => {

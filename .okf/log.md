@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-11-29
+* **Update**: changes in the web app go through `useMutation`; finished mutations aren't kept (`gcTime: 0` by default), signing out doesn't refresh the data — [Web UI](/subsystems/web-ui.md).
 * **Update**: the web app loads its data with TanStack Query; a change marks all queries as outdated, `request()` stays the transport, Normy, axios and GraphQL were left out — [Web UI](/subsystems/web-ui.md).
 * **Update**: review of #144 — unreadable variables, secrets made plain, restart reads settings first, room for a settings copy, port kept when left out — [Apps runtime](/subsystems/apps-runtime.md).
 * **Update**: port and variables of a running app (#144) — `app_envs`, the sealed variables' purpose, restarting the live version under a new instance name without downtime — [Apps runtime](/subsystems/apps-runtime.md), [Sealed secrets](/concepts/secrets.md).

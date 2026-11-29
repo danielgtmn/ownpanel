@@ -2,6 +2,7 @@ import { Button } from '@ui-sdk/react/button'
 import { useEffect, useState, type ReactNode } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
+import { useMutation } from '../../shared/query/index.ts'
 import { hrefFor } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { LoadingState } from '../../shared/ui/index.ts'
@@ -38,6 +39,8 @@ function ConsentForm({ id }: { id: string }) {
   const [state, setState] = useState<State>({ kind: 'loading' })
   const [busy, setBusy] = useState<'allow' | 'deny' | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // The answer is the way back to the program with its sign-in code: not kept with the mutation.
+  const answerRequest = useMutation({ mutationFn: (accept: boolean) => decide(id, accept), gcTime: 0 })
   const name = state.kind === 'ready' ? state.request.client.client_name || 'A program' : ''
   usePageTitle(name ? `Connect ${name}?` : 'Connect a program')
 
@@ -56,7 +59,7 @@ function ConsentForm({ id }: { id: string }) {
     setBusy(accept ? 'allow' : 'deny')
     setError(null)
     try {
-      const to = await decide(id, accept)
+      const to = await answerRequest.mutateAsync(accept)
       setState({ kind: 'leaving' })
       window.location.assign(to)
     } catch (caught) {

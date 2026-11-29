@@ -6,12 +6,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
+import { useMutation } from '../../shared/query/index.ts'
 import { FolderField } from './FolderField.tsx'
 import {
   cleanFolder,
   inspectGitRepository,
   setGitSource,
   type GitRepositoryCheck,
+  type GitSourceInput,
   type SiteSource,
   type SiteSourceState,
 } from './source.ts'
@@ -38,6 +40,9 @@ export function GitSourceForm({ site, current, publishingAvailable, onLinked }: 
   const [folder, setFolder] = useState(git?.folder ?? '')
   const [errors, setErrors] = useState<{ address?: string; branch?: string; folder?: string; form?: string }>({})
   const [busy, setBusy] = useState(false)
+  const checkRepository = useMutation({ mutationFn: (repository: string) => inspectGitRepository(site, repository) })
+  // Answers the notification secret of a new link: shown once by the section, not kept here.
+  const linkRepository = useMutation({ mutationFn: (input: GitSourceInput) => setGitSource(site, input), gcTime: 0 })
 
   async function inspect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -48,7 +53,7 @@ export function GitSourceForm({ site, current, publishingAvailable, onLinked }: 
     setErrors({})
     setBusy(true)
     try {
-      const result = await inspectGitRepository(site, address.trim())
+      const result = await checkRepository.mutateAsync(address.trim())
       setChecked(result)
       setAddress(result.repository)
       if (result.branches && result.branches.length > 0 && !result.branches.includes(branch)) {
@@ -76,7 +81,7 @@ export function GitSourceForm({ site, current, publishingAvailable, onLinked }: 
     setErrors({})
     setBusy(true)
     try {
-      const state = await setGitSource(site, {
+      const state = await linkRepository.mutateAsync({
         repository: checked.repository,
         branch: branch.trim(),
         publish_on_push: publishOnPush,

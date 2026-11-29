@@ -6,6 +6,7 @@ import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
 import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { formatDateTime } from '../shared/format/index.ts'
+import { useMutation } from '../shared/query/index.ts'
 import { rightsText, withGrant, withoutGrant } from '../shared/sharing/index.ts'
 import { copyText, Section, StatusBadge } from '../shared/ui/index.ts'
 import { AccountFilters } from './AccountFilters.tsx'
@@ -70,19 +71,32 @@ export function AccountPage({
   const [switching, setSwitching] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
   const [sharing, setSharing] = useState<{ open: boolean; existing: Delegate | null }>({ open: false, existing: null })
+  const saveDisplayName = useMutation({ mutationFn: setDisplayName })
+  // Sends the current and the new password: not kept after the answer.
+  const newPassword = useMutation({
+    mutationFn: ({ current, password, revokeAppPasswords }: PasswordChange) =>
+      changePassword(current, password, revokeAppPasswords),
+    gcTime: 0,
+  })
+  // The answer holds the new app password: shown from state, not kept here.
+  const newAppPassword = useMutation({ mutationFn: createAppPassword, gcTime: 0 })
+  const revokeApp = useMutation({ mutationFn: revokeAppPassword })
+  const onlyAppPasswords = useMutation({ mutationFn: setAppPasswordsOnly })
+  const saveDelegations = useMutation({ mutationFn: setDelegations })
+  const endSession = useMutation({ mutationFn: signOut })
   const share = usageShare(me)
   const close = (open: boolean) => {
     if (!open) setDialog(null)
   }
 
   async function saveName(name: string) {
-    onChange(await setDisplayName(name))
+    onChange(await saveDisplayName.mutateAsync(name))
     setDialog(null)
     toast.success(name ? `Your name is now “${name}”.` : 'Your mail is now sent without a name.')
   }
 
   async function savePassword(change: PasswordChange) {
-    const { warning, ...next } = await changePassword(change.current, change.password, change.revokeAppPasswords)
+    const { warning, ...next } = await newPassword.mutateAsync(change)
     onChange(next)
     setDialog(null)
     const notice = passwordChangedNotice(change.revokeAppPasswords, warning)
@@ -91,7 +105,7 @@ export function AccountPage({
   }
 
   async function addAppPassword(name: string) {
-    const result = await createAppPassword(name)
+    const result = await newAppPassword.mutateAsync(name)
     setDialog(null)
     setCreated({ address: me.address, name: result.app_password.name, password: result.password })
     try {
@@ -113,7 +127,7 @@ export function AccountPage({
     })
     if (!yes) return
     try {
-      await revokeAppPassword(app.id)
+      await revokeApp.mutateAsync(app.id)
       toast.success(`The app password “${app.name}” was revoked.`)
       onChange(await loadMe())
     } catch (error) {
@@ -136,7 +150,7 @@ export function AccountPage({
     }
     setSwitching(true)
     try {
-      onChange(await setAppPasswordsOnly(next))
+      onChange(await onlyAppPasswords.mutateAsync(next))
       toast.success(
         next
           ? 'Mail programs now sign in with app passwords only.'
@@ -151,7 +165,7 @@ export function AccountPage({
   // The server takes the whole list each time.
   async function saveShare(address: string, rights: string[]) {
     const changing = sharing.existing !== null
-    onChange(await setDelegations(withGrant(me.shared_with, address, rights)))
+    onChange(await saveDelegations.mutateAsync(withGrant(me.shared_with, address, rights)))
     setSharing((current) => ({ ...current, open: false }))
     toast.success(changing ? `What ${address} may do was changed.` : `Your mailbox is now shared with ${address}.`)
   }
@@ -165,7 +179,7 @@ export function AccountPage({
     })
     if (!yes) return
     try {
-      onChange(await setDelegations(withoutGrant(me.shared_with, person.address)))
+      onChange(await saveDelegations.mutateAsync(withoutGrant(me.shared_with, person.address)))
       toast.success(`Your mailbox is no longer shared with ${person.address}.`)
     } catch (error) {
       failed(error)
@@ -175,7 +189,7 @@ export function AccountPage({
   async function leave() {
     setSigningOut(true)
     try {
-      await signOut()
+      await endSession.mutateAsync()
     } catch {
       // Signed out on this device either way: the cookie is gone or the session ended.
     }

@@ -19,7 +19,7 @@ import {
   type Family,
   type SourceSite,
 } from '../../shared/families/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { RedirectDialog } from '../../shared/redirects/index.ts'
 import { hrefFor, hrefWithQuery, newSiteHref } from '../../shared/routing/index.ts'
 import { Section, StatusBadge } from '../../shared/ui/index.ts'
@@ -104,6 +104,10 @@ export function AddressesSection({ family, sources }: { family: Family; sources:
   const [redirectHost, setRedirectHost] = useState<string | null>(null)
   const [siteHost, setSiteHost] = useState<string | null>(null)
   const [useTarget, setUseTarget] = useState<UseTarget | null>(null)
+  const addRedirect = useMutation({ mutationFn: createRedirect })
+  const addAddressToSite = useMutation({
+    mutationFn: ({ site, host }: { site: SourceSite; host: string }) => saveSiteDomains(site.name, [...site.domains, host]),
+  })
   const siteCount = sources.sites.length
   const newActions = addressActions({ host: '', wildcard: false, use: { kind: 'none' } }, siteCount)
 
@@ -116,7 +120,7 @@ export function AddressesSection({ family, sources }: { family: Family; sources:
 
   async function saveRedirect(input: RedirectInput) {
     try {
-      await createRedirect(input)
+      await addRedirect.mutateAsync(input)
       toast.success(`${input.source_domain} now redirects to ${input.target}.`)
     } catch (error) {
       if (!isSavedButNotApplied(error)) throw error
@@ -127,7 +131,7 @@ export function AddressesSection({ family, sources }: { family: Family; sources:
 
   async function addToSite(site: SourceSite, host: string) {
     try {
-      await saveSiteDomains(site.name, [...site.domains, host])
+      await addAddressToSite.mutateAsync({ site, host })
       toast.success(`${host} now shows the website ${site.name}.`)
     } catch (error) {
       if (!isSavedButNotApplied(error)) throw error

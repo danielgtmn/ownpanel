@@ -1,6 +1,6 @@
 import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
-import { errorMessage, getDomainStatuses, pointDomain, type DomainStatus } from '../../shared/api/index.ts'
+import { errorMessage, getDomainStatuses, pointDomain, type ChangedRecord, type DomainStatus } from '../../shared/api/index.ts'
 import {
   foundText,
   pointedMessage,
@@ -9,21 +9,22 @@ import {
   statusText,
   statusTone,
 } from '../../shared/domains/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { StatusBadge } from '../../shared/ui/index.ts'
 
 type RowProps = {
-  siteName: string
   status: DomainStatus
+  /** Points the domain to this server; answers the records that changed. */
+  pointToServer: (domain: string) => Promise<ChangedRecord[]>
   onPointed: () => Promise<unknown>
 }
 
-function DomainRow({ siteName, status, onPointed }: RowProps) {
+function DomainRow({ status, pointToServer, onPointed }: RowProps) {
   const action = statusAction(status)
 
   async function point() {
     try {
-      const changed = await pointDomain(siteName, status.domain)
+      const changed = await pointToServer(status.domain)
       toast.success(pointedMessage(status.domain, changed, status.zone?.zone))
     } catch (error) {
       toast.error(errorMessage(error))
@@ -57,6 +58,7 @@ export function DomainsStatus({ siteName, domains }: { siteName: string; domains
     queryKey: ['sites', siteName, 'domain-status', domains.join(',')],
     queryFn: () => getDomainStatuses(siteName),
   })
+  const point = useMutation({ mutationFn: (domain: string) => pointDomain(siteName, domain) })
 
   if (statuses.status === 'pending') {
     return (
@@ -91,7 +93,12 @@ export function DomainsStatus({ siteName, domains }: { siteName: string; domains
     <>
       <ul className="domain-status-list" aria-label="Site domains">
         {statuses.data.map((status) => (
-          <DomainRow key={status.domain} siteName={siteName} status={status} onPointed={() => statuses.refetch()} />
+          <DomainRow
+            key={status.domain}
+            status={status}
+            pointToServer={point.mutateAsync}
+            onPointed={() => statuses.refetch()}
+          />
         ))}
       </ul>
       {canPoint ? (

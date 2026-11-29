@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { AddressPicker } from './AddressPicker.tsx'
 import { CertificateEmailForm } from './CertificateEmailForm.tsx'
 import { PanelDomainForm } from './PanelAddress.tsx'
+import { withQuery } from '../query/testing.tsx'
 import { settingsFixture } from './testing.ts'
 
 const noop = () => undefined
@@ -10,10 +11,12 @@ const noop = () => undefined
 describe('locked fields', () => {
   it('shows a domain from the server configuration read-only, without a save button', () => {
     const html = renderToStaticMarkup(
-      <PanelDomainForm
-        settings={settingsFixture({ panel_domain: 'panel.example.com', panel_domain_locked: true })}
-        onSaved={noop}
-      />,
+      withQuery(
+        <PanelDomainForm
+          settings={settingsFixture({ panel_domain: 'panel.example.com', panel_domain_locked: true })}
+          onSaved={noop}
+        />,
+      ),
     )
     expect(html).toContain('value="panel.example.com"')
     expect(html).toMatch(/readonly/i)
@@ -38,7 +41,9 @@ describe('locked fields', () => {
 
   it('shows a locked e-mail read-only', () => {
     const html = renderToStaticMarkup(
-      <CertificateEmailForm settings={settingsFixture({ acme_email: 'ops@example.com', acme_email_locked: true })} onSaved={noop} />,
+      withQuery(
+        <CertificateEmailForm settings={settingsFixture({ acme_email: 'ops@example.com', acme_email_locked: true })} onSaved={noop} />,
+      ),
     )
     expect(html).toContain('value="ops@example.com"')
     expect(html).toMatch(/readonly/i)
@@ -46,7 +51,7 @@ describe('locked fields', () => {
   })
 
   it('offers editing when nothing is locked', () => {
-    const html = renderToStaticMarkup(<PanelDomainForm settings={settingsFixture()} onSaved={noop} />)
+    const html = renderToStaticMarkup(withQuery(<PanelDomainForm settings={settingsFixture()} onSaved={noop} />))
     expect(html).toContain('Save domain')
     expect(html).not.toContain('Set in the server configuration')
   })

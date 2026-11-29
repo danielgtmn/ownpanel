@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge } from '../../shared/ui/index.ts'
 import { createToken, deleteToken, listTokens } from './api.ts'
 import { accessLabel, expiryLabel, lastUsedLabel, scopeLabel } from './rules.ts'
@@ -47,10 +47,13 @@ export function AccessPage() {
   const [creating, setCreating] = useState(false)
   const [secret, setSecret] = useState<string | null>(null)
   const [secretName, setSecretName] = useState('')
+  // The new token is shown once from state, never kept with the mutation.
+  const createNewToken = useMutation({ mutationFn: createToken, gcTime: 0 })
+  const removeToken = useMutation({ mutationFn: deleteToken })
   usePageTitle('Access tokens')
 
   async function create(token: NewToken) {
-    const result = await createToken(token)
+    const result = await createNewToken.mutateAsync(token)
     setCreating(false)
     setSecretName(result.name)
     setSecret(result.token)
@@ -65,7 +68,7 @@ export function AccessPage() {
     })
     if (!yes) return
     try {
-      await deleteToken(token.id)
+      await removeToken.mutateAsync(token.id)
       toast.success(`${token.name} was deleted.`)
     } catch (error) {
       toast.error(errorMessage(error))

@@ -4,8 +4,9 @@ import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
 import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
+import { useMutation } from '../../shared/query/index.ts'
 import { FormDialog } from '../../shared/ui/index.ts'
-import { setSitePreviews, type SiteSource, type SiteSourceState } from './source.ts'
+import { setSitePreviews, type PreviewsInput, type SiteSource, type SiteSourceState } from './source.ts'
 
 type Props = {
   open: boolean
@@ -20,13 +21,14 @@ function PreviewsForm({ site, source, onSaved }: Omit<Props, 'open' | 'onOpenCha
   const [forks, setForks] = useState(source.fork_previews)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const savePreviews = useMutation({ mutationFn: (input: PreviewsInput) => setSitePreviews(site, input) })
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError(null)
     setBusy(true)
     try {
-      await onSaved(await setSitePreviews(site, { pull_requests: pullRequests, forks: pullRequests && forks }))
+      await onSaved(await savePreviews.mutateAsync({ pull_requests: pullRequests, forks: pullRequests && forks }))
     } catch (err) {
       setError(errorMessage(err))
       setBusy(false)

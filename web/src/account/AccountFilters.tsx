@@ -6,7 +6,7 @@ import { Radio, RadioGroup, RadioIndicator } from '@ui-sdk/react/radio'
 import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent } from 'react'
 import { formatDateTime } from '../shared/format/index.ts'
-import { useQuery } from '../shared/query/index.ts'
+import { useMutation, useQuery } from '../shared/query/index.ts'
 import {
   formatDay,
   forwardingBody,
@@ -35,7 +35,9 @@ import {
   setOutOfOffice,
   type FilterRule,
   type Filters,
+  type ForwardingInput,
   type MailboxAccess,
+  type OutOfOfficeInput,
 } from './api.ts'
 import { filtersKey } from './queries.ts'
 import { FilterRuleDialog } from './FilterRuleDialog.tsx'
@@ -68,6 +70,9 @@ function whose(data: Filters, own: 'Your' | 'your'): string {
 
 export type Save = (run: () => Promise<Filters>) => Promise<Filters | null>
 
+// What the filter changes send: the new state, whether it replaces filters from a mail program, and for which mailbox.
+type Change<T> = { value: T; replace: boolean; mailbox?: string }
+
 // ---- out-of-office ----
 
 export function OutOfOfficeSection({ data, locked, save }: { data: Filters; locked: boolean; save: Save }) {
@@ -76,6 +81,9 @@ export function OutOfOfficeSection({ data, locked, save }: { data: Filters; lock
   const [errors, setErrors] = useState<OutOfOfficeErrors>({})
   const [form, setForm] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const saveReply = useMutation({
+    mutationFn: ({ value, replace, mailbox }: Change<OutOfOfficeInput>) => setOutOfOffice(value, replace, mailbox),
+  })
   const setBy = setByText(saved.set_by, saved.set_at, formatDateTime)
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -89,7 +97,9 @@ export function OutOfOfficeSection({ data, locked, save }: { data: Filters; lock
     setForm(null)
     let next: Filters | null = null
     try {
-      next = await save(() => setOutOfOffice(outOfOfficeBody(draft), !data.rules.managed, data.mailbox))
+      next = await save(() =>
+        saveReply.mutateAsync({ value: outOfOfficeBody(draft), replace: !data.rules.managed, mailbox: data.mailbox }),
+      )
     } catch (failure) {
       setForm(accountErrorMessage(failure))
     }
@@ -151,6 +161,9 @@ export function ForwardingSection({ data, locked, save }: { data: Filters; locke
   const [error, setError] = useState<string | null>(null)
   const [form, setForm] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const saveForwarding = useMutation({
+    mutationFn: ({ value, replace, mailbox }: Change<ForwardingInput>) => setForwarding(value, replace, mailbox),
+  })
   const setBy = setByText(saved.set_by, saved.set_at, formatDateTime)
   const off = !data.may_forward
 
@@ -165,7 +178,9 @@ export function ForwardingSection({ data, locked, save }: { data: Filters; locke
     setForm(null)
     let next: Filters | null = null
     try {
-      next = await save(() => setForwarding(forwardingBody(draft), !data.rules.managed, data.mailbox))
+      next = await save(() =>
+        saveForwarding.mutateAsync({ value: forwardingBody(draft), replace: !data.rules.managed, mailbox: data.mailbox }),
+      )
     } catch (failure) {
       setForm(accountErrorMessage(failure))
     }
@@ -230,6 +245,9 @@ export function FiltersSection({ data, locked, save }: { data: Filters; locked: 
   const [dialogOpen, setDialogOpen] = useState(false)
   const [form, setForm] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const saveRules = useMutation({
+    mutationFn: ({ value, replace, mailbox }: Change<FilterRule[]>) => setFilterRules(value, replace, mailbox),
+  })
   const folders = data.folders ?? []
   const changed = !sameRules(rulesBody(list), base)
 
@@ -258,7 +276,9 @@ export function FiltersSection({ data, locked, save }: { data: Filters; locked: 
     setForm(null)
     let next: Filters | null = null
     try {
-      next = await save(() => setFilterRules(rulesBody(list), !data.rules.managed, data.mailbox))
+      next = await save(() =>
+        saveRules.mutateAsync({ value: rulesBody(list), replace: !data.rules.managed, mailbox: data.mailbox }),
+      )
     } catch (failure) {
       setForm(accountErrorMessage(failure))
     }

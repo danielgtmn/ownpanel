@@ -2,6 +2,7 @@ import { Button } from '@ui-sdk/react/button'
 import { confirm } from '@ui-sdk/react/alert-dialog'
 import { toast } from '@ui-sdk/react/toast'
 import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
+import { useMutation } from '../../shared/query/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { Section, StatusBadge } from '../../shared/ui/index.ts'
 import { makeLive } from './api.ts'
@@ -32,6 +33,7 @@ export function VersionsSection({ site, onChanged }: VersionsSectionProps) {
   const versions = siteVersions(site)
   const app = isApp(site)
   const wait = site.app?.health_timeout_seconds ?? 60
+  const switchVersion = useMutation({ mutationFn: (release: string) => makeLive(site.name, release) })
 
   async function switchTo(release: string) {
     const label = formatReleaseDate(release)
@@ -45,7 +47,7 @@ export function VersionsSection({ site, onChanged }: VersionsSectionProps) {
     })
     if (!yes) return
     try {
-      await makeLive(site.name, release)
+      await switchVersion.mutateAsync(release)
       toast.success(`The version from ${label} is live.`)
     } catch (error) {
       if (isSavedButNotApplied(error)) toast.warning(errorMessage(error))

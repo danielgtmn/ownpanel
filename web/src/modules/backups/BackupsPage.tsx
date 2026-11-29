@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ApiError, errorMessage } from '../../shared/api/index.ts'
 import { fetchRecoveryKey, showRecoveryKey, usePendingRecoveryKey } from '../../shared/backups/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { EmptyState, ErrorState, LoadingState, PageHeader } from '../../shared/ui/index.ts'
 import {
   addTarget,
@@ -19,7 +19,7 @@ import {
   type BackupStatus,
   type BackupTarget,
 } from './api.ts'
-import { explainError, isBusy, targetChange } from './rules.ts'
+import { explainError, isBusy, targetChange, type TargetChange } from './rules.ts'
 import { LeaveOutHint } from './PartsChoice.tsx'
 import { ScheduleDialog, type ScheduleChange } from './ScheduleDialog.tsx'
 import { TargetCard } from './TargetCard.tsx'
@@ -59,6 +59,23 @@ export function BackupsPage() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [scheduleFor, setScheduleFor] = useState<BackupTarget | null>(null)
   usePageTitle(TITLE)
+  // The settings carry passwords and keys, and adding answers the recovery key (shown above the pages,
+  // never from here): nothing of them is kept once the change is done.
+  const editTarget = useMutation({
+    mutationFn: ({ id, change }: { id: string; change: TargetChange }) => updateTarget(id, change),
+    gcTime: 0,
+  })
+  const createTarget = useMutation({ mutationFn: addTarget, gcTime: 0 })
+  const startBackup = useMutation({ mutationFn: runNow })
+  const testPlace = useMutation({ mutationFn: testTarget })
+  const removePlace = useMutation({ mutationFn: removeTarget })
+  // Schedule first, then how long backups are kept, as two requests.
+  const saveTimes = useMutation({
+    mutationFn: async ({ id, change }: { id: string; change: ScheduleChange }) => {
+      if (change.schedule) await setSchedule(id, change.schedule)
+      if (change.retention) await setRetention(id, change.retention)
+    },
+  })
 
   // The last list that loaded: a failed look again keeps it on screen (and polling going) with a notice.
   const status = backups.data ?? null
@@ -131,13 +148,13 @@ export function BackupsPage() {
   async function save(request: SaveRequest) {
     if (dialog?.kind === 'edit') {
       const change = targetChange(dialog.target, request.name, request.settings, request.settingsChanged, request.parts)
-      if (change) await updateTarget(dialog.target.id, change)
+      if (change) await editTarget.mutateAsync({ id: dialog.target.id, change })
       setDialogOpen(false)
       toast.success(`${request.name} was saved.`)
       await reload()
     } else {
       try {
-        const added = await addTarget({ name: request.name, settings: request.settings, parts: request.parts })
+        const added = await createTarget.mutateAsync({ name: request.name, settings: request.settings, parts: request.parts })
         setDialogOpen(false)
         // Shown above the pages, so it survives this page being left meanwhile.
         if (added.recovery_key) showRecoveryKey(added.recovery_key)
@@ -152,7 +169,7 @@ export function BackupsPage() {
 
   async function run(target: BackupTarget) {
     try {
-      await runNow(target.id)
+      await startBackup.mutateAsync(target.id)
       toast.success('The backup starts in a few seconds.')
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) toast.error('A backup is already waiting or running.')
@@ -163,7 +180,7 @@ export function BackupsPage() {
 
   async function test(target: BackupTarget) {
     try {
-      const result = await testTarget(target.id)
+      const result = await testPlace.mutateAsync(target.id)
       if (result.ok) toast.success(`${target.name} can be reached and its backups are there.`)
       else toast.error(explainError(result.error ?? ''))
     } catch (error) {
@@ -182,7 +199,7 @@ export function BackupsPage() {
     })
     if (!yes) return
     try {
-      await removeTarget(target.id)
+      await removePlace.mutateAsync(target.id)
       toast.success(`${target.name} was removed.`)
     } catch (error) {
       toast.error(errorMessage(error))
@@ -193,8 +210,7 @@ export function BackupsPage() {
   async function saveSchedule(change: ScheduleChange) {
     if (!scheduleFor) return
     try {
-      if (change.schedule) await setSchedule(scheduleFor.id, change.schedule)
-      if (change.retention) await setRetention(scheduleFor.id, change.retention)
+      await saveTimes.mutateAsync({ id: scheduleFor.id, change })
       setScheduleFor(null)
       if (change.schedule || change.retention) toast.success('Saved.')
     } finally {

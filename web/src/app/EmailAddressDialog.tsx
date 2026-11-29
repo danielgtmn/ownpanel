@@ -5,6 +5,7 @@ import { Input } from '@ui-sdk/react/input'
 import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../shared/api/index.ts'
+import { useMutation } from '../shared/query/index.ts'
 import { setOwnEmail, useSession, validateEmail } from '../shared/session/index.ts'
 import { FormDialog, PasswordField } from '../shared/ui/index.ts'
 
@@ -18,6 +19,9 @@ function EmailAddressForm({ onDone }: { onDone: () => void }) {
   const [currentError, setCurrentError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const saveEmail = useMutation({
+    mutationFn: (input: { email: string; current: string }) => setOwnEmail(input.email, input.current),
+  })
 
   async function save(next: string) {
     if (!current) {
@@ -27,7 +31,7 @@ function EmailAddressForm({ onDone }: { onDone: () => void }) {
     setBusy(true)
     setFormError(null)
     try {
-      await setOwnEmail(next, current)
+      await saveEmail.mutateAsync({ email: next, current })
       toast.success(next ? 'Your e-mail address was saved.' : 'Your e-mail address was removed.')
       onDone()
     } catch (caught) {

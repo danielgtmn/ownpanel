@@ -7,7 +7,7 @@ import { Radio, RadioGroup, RadioIndicator } from '@ui-sdk/react/radio'
 import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent } from 'react'
 import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { ErrorState, FormDialog, LoadingState, Section } from '../../shared/ui/index.ts'
 import {
@@ -89,6 +89,7 @@ function ChooseForm({ mail, onSubmit }: { mail: MailDomain; onSubmit: (organisat
   const [created, setCreated] = useState<{ name: string; id: string } | null>(null)
   const [errors, setErrors] = useState<{ name?: string; form?: string }>({})
   const [busy, setBusy] = useState(false)
+  const addOrganisation = useMutation({ mutationFn: createOrganisation })
   const list = organisations.status === 'success' ? organisations.data : []
   const me = user.name
 
@@ -110,7 +111,7 @@ function ChooseForm({ mail, onSubmit }: { mail: MailDomain; onSubmit: (organisat
         if (created && created.name === wanted) {
           id = created.id
         } else {
-          const organisation = await createOrganisation(wanted)
+          const organisation = await addOrganisation.mutateAsync(wanted)
           setCreated({ name: wanted, id: organisation.id })
           id = organisation.id
         }
@@ -251,11 +252,19 @@ export function OrganisationSection({ mail, onChange }: { mail: MailDomain; onCh
   const organisation = mail.organisation
   const foreign = organisation !== null && !organisation.own
   const manages = organisation !== null && organisation.own
+  const changeName = useMutation({
+    mutationFn: ({ id, name }: { id: string; name: string }) => renameOrganisation(id, name),
+  })
+  const removeOrganisation = useMutation({ mutationFn: deleteOrganisation })
+  const chooseOrganisation = useMutation({
+    mutationFn: ({ domain, organisation }: { domain: string; organisation: string }) =>
+      setDomainOrganisation(domain, organisation),
+  })
 
   async function rename(name: string) {
     if (!organisation) return
     if (name !== organisation.name) {
-      await renameOrganisation(organisation.id, name)
+      await changeName.mutateAsync({ id: organisation.id, name })
       toast.success(`The organisation is now called ${name}.`)
     }
     setRenaming(false)
@@ -272,7 +281,7 @@ export function OrganisationSection({ mail, onChange }: { mail: MailDomain; onCh
     })
     if (!yes) return
     try {
-      await deleteOrganisation(organisation.id)
+      await removeOrganisation.mutateAsync(organisation.id)
       toast.success(`The organisation ${organisation.name} was deleted.`)
     } catch (error) {
       if (isSavedButNotApplied(error)) toast.warning(errorMessage(error))
@@ -287,7 +296,7 @@ export function OrganisationSection({ mail, onChange }: { mail: MailDomain; onCh
       return
     }
     try {
-      const next = await setDomainOrganisation(mail.domain, id)
+      const next = await chooseOrganisation.mutateAsync({ domain: mail.domain, organisation: id })
       toast.success(
         next.organisation ? `${mail.domain} is now part of ${next.organisation.name}.` : `${mail.domain} now stands alone.`,
       )

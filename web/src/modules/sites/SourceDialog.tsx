@@ -6,7 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { hrefFor } from '../../shared/routing/index.ts'
 import { FormDialog, LoadingState } from '../../shared/ui/index.ts'
 import { FolderField } from './FolderField.tsx'
@@ -22,6 +22,7 @@ import {
   type LinkableRepository,
   type SiteSource,
   type SiteSourceState,
+  type SourceInput,
 } from './source.ts'
 
 type FormProps = {
@@ -103,6 +104,8 @@ function SourceForm({ site, current, publishingAvailable, onLinked }: FormProps)
   const [folder, setFolder] = useState(current?.kind === 'github' ? current.folder : '')
   const [errors, setErrors] = useState<{ repository?: string; branch?: string; folder?: string; form?: string }>({})
   const [busy, setBusy] = useState(false)
+  // Answers the notification secret of a new link: shown once by the section, not kept here.
+  const linkSource = useMutation({ mutationFn: (input: SourceInput) => setSiteSource(site, input), gcTime: 0 })
   const chooseBranch = useCallback((next: string) => {
     setBranch(next)
     setErrors((e) => ({ ...e, branch: undefined, form: undefined }))
@@ -165,7 +168,7 @@ function SourceForm({ site, current, publishingAvailable, onLinked }: FormProps)
     setErrors({})
     setBusy(true)
     try {
-      const state = await setSiteSource(site, {
+      const state = await linkSource.mutateAsync({
         installation_id: repository.installation_id,
         repository_id: repository.id,
         branch,

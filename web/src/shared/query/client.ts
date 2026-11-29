@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query'
 import { onDataChange } from '../api/index.ts'
-import { getSessionState, subscribeSession } from '../session/index.ts'
+import { getSessionState, subscribeSession } from '../session/store.ts'
 
 // Defaults for every query of the panel. The server is close by and the lists are small, so data is
 // fetched again whenever a page that shows it opens (cached data is shown meanwhile) and after every
@@ -13,7 +13,9 @@ export function createQueryClient(): QueryClient {
         retry: false,
         refetchOnWindowFocus: false,
       },
-      mutations: { retry: false },
+      // A finished change isn't kept: its variables and answer can hold passwords, codes or new
+      // secrets, and nothing reads old changes back.
+      mutations: { retry: false, gcTime: 0 },
     },
   })
 }

@@ -24,7 +24,7 @@ import {
   type Zone,
 } from '../../shared/dns/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import {
   addDomainHref,
   connectAccountHref,
@@ -44,10 +44,11 @@ function DnsOffer({ domain }: { domain: string }) {
   const { user } = useSession()
   const connections = useQuery({ queryKey: dnsConnectionsKey, queryFn: listConnections })
   const available = useQuery({ queryKey: dnsAvailableZonesKey, queryFn: listAvailableZones })
+  const manageHere = useMutation({ mutationFn: (zone: Zone) => adoptZone(zone.connection_id, zone.name) })
 
   async function adopt(zone: Zone) {
     try {
-      await adoptZone(zone.connection_id, zone.name)
+      await manageHere.mutateAsync(zone)
       toast.success(`${zone.name} is now managed here.`)
       navigate('dns', zone.connection_id, zone.name)
     } catch (error) {
@@ -107,9 +108,11 @@ function DnsOffer({ domain }: { domain: string }) {
 
 // The domains of the family the person added by hand, with a way to take each out of the panel again.
 function AddedSection({ family, allHref }: { family: Family; allHref: string }) {
+  const removeDomain = useMutation({ mutationFn: removeAddedDomain })
+
   async function remove(domain: string) {
     try {
-      const removed = await removeAddedDomain(domain)
+      const removed = await removeDomain.mutateAsync(domain)
       const stays = staysBecause(removed)
       if (stays) {
         toast.info(`${removed.name} was removed from your list. ${stays}`)

@@ -13,6 +13,7 @@ import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
 import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
+import { useMutation } from '../../shared/query/index.ts'
 import { Section, UploadIcon } from '../../shared/ui/index.ts'
 import { publishArchive } from './api.ts'
 import { ACCEPT, MAX_BYTES, rejectionMessage } from './uploadRules.ts'
@@ -30,13 +31,16 @@ export function PublishSection({ name, previewAddresses, onPublished }: PublishS
   const [live, setLive] = useState(true)
   const [rejection, setRejection] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
+  const publishFiles = useMutation({
+    mutationFn: ({ file, live }: { file: File; live: boolean }) => publishArchive(name, file, live),
+  })
 
   async function publish() {
     const file = files[0]
     if (!file) return
     setFailure(null)
     try {
-      await publishArchive(name, file, live)
+      await publishFiles.mutateAsync({ file, live })
       if (live) toast.success('Your site is live with the new files.')
       else if (previewAddresses) toast.success('Published. Visitors still see the live version; open the preview below to check the new one.')
       else toast.success('Published. Visitors still see the live version until you make the new one live below.')
