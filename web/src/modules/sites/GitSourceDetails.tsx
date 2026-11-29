@@ -11,9 +11,8 @@ import {
 import { Field, FieldLabel } from '@ui-sdk/react/field'
 import { Input } from '@ui-sdk/react/input'
 import { toast } from '@ui-sdk/react/toast'
-import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
-import { useMutation } from '../../shared/query/index.ts'
+import { useMutation, wentThrough } from '../../shared/query/index.ts'
 import { copyText } from '../../shared/ui/index.ts'
 import {
   acceptGitHostKey,
@@ -42,24 +41,24 @@ type Props = {
  */
 export function GitSourceDetails({ site, source, onChange, onSecret }: Props) {
   const steps = gitHostSteps(source.server)
-  const checkAccess = useMutation({ mutationFn: () => checkGitSource(site) })
-  const newDeployKey = useMutation({ mutationFn: () => replaceDeployKey(site) })
+  const checkAccess = useMutation({ mutationFn: () => checkGitSource(site), meta: { errorToast: true } })
+  const newDeployKey = useMutation({ mutationFn: () => replaceDeployKey(site), meta: { errorToast: true } })
   // Answers the new secret: shown once from onSecret, not kept here.
-  const newNotifySecret = useMutation({ mutationFn: () => replaceNotifySecret(site), gcTime: 0 })
-  const trustHostKey = useMutation({ mutationFn: (fingerprint: string) => acceptGitHostKey(site, fingerprint) })
+  const newNotifySecret = useMutation({ mutationFn: () => replaceNotifySecret(site), gcTime: 0, meta: { errorToast: true } })
+  const trustHostKey = useMutation({
+    mutationFn: (fingerprint: string) => acceptGitHostKey(site, fingerprint),
+    meta: { errorToast: true },
+  })
 
   async function check() {
-    try {
-      const result = await checkAccess.mutateAsync()
-      if (!result.ok) {
-        toast.error(result.source?.problem ?? "Couldn't reach the repository.")
-      } else if (!result.branch_found) {
-        toast.error(`The repository has no branch “${source.branch}”. Choose another one with Change.`)
-      } else {
-        toast.success(`The panel can read the repository, and its branch ${source.branch} is there.`)
-      }
-    } catch (error) {
-      toast.error(errorMessage(error))
+    // A failed request shows its own toast (meta.errorToast): undefined then.
+    const result = await checkAccess.mutateAsync().catch(() => undefined)
+    if (result && !result.ok) {
+      toast.error(result.source?.problem ?? "Couldn't reach the repository.")
+    } else if (result && !result.branch_found) {
+      toast.error(`The repository has no branch “${source.branch}”. Choose another one with Change.`)
+    } else if (result) {
+      toast.success(`The panel can read the repository, and its branch ${source.branch} is there.`)
     }
     await onChange()
   }
@@ -73,12 +72,7 @@ export function GitSourceDetails({ site, source, onChange, onSecret }: Props) {
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      await newDeployKey.mutateAsync()
-      toast.success('New deploy key made. Add it to the repository.')
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
+    if (await wentThrough(newDeployKey.mutateAsync())) toast.success('New deploy key made. Add it to the repository.')
     await onChange()
   }
 
@@ -91,13 +85,9 @@ export function GitSourceDetails({ site, source, onChange, onSecret }: Props) {
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      const state = await newNotifySecret.mutateAsync()
-      if (state.notify_secret) {
-        onSecret({ secret: state.notify_secret, url: state.source?.notify_url ?? '', server: state.source?.server })
-      }
-    } catch (error) {
-      toast.error(errorMessage(error))
+    const state = await newNotifySecret.mutateAsync().catch(() => undefined)
+    if (state?.notify_secret) {
+      onSecret({ secret: state.notify_secret, url: state.source?.notify_url ?? '', server: state.source?.server })
     }
     await onChange()
   }
@@ -110,11 +100,8 @@ export function GitSourceDetails({ site, source, onChange, onSecret }: Props) {
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      await trustHostKey.mutateAsync(fingerprint)
+    if (await wentThrough(trustHostKey.mutateAsync(fingerprint))) {
       toast.success(`The panel trusts the new server key of ${source.server}.`)
-    } catch (error) {
-      toast.error(errorMessage(error))
     }
     await onChange()
   }

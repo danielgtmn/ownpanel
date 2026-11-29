@@ -4,7 +4,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage, isNotFound } from '../../shared/api/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import { hrefFor, navigate } from '../../shared/routing/index.ts'
 import { ArrowLeftIcon, EmptyState, ErrorState, LoadingState, PageHeader, Section } from '../../shared/ui/index.ts'
 import { dnsAvailableZonesKey, staysBecause, zonesNamed, providerLabel } from '../../shared/dns/index.ts'
@@ -104,13 +104,16 @@ function Loaded({ connectionId, zoneInfo, records, reload }: LoadedProps) {
   const [templating, setTemplating] = useState(false)
   const [changes, setChanges] = useState<ConfirmedChanges>(new Map())
   const editable = !zoneInfo.read_only
-  const stopManagingZone = useMutation({ mutationFn: () => releaseZone(connectionId, zone) })
+  const stopManagingZone = useMutation({ mutationFn: () => releaseZone(connectionId, zone), meta: { errorToast: true } })
   const deleteDomain = useMutation({ mutationFn: (confirmName: string) => deleteZone(connectionId, zone, confirmName) })
   const saveRecordSet = useMutation({
     mutationFn: ({ name, type, body }: { name: string; type: string; body: RecordBody }) =>
       saveRecord(connectionId, zone, name, type, body),
   })
-  const deleteRecordSet = useMutation({ mutationFn: (set: RecordSet) => deleteRecord(connectionId, zone, set.name, set.type) })
+  const deleteRecordSet = useMutation({
+    mutationFn: (set: RecordSet) => deleteRecord(connectionId, zone, set.name, set.type),
+    meta: { errorToast: true },
+  })
   usePageTitle(zone)
 
   // Once a reload brings a new list, forget the changes it shows by now.
@@ -132,12 +135,9 @@ function Loaded({ connectionId, zoneInfo, records, reload }: LoadedProps) {
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      await stopManagingZone.mutateAsync()
+    if (await wentThrough(stopManagingZone.mutateAsync())) {
       toast.success(`${zone} is no longer managed here.`)
       navigate('dns')
-    } catch (error) {
-      toast.error(errorMessage(error))
     }
   }
 
@@ -176,12 +176,9 @@ function Loaded({ connectionId, zoneInfo, records, reload }: LoadedProps) {
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      await deleteRecordSet.mutateAsync(set)
+    if (await wentThrough(deleteRecordSet.mutateAsync(set))) {
       confirmed(setKey(set), null)
       toast.success(`Deleted the ${set.type} record for ${target}.`)
-    } catch (error) {
-      toast.error(errorMessage(error))
     }
     await reload().catch(() => undefined)
   }
@@ -283,7 +280,10 @@ function Loaded({ connectionId, zoneInfo, records, reload }: LoadedProps) {
 // A domain that isn't managed here: offered when one of the person's accounts has it.
 function NotManaged({ connectionId, zone, onAdopted }: { connectionId: string | null; zone: string; onAdopted: () => Promise<void> }) {
   usePageTitle(zone)
-  const manageHere = useMutation({ mutationFn: (match: Zone) => adoptZone(match.connection_id, match.name) })
+  const manageHere = useMutation({
+    mutationFn: (match: Zone) => adoptZone(match.connection_id, match.name),
+    meta: { errorToast: true },
+  })
   const available = useQuery({
     queryKey: dnsAvailableZonesKey,
     queryFn: listAvailableZones,
@@ -302,12 +302,9 @@ function NotManaged({ connectionId, zone, onAdopted }: { connectionId: string | 
             data-variant="solid"
             pendingAnnouncement="Adding"
             onClick={async () => {
-              try {
-                await manageHere.mutateAsync(match)
+              if (await wentThrough(manageHere.mutateAsync(match))) {
                 toast.success(`${match.name} is now managed here.`)
                 await onAdopted()
-              } catch (error) {
-                toast.error(errorMessage(error))
               }
             }}
           >

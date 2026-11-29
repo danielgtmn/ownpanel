@@ -3,7 +3,7 @@ import { DialogClose } from '@ui-sdk/react/dialog'
 import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { ApiError, errorMessage, isNotFound } from '../../shared/api/index.ts'
-import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import { hrefFor } from '../../shared/routing/index.ts'
 import { copyText, ErrorState, FormDialog, LoadingState, Section, StatusBadge } from '../../shared/ui/index.ts'
 import { applyMailRecords, getMailRecords } from './api.ts'
@@ -143,7 +143,9 @@ function ConfirmChanges({
 export function RecordsSection({ domain, onApplied }: { domain: string; onApplied: () => void }) {
   const records = useQuery({ queryKey: mailKeys.records(domain), queryFn: () => getMailRecords(domain) })
   const [pending, setPending] = useState<RecordChange[] | null>(null)
-  const applyRecords = useMutation({ mutationFn: (confirm: boolean) => applyMailRecords(domain, confirm) })
+  // The first try is a button whose failure is a toast; the confirmed one runs in a dialog that shows it.
+  const tryRecords = useMutation({ mutationFn: () => applyMailRecords(domain, false), meta: { errorToast: true } })
+  const applyRecords = useMutation({ mutationFn: () => applyMailRecords(domain, true) })
 
   if (records.status === 'error' && isNotFound(records.error)) return null
 
@@ -155,21 +157,19 @@ export function RecordsSection({ domain, onApplied }: { domain: string; onApplie
   }
 
   async function apply() {
-    try {
-      const result = await applyRecords.mutateAsync(false)
-      if (result.applied) await finish()
-      else if (changesToConfirm(result.changes).length > 0) setPending(result.changes)
-      else {
-        toast.info('Nothing needed to change.')
-        await records.refetch()
-      }
-    } catch (error) {
-      toast.error(errorMessage(error))
+    const trying = tryRecords.mutateAsync()
+    if (!(await wentThrough(trying))) return
+    const result = await trying
+    if (result.applied) await finish()
+    else if (changesToConfirm(result.changes).length > 0) setPending(result.changes)
+    else {
+      toast.info('Nothing needed to change.')
+      await records.refetch()
     }
   }
 
   async function confirmApply() {
-    const result = await applyRecords.mutateAsync(true)
+    const result = await applyRecords.mutateAsync()
     if (!result.applied) throw new ApiError(0, "The records weren't changed. Check them below and try again.")
     await finish()
   }

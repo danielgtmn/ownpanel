@@ -4,7 +4,7 @@ import { DialogClose } from '@ui-sdk/react/dialog'
 import { toast } from '@ui-sdk/react/toast'
 import { ApiError, errorMessage } from '../../shared/api/index.ts'
 import { formatDate, isoTimestamp } from '../../shared/format/index.ts'
-import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import { FormDialog, LoadingState } from '../../shared/ui/index.ts'
 import { disconnect, hostOf, listConnections, type Connection } from './oauth.ts'
 import './oauth.css'
@@ -33,7 +33,7 @@ function ProgramsList() {
   // Without its own domain the panel can't be connected to.
   const unavailable = programs.error instanceof ApiError && programs.error.status === 404
   const list = programs.status === 'success' ? programs.data : null
-  const disconnectProgram = useMutation({ mutationFn: disconnect })
+  const disconnectProgram = useMutation({ mutationFn: disconnect, meta: { errorToast: true } })
 
   async function remove(connection: Connection) {
     const name = connection.client.client_name || 'this program'
@@ -44,11 +44,8 @@ function ProgramsList() {
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      await disconnectProgram.mutateAsync(connection.client.client_id)
+    if (await wentThrough(disconnectProgram.mutateAsync(connection.client.client_id))) {
       toast.success(`${name} was disconnected.`)
-    } catch (caught) {
-      toast.error(errorMessage(caught))
     }
     // A program that was already disconnected fails without changing anything: show the list as it is now.
     await programs.refetch()

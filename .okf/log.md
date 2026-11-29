@@ -3,6 +3,7 @@
 ## 2026-11-29
 * **Update**: review of #147 — data stream format 1 (`files/`, `format-1`, `key-<key>`, `owners`), copies that cannot fail or explode, restores bound to the site's key and creation time — [Apps runtime](/subsystems/apps-runtime.md), [Backup](/subsystems/backup.md).
 * **Update**: persistent data of apps (#147) — `/data` per app with a project quota set by root, pack/unpack in the app user's namespace, the `app-data` backup part and per-app restore — [Apps runtime](/subsystems/apps-runtime.md), [Backup](/subsystems/backup.md), [Project quotas for the data of apps](/decisions/app-data-project-quota.md).
+* **Update**: failed changes from buttons and confirmations show their toast centrally through `meta.errorToast` — [Web UI](/subsystems/web-ui.md).
 * **Update**: changes in the web app go through `useMutation`; finished mutations aren't kept (`gcTime: 0` by default), signing out doesn't refresh the data — [Web UI](/subsystems/web-ui.md).
 * **Update**: the web app loads its data with TanStack Query; a change marks all queries as outdated, `request()` stays the transport, Normy, axios and GraphQL were left out — [Web UI](/subsystems/web-ui.md).
 * **Update**: review of #144 — unreadable variables, secrets made plain, restart reads settings first, room for a settings copy, port kept when left out — [Apps runtime](/subsystems/apps-runtime.md).

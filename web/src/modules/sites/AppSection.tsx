@@ -3,7 +3,7 @@ import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { errorMessage, isNotFound } from '../../shared/api/index.ts'
-import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import { Section, StatusBadge } from '../../shared/ui/index.ts'
 import {
   appStateText,
@@ -257,20 +257,14 @@ function VersionControls({
   version: AppVersion
   onChanged: () => Promise<void>
 }) {
-  const restartVersion = useMutation({ mutationFn: () => restartApp(site, version.version) })
-  const stopVersion = useMutation({ mutationFn: () => stopApp(site, version.version) })
+  const restartVersion = useMutation({ mutationFn: () => restartApp(site, version.version), meta: { errorToast: true } })
+  const stopVersion = useMutation({ mutationFn: () => stopApp(site, version.version), meta: { errorToast: true } })
   const busy = restartVersion.isPending || stopVersion.isPending
   const stopped = version.stopped
 
   async function restart() {
-    try {
-      await restartVersion.mutateAsync()
-      toast.success(stopped ? 'The app was started.' : 'The app was started again.')
-    } catch (error) {
-      toast.error(errorMessage(error))
-    } finally {
-      await onChanged()
-    }
+    if (await wentThrough(restartVersion.mutateAsync())) toast.success(stopped ? 'The app was started.' : 'The app was started again.')
+    await onChanged()
   }
 
   async function stop() {
@@ -281,14 +275,8 @@ function VersionControls({
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      await stopVersion.mutateAsync()
-      toast.success('The app was stopped.')
-    } catch (error) {
-      toast.error(errorMessage(error))
-    } finally {
-      await onChanged()
-    }
+    if (await wentThrough(stopVersion.mutateAsync())) toast.success('The app was stopped.')
+    await onChanged()
   }
 
   return (

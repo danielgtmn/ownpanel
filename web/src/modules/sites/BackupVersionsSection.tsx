@@ -32,7 +32,10 @@ type State =
  */
 export function BackupVersionsSection({ site, excluded, onRestored }: BackupVersionsSectionProps) {
   const [state, setState] = useState<State>({ kind: 'idle' })
-  const restoreVersion = useMutation({ mutationFn: (version: BackupVersion) => restoreBackupVersion(site, version) })
+  const restoreVersion = useMutation({
+    mutationFn: (version: BackupVersion) => restoreBackupVersion(site, version),
+    meta: { errorToast: true, notAppliedWarning: true },
+  })
 
   async function look() {
     setState({ kind: 'loading' })
@@ -56,11 +59,8 @@ export function BackupVersionsSection({ site, excluded, onRestored }: BackupVers
       await restoreVersion.mutateAsync(version)
       toast.success(`${capitalized(phrase)} is back. It is not live yet.`)
     } catch (error) {
-      if (isSavedButNotApplied(error)) toast.warning(errorMessage(error))
-      else {
-        toast.error(errorMessage(error))
-        return
-      }
+      // The toast is already shown (meta.errorToast). Saved but not applied yet: the version is back anyway.
+      if (!isSavedButNotApplied(error)) return
     }
     if (state.kind === 'loaded') {
       setState({
