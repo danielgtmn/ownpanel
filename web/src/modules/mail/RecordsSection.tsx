@@ -140,7 +140,7 @@ function ConfirmChanges({
   )
 }
 
-export function RecordsSection({ domain }: { domain: string }) {
+export function RecordsSection({ id, domain }: { id?: string; domain: string }) {
   // Looked up in DNS: changes don't wait for it, so after setting the records up it is asked again here.
   const records = useQuery({
     queryKey: mailKeys.records(domain),
@@ -184,6 +184,7 @@ export function RecordsSection({ domain }: { domain: string }) {
 
   return (
     <Section
+      id={id}
       title="DNS records"
       description="These records send mail for the domain to this server and let other mail servers trust the mail it sends."
       actions={

@@ -257,7 +257,7 @@ type mailHealthCheckInfo struct {
 	Found    []string `json:"found" jsonschema:"what was found"`
 	Expected []string `json:"expected" jsonschema:"what was expected"`
 	Detail   string   `json:"detail" jsonschema:"explanation and what to do"`
-	CanApply bool     `json:"can_apply" jsonschema:"for mail_host_spf: set_up_mail_host_spf can write the expected record (the zone is in one of your own DNS connections)"`
+	CanApply bool     `json:"can_apply" jsonschema:"the zone of the mail server name is in one of your own DNS connections, so the panel can fix it: for mail_host_dns with point_mail_host_at_server, for mail_host_spf with set_up_mail_host_spf"`
 }
 
 type mailHealthOutput struct {
@@ -336,7 +336,7 @@ func addMailTools(s *sdk.Server, p *panel.Service) {
 		Name:  "get_mail_health",
 		Title: "Check the mail server's health",
 		Description: "Check what decides whether mail from this server is accepted elsewhere (admins only): the mail service " +
-			"runs, the mail server's name points here and has an SPF record (bounces and forwarded mail are sent under it; " +
+			"runs, the mail server's name points here (point_mail_host_at_server writes its address records) and has an SPF record (bounces and forwarded mail are sent under it; " +
 			"set_up_mail_host_spf writes it), each server address has it as reverse name (PTR), outgoing port 25 " +
 			"works, the certificate is valid, every port listens, postmaster mail has somewhere to go and no blocklist refused " +
 			"this server's queries in the last 7 days.",
@@ -368,6 +368,26 @@ func addMailTools(s *sdk.Server, p *panel.Service) {
 		out := mailRecordChangesOutput{Changes: []mailRecordChangeInfo{}, Applied: r.Applied}
 		for _, x := range r.Changes {
 			out.Changes = append(out.Changes, mailRecordChangeInfo(x))
+		}
+		return out, nil
+	})
+
+	add(s, &sdk.Tool{
+		Name:  "point_mail_host_at_server",
+		Title: "Point the mail server's name at this server",
+		Description: "Make the mail server's name point at this server (admins only): writes its address records (A, AAAA) " +
+			"with this server's addresses into its zone in your own DNS connection, and removes an address record of a " +
+			"kind this server has no address for. Refused when the name has a CNAME record. Changes nothing if it " +
+			"already points here. get_mail_health tells with can_apply on mail_host_dns whether this is possible.",
+		Annotations: annotations("Point the mail server's name at this server", false, true, true),
+	}, func(ctx context.Context, c call, _ noInput) (pointDomainOutput, error) {
+		res, err := p.PointMailHost(ctx, c.actor)
+		if err != nil {
+			return pointDomainOutput{}, err
+		}
+		out := pointDomainOutput{Changed: []dnsRecordInfo{}}
+		for _, rs := range res.Changed {
+			out.Changed = append(out.Changed, dnsRecordInfoOf(rs))
 		}
 		return out, nil
 	})

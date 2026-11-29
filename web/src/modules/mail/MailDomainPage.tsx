@@ -10,24 +10,26 @@ import { errorMessage, isNotFound, isSavedButNotApplied } from '../../shared/api
 import { formatDateTime } from '../../shared/format/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
 import { useMutation, useQuery, useQueryClient, wentThrough } from '../../shared/query/index.ts'
-import { hrefFor, navigate } from '../../shared/routing/index.ts'
+import { hrefFor, mailSettingsHref, navigate } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import {
   ArrowLeftIcon,
-  copyText,
   EmptyState,
   ErrorState,
   FormDialog,
   LoadingState,
   PageHeader,
+  RowActions,
+  scrollToSection,
   Section,
   StatusBadge,
+  type MoreAction,
 } from '../../shared/ui/index.ts'
 import { AIAccessSection } from './AIAccessSection.tsx'
 import { AliasDialog } from './AliasDialog.tsx'
+import { ClientSettingsList, ConnectDeviceDialog } from './ConnectDeviceDialog.tsx'
 import {
   activateMailDomain,
-  appleProfileHref,
   checkMailDomain,
   createAlias,
   createAppPassword,
@@ -72,7 +74,6 @@ import { RecordsSection } from './RecordsSection.tsx'
 import {
   accessFacts,
   aliasTitle,
-  clientRows,
   domainState,
   sendLimitsText,
   showsBackupSwitch,
@@ -107,6 +108,9 @@ async function saved(run: () => Promise<unknown>, success: string) {
 
 // ---- status ----
 
+// The records section's id, so the status can lead to it.
+const RECORDS_ID = 'mail-records'
+
 function StatusSection({ mail, isAdmin, serverNamed }: { mail: MailDomain; isAdmin: boolean; serverNamed: boolean }) {
   const state = domainState(mail)
   const activateDomain = useMutation({ mutationFn: activateMailDomain, meta: { errorToast: true } })
@@ -128,9 +132,15 @@ function StatusSection({ mail, isAdmin, serverNamed }: { mail: MailDomain; isAdm
     <Section
       title="Waiting for the mail records"
       actions={
-        <Button pendingAnnouncement="Checking" onClick={check}>
-          Check now
-        </Button>
+        // Without a server name the records can't point here, so checking can't succeed.
+        serverNamed ? (
+          <>
+            <Button onClick={() => scrollToSection(RECORDS_ID)}>Show the records</Button>
+            <Button pendingAnnouncement="Checking" onClick={check}>
+              Check now
+            </Button>
+          </>
+        ) : null
       }
     >
       <div className="mail-waiting">
@@ -152,11 +162,12 @@ function StatusSection({ mail, isAdmin, serverNamed }: { mail: MailDomain; isAdm
 
 // ---- mailboxes ----
 
-function MailboxRow({
+export function MailboxRow({
   mailbox,
   isAdmin,
   aiAllowed,
   onPassword,
+  onConnect,
   onDisplayName,
   onLimits,
   onCreateAppPassword,
@@ -175,6 +186,7 @@ function MailboxRow({
   isAdmin: boolean
   aiAllowed: boolean
   onPassword: (mailbox: Mailbox) => void
+  onConnect: (mailbox: Mailbox) => void
   onDisplayName: (mailbox: Mailbox) => void
   onLimits: (mailbox: Mailbox) => void
   onCreateAppPassword: (mailbox: Mailbox) => void
@@ -200,6 +212,28 @@ function MailboxRow({
   const [rulesOpen, setRulesOpen] = useState(false)
   const rulesId = useId()
   const away = mailbox.usage?.out_of_office ?? false
+  const toggleAccess = () => setAccessOpen((open) => !open)
+  const more: MoreAction[] = [
+    { id: 'display-name', label: 'Display name', onSelect: () => onDisplayName(mailbox) },
+    { id: 'limits', label: 'Limits', onSelect: () => onLimits(mailbox) },
+    ...(hasAccess && !shared ? [{ id: 'sharing', label: accessOpen ? 'Hide sharing' : 'Sharing', onSelect: toggleAccess, opens: accessOpen ? undefined : accessId }] : []),
+    ...(shared
+      ? []
+      : [{ id: 'apps', label: appsOpen ? 'Hide app passwords' : 'App passwords', onSelect: () => setAppsOpen((open) => !open), opens: appsOpen ? undefined : appsId }]),
+    {
+      id: 'rules',
+      label: rulesOpen ? 'Hide out-of-office and forwarding' : 'Out-of-office and forwarding',
+      onSelect: () => setRulesOpen((open) => !open),
+      opens: rulesOpen ? undefined : rulesId,
+    },
+    { id: 'import', label: 'Import mail', onSelect: () => onImport(mailbox) },
+    { id: 'restore', label: 'Restore from backup', onSelect: () => onRestore(mailbox) },
+    { id: 'download', label: 'Download all mail', onSelect: () => onDownload(mailbox) },
+    shared
+      ? { id: 'kind', label: 'Make personal', onSelect: () => onMakePersonal(mailbox) }
+      : { id: 'kind', label: 'Make shared', onSelect: () => onMakeShared(mailbox) },
+    { id: 'delete', label: 'Delete mailbox', destructive: true, onSelect: () => onDelete(mailbox) },
+  ]
   return (
     <li className="record-row">
       <div className="record-main mail-mailbox-main">
@@ -252,68 +286,30 @@ function MailboxRow({
         {showsBackupSwitch(mailbox) ? <MailboxBackupSwitch mailbox={mailbox} /> : null}
         <MailboxAISwitch mailbox={mailbox} domainAllowed={aiAllowed} />
       </div>
-      <div className="record-actions">
-        {shared ? null : (
-          <Button onClick={() => onPassword(mailbox)}>
-            Set password<span className="visually-hidden"> of {mailbox.address}</span>
-          </Button>
-        )}
-        <Button onClick={() => onDisplayName(mailbox)}>
-          Display name<span className="visually-hidden"> of {mailbox.address}</span>
-        </Button>
-        <Button onClick={() => onLimits(mailbox)}>
-          Limits<span className="visually-hidden"> of {mailbox.address}</span>
-        </Button>
-        {hasAccess ? (
-          <Button aria-expanded={accessOpen} aria-controls={accessId} onClick={() => setAccessOpen((open) => !open)}>
-            {shared ? (accessOpen ? 'Hide people with access' : 'People with access') : accessOpen ? 'Hide sharing' : 'Sharing'}
-            <span className="visually-hidden"> of {mailbox.address}</span>
-          </Button>
-        ) : null}
-        {shared ? null : (
-          <Button aria-expanded={appsOpen} aria-controls={appsId} onClick={() => setAppsOpen((open) => !open)}>
-            {appsOpen ? 'Hide app passwords' : 'App passwords'}
-            <span className="visually-hidden"> of {mailbox.address}</span>
-          </Button>
-        )}
-        <Button aria-expanded={rulesOpen} aria-controls={rulesId} onClick={() => setRulesOpen((open) => !open)}>
-          {rulesOpen ? 'Hide out-of-office and forwarding' : 'Out-of-office and forwarding'}
-          <span className="visually-hidden"> of {mailbox.address}</span>
-        </Button>
-        <Button onClick={() => onImport(mailbox)}>
-          Import mail<span className="visually-hidden"> into {mailbox.address}</span>
-        </Button>
-        <Button onClick={() => onRestore(mailbox)}>
-          Restore from backup<span className="visually-hidden"> into {mailbox.address}</span>
-        </Button>
-        <Button onClick={() => onDownload(mailbox)}>
-          Download all mail<span className="visually-hidden"> of {mailbox.address}</span>
-        </Button>
-        {shared ? null : (
-          <Button className="mail-download" render={<a href={appleProfileHref(mailbox.id)} download />}>
-            Download setup for Apple devices<span className="visually-hidden"> for {mailbox.address}</span>
-          </Button>
-        )}
-        {shared ? (
-          <Button onClick={() => onMakePersonal(mailbox)}>
-            Make personal<span className="visually-hidden"> {mailbox.address}</span>
-          </Button>
-        ) : (
-          <Button pendingAnnouncement="Changing" onClick={() => onMakeShared(mailbox)}>
-            Make shared<span className="visually-hidden"> {mailbox.address}</span>
-          </Button>
-        )}
+      <RowActions subject={mailbox.address} more={more}>
         {isAdmin && blocked ? (
           <Button pendingAnnouncement="Allowing" onClick={() => onUnblock(mailbox)}>
             Allow sending<span className="visually-hidden"> from {mailbox.address}</span>
           </Button>
         ) : null}
-        <Button data-variant="destructive" pendingAnnouncement="Deleting" onClick={() => onDelete(mailbox)}>
-          Delete<span className="visually-hidden"> {mailbox.address}</span>
-        </Button>
-      </div>
+        {shared ? (
+          <Button aria-expanded={accessOpen} aria-controls={accessId} onClick={toggleAccess}>
+            {accessOpen ? 'Hide people with access' : 'People with access'}
+            <span className="visually-hidden"> of {mailbox.address}</span>
+          </Button>
+        ) : (
+          <>
+            <Button onClick={() => onPassword(mailbox)}>
+              Set password<span className="visually-hidden"> of {mailbox.address}</span>
+            </Button>
+            <Button onClick={() => onConnect(mailbox)}>
+              Connect a device<span className="visually-hidden"> to {mailbox.address}</span>
+            </Button>
+          </>
+        )}
+      </RowActions>
       {accessOpen && hasAccess ? (
-        <div id={accessId} className="mail-apps-panel">
+        <div id={accessId} className="mail-apps-panel" tabIndex={-1}>
           <h4>{shared ? 'People with access' : 'Sharing'}</h4>
           {shared ? (
             <SharedAccessPanel mailbox={mailbox} />
@@ -323,13 +319,13 @@ function MailboxRow({
         </div>
       ) : null}
       {appsOpen && !shared ? (
-        <div id={appsId} className="mail-apps-panel">
+        <div id={appsId} className="mail-apps-panel" tabIndex={-1}>
           <h4>App passwords</h4>
           <MailboxAppPasswords mailbox={mailbox} onCreate={onCreateAppPassword} />
         </div>
       ) : null}
       {rulesOpen ? (
-        <div id={rulesId} className="mail-apps-panel">
+        <div id={rulesId} className="mail-apps-panel" tabIndex={-1}>
           <h4>Out-of-office and forwarding</h4>
           <MailboxRulesPanel mailbox={mailbox} />
         </div>
@@ -354,11 +350,13 @@ function startDownload(href: string) {
   link.remove()
 }
 
-function MailboxesSection({ domain, aiAllowed }: { domain: string; aiAllowed: boolean }) {
+function MailboxesSection({ domain, active, aiAllowed }: { domain: string; active: boolean; aiAllowed: boolean }) {
   const mailboxes = useQuery({ queryKey: mailKeys.mailboxes(domain), queryFn: () => listMailboxes(domain) })
   const queryClient = useQueryClient()
   const { isAdmin } = useSession()
   const [creating, setCreating] = useState(false)
+  // created: the dialog is the next step after creating the mailbox.
+  const [connect, setConnect] = useState<{ mailbox: Mailbox; created: boolean } | null>(null)
   const [passwordFor, setPasswordFor] = useState<Mailbox | null>(null)
   const [limitsFor, setLimitsFor] = useState<Mailbox | null>(null)
   const [nameFor, setNameFor] = useState<Mailbox | null>(null)
@@ -423,13 +421,18 @@ function MailboxesSection({ domain, aiAllowed }: { domain: string; aiAllowed: bo
 
   async function create(mailbox: NewMailbox) {
     const address = `${mailbox.local_part}@${domain}`
+    const result: { created?: Mailbox } = {}
     await saved(
-      () => addMailbox.mutateAsync(mailbox),
+      async () => {
+        result.created = await addMailbox.mutateAsync(mailbox)
+      },
       mailbox.kind === 'shared'
         ? `${address} was created. Open “People with access” to choose who may use it.`
         : `${address} was created.`,
     )
     setCreating(false)
+    // The next step for a personal mailbox: a device to read it on.
+    if (result.created && mailbox.kind !== 'shared') setConnect({ mailbox: result.created, created: true })
   }
 
   async function makeShared(mailbox: Mailbox) {
@@ -510,7 +513,8 @@ function MailboxesSection({ domain, aiAllowed }: { domain: string; aiAllowed: bo
   }
 
   const addButton = (
-    <Button data-variant="solid" onClick={() => setCreating(true)}>
+    // While the domain waits for its records, setting them up is the page's primary action.
+    <Button data-variant={active ? 'solid' : undefined} onClick={() => setCreating(true)}>
       Create mailbox
     </Button>
   )
@@ -534,6 +538,7 @@ function MailboxesSection({ domain, aiAllowed }: { domain: string; aiAllowed: bo
               isAdmin={isAdmin}
               aiAllowed={aiAllowed}
               onPassword={setPasswordFor}
+              onConnect={(box) => setConnect({ mailbox: box, created: false })}
               onDisplayName={setNameFor}
               onLimits={setLimitsFor}
               onCreateAppPassword={setAppFor}
@@ -555,6 +560,12 @@ function MailboxesSection({ domain, aiAllowed }: { domain: string; aiAllowed: bo
         </ul>
       ) : null}
       <CreateMailboxDialog open={creating} onOpenChange={setCreating} domain={domain} onSubmit={create} />
+      <ConnectDeviceDialog
+        mailbox={connect?.mailbox ?? null}
+        created={connect?.created}
+        active={active}
+        onClose={() => setConnect(null)}
+      />
       <MakePersonalDialog mailbox={personalFor} onClose={() => setPersonalFor(null)} onSubmit={makePersonal} />
       <MailboxPasswordDialog mailbox={passwordFor} onClose={() => setPasswordFor(null)} onSubmit={setPassword} />
       <MailboxLimitsDialog mailbox={limitsFor} isAdmin={isAdmin} onClose={() => setLimitsFor(null)} onSubmit={setLimits} />
@@ -688,25 +699,10 @@ function ClientSection({ data }: { data: MailStatus }) {
       title="Settings for mail programs"
       description="Enter these in a mail program or on a phone to read and send mail of a mailbox."
     >
-      <dl className="mail-client">
-        {clientRows(data.client).map((row) => (
-          <div key={row.label}>
-            <dt>{row.label}</dt>
-            <dd>
-              {row.copy ? <code>{row.value}</code> : <span>{row.value}</span>}
-              {row.copy ? (
-                <Button className="copy-button" onClick={() => copyText(row.value)}>
-                  Copy<span className="visually-hidden"> the server name</span>
-                </Button>
-              ) : null}
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <ClientSettingsList client={data.client} />
       <p className="muted mail-client-auto">
-        Most mail programs fill these in by themselves from the address once the domain's recommended records are set
-        up. On an iPhone, iPad or Mac, open the mailbox's setup for Apple devices instead; it asks for the password when
-        you install it.
+        Most mail programs fill these in by themselves from the address. For a step by step setup, choose Connect a
+        device on a mailbox.
       </p>
       {data.problem ? <p className="notice mail-client-problem">{data.problem}</p> : null}
     </Section>
@@ -849,6 +845,7 @@ export function MailDomainPage({ domain }: { domain: string }) {
   // Until the status is known, assume the server has a name rather than flashing a warning.
   const serverNamed = status.status !== 'success' || Boolean(status.data.client.server)
   const state = domainState(mail)
+  const records = serverNamed ? <RecordsSection id={RECORDS_ID} domain={mail.domain} /> : null
 
   return (
     <>
@@ -862,18 +859,20 @@ export function MailDomainPage({ domain }: { domain: string }) {
         <div className="notice mail-unnamed" role="status">
           <p>
             E-mail can't work yet: the mail server has no name.{' '}
-            {isAdmin ? 'Set one in the settings.' : 'An administrator sets it in the settings.'}
+            {isAdmin ? null : 'An administrator sets it in the settings.'}
           </p>
-          {isAdmin ? <a href={hrefFor('settings')}>Open settings</a> : null}
+          {isAdmin ? <a href={mailSettingsHref({ name: true })}>Name the mail server</a> : null}
         </div>
       )}
       <StatusSection mail={mail} isAdmin={isAdmin} serverNamed={serverNamed} />
-      <MailboxesSection domain={mail.domain} aiAllowed={mayUseAI(mail)} />
+      {/* While waiting, the records are the next step; once mail arrives, they are only for reference. */}
+      {!mail.active && records}
+      <MailboxesSection domain={mail.domain} active={mail.active} aiAllowed={mayUseAI(mail)} />
+      {mail.active && status.status === 'success' ? <ClientSection data={status.data} /> : null}
       <AliasesSection domain={mail.domain} />
       <AIAccessSection mail={mail} />
       <OrganisationSection mail={mail} />
-      {serverNamed ? <RecordsSection domain={mail.domain} /> : null}
-      {status.status === 'success' ? <ClientSection data={status.data} /> : null}
+      {mail.active && records}
       <DangerSection mail={mail} />
     </>
   )

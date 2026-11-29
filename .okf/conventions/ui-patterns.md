@@ -26,6 +26,12 @@ sources:
   - id: issue-213
     resource: https://github.com/danielgtmn/ownpanel/issues/213
     title: "Issue #213: Site page: overview card, tabs and only what fits the source and kind"
+  - id: issue-217
+    resource: https://github.com/danielgtmn/ownpanel/issues/217
+    title: "Issue #217: Setting up e-mail without dead ends"
+  - id: row-actions
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/web/src/shared/ui/RowActions.tsx
+    title: web/src/shared/ui/RowActions.tsx (actions of a list row with a More menu)
   - id: issue-215
     resource: https://github.com/danielgtmn/ownpanel/issues/215
     title: "Issue #215: First run: e-mail and server capabilities in setup, start page with getting-started list"
@@ -74,6 +80,19 @@ kind is one pure function with unit tests, not conditions spread over the
 page. An app's status comes from its live running version, never only from
 having a version.[^issue-213] [^site-page]
 
+List rows follow the same rule: `RowActions` (`web/src/shared/ui`) shows the
+one or two actions people use most as buttons and puts the rest in a "More"
+menu, destructive ones last. Mailboxes use it first (Set password and
+Connect a device; the other ten in More).[^issue-217] [^row-actions]
+
+A page's order follows the state of what it shows: a mail domain that waits
+for its records shows them right after its status; once it receives mail,
+mailboxes and the settings for mail programs come first and the records move
+down. A setting another page needs is linked with a query that scrolls to it
+and, where it helps, opens its dialog (`#/settings?mail=name`). A button
+that can't succeed in the current state (checking records while the mail
+server has no name) isn't shown.[^issue-217]
+
 Changing the address inside a page leaves focus where it is (the shell only
 moves focus to the page when the focused element went away), so keyboard
 users stay on the tab they chose.
@@ -121,5 +140,7 @@ one dialog.[^commit-address-dialog]
 [^wizard]: web/src/app/setup/wizard.ts (steps of the first-run setup)
 [^start-page]: web/src/app/start/start.ts (getting-started list and problems of the start page)
 [^site-page]: web/src/modules/sites/sitePage.ts (tabs, actions and status of a site)
+[^issue-217]: Issue #217: Setting up e-mail without dead ends
+[^row-actions]: web/src/shared/ui/RowActions.tsx (actions of a list row with a More menu)
 [^commit-sidebar]: Commit b824a6a: feat(web): keep the sidebar's top and bottom in place while the domains scroll
 [^commit-address-dialog]: Commit ad0723b: feat(web): set up a domain's addresses in a dialog

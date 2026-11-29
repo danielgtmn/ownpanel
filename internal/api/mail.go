@@ -12,6 +12,7 @@ func (s *Server) mailRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/mail/health", s.mailHealth)
 	mux.HandleFunc("GET /api/mail/readiness", s.mailReadiness)
 	mux.HandleFunc("POST /api/mail/host-spf", s.setUpMailHostSPF)
+	mux.HandleFunc("POST /api/mail/host-address", s.pointMailHost)
 	mux.HandleFunc("GET /api/mail/domains", s.listMailDomains)
 	mux.HandleFunc("POST /api/mail/domains", s.enableMailDomain)
 	mux.HandleFunc("GET /api/mail/domains/{domain}", s.getMailDomain)

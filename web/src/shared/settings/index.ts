@@ -60,6 +60,7 @@ export {
   mailHealthKey,
   mailReadinessKey,
   mailServiceKey,
+  pointMailHost,
   setUpMailHostSPF,
   validateMailHost,
   type HealthCheck,
