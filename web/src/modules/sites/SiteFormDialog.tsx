@@ -118,7 +118,7 @@ function SiteForm({
               </div>
             </Field>
           </RadioGroup>
-          <FieldDescription>You can't change this later.</FieldDescription>
+          <FieldDescription>You can change this later in the site's settings.</FieldDescription>
         </Field>
       ) : null}
       <Field name="domains" invalid={errors.domains ? true : undefined}>

@@ -200,6 +200,98 @@ func (s *Store) DeleteSite(ctx context.Context, name string) error {
 	})
 }
 
+// MakeAppSite turns a site of files into one that runs as an app (#216),
+// with new settings. The settings row is new, so its id (the key of the
+// app's data, #147) and creation time never match data of an app the site
+// was before. ErrConflict when the site runs as an app already.
+func (s *Store) MakeAppSite(ctx context.Context, name string, app SiteApp) (Site, error) {
+	var site Site
+	err := s.tx(ctx, func(r repos) error {
+		if _, err := r.sites.Update(ctx, name, func(row *siteRow) error {
+			if row.Kind == SiteKindApp {
+				return conflictf("the site runs as an app already")
+			}
+			row.Kind = SiteKindApp
+			return nil
+		}); err != nil {
+			return missing(err, errSiteNotFound)
+		}
+		// Rows a site of files cannot have; none are left by MakeFilesSite.
+		if err := dropAppRows(ctx, r, name); err != nil {
+			return err
+		}
+		if err := r.siteApps.Create(ctx, &siteAppRow{SiteName: name, HealthPath: app.HealthPath,
+			HealthTimeoutSeconds: app.HealthTimeoutSeconds, Preset: app.Preset, UpdatedAt: s.now(), CreatedAt: s.now()}); err != nil {
+			return err
+		}
+		var err error
+		site, err = siteIn(ctx, r, name)
+		return err
+	})
+	return site, err
+}
+
+// MakeFilesSite turns a site that runs as an app into a site of files
+// (#216). Only the kind changes: RevertFilesSite undoes it while the app's
+// rows are still there, DropAppRows removes them once the change is done.
+// ErrConflict when it is a site of files already.
+func (s *Store) MakeFilesSite(ctx context.Context, name string) (Site, error) {
+	return s.setSiteKind(ctx, name, SiteKindApp, "")
+}
+
+// RevertFilesSite turns a site back into an app after MakeFilesSite, when
+// the rest of the change failed.
+func (s *Store) RevertFilesSite(ctx context.Context, name string) (Site, error) {
+	return s.setSiteKind(ctx, name, "", SiteKindApp)
+}
+
+func (s *Store) setSiteKind(ctx context.Context, name, from, to string) (Site, error) {
+	var site Site
+	err := s.tx(ctx, func(r repos) error {
+		if _, err := r.sites.Update(ctx, name, func(row *siteRow) error {
+			if row.Kind != from {
+				return conflictf("the kind of the site changed meanwhile")
+			}
+			row.Kind = to
+			return nil
+		}); err != nil {
+			return missing(err, errSiteNotFound)
+		}
+		var err error
+		site, err = siteIn(ctx, r, name)
+		return err
+	})
+	return site, err
+}
+
+// DropAppRows removes the settings, port and variables and the rows of
+// the versions of a site that no longer runs as an app (their releases
+// stay). ErrConflict when it runs as an app.
+func (s *Store) DropAppRows(ctx context.Context, name string) error {
+	return s.tx(ctx, func(r repos) error {
+		row, err := r.sites.Get(ctx, name)
+		if err != nil {
+			return missing(err, errSiteNotFound)
+		}
+		if row.Kind == SiteKindApp {
+			return conflictf("the site runs as an app")
+		}
+		return dropAppRows(ctx, r, name)
+	})
+}
+
+// dropAppRows removes what a site keeps while it runs as an app.
+func dropAppRows(ctx context.Context, r repos, name string) error {
+	if _, err := r.siteApps.DeleteWhere(ctx, ablage.Eq("site_name", name)); err != nil {
+		return err
+	}
+	if _, err := r.appEnvs.DeleteWhere(ctx, ablage.Eq("site_name", name)); err != nil {
+		return err
+	}
+	_, err := r.appVersions.DeleteWhere(ctx, ablage.Eq("site_name", name))
+	return err
+}
+
 // ImportStateFile moves the sites of the former JSON state file into the
 // database, once: only if the database has no sites yet. The file is renamed
 // to <file>.imported afterwards. Imported sites belong to the first admin, or

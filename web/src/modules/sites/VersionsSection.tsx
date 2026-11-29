@@ -7,6 +7,7 @@ import { useSession } from '../../shared/session/index.ts'
 import { Section, StatusBadge } from '../../shared/ui/index.ts'
 import { makeLive } from './api.ts'
 import { formatReleaseDate, isApp, releasePhrase, releaseTimestamp, siteVersions, versionState } from './releases.ts'
+import { isOtherKind, otherKindNote } from './siteKind.ts'
 import type { Site } from './types.ts'
 
 type VersionsSectionProps = {
@@ -26,6 +27,10 @@ function NoPreviewAddresses() {
   ) : (
     <p className="muted">To open a version before it goes live, an administrator has to set a domain for previews.</p>
   )
+}
+
+function otherKindState(version: { kind?: 'static' | 'app' }) {
+  return { text: version.kind === 'app' ? 'App' : 'Files', tone: 'neutral' as const }
 }
 
 export function VersionsSection({ site }: VersionsSectionProps) {
@@ -68,7 +73,8 @@ export function VersionsSection({ site }: VersionsSectionProps) {
           <ul className="version-list" aria-label="Versions">
             {versions.map((version) => {
               const label = formatReleaseDate(version.id)
-              const state = versionState(version)
+              const other = isOtherKind(site, version)
+              const state = other && !version.live ? otherKindState(version) : versionState(version)
               return (
                 <li key={version.id} className="version-row" data-live={version.live ? '' : undefined}>
                   <div className="version-main">
@@ -77,7 +83,8 @@ export function VersionsSection({ site }: VersionsSectionProps) {
                     {!version.live && version.app?.state === 'failed' && version.app.message ? (
                       <span className="muted">{version.app.message}</span>
                     ) : null}
-                    {version.app?.image_gone ? (
+                    {other ? <span className="muted">{otherKindNote(site, version.live)}</span> : null}
+                    {!other && version.app?.image_gone ? (
                       <span className="muted">Removed to make room for newer versions. Build it again to make it live.</span>
                     ) : null}
                     {version.restored_from ? (
@@ -91,7 +98,7 @@ export function VersionsSection({ site }: VersionsSectionProps) {
                         <span className="visually-hidden"> of the version from {label} (opens in a new tab)</span>
                       </a>
                     ) : null}
-                    {version.live || version.app?.image_gone ? null : (
+                    {version.live || version.app?.image_gone || other ? null : (
                       <Button pendingAnnouncement="Switching version" onClick={() => switchTo(version.id)}>
                         Make live<span className="visually-hidden"> (version from {label})</span>
                       </Button>

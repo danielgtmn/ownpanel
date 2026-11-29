@@ -249,6 +249,23 @@ func (m *Manager) AddApp(site, id, tag string) error {
 	return nil
 }
 
+// IsApp reports whether a release is a version of an app (AddApp): it
+// holds AppMarker and nothing else. Uploads like that are refused, so a
+// release of files never passes for one (#216).
+func (m *Manager) IsApp(site, id string) bool {
+	return m.HasRelease(site, id) && onlyAppMarker(m.ReleaseDir(site, id))
+}
+
+func onlyAppMarker(dir string) bool {
+	f, err := os.Open(dir)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	entries, _ := f.ReadDir(2)
+	return len(entries) == 1 && entries[0].Name() == AppMarker && entries[0].Type().IsRegular()
+}
+
 // RemoveRelease removes one release that is not live.
 func (m *Manager) RemoveRelease(site, id string) error {
 	if !m.HasRelease(site, id) {
@@ -419,6 +436,10 @@ func (m *Manager) add(ctx context.Context, site string, archive io.Reader, o add
 	if err != nil {
 		return "", err
 	}
+	if onlyAppMarker(tmp) {
+		// It would pass for a version of an app (IsApp).
+		return "", badArchive("the archive holds nothing but a file named %s", AppMarker)
+	}
 	if !live {
 		// The marker exists before the release does, so a release is never
 		// seen without it.
@@ -521,6 +542,30 @@ func (m *Manager) ClearCurrent(site, id string) error {
 	}
 	if err := os.Remove(m.Root(site)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
+	}
+	return nil
+}
+
+// RestoreMarkers gives a release that is not live back the markers
+// making it live removed (activate): pending and its tag ("" for none).
+// For a change that made it live and was undone.
+func (m *Manager) RestoreMarkers(site, id string, pending bool, tag string) error {
+	if !m.HasRelease(site, id) {
+		return fmt.Errorf("%w: %q", ErrNoRelease, id)
+	}
+	if id == m.Current(site) {
+		return fmt.Errorf("release %s is live", id)
+	}
+	if tag != "" && !ValidTag(tag) {
+		return fmt.Errorf("%q is not a valid tag", tag)
+	}
+	if pending {
+		if err := m.markPending(site, id); err != nil {
+			return err
+		}
+	}
+	if tag != "" {
+		return m.markTag(site, id, tag)
 	}
 	return nil
 }
