@@ -142,6 +142,18 @@ func TestPointMailHost(t *testing.T) {
 		t.Fatalf("activity %+v", acts)
 	}
 
+	// A CNAME at the name: PointMailHost would refuse, so nothing is offered and the detail says why.
+	if _, err := svc.UpdateSettings(ctx, admin, SettingsUpdate{MailHost: strp("smtp.root.org")}); err != nil {
+		t.Fatal(err)
+	}
+	w.rootDNS.put("root.org", "smtp", "CNAME", "mail.other.example.")
+	h, _ = svc.MailHealth(ctx, admin)
+	if c := healthCheck(t, h, HealthMailHostDNS); c.State != HealthError || c.CanApply || !strings.Contains(c.Detail, "CNAME") {
+		t.Fatalf("cname %+v", c)
+	}
+	_, err = svc.PointMailHost(ctx, admin)
+	wantKind(t, err, Conflict)
+
 	// A mail host outside the admin's zones: nothing to offer.
 	if _, err := svc.UpdateSettings(ctx, admin, SettingsUpdate{MailHost: strp("mail.elsewhere.net")}); err != nil {
 		t.Fatal(err)

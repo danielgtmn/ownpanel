@@ -245,10 +245,36 @@ func (s *Service) healthMailHostDNS(ctx context.Context, a Actor, host string) M
 	default:
 		c.Detail = "The address of " + host + " could not be looked up; try again in a moment."
 	}
-	if c.State == HealthError {
-		c.CanApply = s.canWriteMailHostZone(lctx, a, host)
+	if c.State == HealthError && s.canWriteMailHostZone(lctx, a, host) {
+		// PointMailHost refuses a name with a CNAME record; say so instead of offering it.
+		if s.mailHostHasCNAME(lctx, a, host) {
+			c.Detail += " " + host + " has a CNAME record, so its address records can't be added here; remove the CNAME at your DNS provider first."
+		} else {
+			c.CanApply = true
+		}
 	}
 	return c
+}
+
+// mailHostHasCNAME: the zone of the mail host (in the actor's own DNS
+// connection) has a CNAME record at its name. A zone that can't be read
+// counts as having none; PointMailHost reports the problem.
+func (s *Service) mailHostHasCNAME(ctx context.Context, a Actor, host string) bool {
+	m, _, err := s.mailZone(ctx, a, host)
+	if err != nil || m.conn.ID == "" {
+		return false
+	}
+	p, _, err := s.provider(m.conn)
+	if err != nil {
+		return false
+	}
+	sets, err := p.RecordSets(ctx, m.zone.Name)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(sets, func(rs dns.RecordSet) bool {
+		return strings.EqualFold(rs.Name, m.name) && strings.EqualFold(rs.Type, "CNAME")
+	})
 }
 
 // canWriteMailHostZone: one of the admin's own DNS connections holds the
