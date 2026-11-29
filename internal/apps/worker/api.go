@@ -358,13 +358,30 @@ func (w *Worker) freeSlotLocked() int {
 	return -1
 }
 
+// freePortLocked hands out ports in turn, starting after the one handed out
+// last, so a port that was just freed goes to another version only once
+// all others were used: a web server config that still names the old
+// version's port (until the panel catches up) does not reach another app.
 func (w *Worker) freePortLocked() int {
 	used := map[int]bool{}
 	for _, v := range w.versions {
 		used[v.hostPort] = true
 	}
-	for p := w.cfg.FirstPort; p <= w.cfg.LastPort; p++ {
+	n := w.cfg.LastPort - w.cfg.FirstPort + 1
+	if w.lastPort == 0 {
+		// After a restart: go on after the highest port in use.
+		for p := range used {
+			w.lastPort = max(w.lastPort, p)
+		}
+	}
+	start := w.lastPort + 1
+	if start < w.cfg.FirstPort || start > w.cfg.LastPort {
+		start = w.cfg.FirstPort
+	}
+	for i := range n {
+		p := w.cfg.FirstPort + (start-w.cfg.FirstPort+i)%n
 		if !used[p] {
+			w.lastPort = p
 			return p
 		}
 	}

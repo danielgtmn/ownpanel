@@ -33,6 +33,8 @@ type fakeRunner struct {
 	down      bool
 	nextPort  int
 	calls     []string
+	// failRun makes Run fail while the rest answers.
+	failRun bool
 	// onLoad runs after an image was kept, before LoadImage answers.
 	onLoad func(app, version string)
 }
@@ -107,7 +109,7 @@ func (f *fakeRunner) LoadImage(_ context.Context, app, version string, r io.Read
 func (f *fakeRunner) Run(_ context.Context, app, version string, spec apps.Spec) (apps.Instance, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.down {
+	if f.down || f.failRun {
 		return apps.Instance{}, errDown
 	}
 	f.call("run " + app + "/" + version)
@@ -795,5 +797,36 @@ func TestFirstSwitchWebServerRefuses(t *testing.T) {
 	// It can be tried again.
 	if _, err := svc.MakeLive(ctx, admin, "acme", v1); err != nil || svc.deploys.Current("acme") != v1 {
 		t.Fatalf("again: %v", err)
+	}
+}
+
+// M3: the app service lost the live version and cannot run it again: its
+// old address may belong to another app by now, so the web server stops
+// sending visitors there until it runs again.
+func TestLostLiveVersionThatCannotRun(t *testing.T) {
+	svc, runner, web := appSiteService(t)
+	ctx := context.Background()
+	v1, _ := buildApp(t, svc, true)
+	row, _ := svc.store.AppVersion(ctx, "acme", v1)
+	runner.mu.Lock()
+	delete(runner.instances, "acme/"+v1)
+	runner.failRun = true
+	runner.mu.Unlock()
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cfg := appConfig(web)
+	if strings.Contains(cfg, row.Upstream) || !strings.Contains(cfg, "not running") {
+		t.Fatalf("the web server still sends visitors to %s", row.Upstream)
+	}
+	runner.mu.Lock()
+	runner.failRun = false
+	runner.mu.Unlock()
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	row, _ = svc.store.AppVersion(ctx, "acme", v1)
+	if row.Upstream == "" || !strings.Contains(appConfig(web), `"dial":"`+row.Upstream+`"`) {
+		t.Fatal("not served again once it runs")
 	}
 }

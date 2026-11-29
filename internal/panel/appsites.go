@@ -1134,6 +1134,13 @@ func (s *Service) reconcileApp(ctx context.Context, r AppRunner, site string, se
 			}
 			in, known = started, true
 		}
+		if ok && !known && row.Upstream != "" {
+			// The address it had may belong to another app by now: the
+			// web server says the site does not run until it runs again.
+			if _, err := s.store.UpdateAppVersion(ctx, site, cur, func(v *store.AppVersion) { v.Upstream = "" }); err == nil {
+				changed = true
+			}
+		}
 		if ok && known {
 			up := in.Upstream
 			if !caddy.ValidAppUpstream(up) {
