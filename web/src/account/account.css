@@ -387,3 +387,66 @@
 .filter-indent {
   padding-inline-start: 1.75rem;
 }
+
+/* Sharing a calendar or address book (CollectionShareDialog). */
+.share-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.share-row,
+.share-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(10rem, auto) auto;
+  align-items: start;
+  gap: 0.5rem;
+}
+
+.share-row {
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.share-person {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+  padding-top: 0.375rem;
+}
+
+.share-person-name {
+  overflow-wrap: anywhere;
+}
+
+.share-inactive {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  font-size: 0.8125rem;
+}
+
+.share-add {
+  align-items: end;
+}
+
+.share-empty {
+  margin: 0;
+}
+
+@media (max-width: 600px) {
+  .share-row,
+  .share-add {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .share-person,
+  .share-add-address {
+    grid-column: 1 / -1;
+  }
+}
