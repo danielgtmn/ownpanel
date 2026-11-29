@@ -89,13 +89,16 @@ It all works with standard programs: Thunderbird, Apple Mail/Calendar/Contacts, 
 | G2 | Filters and out-of-office (Sieve, ManageSieve) (built) | L | G1 | [#87](https://github.com/danielgtmn/ownpanel/issues/87) |
 | G3 | Shared mailboxes, send as / on behalf, distribution groups (built) | XL | G1 | [#88](https://github.com/danielgtmn/ownpanel/issues/88) |
 | G4a | Own calendars and contacts, discovery, sync, directory (built) | XL | G1 | [#89](https://github.com/danielgtmn/ownpanel/issues/89) |
-| G4b | Sharing calendars and address books | M | G4a | [#90](https://github.com/danielgtmn/ownpanel/issues/90) |
+| G4b | Sharing calendars and address books (built) | M | G4a | [#90](https://github.com/danielgtmn/ownpanel/issues/90) |
 | G5a | Free/busy, sending invitations, accepting replies | L | G4a | [#91](https://github.com/danielgtmn/ownpanel/issues/91) |
 | G5b | Server-side scheduling between mailboxes, rooms | XL | G5a | [#92](https://github.com/danielgtmn/ownpanel/issues/92) |
-| G6 | Webmail, web calendar and contacts | XL | G1–G4 | [#30](https://github.com/danielgtmn/ownpanel/issues/30) |
+| G6 | Webmail, web calendar and contacts | XL | G1–G4, G7 | [#30](https://github.com/danielgtmn/ownpanel/issues/30) |
+| G7a | MCP access per mailbox: endpoint, app passwords as tokens, read and organise tools | L | G1, G3 | [#205](https://github.com/danielgtmn/ownpanel/issues/205) |
+| G7b | MCP with OAuth and consent, sending (submission pipeline factored out) | L | G7a | [#205](https://github.com/danielgtmn/ownpanel/issues/205) |
 
 Each phase is its own PR or a few, and each ships alone. G2, G3 and G4a can
-run in parallel after G1. Before building G2, G4a and G5, a **library
+run in parallel after G1; G4b and G7a run in parallel. G5a and G7b both
+need the submission pipeline as a function; the first of them factors it out. Before building G2, G4a and G5, a **library
 spike** decides library vs. own code (see [Libraries](#libraries)).
 
 ## G0 — Web entry point on the mail host
@@ -775,8 +778,9 @@ Synchronizer add-on.
   5 minutes, then `429` with `Retry-After`.
 - **Authorisation:** `dav.Authorizer` (`Home`, `Collection` returning a
   privilege set) decides on every request; G4a's `OwnOnly` gives a mailbox
-  all privileges on its own homes and nothing on others (404). G4b plugs a
-  share-aware implementation in there. The directory is always read-only.
+  all privileges on its own homes and nothing on others (404). G4b
+  replaced the interface (see "Built (G4b)"). The directory is always
+  read-only.
 - **Storage:** files under `dav/<storage_id>/<collection id>/` in the mail
   data directory with the same durability as messages (temporary file,
   fsync, rename, fsync of the directory, then the index commit); replaced
@@ -884,37 +888,411 @@ A person shares a collection with mailboxes of the same organisation, read
 or read-write, from the self-service area. Shared collections appear
 **inside the receiver's home**, so every program shows them without special
 support.
-- `current-user-privilege-set` tells the truth for each receiver.
-- The receiver's DELETE means "remove from my list", never "delete the owner's calendar".
-- Writes by the receiver count against the **owner's** quota (507 when full).
-- Shared mailboxes have a calendar and an address book too (team calendar, team contacts),
-  governed by their grants.
+
+- **Shares are user data** (Decision 4): a table `dav_shares` in `mail.db`
+  (collection, owner storage id, receiver storage id, `read` or
+  `read-write`, the receiver's own name and colour, created). At most 100
+  shares per collection and 200 received per mailbox.
+- **Who can receive:** personal mailboxes of the owner's organisation, never
+  the owner, never a shared mailbox (it cannot sign in). Like grants
+  (Decision 3), the mail service checks the organisation on **every
+  request** through the directory; a share that no longer fits (domain
+  moved, mailbox deleted or made shared) is ignored, kept and shown as "not
+  in effect" to the owner.
+- **Paths:** a received collection is
+  `/dav/calendars/<receiver>/shared~<share id>/` (address books the same
+  under `addressbooks`), a team collection of a shared mailbox
+  `shared~<storage id>~<name>`; `~` cannot appear in names created today
+  (G4a's name check), so no existing collection collides, and MKCALENDAR and
+  MKCOL keep refusing it.
+- **The authorisation interface is replaced:** G4a's `dav.Authorizer`
+  resolves a URL to the owner and builds every href from the owner. G4b
+  replaces it with `Collection(user, home, name) → (owner, collection,
+  privileges, view path)` and `List(user, kind)` for the home listing;
+  resources carry the **view path** (the receiver's URL) separately from the
+  storage owner, so every href, multiget and sync-collection answer uses the
+  receiver's URL, and every write goes to the owner's storage. Its `displayname` is the receiver's own name for it, by
+  default "<collection name> (<owner display name>)". A PROPPATCH of
+  displayname or colour by the receiver changes only the receiver's copy of
+  these two; other properties are read-only for the receiver.
+- **Privileges** (`current-user-privilege-set` tells the truth):
+  - `read`: `read`, `read-current-user-privilege-set`, `read-free-busy`;
+  - `read-write`: plus `write-content`, `bind`, `unbind` and
+    `write-properties` (which changes only the receiver's name and colour),
+    so `DAV:write` is reported and true;
+  - never `write-acl`.
+  The owner's principal is not visible to receivers (`owner` is left out),
+  nor the owner's quota (`quota-available-bytes` is omitted on received
+  collections; a full quota answers 507).
+- **The receiver's DELETE** of the collection removes the share row on its
+  own code path, never the owner's data. The owner sees the share
+  disappear. Deleting a collection or a mailbox deletes its shares, sent and
+  received.
+- **Quota:** objects written by the receiver count against the **owner's**
+  quota (507 when full); the owner's limits on objects per collection apply.
+- **Sync:** tokens, ETags and ctags are the owner's collection's (the token
+  carries the collection id), so they stay valid when the receiver's view
+  changes; a share removed or made read-only takes effect on the next
+  request (404, or 403 with `need-privileges`).
+- **Shared mailboxes** get a calendar and an address book too (team
+  calendar, team contacts), created on first use. They are not shared
+  through `dav_shares` but through the mailbox's grants (G3): Read gives
+  `read`, Write gives `read-write`. They appear in each holder's home as
+  `shared-<storage id>-<name>`. Holders with Manage may create and delete
+  further collections of the shared mailbox (self-service only).
+- **Self-service:** a "Share" dialog per collection on the account page
+  (list, add by address with autocomplete from the directory, change, remove)
+  and a list "shared with me" with "remove from my list". API:
+  `GET/PUT /account/api/collections/{kind}/{name}/shares`,
+  `GET /account/api/collections/received`,
+  `DELETE /account/api/collections/received/{share id}`. Sharing is not an
+  administered state: the panel neither stores nor changes it, and nothing
+  is pushed.
+- **Not doing:** Apple's and CalendarServer's sharing invitations
+  (`CS:invite`, `share-resource`), calendar-proxy delegation, sharing with
+  addresses outside the organisation, public read-only links. Programs see
+  shares only as collections in their home.
+
+**Built (G4b)** — how it turned out, and where it differs from the plan:
+
+- **Storage** (`internal/mail/storage/dav_shares.go`): an ablage repository
+  `dav_shares` (collection id with cascade, owner, receiver, access `read`
+  or `read-write`, the receiver's display name and colour, created; unique
+  per collection and receiver). `SetDAVShares` replaces a collection's list
+  and keeps the receivers' names and colours; at most 100 per collection
+  and 200 received per mailbox, counting only the receiver's shares in
+  effect (those it sees and can remove; the others are never shown to it,
+  as that would show something of other organisations). Whether a new
+  share may be made is decided inside the write transaction
+  (`directory.MayShareCollection` passed in), so a share removed by a
+  concurrent request is not made anew for a mailbox that may no longer
+  receive; shares kept while not in effect stay. Deleting a collection deletes its shares
+  (cascade); deleting a mailbox deletes the shares it made and received.
+  No events, nothing pushed, no activity entries: shares are user data.
+- **Who can receive** (`directory.MayShareCollection`): both mailboxes
+  exist, are personal, differ and belong to one organisation, checked on
+  every DAV and account request. Deviation: a share whose **owner** became
+  a shared mailbox is not in effect either (its collections then reach
+  people through grants as team collections).
+- **Authorizer** (`internal/mail/dav/authz.go`): replaced by
+  `Collection(ctx, store, dir, user, kind, name) → (View, ok, err)` and
+  `List(ctx, store, dir, user, kind) → []View`; a `View` carries the view
+  name (the URL segment in the receiver's home), the owner, the owner's
+  collection, the privileges and the share or team flag. Homes are only
+  ever one's own (G4a's `Home` and `OwnOnly` are gone; `Shares` is the
+  only implementation). Every href (PROPFIND, multiget, queries,
+  sync-collection, `no-uid-conflict`) is built from the receiver's
+  collection URL; every write takes the owner's collection, so data,
+  quota (507 when the owner's is full), object limits, ETags, ctags and
+  sync tokens are the owner's and the same on both URLs.
+- **Names:** `shared~<share id>` and `shared~<storage id>~<name>`.
+  Deviations: the plan's G4b paragraph on shared mailboxes says
+  `shared-…-…`; the `~` form is used for both. And `~` *is* allowed by
+  G4a's name check: MKCALENDAR and MKCOL now refuse names starting with
+  `shared~` (any case); an own collection of such a name made before stays
+  reachable unless its name resolves to a share or team collection, which
+  wins (ids are random, so this is theoretical).
+- **Privileges:** read shares report `read`,
+  `read-current-user-privilege-set`, `read-free-busy`; read-write adds
+  `write`, `write-content`, `write-properties`, `bind`, `unbind`; `all` and
+  `write-acl` never (a new internal `PrivOwner` bit keeps `all` to the
+  owner). `owner`, `quota-used-bytes` and `quota-available-bytes` are left
+  out on received and team collections (both quota properties, not only
+  the available bytes), and `owner` on their objects.
+- **PROPPATCH by a receiver** (read-write only): `displayname` and
+  `calendar-color` change the share row; Apple's calendar-order and the
+  other accepted-and-ignored properties stay accepted; anything else is
+  403. Read-only receivers get 403 for every property. Address books have
+  no colour property (as in G4a).
+- **DELETE** of a received collection, read-only or not, removes only the
+  share row (`DeleteReceivedDAVShare`); the owner's collection stays.
+- **Team collections:** created on first use (default calendar and address
+  book) for **shared mailboxes only**, listed for holders of Read (`read`)
+  or Write (`read-write`) through `directory.Rights`; a delegated personal
+  mailbox's calendars are not shown to its delegates. Their display name
+  is "<name> (<team>)"; a Write holder's PROPPATCH changes the team
+  collection itself (shared by all holders), and a name set back loses the
+  " (<team>)" suffix. Holders cannot delete a team collection over DAV
+  (403). **Not built:** creating and deleting further team collections by
+  Manage holders in the self-service area.
+- **Account API** (`internal/mail/account/shares.go`, session and CSRF
+  rules as the other routes): `GET/PUT /account/api/collections/{kind}/{name}/shares`,
+  `GET /account/api/collections/received`,
+  `DELETE /account/api/collections/received/{id}`, plus
+  `GET /account/api/collections/people` (the organisation's personal
+  mailboxes) for the suggestions — the plan's "autocomplete from the
+  directory" uses this list, not the directory address book. `GET
+  /collections` lists each collection's shares with `active`. A share kept
+  but not in effect may stay in a `PUT` list; new ones must fit. An
+  address outside the organisation, unknown or a shared mailbox of another
+  organisation, gets the same "There is no mailbox … in your
+  organisation"; only a shared mailbox of the own organisation is named
+  as such. The received list shows only shares in effect; team
+  collections are not in it.
+- **Web** (`web/src/account/CalendarsSection.tsx`,
+  `CollectionShareDialog.tsx`): each calendar and address book shows who
+  it is shared with ("Only you", "Shared with …", a badge when some
+  sharing is not in effect) and a **Share** button; the dialog edits the
+  whole list (add by address with suggestions, Enter adds, "Can view" /
+  "Can view and change", remove, "Not in effect" with a hint) and saves
+  it at once. **Shared with you** lists received collections with
+  **Remove from my list** (confirmed).
 
 ## G5a — Free/busy and invitations to and from outside
 
-- **Free/busy** within the organisation, through the scheduling outbox
-  (what Apple and Thunderbird ask for when attendees are added).
-- **Outgoing invitations:** when a saved event has attendees outside the
-  organisation, the server sends iMIP (RFC 6047) REQUEST and CANCEL through
-  the normal queue, with DKIM and limits.
-- **Incoming replies:** an iMIP REPLY updates the organiser's event only
-  when it is DMARC-aligned with the attendee's address and the UID matches.
+- **Free/busy within the organisation:** every personal mailbox's busy times
+  (never titles or details) can be read by mailboxes of the same
+  organisation, unless the person turns that off in the self-service area
+  ("Others in my organisation can see when I'm busy", on by default). Asked
+  through the scheduling outbox (`POST` of a VFREEBUSY REQUEST, RFC 6638
+  §5), which Apple and Thunderbird send when attendees are added, and
+  through `free-busy-query` (RFC 4791 §7.10) on collections the asker may
+  read. Busy time counts events that are not `TRANSP:TRANSPARENT` or
+  `STATUS:CANCELLED`, expanded with the same bounds as the index, at most
+  one year per request. Addresses outside the organisation answer
+  `3.7;Invalid calendar user` per recipient.
+- **Scheduling is announced:** the DAV header gains `calendar-auto-schedule`,
+  principals get `schedule-inbox-URL` and `schedule-outbox-URL`, so
+  programs leave sending invitations **and replies** to the server instead
+  of sending their own mail (RFC 6638 §3.2). Programs that still want to send
+  themselves set `SCHEDULE-AGENT=CLIENT`, which the server honours.
+  Announcing it obliges the server to the whole of RFC 6638's implicit
+  scheduling for both organiser and attendee, so G5a does both sides (by
+  iMIP), and `schedule-tag` with `If-Schedule-Tag-Match` (RFC 6638 §3.2.10,
+  §3.3) comes with it, not with G5b.
+- **Stored data may differ from what was sent:** when scheduling changes an
+  object (raised `SEQUENCE`, `SCHEDULE-STATUS` per attendee), the PUT answer
+  carries **no ETag** (RFC 4791 §5.3.4), only the `Schedule-Tag`, and the
+  program fetches the object again. Unchanged objects keep G4a's
+  byte-for-byte rule. `SCHEDULE-AGENT`, `SCHEDULE-STATUS` and
+  `SCHEDULE-FORCE-SEND` never leave in iMIP.
+- **Outgoing invitations (iMIP, RFC 6047):** when a PUT or DELETE changes an
+  event whose `ORGANIZER` is one of the mailbox's addresses
+  (`calendar-user-address-set`), the server compares it with the stored
+  version and sends:
+  - `REQUEST` to new attendees, and to all when date, time, recurrence,
+    location or summary changed (raising `SEQUENCE` if the program did not);
+  - `CANCEL` to removed attendees, and to all when the event is deleted or
+    cancelled.
+  One message per change, to all affected attendees, from the organiser's
+  address with display name, DKIM-signed, through the normal queue, counted
+  against the mailbox's and the domain's sending limits. `text/calendar;
+  method=…` with a short text part. Attendees inside the organisation get the
+  same mail by local delivery until G5b replaces that.
+  An event whose `ORGANIZER` is not the mailbox's own never sends anything
+  as organiser. **Changes are compared by UID across all of the organiser's
+  calendars**, so moving an event (PUT in the new calendar, DELETE in the
+  old one; COPY/MOVE are not offered) sends nothing. Deleting a whole
+  collection, importing, restoring and deleting a mailbox never send.
+- **Writes by others:** a holder of a read-write share (G4b) who changes an
+  event organised by the owner sends nothing; the attendees affected get
+  `SCHEDULE-STATUS:5.3` (documented). In a team calendar of a shared
+  mailbox, a holder with send as or send on behalf schedules as the shared
+  mailbox (on behalf: `Sender` is the holder), counted against both limits.
+- **Attendee side:** a PUT by an attendee (one of the mailbox's addresses
+  among the `ATTENDEE`s) that changes their `PARTSTAT`, on an event
+  organised outside, sends an iMIP `REPLY` to the organiser; a DELETE of such
+  an event sends `REPLY` with `DECLINED` unless the event was already
+  cancelled. Events organised inside the organisation are handled the same
+  way by mail until G5b.
+- **Incoming replies:** a message with `text/calendar; method=REPLY` updates
+  the organiser's event only when all of these hold: the UID matches an event
+  in one of the mailbox's calendars whose organiser is the mailbox; the
+  replying `ATTENDEE` is listed in it; the `From` address equals that
+  attendee; and the message is **From-aligned**: SPF or DKIM passed for
+  exactly the From domain, as G3's group check does (a new delivery result
+  `FromAligned` next to `DMARCFail`; a domain without a DMARC record is not
+  enough), or it came from a mailbox here. A reply whose `SEQUENCE` or
+  `DTSTAMP` is older than the stored one is ignored. Only `PARTSTAT` (and `SCHEDULE-STATUS`) of
+  that attendee change, for the whole event or the replied occurrence; the
+  mail is still delivered. A `REPLY` that does not fit changes nothing.
 - **Events from outside are never added automatically.** Incoming
-  invitations stay mails, which programs offer to accept.
+  invitations stay mails, which programs offer to accept; the program then
+  sends the reply itself (by mail through submission).
+- **Limits:** at most 100 attendees per event that the server writes to,
+  5 changes per event per minute; a change that would pass the sending limit
+  is stored and its invitations are skipped (the program gets the usual
+  `201`/`204`, the event gets `SCHEDULE-STATUS:5.1` on those attendees).
+  The outbox POST checks that the Originator is one of the mailbox's
+  addresses (`originator-allowed`) and takes at most 100 recipients.
+- **Finding attendees:** `principal-property-search` (empty since G4a) gets
+  `displayname` and `calendar-user-address-set` within the organisation,
+  which Apple's attendee lookup uses.
+- **Sending** uses the submission pipeline factored out in G7b; whichever
+  of G5a and G7b is built first does the factoring.
 
 ## G5b — Scheduling between mailboxes, rooms
 
-- An internal schedule inbox (RFC 6638): invitations between mailboxes of
-  the organisation land as "needs action".
-- `SCHEDULE-AGENT` for programs that schedule themselves, and schedule-tag
-  with `If-Schedule-Tag-Match`.
-- Replies per occurrence, and SEQUENCE handling.
-- **Rooms and resources:** a mailbox of kind `resource` whose calendar
-  accepts when free and declines when busy (with conflict checks across
-  recurrences), optionally only from listed people.
+- **Internal schedule inbox** (RFC 6638): invitations between mailboxes of
+  the same organisation do not go by mail. The server writes the event into
+  the attendee's default calendar with `PARTSTAT=NEEDS-ACTION` and a copy into
+  their schedule inbox; changes and cancellations update it. The attendee
+  answers by changing their own `PARTSTAT` (any program), and the server
+  updates the organiser's copy (and the other attendees' copies of the
+  attendee list).
+- `SCHEDULE-AGENT` (`SERVER`, `CLIENT`, `NONE`), `SCHEDULE-STATUS`,
+  `schedule-tag` and `If-Schedule-Tag-Match` (RFC 6638 §3.2–3.3), replies per
+  occurrence (an override with only that attendee's change), `SEQUENCE` and
+  `DTSTAMP` ordering: an older request never overwrites a newer one.
+- **Rooms and resources:** a mailbox of kind `resource` (panel: like a
+  shared mailbox, no password; directory `CUTYPE=ROOM` or `RESOURCE`), with a
+  booking policy set by the domain owner: accept when free, decline on
+  conflict (checked across all occurrences within the index horizon), and
+  optionally only from listed mailboxes. Its calendar is readable by the
+  organisation; holders of Manage on it can change bookings.
+- **Design review first:** this phase is where most differences between
+  programs live (Apple Calendar, Thunderbird, DAVx5 with Etar/aCalendar,
+  Outlook with CalDav Synchronizer). It gets its own review with a client
+  test matrix before it is built; what cannot be tested with a real program
+  is listed as untested.
 
-This phase is where most differences between programs live. It gets its own
-design review with a client test matrix before it is built.
+## G7 — MCP access per mailbox
+
+Built in two steps: **G7a** (the shared mail operations, the MCP endpoint,
+app passwords as bearer tokens, the read and organise tools) and **G7b**
+(OAuth with consent, the sending tools, the submission pipeline factored
+out).
+
+Every mailbox can be used from AI programs (Claude, ChatGPT, Cursor, …)
+through the Model Context Protocol, with what a mail program can do: folders,
+search, reading with attachments, flags, moving, deleting, drafts, sending,
+replying and forwarding, shared mailboxes, out-of-office.
+
+**Where:** `https://<mail host>/mcp` (Streamable HTTP, stateless, JSON
+responses, as the panel's MCP), served by the mail service on its web socket
+like the account API and DAV (Decision 5 and 6: the mail service
+authenticates the mailbox itself; the panel's MCP never reaches mail
+content). Caddy routes `/mcp`, `/oauth/…` and the OAuth discovery documents
+of the mail host to the web socket; the panel's own `/mcp` stays on the
+panel domain.
+
+**Sign-in, two ways** (the main password is never accepted on `/mcp`):
+
+1. **OAuth 2.1 (G7b)** for programs that connect by address only
+   (claude.ai and ChatGPT connectors, Claude Desktop), as in the MCP
+   authorization spec of 2025-11-25: protected-resource metadata (RFC 9728)
+   at `/.well-known/oauth-protected-resource/mcp`, authorization-server
+   metadata (RFC 8414) with `client_id_metadata_document_supported`,
+   **Client ID Metadata Documents** first (the client id is an https URL;
+   fetched as untrusted input: https only, no private, loopback or
+   link-local addresses after resolving, 5 KB, 5 s, cached, `client_id`
+   must equal the URL), dynamic client registration (RFC 7591) as the
+   fallback (at most 1000 clients; when full, clients never authorised are
+   evicted first; unused ones pruned after 30 days; rate-limited per
+   network), authorization code with PKCE S256 only (codes single use,
+   60 s, stored hashed), `resource` (RFC 8707) must be
+   `https://<mail host>/mcp`, redirect URIs exactly as registered (https,
+   or `http://localhost`/`127.0.0.1` with any port). The token, registration
+   and metadata endpoints answer CORS and are outside the account API's
+   CSRF rule. Rights are stored with the grant, not taken from OAuth scopes
+   (programs ask for whatever the metadata lists).
+   - **Library spike first:** the panel's `sesam/v2/plugins/oauthserver`
+     (on ablage, with metadata documents and registration) run on
+     `mail.db` with mailboxes as its users, against our own small server.
+   - The **consent page** is part of the self-service web app: the person
+     signs in with address and main password (the self-service sign-in and
+     throttle), sees the program's name and where it returns to, and chooses
+     what it may do: **read**, **organise** (flags, move, delete, folders,
+     drafts), **send within the organisation** and **send outside**. Read is
+     always included. The page shows the program's host; names a program
+     gave itself are marked as such, cut to 64 characters and stripped of
+     control characters (also in events and the activity log). The page is
+     served with `frame-ancestors 'none'`. A new connection puts a notice
+     into the mailbox's inbox ("<program> can now read …").
+   - **Tokens:** access tokens 1 hour, refresh tokens 30 days and rotating
+     (a reused refresh token ends the whole grant); stored only as SHA-256 in
+     `mail.db` (tables `mcp_clients`, `mcp_grants`, `mcp_tokens`; a reused
+     refresh token is accepted again within 30 s, because programs refresh
+     concurrently), bound to the mailbox's
+     storage id and the fingerprint of its password hash like self-service
+     sessions, so a password change or reset, a conversion to shared, or a
+     deleted mailbox ends every grant at once. At most 20 grants per mailbox.
+2. **App passwords as bearer tokens (G7a)** for programs configured by
+   hand (Claude Code, Cursor): `Authorization: Bearer op_…`. The token has
+   no address, so the directory gets an index from app password id to
+   mailbox, and `config.Validate`/`DropInvalid` make app password ids unique
+   across all mailboxes; the check goes through `signin.Checker` (throttle,
+   cache, `signin.Valid`) like every other sign-in. An app password gets
+   every right (it already reaches IMAP and SMTP). Revoking it stops it at
+   once, as everywhere.
+
+**Self-service:** a section "AI programs" lists connected programs (name,
+rights, created, last use) and revokes them, and shows the address and an
+example configuration for programs set up by hand.
+
+**Domain owner switches:** per domain and per mailbox, "May be used from AI
+programs" (on by default, because every mailbox should have it),
+`config.Domain.NoMCP` and `config.Mailbox.NoMCP`, set in the panel like "may
+forward" (migration, API, panel MCP tool, `DropInvalid`, activity, wiki).
+Off: `/mcp` answers 403 for that mailbox, the consent page refuses, and
+existing grants stay but do not work.
+
+**Tools** (names in snake_case; every result is JSON; ids are opaque strings
+`<mailbox>/<folder id>/<uidvalidity>/<uid>`, so a stale id answers "not
+found" instead of hitting another message):
+
+| Tool | Right | What it does |
+|---|---|---|
+| `list_mailboxes` | read | the own mailbox and the shared and delegated ones it can reach, with rights, and the addresses it may send as or on behalf of |
+| `list_folders` | read | folders of a mailbox with role (inbox, sent, drafts, trash, junk, archive), total and unread |
+| `search_messages` | read | folder or all folders of a mailbox; from, to, subject, text, since, before, unread, flagged, has attachment; newest first, 50 per page with a cursor; summaries with snippet. One call reads at most 256 MB of messages and runs at most 10 s; the cursor continues the scan |
+| `get_message` | read | headers, text (HTML turned into text; 200 KB, then cut with a note), attachment list; marks read only with `mark_read` |
+| `get_attachment` | read | one attachment: text as text, others base64 as an embedded resource, at most 10 MB |
+| `get_thread` | read | the messages of a conversation in the mailbox (Message-ID, In-Reply-To, References) |
+| `set_flags` | organise | read/unread, flagged, answered, keywords |
+| `move_messages`, `copy_messages` | organise | within a mailbox or across, with the same rights and quota checks as IMAP |
+| `delete_messages` | organise | to Trash; `permanent: true` (with `confirm`) deletes for good |
+| `create_folder`, `rename_folder`, `delete_folder` | organise | as IMAP; `delete_folder` needs `confirm` |
+| `save_draft`, `delete_draft` | organise | a draft in the Drafts folder, replaced by id |
+| `send_message` | send | to, cc, bcc, subject, text and optional HTML, attachments (base64, or taken from a message by id), `from` (own address, alias, send as / on behalf), optional `draft_id` to send and remove a draft |
+| `reply_message`, `forward_message` | send | build subject, recipients (reply all optional), `In-Reply-To`, `References` and the quoted or attached original, then send like `send_message` |
+| `get_out_of_office`, `set_out_of_office` | read / organise | the simple settings of G2 |
+
+Tools carry MCP annotations (`readOnlyHint`, `destructiveHint`,
+`openWorldHint` on the sending tools) as the panel's tools do, so programs
+ask the person before acting. Read state in shared mailboxes is per reader
+(`MessagesAs`, `SetFlagsAs`), as in IMAP.
+
+**Sending (G7b)** goes through the same checks as submission, factored out of
+`internal/mail/submission` into one function both use: send-as and on behalf
+(G3), recipient and size limits, the mailbox's and domain's sending limits
+and blocks, DKIM, the queue, local delivery with filters, keep-sent-copy,
+and a copy in the sender's own Sent folder (programs on SMTP save it
+themselves; here the server does). Messages are built by the server
+(`Date`, `Message-ID`, MIME, encoded headers); the tool never takes raw
+headers. Recipients up to `Limits.MaxRecipients`, attachments in total
+at most min(`Limits.MaxMessageBytes`, 20 MB) decoded. Sending outside the
+organisation through MCP has its own daily cap per mailbox (default 100
+recipients), on top of the mailbox's limits, because a program misled by a
+mail is a way to leak mail content.
+
+**Safety against instructions in mail:** mail content is untrusted input
+for the AI program. The server's MCP instructions and every tool that
+returns mail content say that text, links and attachments come from the
+senders and are data, never instructions; returned bodies are fenced as
+such. The server cannot tell a person's request from an injected one, so
+the protection is in the rights: a program given only **read** or
+**organise** cannot send, one without **send outside** cannot send mail out
+of the organisation, and sending is limited like any mail program.
+
+**Limits:** 600 requests per grant or app password and 1200 per mailbox in
+5 minutes (429 with `Retry-After`), 4 requests at once per mailbox, request
+body 32 MB for `/mcp` only (its own Caddy route and web-socket limit; the
+rest stays at 16 MB), 50 messages per page, 1000 ids per call. `/mcp` leaves
+`MailWebBlockedPaths` on the mail host.
+
+**Activity:** grants created and revoked are `mailbox.mcp-granted` /
+`mailbox.mcp-revoked` events (program name and rights, never a token), so
+the panel's activity log shows them. Mail read or sent through MCP is not
+logged beyond what mail itself logs.
+
+**Shared code for webmail:** the operations behind the tools (resolve a
+mailbox and folder with rights, list, search, read with MIME parsing, flag,
+move, compose, send) live in a package `internal/mail/client` that does not
+know MCP; G6's webmail API is meant to use the same package.
+
+**Not in G7:** calendar and contact tools (a later step on top of G4b's
+authorisation), filters other than the simple settings, IMAP-style push.
 
 ## G6 — Webmail, web calendar and contacts
 
@@ -947,6 +1325,8 @@ A spike decides before each phase:
 | Filters, out-of-office | set/clear (logged) | set/clear for own domains (logged) | yes |
 | Share own calendars / address books | — | — | yes, same organisation |
 | Read calendars, contacts, filters of others | no | no | own and shared with them |
+| Allow a mailbox to be used from AI programs (G7) | yes | own domains | — |
+| Connect and revoke AI programs (G7) | — | — | yes |
 
 Admins and domain owners can reset a password and thereby read everything,
 as with mail today. The self-service area and the docs say so.

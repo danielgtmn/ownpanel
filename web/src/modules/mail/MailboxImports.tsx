@@ -192,7 +192,6 @@ export function MailboxImports({
       if (!yes) return
     }
     if ((await wentThrough(stopImport.mutateAsync(job.id))) && !isFinished(job)) toast.success('The import was cancelled.')
-    await imports.refetch()
   }
 
   async function resume(password: string) {
@@ -200,7 +199,6 @@ export function MailboxImports({
     await resumeImport.mutateAsync({ id: continuing.id, password })
     toast.success('The import goes on where it stopped.')
     setContinuing(null)
-    await imports.refetch()
   }
 
   if (list.length === 0) return null

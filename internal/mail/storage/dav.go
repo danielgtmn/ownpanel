@@ -921,7 +921,11 @@ func (s *Store) trashFile(ch *changes, file, id string) error {
 // deleteDAV removes all DAV data of a mailbox in DeleteMailbox's
 // transaction.
 func (s *Store) deleteDAV(ctx context.Context, tx *repos, ch *changes, id string) error {
-	// Objects and deletion records go with their collections (cascade).
+	// Objects, deletion records and shares go with their collections
+	// (cascade); shares the mailbox received go here.
+	if err := deleteDAVShares(ctx, tx, id); err != nil {
+		return err
+	}
 	if _, err := tx.davObjects.DeleteWhere(ctx, ablage.Eq("storage_id", id)); err != nil {
 		return err
 	}

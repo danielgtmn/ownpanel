@@ -13,6 +13,13 @@
 //	/dav/addressbooks/<address>/                 address book home
 //	/dav/addressbooks/<address>/<book>/<object>  address books and contacts
 //	/dav/addressbooks/<address>/directory/       the organisation's directory (read only)
+//	/dav/calendars/<address>/shared~<share id>/  a calendar shared with the mailbox (G4b)
+//	/dav/calendars/<address>/shared~<storage id>~<name>/
+//	                                             a calendar of a shared mailbox it holds rights on
+//
+// (address books alike). Homes are only ever the signed-in mailbox's own:
+// collections of others appear inside them under a view name, while
+// their data, quota, ETags and sync tokens stay the owner's.
 //
 // Security rules:
 //
@@ -76,7 +83,7 @@ type Backend interface {
 // Options configure a Handler.
 type Options struct {
 	Backend Backend
-	// Authorizer decides who sees what; nil means OwnOnly.
+	// Authorizer decides who sees what; nil means Shares.
 	Authorizer Authorizer
 	Logger     *slog.Logger
 	// QueryBudget is the time one calendar query may spend expanding
@@ -111,7 +118,7 @@ type rateWindow struct {
 // New returns the handler.
 func New(opts Options) *Handler {
 	if opts.Authorizer == nil {
-		opts.Authorizer = OwnOnly{}
+		opts.Authorizer = Shares{}
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
@@ -319,19 +326,32 @@ const (
 )
 
 // resource is what a path names. For a collection or object that does not
-// exist (yet), typ is set and exists is false.
+// exist (yet), typ is set and exists is false. path and cpath are the
+// signed-in mailbox's URLs (its view); owner is whose storage holds the
+// data.
 type resource struct {
 	typ    resType
 	path   string
+	cpath  string // the collection's URL, for collections and objects
 	owner  *config.Mailbox
 	kind   string // davobj.Calendar or davobj.AddressBook (homes and below)
 	privs  Privileges
 	coll   *storage.DAVCollection
+	view   *View    // the collection as the signed-in mailbox sees it
 	dir    *dirBook // the directory address book
-	name   string   // collection name for resCollection, object name for resObject
+	name   string   // collection view name for resCollection, object name for resObject
 	obj    *storage.DAVObject
 	card   *dirCard // an object of the directory
 	exists bool
+}
+
+// own tells whether the collection (of a collection or object resource)
+// is the signed-in mailbox's own, or the directory.
+func (res *resource) own() bool { return res.view == nil || res.view.Own() }
+
+// setView makes res the existing collection v.
+func (res *resource) setView(v *View) {
+	res.view, res.owner, res.coll, res.privs, res.exists = v, v.Owner, &v.Coll, v.Privs, true
 }
 
 // directoryName is the reserved name of the directory address book.
@@ -354,10 +374,6 @@ func homePath(m *config.Mailbox, kind string) string {
 
 func collectionPath(m *config.Mailbox, kind, name string) string {
 	return homePath(m, kind) + url.PathEscape(name) + "/"
-}
-
-func objectPath(m *config.Mailbox, kind, coll, name string) string {
-	return collectionPath(m, kind, coll) + url.PathEscape(name)
 }
 
 // resolve finds what a path names. Unknown paths and resources the user
@@ -385,16 +401,18 @@ func (h *Handler) resolve(rq *request, p string) (*resource, error) {
 	if len(segs) < 2 {
 		return none, nil
 	}
-	owner, ok := h.opts.Authorizer.Home(rq.dir, rq.user, segs[1])
-	if !ok {
+	if directory.Normalize(segs[1]) != rq.user.Address {
+		// Homes are only ever one's own; collections of others appear
+		// inside them.
 		return none, nil
 	}
+	user := rq.user
 	switch segs[0] {
 	case "principals":
 		if len(segs) != 2 {
 			return none, nil
 		}
-		return &resource{typ: resPrincipal, path: principalPath(owner), owner: owner, privs: PrivRead, exists: true}, nil
+		return &resource{typ: resPrincipal, path: principalPath(user), owner: user, privs: PrivRead, exists: true}, nil
 	case "calendars", "addressbooks":
 	default:
 		return none, nil
@@ -403,39 +421,32 @@ func (h *Handler) resolve(rq *request, p string) (*resource, error) {
 	if segs[0] == "addressbooks" {
 		kind = davobj.AddressBook
 	}
-	homePrivs := h.opts.Authorizer.Collection(rq.dir, rq.user, owner, kind, "")
-	if homePrivs == PrivNone {
-		return none, nil
-	}
 	if len(segs) == 2 {
-		return &resource{typ: resHome, path: homePath(owner, kind), owner: owner, kind: kind, privs: homePrivs, exists: true}, nil
+		return &resource{typ: resHome, path: homePath(user, kind), owner: user, kind: kind, privs: PrivAll, exists: true}, nil
 	}
 	if len(segs) > 4 {
 		return none, nil
 	}
 	collName := segs[2]
-	res := &resource{typ: resCollection, owner: owner, kind: kind, name: collName, path: collectionPath(owner, kind, collName)}
-	if kind == davobj.AddressBook && collName == directoryName && owner.StorageID == rq.user.StorageID {
+	cpath := collectionPath(user, kind, collName)
+	res := &resource{typ: resCollection, owner: user, kind: kind, name: collName, path: cpath, cpath: cpath}
+	if kind == davobj.AddressBook && collName == directoryName {
 		res.dir = h.directoryBook(rq.dir, rq.user)
 		res.privs, res.exists = PrivRead, true
 	} else {
-		res.privs = h.opts.Authorizer.Collection(rq.dir, rq.user, owner, kind, collName)
-		if res.privs == PrivNone {
-			return none, nil
+		v, ok, err := h.opts.Authorizer.Collection(rq.ctx, rq.st, rq.dir, user, kind, collName)
+		if err != nil {
+			return nil, err
 		}
-		c, err := rq.st.DAVCollection(rq.ctx, owner.StorageID, kind, collName)
-		switch {
-		case errors.Is(err, storage.ErrNoCollection):
+		if !ok {
 			if len(segs) == 4 {
 				return none, nil
 			}
 			// A new collection may be created here.
-			res.privs = homePrivs
+			res.privs = PrivAll
 			return res, nil
-		case err != nil:
-			return nil, err
 		}
-		res.coll, res.exists = &c, true
+		res.setView(&v)
 	}
 	if len(segs) == 3 {
 		return res, nil
@@ -444,7 +455,7 @@ func (h *Handler) resolve(rq *request, p string) (*resource, error) {
 		return none, nil
 	}
 	res.typ, res.name, res.exists = resObject, segs[3], false
-	res.path = objectPath(owner, kind, collName, segs[3])
+	res.path = cpath + url.PathEscape(segs[3])
 	if res.dir != nil {
 		if card := res.dir.byName[res.name]; card != nil {
 			res.card, res.exists = card, true

@@ -322,11 +322,24 @@ func writeFailure(w http.ResponseWriter, err error) {
 		writeError(w, status, "something went wrong on the server")
 		return
 	}
-	if code := panel.CodeOf(err); code != "" {
+	if code := errorCode(err); code != "" {
 		writeErrorCode(w, status, err.Error(), code)
 		return
 	}
 	writeError(w, status, err.Error())
+}
+
+// errorCode is the "code" answered with err: its own, or not_applied for a
+// change that is saved while the web or mail server catches up (502, like an
+// outside service that failed, which has no code).
+func errorCode(err error) string {
+	if code := panel.CodeOf(err); code != "" {
+		return code
+	}
+	if panel.KindOf(err) == panel.NotSynced {
+		return panel.CodeNotApplied
+	}
+	return ""
 }
 
 // writeErrorCode is writeError with a machine-readable "code".

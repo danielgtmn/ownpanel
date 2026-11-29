@@ -10,7 +10,7 @@ import {
   listSiteRedirects,
 } from '../../shared/api/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import { hrefFor, navigate } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import {
@@ -48,7 +48,7 @@ const backLink = (
   </a>
 )
 
-function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
+function Loaded({ site }: { site: Site }) {
   const [editing, setEditing] = useState(false)
   const { isAdmin } = useSession()
   const live = hasContent(site)
@@ -56,15 +56,16 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
   const redirects = useQuery({ queryKey: ['redirects'], queryFn: listRedirects })
   const pathRedirects = useQuery({ queryKey: ['sites', site.name, 'redirects'], queryFn: () => listSiteRedirects(site.name) })
   const saveSiteDomains = useMutation({ mutationFn: (domains: string[]) => saveSite(site.name, domains) })
-  const removeSite = useMutation({ mutationFn: () => deleteSite(site.name), meta: { errorToast: true, notAppliedWarning: true } })
-
-  async function redirectsChanged() {
-    await Promise.all([redirects.refetch(), pathRedirects.refetch()])
-  }
-
-  async function mainAddressChanged() {
-    await Promise.all([reload(), redirectsChanged()])
-  }
+  // Leaves the page as soon as the site is gone, before the refresh after the change would load it again
+  // and find nothing. Saved but not applied yet: the site is gone anyway.
+  const removeSite = useMutation({
+    mutationFn: () => deleteSite(site.name),
+    meta: { errorToast: true },
+    onSuccess: () => navigate('sites'),
+    onError: (error) => {
+      if (isSavedButNotApplied(error)) navigate('sites')
+    },
+  })
 
   async function saveDomains(_name: string, domains: string[]) {
     try {
@@ -75,7 +76,6 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
       toast.warning(errorMessage(error))
     }
     setEditing(false)
-    await Promise.all([reload(), redirectsChanged()])
   }
 
   async function remove() {
@@ -90,17 +90,7 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    try {
-      await removeSite.mutateAsync()
-      toast.success(`${site.name} was deleted.`)
-    } catch (error) {
-      // The toast is already shown (meta.errorToast). Saved but not applied yet: the site is gone anyway.
-      if (!isSavedButNotApplied(error)) {
-        await reload().catch(() => undefined)
-        return
-      }
-    }
-    navigate('sites')
+    if (await wentThrough(removeSite.mutateAsync())) toast.success(`${site.name} was deleted.`)
   }
 
   return (
@@ -119,18 +109,17 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
       />
       <AppSection site={site.name} />
       {app ? null : (
-        <PublishSection name={site.name} previewAddresses={site.preview_addresses === true} onPublished={reload} />
+        <PublishSection name={site.name} previewAddresses={site.preview_addresses === true} />
       )}
-      <VersionsSection site={site} onChanged={reload} />
+      <VersionsSection site={site} />
       {app ? <AppDataSection site={site.name} /> : null}
-      {app ? <AppSettingsSection site={site} onChanged={reload} /> : null}
-      {app ? <AppVariablesSection site={site} onChanged={reload} /> : null}
+      {app ? <AppSettingsSection site={site} /> : null}
+      {app ? <AppVariablesSection site={site} /> : null}
       {site.backups && !app ? (
         <BackupVersionsSection
           key={site.backup_excluded ? 'left-out' : 'backed-up'}
           site={site.name}
           excluded={site.backup_excluded === true}
-          onRestored={reload}
         />
       ) : null}
       <SourceSection site={site.name} />
@@ -154,10 +143,9 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
         site={site}
         redirects={redirects}
         pathRedirects={pathRedirects.status === 'success' ? pathRedirects.data : []}
-        onChanged={mainAddressChanged}
       />
-      <PathRedirectsSection site={site} redirects={pathRedirects} onChanged={redirectsChanged} />
-      {showsSiteBackupSwitch(site) ? <BackupExclusionSection site={site} onChanged={reload} /> : null}
+      <PathRedirectsSection site={site} redirects={pathRedirects} />
+      {showsSiteBackupSwitch(site) ? <BackupExclusionSection site={site} /> : null}
       <Section
         title="Delete site"
         description={
@@ -205,8 +193,5 @@ export function SiteDetail({ name }: { name: string }) {
       </>
     )
   }
-  async function reload() {
-    await site.refetch()
-  }
-  return <Loaded site={site.data} reload={reload} />
+  return <Loaded site={site.data} />
 }

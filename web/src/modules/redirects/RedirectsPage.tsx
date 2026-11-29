@@ -61,7 +61,7 @@ export function RedirectsPage() {
     mutationFn: ({ id, input }: { id: string | null; input: RedirectInput }) =>
       id ? updateRedirect(id, input) : createRedirect(input),
   })
-  const removeRedirect = useMutation({ mutationFn: deleteRedirect, meta: { errorToast: true, notAppliedWarning: true } })
+  const removeRedirect = useMutation({ mutationFn: deleteRedirect, meta: { errorToast: true } })
 
   async function save(input: RedirectInput) {
     const existing = dialog.existing
@@ -74,7 +74,6 @@ export function RedirectsPage() {
     }
     setDialog((current) => ({ ...current, open: false }))
     clearQuery()
-    await redirects.refetch()
   }
 
   async function remove(redirect: Redirect) {
@@ -86,7 +85,6 @@ export function RedirectsPage() {
     })
     if (!yes) return
     if (await wentThrough(removeRedirect.mutateAsync(redirect.id))) toast.success(`${redirect.source_domain} no longer redirects.`)
-    await redirects.refetch()
   }
 
   const addButton = (

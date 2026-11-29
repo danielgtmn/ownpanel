@@ -1,7 +1,7 @@
 import { toast } from '@ui-sdk/react/toast'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/index.ts'
-import { wentThrough, type ErrorToast } from './failures.ts'
+import { createMutationCache, wentThrough, type ErrorToast } from './failures.ts'
 import { createTestQueryClient } from './testing.tsx'
 
 vi.mock('@ui-sdk/react/toast', () => ({ toast: { error: vi.fn(), warning: vi.fn(), success: vi.fn() } }))
@@ -10,11 +10,11 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-async function fail(error: unknown, errorToast?: ErrorToast, notAppliedWarning?: boolean) {
+async function fail(error: unknown, errorToast?: ErrorToast) {
   const client = createTestQueryClient()
   const mutation = client.getMutationCache().build(client, {
     mutationFn: () => Promise.reject(error),
-    meta: errorToast ? { errorToast, notAppliedWarning } : undefined,
+    meta: errorToast ? { errorToast } : undefined,
   })
   return wentThrough(mutation.execute(undefined))
 }
@@ -25,13 +25,13 @@ describe('failed changes', () => {
     expect(toast.error).toHaveBeenCalledWith('That name is taken.')
   })
 
-  it('show "saved, but not applied" as a warning for changes the panel saves first', async () => {
-    await fail(new ApiError(502, 'Saved, but the web server was not updated.'), true, true)
+  it('show "saved, but not applied" as a warning', async () => {
+    await fail(new ApiError(502, 'Saved, but the web server was not updated.', 'not_applied'), true)
     expect(toast.warning).toHaveBeenCalledWith('Saved, but the web server was not updated.')
     expect(toast.error).not.toHaveBeenCalled()
   })
 
-  it('show a 502 of other changes as an error (an outside service failed, nothing changed)', async () => {
+  it('show any other 502 as an error (an outside service failed, nothing changed)', async () => {
     await fail(new ApiError(502, "The DNS provider couldn't be reached."), true)
     expect(toast.error).toHaveBeenCalledWith("The DNS provider couldn't be reached.")
     expect(toast.warning).not.toHaveBeenCalled()
@@ -52,6 +52,26 @@ describe('failed changes', () => {
   it('show nothing when they leave it to a form', async () => {
     await fail(new ApiError(400, 'Invalid domain.'))
     expect(toast.error).not.toHaveBeenCalled()
+  })
+})
+
+describe('the refresh after a change', () => {
+  it('runs after changes that went through and failed ones, and the change waits for it', async () => {
+    const order: string[] = []
+    const refresh = vi.fn(async () => {
+      await Promise.resolve()
+      order.push('refreshed')
+    })
+    const client = createTestQueryClient()
+    const cache = createMutationCache(refresh)
+    const run = (mutationFn: () => Promise<unknown>, changesNoData?: boolean) =>
+      cache.build(client, { mutationFn, meta: changesNoData ? { changesNoData } : undefined }).execute(undefined)
+    await run(() => Promise.resolve('ok')).then(() => order.push('done'))
+    await wentThrough(run(() => Promise.reject(new ApiError(404, 'gone'))))
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(order[0]).toBe('refreshed')
+    await run(() => Promise.resolve(), true)
+    expect(refresh).toHaveBeenCalledTimes(2)
   })
 })
 

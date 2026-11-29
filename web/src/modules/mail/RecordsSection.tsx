@@ -140,8 +140,13 @@ function ConfirmChanges({
   )
 }
 
-export function RecordsSection({ domain, onApplied }: { domain: string; onApplied: () => void }) {
-  const records = useQuery({ queryKey: mailKeys.records(domain), queryFn: () => getMailRecords(domain) })
+export function RecordsSection({ domain }: { domain: string }) {
+  // Looked up in DNS: changes don't wait for it, so after setting the records up it is asked again here.
+  const records = useQuery({
+    queryKey: mailKeys.records(domain),
+    queryFn: () => getMailRecords(domain),
+    meta: { slow: true },
+  })
   const [pending, setPending] = useState<RecordChange[] | null>(null)
   // The first try is a button whose failure is a toast; the confirmed one runs in a dialog that shows it.
   const tryRecords = useMutation({ mutationFn: () => applyMailRecords(domain, false), meta: { errorToast: true } })
@@ -153,7 +158,6 @@ export function RecordsSection({ domain, onApplied }: { domain: string; onApplie
     toast.success(`The mail records of ${domain} are set up.`)
     setPending(null)
     await records.refetch()
-    onApplied()
   }
 
   async function apply() {

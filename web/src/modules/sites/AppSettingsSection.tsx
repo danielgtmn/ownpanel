@@ -17,7 +17,6 @@ import type { AppSettings, Site } from './types.ts'
 
 type Props = {
   site: Site
-  onChanged: () => Promise<void>
 }
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
@@ -36,7 +35,7 @@ function restartNote(site: Site): string | null {
     : null
 }
 
-function SettingsForm({ site, onSaved }: { site: Site; onSaved: () => Promise<void> }) {
+function SettingsForm({ site, onSaved }: { site: Site; onSaved: () => void }) {
   const current: AppSettings = site.app ?? DEFAULT_APP_SETTINGS
   const [path, setPath] = useState(current.health_path)
   const [seconds, setSeconds] = useState(String(current.health_timeout_seconds))
@@ -67,7 +66,7 @@ function SettingsForm({ site, onSaved }: { site: Site; onSaved: () => Promise<vo
         preset,
         port: port.trim() ? Number(port) : 0,
       })
-      await onSaved()
+      onSaved()
     } catch (err) {
       setError(errorMessage(err))
       setBusy(false)
@@ -155,7 +154,7 @@ function SettingsForm({ site, onSaved }: { site: Site; onSaved: () => Promise<vo
 }
 
 /** How an app site runs, starts new versions and is built: shown, changed in a dialog. */
-export function AppSettingsSection({ site, onChanged }: Props) {
+export function AppSettingsSection({ site }: Props) {
   const current: AppSettings = site.app ?? DEFAULT_APP_SETTINGS
   const [editing, setEditing] = useState(false)
   return (
@@ -184,10 +183,9 @@ export function AppSettingsSection({ site, onChanged }: Props) {
       >
         <SettingsForm
           site={site}
-          onSaved={async () => {
+          onSaved={() => {
             setEditing(false)
             toast.success('App settings saved.')
-            await onChanged()
           }}
         />
       </FormDialog>
@@ -195,7 +193,7 @@ export function AppSettingsSection({ site, onChanged }: Props) {
   )
 }
 
-function VariablesForm({ site, onSaved }: { site: Site; onSaved: () => Promise<void> }) {
+function VariablesForm({ site, onSaved }: { site: Site; onSaved: () => void }) {
   const [rows, setRows] = useState<VariableRow[]>(() => appVariableRows(site.app?.variables))
   const nextKey = useRef(rows.length)
   const [error, setError] = useState<string | null>(null)
@@ -221,7 +219,7 @@ function VariablesForm({ site, onSaved }: { site: Site; onSaved: () => Promise<v
     setError(null)
     try {
       await saveVariables.mutateAsync(variablesInput(rows))
-      await onSaved()
+      onSaved()
     } catch (e) {
       setError(errorMessage(e))
       setBusy(false)
@@ -307,7 +305,7 @@ function VariablesForm({ site, onSaved }: { site: Site; onSaved: () => Promise<v
 }
 
 /** What the running app gets from the server, like keys of other services: shown, changed in a dialog. */
-export function AppVariablesSection({ site, onChanged }: Props) {
+export function AppVariablesSection({ site }: Props) {
   const [editing, setEditing] = useState(false)
   const variables = site.app?.variables ?? []
   return (
@@ -345,10 +343,9 @@ export function AppVariablesSection({ site, onChanged }: Props) {
       >
         <VariablesForm
           site={site}
-          onSaved={async () => {
+          onSaved={() => {
             setEditing(false)
             toast.success(hasContent(site) ? 'Saved. The app runs with the new variables.' : 'Variables saved.')
-            await onChanged()
           }}
         />
       </FormDialog>

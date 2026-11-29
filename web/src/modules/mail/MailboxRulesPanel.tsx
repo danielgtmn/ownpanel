@@ -291,7 +291,7 @@ export function MailboxRulesForms({
 }
 
 // The out-of-office reply and forwarding of a mailbox, for the domain owner (opened below its actions).
-export function MailboxRulesPanel({ mailbox, onChanged }: { mailbox: Mailbox; onChanged: () => void }) {
+export function MailboxRulesPanel({ mailbox }: { mailbox: Mailbox }) {
   const resource = useQuery({
     queryKey: mailKeys.rules(mailbox.id),
     queryFn: () => getMailboxRules(mailbox.id),
@@ -319,10 +319,7 @@ export function MailboxRulesPanel({ mailbox, onChanged }: { mailbox: Mailbox; on
     <MailboxRulesForms
       mailbox={mailbox}
       rules={rules}
-      onRules={(next) => {
-        setLatest(next)
-        onChanged()
-      }}
+      onRules={setLatest}
     />
   )
 }

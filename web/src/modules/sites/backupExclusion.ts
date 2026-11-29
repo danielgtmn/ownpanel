@@ -5,14 +5,13 @@ import type { Site } from './types.ts'
 
 /**
  * Leaves a site out of backups (after asking) or takes it in again (at
- * once) with save, then reloads. False when the person said no. save
+ * once) with save. False when the person said no. save
  * shows its own failure (a mutation with meta.errorToast).
  */
 export async function changeSiteBackup(
   name: string,
   excluded: boolean,
   save: (excluded: boolean) => Promise<unknown>,
-  onChanged: () => Promise<void>,
 ): Promise<boolean> {
   if (excluded) {
     const yes = await confirm({
@@ -27,7 +26,6 @@ export async function changeSiteBackup(
   if (await wentThrough(save(excluded))) {
     toast.success(excluded ? `${name} is left out of backups from now on.` : `${name} is backed up again from the next backup on.`)
   }
-  await onChanged()
   return true
 }
 

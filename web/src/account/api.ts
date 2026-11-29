@@ -175,17 +175,72 @@ export type Collection = {
   color: string
   objects: number
   bytes: number
+  // Who it is shared with.
+  shares: CollectionShare[]
 }
 
 export type Collections = { collections: Collection[]; max_file_bytes: number }
 
 export type ImportResult = { added: number; replaced: number; skipped: number }
 
-export const loadCollections = () => request<Collections>('/collections')
+// Lists may come as null (or, from an older server, not at all); the page always sees arrays.
+export const loadCollections = async (): Promise<Collections> => {
+  const data = await request<Collections>('/collections')
+  return {
+    ...data,
+    collections: (data.collections ?? []).map((c) => ({ ...c, shares: c.shares ?? [] })),
+  }
+}
 
 function collectionPath(collection: Pick<Collection, 'kind' | 'name'>): string {
   return `/collections/${collection.kind}/${encodeURIComponent(collection.name)}`
 }
+
+// ---- sharing calendars and address books (internal/mail/account/shares.go) ----
+
+export type ShareAccess = 'read' | 'read-write'
+
+export type CollectionShare = {
+  // "" when the mailbox no longer exists.
+  address: string
+  display_name: string
+  access: ShareAccess
+  // false: kept, but not in effect (the mailbox is no longer in the organisation, or no longer a person's).
+  active: boolean
+}
+
+export type ReceivedCollection = {
+  id: string
+  kind: CollectionKind
+  // The name programs show; name is the owner's own.
+  display_name: string
+  name: string
+  color: string
+  owner_address: string
+  owner_display_name: string
+  access: ShareAccess
+}
+
+export type Person = { address: string; display_name: string }
+
+// Replaces the whole list of people a calendar or address book is shared with; empty: nobody.
+export const setCollectionShares = (
+  collection: Pick<Collection, 'kind' | 'name'>,
+  shares: { address: string; access: ShareAccess }[],
+) =>
+  request<{ shares: CollectionShare[] | null }>(collectionPath(collection) + '/shares', {
+    method: 'PUT',
+    body: { shares },
+  }).then((data) => data.shares ?? [])
+
+export const loadReceivedCollections = () =>
+  request<{ received: ReceivedCollection[] | null }>('/collections/received').then((data) => data.received ?? [])
+
+export const removeReceivedCollection = (id: string) =>
+  request<void>(`/collections/received/${encodeURIComponent(id)}`, { method: 'DELETE' })
+
+export const loadSharePeople = () =>
+  request<{ people: Person[] | null }>('/collections/people').then((data) => data.people ?? [])
 
 export function exportURL(collection: Pick<Collection, 'kind' | 'name'>): string {
   return BASE_PATH + collectionPath(collection) + '/export'

@@ -13,7 +13,7 @@ import type { Site } from './types.ts'
  * person may change the site and a target backs up sites, or the site is
  * left out already.
  */
-export function BackupExclusionSection({ site, onChanged }: { site: Site; onChanged: () => Promise<void> }) {
+export function BackupExclusionSection({ site }: { site: Site }) {
   const [busy, setBusy] = useState(false)
   const excluded = site.backup_excluded === true
   const saveExcluded = useMutation({
@@ -24,7 +24,7 @@ export function BackupExclusionSection({ site, onChanged }: { site: Site; onChan
   async function change(next: boolean) {
     setBusy(true)
     try {
-      await changeSiteBackup(site.name, next, saveExcluded.mutateAsync, onChanged)
+      await changeSiteBackup(site.name, next, saveExcluded.mutateAsync)
     } finally {
       setBusy(false)
     }

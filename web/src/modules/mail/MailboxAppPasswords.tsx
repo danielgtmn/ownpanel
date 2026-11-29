@@ -22,24 +22,16 @@ async function saved(change: Promise<unknown>, success: string) {
 // MailboxAppPasswords lists a mailbox's app passwords and holds the switch
 // that lets mail programs sign in with app passwords only. Creating one
 // happens in a dialog of the page (onCreate); the list loads again after it by itself.
-export function MailboxAppPasswords({
-  mailbox,
-  onCreate,
-  onMailboxChanged,
-}: {
-  mailbox: Mailbox
-  onCreate: (mailbox: Mailbox) => void
-  onMailboxChanged: () => Promise<void>
-}) {
+export function MailboxAppPasswords({ mailbox, onCreate }: { mailbox: Mailbox; onCreate: (mailbox: Mailbox) => void }) {
   const apps = useQuery({ queryKey: mailKeys.appPasswords(mailbox.id), queryFn: () => listAppPasswords(mailbox.id) })
   const [switching, setSwitching] = useState(false)
   const revokeApp = useMutation({
     mutationFn: ({ id, appId }: { id: string; appId: string }) => revokeAppPassword(id, appId),
-    meta: { errorToast: true, notAppliedWarning: true },
+    meta: { errorToast: true },
   })
   const onlyAppPasswords = useMutation({
     mutationFn: ({ id, only }: { id: string; only: boolean }) => updateMailbox(id, { app_passwords_only: only }),
-    meta: { errorToast: true, notAppliedWarning: true },
+    meta: { errorToast: true },
   })
   const list = apps.status === 'success' ? apps.data : []
 
@@ -55,7 +47,6 @@ export function MailboxAppPasswords({
     })
     if (!yes) return
     await saved(revokeApp.mutateAsync({ id: mailbox.id, appId: app.id }), `The app password “${app.name}” was revoked.`)
-    await apps.refetch()
   }
 
   async function setOnly(next: boolean) {
@@ -78,7 +69,6 @@ export function MailboxAppPasswords({
         ? `Mail programs now sign in to ${mailbox.address} with app passwords only.`
         : `Mail programs can sign in to ${mailbox.address} with the mailbox password again.`,
     )
-    await onMailboxChanged()
     setSwitching(false)
   }
 

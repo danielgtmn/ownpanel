@@ -3,6 +3,7 @@ package dav
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -500,7 +501,7 @@ func (h *Handler) syncCollection(w http.ResponseWriter, pc *propCtx, res *resour
 		return
 	}
 	for _, name := range deleted {
-		ms.status(w, objectPath(res.owner, res.kind, res.coll.Name, name), http.StatusNotFound)
+		ms.status(w, res.cpath+url.PathEscape(name), http.StatusNotFound)
 	}
 	// The token is that of the newest change listed, read before the
 	// changes: a change made meanwhile is listed again next time.

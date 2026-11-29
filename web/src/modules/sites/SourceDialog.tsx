@@ -29,7 +29,7 @@ type FormProps = {
   site: string
   current: SiteSource | null
   publishingAvailable: boolean
-  onLinked: (state: SiteSourceState) => Promise<void>
+  onLinked: (state: SiteSourceState) => void
 }
 
 function BranchField({
@@ -50,6 +50,8 @@ function BranchField({
   const branches = useQuery({
     queryKey: ['sites', site, 'branches', repositoryKey(repository)],
     queryFn: () => listSourceBranches(site, repository),
+    // Asks the Git host.
+    meta: { slow: true },
   })
   const loaded = branches.status === 'success' ? branches.data : null
   const choices = loaded ? branchChoices(loaded, current).filter((name) => loaded.branches.includes(name)) : []
@@ -97,7 +99,12 @@ function BranchField({
 }
 
 function SourceForm({ site, current, publishingAvailable, onLinked }: FormProps) {
-  const repositories = useQuery({ queryKey: ['sites', site, 'linkable-repositories'], queryFn: () => listLinkableRepositories(site) })
+  const repositories = useQuery({
+    queryKey: ['sites', site, 'linkable-repositories'],
+    queryFn: () => listLinkableRepositories(site),
+    // Asks GitHub.
+    meta: { slow: true },
+  })
   const [chosen, setChosen] = useState(current ? repositoryKey(current) : '')
   const [branch, setBranch] = useState(current?.branch ?? '')
   const [publishOnPush, setPublishOnPush] = useState(current?.publish_on_push ?? true)
@@ -175,7 +182,7 @@ function SourceForm({ site, current, publishingAvailable, onLinked }: FormProps)
         publish_on_push: publishOnPush,
         folder: checkedFolder.folder,
       })
-      await onLinked(state)
+      onLinked(state)
     } catch (error) {
       setErrors({ form: errorMessage(error) })
       setBusy(false)

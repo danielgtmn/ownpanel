@@ -105,7 +105,6 @@ export function UsersPage() {
     if (await wentThrough(changeRoleOf.mutateAsync(person))) {
       toast.success(`${person.name} is now ${ROLE_LABEL[otherRole(person.role)].toLowerCase()}.`)
     }
-    await people.refetch()
   }
 
   async function setPassword(password: string) {
@@ -137,7 +136,6 @@ export function UsersPage() {
     if (await wentThrough(turnOffPersonTwoFactor.mutateAsync(person.id))) {
       toast.success(`${person.name} signs in with the password alone now.`)
     }
-    await people.refetch()
   }
 
   async function remove(person: User) {
@@ -149,7 +147,6 @@ export function UsersPage() {
     })
     if (!yes) return
     if (await wentThrough(removePerson.mutateAsync(person.id))) toast.success(`${person.name} was removed.`)
-    await people.refetch()
   }
 
   return (
