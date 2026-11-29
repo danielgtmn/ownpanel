@@ -14,6 +14,7 @@ var _ = expectTools(map[string]toolWant{
 	"set_mailbox_kind":      {destructive: true, idempotent: true},
 	"set_mailbox_access":    {idempotent: true},
 	"remove_mailbox_access": {destructive: true, idempotent: true},
+	"set_resource_booking":  {destructive: true, idempotent: true},
 })
 
 func TestSharingTools(t *testing.T) {
@@ -37,6 +38,8 @@ func TestSharingTools(t *testing.T) {
 	}
 	var mb mailboxOutput
 	refused(t, call_(t, cs, "set_mailbox_kind", map[string]any{"id": team.ID, "kind": "personal"}), "web interface")
+	refused(t, call_(t, cs, "set_mailbox_kind", map[string]any{"id": team.ID, "kind": "resource"}), "does not offer rooms")
+	refused(t, call_(t, cs, "set_resource_booking", map[string]any{"id": team.ID, "type": "room"}), "only rooms and equipment")
 	ok(t, call_(t, cs, "set_mailbox_kind", map[string]any{"id": team.ID, "kind": "shared", "keep_sent_copy": true}), &mb)
 	if mb.Mailbox.Kind != "shared" || !mb.Mailbox.KeepSentCopy {
 		t.Fatalf("kind %+v", mb)

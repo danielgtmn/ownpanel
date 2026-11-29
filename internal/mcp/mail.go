@@ -68,7 +68,8 @@ type mailboxInfo struct {
 	Blocked                bool                `json:"blocked" jsonschema:"whether the mail server stopped the mailbox from sending; only admins can lift it"`
 	BlockReason            string              `json:"block_reason,omitempty" jsonschema:"why it was blocked"`
 	CreatedAt              string              `json:"created_at" jsonschema:"when the mailbox was created, RFC 3339 (UTC)"`
-	Kind                   string              `json:"kind" jsonschema:"personal (a person signs in to it) or shared (nobody signs in; people with access use it with their own mailbox)"`
+	Kind                   string              `json:"kind" jsonschema:"personal (a person signs in to it), shared (nobody signs in; people with access use it with their own mailbox) or resource (a room or equipment whose calendar answers invitations by itself)"`
+	Booking                *bookingInfo        `json:"booking,omitempty" jsonschema:"resources only: who may book it and how its calendar answers (set_resource_booking)"`
 	KeepSentCopy           bool                `json:"keep_sent_copy" jsonschema:"shared mailboxes: whether mail sent for it is also kept in its Sent folder"`
 	SharedWith             []mailboxAccessInfo `json:"shared_with" jsonschema:"mailboxes that have access to this one and what they may do"`
 	AccessTo               []mailboxAccessInfo `json:"access_to" jsonschema:"mailboxes this one has access to and what it may do there"`
@@ -96,6 +97,14 @@ func mailboxInfoOf(m panel.Mailbox) mailboxInfo {
 	}
 	for _, g := range m.AccessTo {
 		v.AccessTo = append(v.AccessTo, mailboxAccessInfo{MailboxID: g.MailboxID, Address: g.Address, Rights: g.Rights, Active: g.Active})
+	}
+	if b := m.Booking; b != nil {
+		bi := &bookingInfo{Type: b.Type, Auto: b.Auto, Bookers: []string{}, WindowDays: b.WindowDays, MaxMinutes: b.MaxMinutes,
+			MaxBookedMinutes: b.MaxBookedMinutes, Capacity: b.Capacity}
+		for _, x := range b.Bookers {
+			bi.Bookers = append(bi.Bookers, x.Address)
+		}
+		v.Booking = bi
 	}
 	if u := m.Usage; u != nil {
 		used, n := u.UsedBytes, u.Messages

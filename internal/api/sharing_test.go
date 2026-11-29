@@ -43,6 +43,11 @@ func TestSharingRoutes(t *testing.T) {
 	}
 	wantBody(t, e.as("PUT", fmt.Sprintf("/api/mail/mailboxes/%s/kind", anna.ID), `{"kind":"shared"}`), 200, `"kind":"shared"`)
 
+	// Rooms and equipment: only once the mail server offers them.
+	wantBody(t, e.as("GET", "/api/mail/mailbox-kinds", ""), 200, `"kinds":[`)
+	wantStatus(t, e.as("PUT", "/api/mail/mailboxes/"+id+"/booking", `{"type":"room"}`), 400, "Only rooms and equipment")
+	wantStatus(t, e.as("PUT", "/api/mail/mailboxes/"+id+"/booking", `{"type":`), 400, "")
+
 	// Groups.
 	rec = e.as("POST", "/api/mail/domains/example.com/aliases", `{"local_part":"staff","targets":["team@example.com"],"sender_policy":"members"}`)
 	if rec.Code != 201 || !strings.Contains(rec.Body.String(), `"sender_policy":"members"`) {
