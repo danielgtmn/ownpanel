@@ -180,7 +180,13 @@ the person asks for it on their own page.
 
 The people who use a mailbox manage it themselves at
 **`https://<mail server name>/`** (for example `https://mail.example.com/`),
-signed in with the full address and the mailbox password. There they can
+signed in with the full address and the mailbox password. The top of the
+page shows the display name (with **Change**) and how much room the mail
+takes. Below, the page is grouped into **Mail** (settings for mail
+programs first, then calendars and contacts), **Sign-in and devices**
+(password, app passwords, AI programs), **Sharing** and **Rules**
+(out-of-office reply, forwarding, filters), with a row of links at the top
+that jumps to each group. There they can
 
 - see how much room their mail takes and the storage limit;
 - set their **display name**;
@@ -261,7 +267,8 @@ most 20 connected programs. Programs keep working without asking again for
 up to 30 days of not being used.
 
 **Connect a program set up by hand (Claude Code, Cursor):** create an app
-password for it on the mailbox's own page, then give the program the
+password for it on the mailbox's own page (**Create app password** in the
+section **AI programs** opens the same dialog), then give the program the
 address and the app password as a bearer token. Such a program may do
 everything, including sending. For Claude Code:
 

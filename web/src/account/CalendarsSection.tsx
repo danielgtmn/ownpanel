@@ -278,7 +278,7 @@ function CollectionList({
   if (items.length === 0) return null
   return (
     <div className="account-collection-group">
-      <h3 className="account-collection-title">{title}</h3>
+      <h4 className="account-collection-title">{title}</h4>
       <ul aria-label={title}>
         {items.map((c) => {
           const key = c.kind + '/' + c.name
@@ -327,7 +327,7 @@ function ReceivedList({
   const title = 'Shared with you'
   return (
     <div className="account-collection-group">
-      <h3 className="account-collection-title">{title}</h3>
+      <h4 className="account-collection-title">{title}</h4>
       <ul aria-label={title}>
         {items.map((item) => (
           <li className="account-app" key={item.id}>

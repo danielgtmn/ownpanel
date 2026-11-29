@@ -947,6 +947,12 @@ func TestChosenDNSZones(t *testing.T) {
 		[]string{"the site bobother (bobother.example.com)", "the site bobsite (bobsite.example.com)"}) {
 		t.Fatalf("example.com: %+v", z.Zones[0])
 	}
+	if uses := z.Zones[0].Uses; !reflect.DeepEqual(uses, []DomainUse{
+		{Kind: "site", Name: "bobother", Domains: []string{"bobother.example.com"}},
+		{Kind: "site", Name: "bobsite", Domains: []string{"bobsite.example.com"}},
+	}) {
+		t.Fatalf("example.com uses: %+v", uses)
+	}
 
 	// Adopting brings a zone in, once; nothing changes at the provider.
 	srv := d.hz[bobToken]
@@ -978,12 +984,16 @@ func TestChosenDNSZones(t *testing.T) {
 	}
 	want("with e-mail", inPanel(), "bob-main/example.com", "second/new.example", "bob-main/other.org")
 	if err := d.svc.ReleaseDNSZone(ctx, bob, d.bobConn, "example.com"); KindOf(err) != Conflict ||
-		!strings.Contains(err.Error(), "stays in the panel while it is used by the site bobother") {
+		!strings.Contains(err.Error(), "stays in the panel while it is used by the site bobother") ||
+		CodeOf(err) != CodeInUse || len(UsesOf(err)) != 2 {
 		t.Fatalf("release a used zone: %v", err)
 	}
 	z, _ = d.svc.DNSZones(ctx, bob)
 	if used := z.Zones[1].UsedBy; z.Zones[1].Name != "new.example" || !reflect.DeepEqual(used, []string{"e-mail for shop.new.example"}) {
 		t.Fatalf("new.example: %+v", z.Zones[1])
+	}
+	if uses := z.Zones[1].Uses; !reflect.DeepEqual(uses, []DomainUse{{Kind: "mail", Name: "shop.new.example", Domains: []string{"shop.new.example"}}}) {
+		t.Fatalf("new.example uses: %+v", uses)
 	}
 
 	// Releasing takes an adopted zone out; it is available again.

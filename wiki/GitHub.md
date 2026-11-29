@@ -8,18 +8,18 @@ To publish from GitHub without connecting anything, use the [[GitHub Action|GitH
 
 The panel creates **its own GitHub App**, the way Coolify and Dokploy do. There is no central ownpanel app: every installation of ownpanel has its own, and only that server holds its keys.
 
-1. **Settings → GitHub → Connect GitHub.** Choose your own GitHub account or an organisation (you must be one of its owners).
+1. **Settings → Connected services → GitHub → Connect GitHub.** Choose your own GitHub account or an organisation (you must be one of its owners).
 2. The panel sends you to GitHub with a description of the app (its name, the panel's addresses and the permissions below). You check it and click **Create GitHub App**.
 3. GitHub sends you back. The panel receives the app's private key, its secret for signing deliveries and its client secret, and stores them encrypted.
 4. **Choose repositories.** GitHub asks where to install the app and which repositories it may see: all of the account's or chosen ones. You come back to the panel, which shows the account and how many repositories it can see.
 
 A private GitHub App can only be installed on the account that owns it. So **every account or organisation gets its own app**: "Add another account" repeats the steps for the next one. A public app would avoid that, but anyone on GitHub could then install it and send their repositories into your panel.
 
-Each account in **Settings → GitHub** shows how many repositories the panel may see and how many sites are linked to them. **Show repositories** lists them, with whether each is private or archived, its default branch and the sites linked to it (with their branch); sites can be linked to any of them. **Change on GitHub** next to an account opens GitHub's page where you choose other repositories; GitHub then sends you back and the panel updates. **Check again** asks GitHub afresh where the app is installed and how many repositories it may see (for example after changes made directly on GitHub). The list of repositories is kept for a minute.
+Each account in **Settings → Connected services → GitHub** shows how many repositories the panel may see and how many sites are linked to them. **Show repositories** lists them, with whether each is private or archived, its default branch and the sites linked to it (with their branch); sites can be linked to any of them. **Change on GitHub** next to an account opens GitHub's page where you choose other repositories; GitHub then sends you back and the panel updates. **Check again** asks GitHub afresh where the app is installed and how many repositories it may see (for example after changes made directly on GitHub). The list of repositories is kept for a minute.
 
 ### Requirements
 
-- **The panel needs its own domain with HTTPS** ([[Configuration|Configuration]], Settings → Panel address). GitHub sends your browser back to `https://<panel domain>/…` and will send its notices about pushes there. Without a domain, or on a server without certificates (`-tls off`), connecting is refused with that explanation.
+- **The panel needs its own domain with HTTPS** ([[Configuration|Configuration]], Settings → Server and addresses → Panel address). GitHub sends your browser back to `https://<panel domain>/…` and will send its notices about pushes there. Without a domain, or on a server without certificates (`-tls off`), connecting is refused with that explanation.
 - The domain must be reachable from the internet for the notices. The connection itself only needs your browser to reach it.
 - Connecting needs an administrator signed in with a password; GitHub asks you to confirm in the browser, so it cannot be done with an access token or over MCP.
 
@@ -125,7 +125,7 @@ Members who want to publish from their own repositories use the [[GitHub Action|
 
 ## Removing a connection
 
-**Remove** forgets the app's private key and secrets and its installations. The panel can no longer use the app. Sites keep their published versions. Sites linked to one of its repositories keep the link, marked **connection missing** on the site page (status `connection_missing` in the API): the repository and branch stay visible, nothing is published from them, and an administrator links the site again (after connecting the account again) or unlinks it. **Settings → GitHub** lists such sites under the accounts, with links to their pages. The same happens when the app is uninstalled on GitHub and **Check again** notices it.
+**Remove** forgets the app's private key and secrets and its installations. The panel can no longer use the app. Sites keep their published versions. Sites linked to one of its repositories keep the link, marked **connection missing** on the site page (status `connection_missing` in the API): the repository and branch stay visible, nothing is published from them, and an administrator links the site again (after connecting the account again) or unlinks it. **Settings → Connected services → GitHub** lists such sites under the accounts, with links to their pages. The same happens when the app is uninstalled on GitHub and **Check again** notices it.
 
 The app itself stays on GitHub until you delete it there: the panel shows a link to its settings page, where **Advanced → Delete GitHub App** removes it and all its installations. Do that too; an app whose key exists nowhere any more is harmless but clutters your account.
 

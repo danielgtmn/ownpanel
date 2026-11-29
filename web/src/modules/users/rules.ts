@@ -1,4 +1,5 @@
 import { validateEmail, validatePassword, validateUserName, type Role, type User } from '../../shared/session/index.ts'
+import type { MoreAction } from '../../shared/ui/index.ts'
 
 export function otherRole(role: Role): Role {
   return role === 'admin' ? 'member' : 'admin'
@@ -26,6 +27,36 @@ export function validateNewUser(name: string, password: string, email = ''): New
   const passwordError = validatePassword(password)
   if (passwordError) errors.password = passwordError
   return errors
+}
+
+type PersonHandlers = {
+  onChangeRole: (person: User) => unknown
+  onEmail: (person: User) => unknown
+  onResetTwoFactor: (person: User) => unknown
+  onRemove: (person: User) => unknown
+}
+
+// Setting a new password stays a button on the row; the rarer actions go into its More menu.
+export function personMoreActions(person: User, self: boolean, on: PersonHandlers): MoreAction[] {
+  const actions: MoreAction[] = [
+    {
+      id: 'email',
+      label: person.email ? 'Change e-mail address' : 'Add e-mail address',
+      onSelect: () => on.onEmail(person),
+    },
+  ]
+  if (!self) {
+    actions.push({
+      id: 'role',
+      label: person.role === 'admin' ? 'Make member' : 'Make administrator',
+      onSelect: () => on.onChangeRole(person),
+    })
+  }
+  if (person.two_factor && !self) {
+    actions.push({ id: 'two-factor', label: 'Turn off two-factor sign-in', onSelect: () => on.onResetTwoFactor(person) })
+  }
+  if (!self) actions.push({ id: 'remove', label: 'Remove', destructive: true, onSelect: () => on.onRemove(person) })
+  return actions
 }
 
 export function roleChangeQuestion(user: User): { title: string; description: string; confirmLabel: string } {

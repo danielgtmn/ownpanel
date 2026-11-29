@@ -1,6 +1,7 @@
 import { Button } from '@ui-sdk/react/button'
 import { confirm } from '@ui-sdk/react/alert-dialog'
 import { toast } from '@ui-sdk/react/toast'
+import { settingsHref } from '../../shared/routing/index.ts'
 import { useMutation, wentThrough } from '../../shared/query/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { Section, StatusBadge } from '../../shared/ui/index.ts'
@@ -17,7 +18,7 @@ function NoPreviewAddresses() {
   return isAdmin ? (
     <p className="muted">
       To open a version before it goes live, set a domain for previews in{' '}
-      <a className="inline-link" href="#/settings">
+      <a className="inline-link" href={settingsHref('sites')}>
         Settings
       </a>
       .

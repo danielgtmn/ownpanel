@@ -1,3 +1,5 @@
+import type { DomainUse } from './uses.ts'
+
 // A connected account at a DNS provider. It only grants access: none of its domains is managed in the panel until
 // chosen, or until something (a site, a redirect, e-mail, the panel itself) uses it.
 export type Connection = {
@@ -28,6 +30,8 @@ export type Zone = {
   adopted: boolean
   /** What uses the domain; while anything does, it stays in the panel. */
   used_by: string[]
+  /** The same as a list, for links (see UsedBy). */
+  uses: DomainUse[]
 }
 
 export type ZoneProblem = {
@@ -47,10 +51,14 @@ export type AddedDomain = {
   created_at: string
   /** What of the person uses a name in the domain; that keeps it in the panel even without the entry. */
   used_by: string[]
+  /** The same as a list, for links (see UsedBy). */
+  uses: DomainUse[]
 }
 
 export type RemovedDomain = {
   name: string
   /** What of the person still uses a name in the domain, so it stays in the panel. */
   used_by: string[]
+  /** The same as a list, for links (see UsedBy). */
+  uses: DomainUse[]
 }

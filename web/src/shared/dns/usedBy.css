@@ -1,0 +1,21 @@
+.used-by-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+.form-error .used-by-list {
+  margin: 0.375rem 0;
+  padding-left: 0.75rem;
+  border-left: 2px solid var(--ui-border);
+  color: var(--ui-foreground);
+}
+
+.used-by-list a,
+.used-by-inline a {
+  text-decoration-color: color-mix(in oklab, currentColor 40%, transparent);
+}

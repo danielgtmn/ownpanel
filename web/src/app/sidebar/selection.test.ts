@@ -145,7 +145,7 @@ describe('loadSources', () => {
     const result = await loadSources()
     expect(result).toEqual({
       sites: [{ name: 'blog', domains: ['blog.example.com'], live: true, release: '20260101-000000' }],
-      zones: [{ connectionId: '1', connectionName: 'H', name: 'example.com' }],
+      zones: [{ connectionId: '1', connectionName: 'H', name: 'example.com', uses: [] }],
       redirects: [{ id: '1', source: 'go.example.com', target: 'https://x.org' }],
       pathRedirectHosts: ['blog.example.com'],
     })

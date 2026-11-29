@@ -174,7 +174,7 @@ for examples (Vite, Astro, Hugo, Jekyll, plain HTML) and error messages.
 ## Connect GitHub
 
 Administrators can also connect a GitHub account or organisation under
-Settings → GitHub: the panel creates its own GitHub App (one per account,
+Settings → Connected services → GitHub: the panel creates its own GitHub App (one per account,
 private, with read access to code), you confirm it on GitHub and choose the
 repositories. The panel needs its own domain with HTTPS for that. A site
 linked to a repository is built on the server on every push (or with
@@ -246,7 +246,7 @@ Write** access. A token covers exactly one project; for zones in several
 projects add one connection per project. The token is checked by listing
 the zones before it is saved. A Read-only token is accepted, but every change
 is then refused by Hetzner, and the connection shows that. Accounts are
-connected under **Settings → Connected accounts**.
+connected under **Settings → Connected services**.
 
 **Choosing domains.** Connecting an account imports nothing. The panel shows
 the zones you choose under **DNS → Add domain** (from your accounts, or

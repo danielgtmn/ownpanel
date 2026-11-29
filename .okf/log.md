@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-11-29
+* **Update**: Settings as sub-pages with a side list and old links redirected, the mailbox page grouped with in-page links, a shared `UsedBy` for what uses a domain, disabled destructive buttons with a reason, People row actions in More (#214); the API sends what uses a domain as `uses: [{kind, name, domains}]` (also in a refused delete, code `in_use`) so the web app no longer parses text — [UI patterns](/conventions/ui-patterns.md).
 * **Update**: e-mail setup without dead ends (#217) — `RowActions` with a More menu for list rows, section order by state, links that scroll to a setting; admins point the mail host at the server through their DNS connection (`PointMailHost`) — [UI patterns](/conventions/ui-patterns.md), [Mail service](/subsystems/mail-service.md).
 * **Update**: first run with e-mail and builds/apps steps, no automatic redirect at the end, and a start page at `#/` with a getting-started list (#215) — [UI patterns](/conventions/ui-patterns.md).
 * **Update**: dense pages (#212) and the site page as overview card plus tabs in the address (#213); address changes inside a page keep focus — [UI patterns](/conventions/ui-patterns.md).

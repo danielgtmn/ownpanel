@@ -1,3 +1,53 @@
+.settings-layout {
+  display: grid;
+  grid-template-columns: 11.5rem minmax(0, 1fr);
+  align-items: start;
+  gap: 1.5rem;
+}
+
+.settings-nav {
+  position: sticky;
+  top: 1rem;
+}
+
+.settings-nav [data-slot='navigation-menu-link'] {
+  width: 100%;
+  color: var(--ui-muted-foreground);
+}
+
+.settings-nav [data-slot='navigation-menu-link'][data-current] {
+  color: var(--ui-foreground);
+  font-weight: 600;
+}
+
+.settings-nav [data-slot='navigation-menu-link']:not([data-current]):hover {
+  color: var(--ui-foreground);
+}
+
+/* On narrow screens the side list becomes a row that scrolls sideways above the page. */
+@media (max-width: 760px) {
+  .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+
+  .settings-nav {
+    position: static;
+    margin-inline: -0.25rem;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+
+  .settings-nav [data-slot='navigation-menu-list'] {
+    flex-direction: row;
+    flex-wrap: nowrap;
+  }
+
+  .settings-nav [data-slot='navigation-menu-link'] {
+    width: auto;
+  }
+}
+
 .settings-stack {
   display: flex;
   flex-direction: column;
