@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -73,6 +74,12 @@ func TestDataBackupAndRestore(t *testing.T) {
 	if swaps != 1 {
 		t.Errorf("%d swaps", swaps)
 	}
+	// The replaced data goes afterwards, not during the swap (#147 review M2).
+	waitFor(t, "the replaced data to be removed", func() bool {
+		e.rt.mu.Lock()
+		defer e.rt.mu.Unlock()
+		return slices.Contains(e.rt.repaired, e.w.dataDir("shop"))
+	})
 	waitFor(t, "both versions to run again", func() bool {
 		return e.rt.running(containerName("shop", "v1")) && e.rt.running(containerName("shop", "v2")) && e.rt.startCount() >= starts+2
 	})

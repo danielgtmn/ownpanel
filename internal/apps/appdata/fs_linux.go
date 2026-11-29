@@ -652,8 +652,11 @@ func (u *unpacker) finish() error {
 }
 
 // Swap puts the restored data in place in the app's folder appDir:
-// restore/ becomes files/ and the old files/ is removed. No version of the
-// app may run (its /data is files/ as it was when it started).
+// restore/ becomes files/, the old files/ becomes old-<time>. It returns
+// right after the renames, however much data there is; the old folder is
+// removed by Clean (or Repair) afterwards, while the app runs again. No
+// version of the app may run during the swap (its /data is files/ as it
+// was when it started).
 func Swap(appDir string) error {
 	fd, err := unix.Open(appDir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -668,8 +671,7 @@ func Swap(appDir string) error {
 		_ = unix.Renameat(fd, old, fd, "files")
 		return err
 	}
-	// os.RemoveAll removes below a folder without following links.
-	return os.RemoveAll(path.Join(appDir, old))
+	return nil
 }
 
 // Clean removes what an earlier restore or swap left in appDir.

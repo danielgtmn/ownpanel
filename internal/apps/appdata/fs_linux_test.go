@@ -105,6 +105,13 @@ func TestPackUnpackRoundTrip(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dest, "files", "old")); err == nil {
 		t.Error("old data kept")
 	}
+	// The old folder goes afterwards (#147 review M2), not in the swap.
+	if entries, _ := os.ReadDir(dest); len(entries) != 2 {
+		t.Errorf("after the swap %v", entries)
+	}
+	if err := Clean(dest); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(filepath.Join(dest, "files", "db", "app.sqlite")); err != nil {
 		t.Error(err)
 	}
