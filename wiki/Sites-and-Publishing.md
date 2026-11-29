@@ -276,7 +276,7 @@ backups made before. The activity log notes the change
 
 ## Previews
 
-Every kept version, live or not, can be opened on an address of its own once an administrator has set a **domain for previews** (Settings → Sites → Previews; see [[Configuration|Configuration]]). Without it, versions can still be published without making them live, but they have no address.
+Every kept version, live or not, can be opened on an address of its own once an administrator has set a **domain for previews** (Settings → Sites → Preview addresses; see [[Configuration|Configuration]]). Without it, versions can still be published without making them live, but they have no address.
 
 - **Address:** `https://<label>.<preview domain>/`. The label is 26 lowercase letters and digits derived with a secret of this panel from the site name and the version id (130 bits); it reveals neither and cannot be guessed. The site's versions list, the API (`versions[].preview_url`), MCP and the GitHub Action give the full link.
 - **The link carries a key** (`?ownpanel-preview=…`, 160 bits). Opening the link stores the key in a cookie for that one address (7 days) and removes it from the address bar; without the key the preview answers `403`. The key is needed because the address alone is not secret: with public certificates, every opened preview's name is published in the certificate logs.

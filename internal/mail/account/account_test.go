@@ -509,7 +509,7 @@ func TestPasswordChangedButNotRevoked(t *testing.T) {
 	old := e.mailbox().PasswordHash
 	b, _ := json.Marshal(map[string]any{"current_password": password, "new_password": "new-password-1", "revoke_app_passwords": true})
 	rec := e.do(req{method: "PUT", path: "/account/api/password", cookie: cookie, body: string(b)})
-	want(t, rec, 200, `"warning":"Your password was changed, but 2 app passwords could not be revoked.`)
+	want(t, rec, 200, `"warning":"Your password was changed, but 2 app passwords could not be deleted.`)
 	if e.mailbox().PasswordHash == old || len(e.mailbox().AppPasswords) != 2 {
 		t.Fatalf("mailbox %+v", e.mailbox())
 	}

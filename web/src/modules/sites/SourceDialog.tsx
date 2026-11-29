@@ -267,7 +267,7 @@ function SourceForm({ site, current, publishingAvailable, onLinked }: FormProps)
       <div className="form-actions">
         <DialogClose disabled={busy}>Cancel</DialogClose>
         <Button type="submit" data-variant="solid" disabled={busy}>
-          {busy ? 'Checking…' : current ? 'Save' : 'Link'}
+          {busy ? (current ? 'Saving…' : 'Linking…') : current ? 'Save' : 'Link'}
         </Button>
       </div>
     </form>

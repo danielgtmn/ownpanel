@@ -144,16 +144,16 @@ export function AccountPage({
   async function revoke(app: AppPassword) {
     const last = me.app_passwords_only && me.app_passwords.length === 1
     const yes = await confirm({
-      title: `Revoke the app password “${app.name}”?`,
+      title: `Delete the app password “${app.name}”?`,
       description: `Mail programs using it are signed out at once and can't sign in with it again.${
         last ? ' It is your last one: until you create a new one, no mail program can sign in to your mailbox.' : ''
       }`,
-      confirmLabel: 'Revoke',
+      confirmLabel: 'Delete app password',
       cancelLabel: 'Keep it',
     })
     if (!yes) return
     if (!(await wentThrough(revokeApp.mutateAsync(app.id)))) return
-    toast.success(`The app password “${app.name}” was revoked.`)
+    toast.success(`The app password “${app.name}” was deleted.`)
     try {
       onChange(await loadMe())
     } catch (error) {
@@ -374,8 +374,8 @@ export function AccountPage({
                         <li>{appPasswordUse(app, me.uses_known_days, formatDateTime)}</li>
                       </ul>
                     </div>
-                    <Button data-variant="destructive" pendingAnnouncement="Revoking" onClick={() => revoke(app)}>
-                      Revoke<span className="visually-hidden"> {app.name}</span>
+                    <Button data-variant="destructive" pendingAnnouncement="Deleting" onClick={() => revoke(app)}>
+                      Delete<span className="visually-hidden"> {app.name}</span>
                     </Button>
                   </li>
                 ))}
@@ -383,7 +383,7 @@ export function AccountPage({
             )}
             {me.app_passwords_available ? (
               <div className="record-actions">
-                <Button onClick={() => setDialog('app')}>Create app password</Button>
+                <Button onClick={() => setDialog('app')}>Add app password</Button>
               </div>
             ) : null}
           </div>

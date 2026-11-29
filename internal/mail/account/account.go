@@ -687,9 +687,9 @@ func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request, s *sess
 // passwords are still there.
 func notRevokedWarning(n int) string {
 	if n == 1 {
-		return "Your password was changed, but 1 app password could not be revoked. Revoke it below."
+		return "Your password was changed, but 1 app password could not be deleted. Delete it below."
 	}
-	return "Your password was changed, but " + strconv.Itoa(n) + " app passwords could not be revoked. Revoke them below."
+	return "Your password was changed, but " + strconv.Itoa(n) + " app passwords could not be deleted. Delete them below."
 }
 
 func (h *Handler) setDisplayName(w http.ResponseWriter, r *http.Request, s *session) {

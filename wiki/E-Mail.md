@@ -161,11 +161,11 @@ else keeps working.
   last used, and from which network (the first three parts of an IPv4
   address, the first three groups of an IPv6 address; never the full
   address).
-- **Create app password** asks for the device or program and shows the
+- **Add app password** asks for the device or program and shows the
   password **once**, with a button to copy it. It is not stored anywhere in
   readable form, so it cannot be shown again; create a new one if it is
   lost. Up to 50 per mailbox.
-- **Revoke** ends it for good.
+- **Delete** ends it for good.
 - **Only allow mail programs with app passwords:** when on, the mailbox's
   own password no longer works in mail programs (it still works on the
   mailbox's own page, see below). Create the app
@@ -186,7 +186,7 @@ signed in with the full address and the mailbox password. The top of the
 page shows the display name (with **Change**) and how much room the mail
 takes. Below, the page is grouped into **Mail** (settings for mail
 programs first, then calendars and contacts), **Sign-in and devices**
-(password, app passwords, AI programs), **Sharing** and **Rules**
+(password, app passwords, connected programs), **Sharing** and **Rules**
 (out-of-office reply, forwarding, filters), with a row of links at the top
 that jumps to each group. There they can
 
@@ -214,7 +214,7 @@ that jumps to each group. There they can
   (see [Invitations and busy times](#invitations-and-busy-times));
 - **share their mailbox** with colleagues and see which mailboxes they have
   access to (see [Sharing your own mailbox](#sharing-your-own-mailbox));
-- find the address and example settings for **AI programs** (see
+- find the address and example settings for **Connected programs** (see
   [AI programs](#ai-programs)).
 
 Only the mailbox password signs in there, also when mail programs may only
@@ -261,7 +261,7 @@ you to the mailbox's own page, which shows
 
 After **Allow** the program is connected; a message in the inbox says so
 ("<program> can now use your mailbox"), so a connection someone else made
-does not go unnoticed. The section **AI programs** on the mailbox's own page
+does not go unnoticed. The section **Connected programs** on the mailbox's own page
 lists connected programs (name, what they may do, when connected, last used)
 and removes them at once. Changing the mailbox password, the mailbox being
 made shared or deleted, disconnects every program. A mailbox can have at
@@ -269,8 +269,8 @@ most 20 connected programs. Programs keep working without asking again for
 up to 30 days of not being used.
 
 **Connect a program set up by hand (Claude Code, Cursor):** create an app
-password for it on the mailbox's own page (**Create app password** in the
-section **AI programs** opens the same dialog), then give the program the
+password for it on the mailbox's own page (**Add app password** in the
+section **Connected programs** opens the same dialog), then give the program the
 address and the app password as a bearer token. Such a program may do
 everything, including sending. For Claude Code:
 
@@ -286,7 +286,7 @@ Most other programs take a setting like this:
   "headers": {"Authorization": "Bearer op_…"}}}}
 ```
 
-The section **AI programs** on the mailbox's own page shows both with the
+The section **Connected programs** on the mailbox's own page shows both with the
 right address. The mailbox password never works here, only app passwords
 and connections made on the mailbox's page. Revoking the app password cuts
 the program off at once.
@@ -324,8 +324,8 @@ tries for 15 minutes.
 
 **For the people who manage the domain:** using mailboxes from AI programs
 is allowed by default. Turn it off for one mailbox (the switch **May be
-used from AI programs** in the mailbox's row) or for every mailbox of the
-domain at once (section **AI programs** on the domain's page); while the
+used by connected programs** in the mailbox's row) or for every mailbox of the
+domain at once (section **Connected programs** on the domain's page); while the
 domain's switch is off, no mailbox of the domain can be used that way,
 whatever its own switch says, and programs get "forbidden"; connecting a
 new program is refused, connected ones stay listed but do not work until
@@ -544,7 +544,7 @@ send from it with their own mailbox and their own sign-in.
 
 ### Create one
 
-On the domain's e-mail page, **Create mailbox** and choose **Shared
+On the domain's e-mail page, **Add mailbox** and choose **Shared
 mailbox** under **Kind of mailbox** (no password is asked for). The mailbox
 list marks it **Shared**.
 

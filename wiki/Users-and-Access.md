@@ -76,7 +76,7 @@ A name that does not exist takes as long as a wrong password, so the answer does
 
 Access tokens let scripts, CI and AI agents use the API and MCP without a password.
 
-- Every user can create tokens. A token starts with `op_` and is **shown once**; only its SHA-256 hash is stored.
+- Every user can create tokens (**Access tokens** → **Add token**). A token starts with `op_` and is **shown once**; only its SHA-256 hash is stored. The dialog that shows it also says where to use it: the address for AI assistants (`/mcp` on the panel's address), the guide for publishing from GitHub and the one for scripts.
 - A token has a name (1 to 64 characters), an access level and a scope:
   - **Access:** `read` (can only look) or `write`.
   - **Scope:** all the user's sites, or a chosen list (at least one site, each must be visible to you).
@@ -115,7 +115,7 @@ Notes:
 - Sites a person may not see answer "not found", the same as missing sites.
 - DNS connections belong to the person who added them. Admins see everyone's connections (name and owner, never the token) and can remove them, but can only read and change records through their own. See [[DNS|DNS]].
 - MCP accepts only tokens, never the cookie, and applies the same rules; see [[MCP|MCP]].
-- A program a person connected by signing in (OAuth, only with a panel domain) has that person's rights, like their unrestricted `write` token, but only on `/mcp`. People see and disconnect their programs under **Connected programs** in the account menu.
+- A program a person connected by signing in (OAuth, only with a panel domain) has that person's rights, like their unrestricted `write` token, but only on `/mcp`. People see and remove their programs under **Connected programs** in the account menu.
 
 ## Activity log
 

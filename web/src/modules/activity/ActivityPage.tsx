@@ -2,18 +2,37 @@ import { Button } from '@ui-sdk/react/button'
 import { useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
+import { AREA } from '../../shared/areas/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
 import { keepPreviousData, useQuery } from '../../shared/query/index.ts'
 import { EmptyState, ErrorState, LoadingState, PageHeader } from '../../shared/ui/index.ts'
 import { listActivity } from './api.ts'
-import { describeActivity, describeDetail, LIMITS, nextLimit } from './sentences.ts'
+import { activityLink, splitAtTarget } from './links.ts'
+import { describeActivity, describeActor, describeDetail, LIMITS, nextLimit } from './sentences.ts'
 import type { Activity } from './types.ts'
+
+function Sentence({ entry }: { entry: Activity }) {
+  const sentence = describeActivity(entry)
+  const href = activityLink(entry)
+  const who = describeActor(entry.actor)
+  const parts = href ? splitAtTarget(sentence, entry.target, entry.actor !== entry.target && sentence.startsWith(who) ? who.length : 0) : null
+  if (!href || !parts) return <>{sentence}</>
+  return (
+    <>
+      {parts[0]}
+      <a href={href}>{parts[1]}</a>
+      {parts[2]}
+    </>
+  )
+}
 
 function ActivityRow({ entry }: { entry: Activity }) {
   return (
     <li className="record-row activity-row">
       <div className="record-main">
-        <p className="activity-sentence">{describeActivity(entry)}</p>
+        <p className="activity-sentence">
+          <Sentence entry={entry} />
+        </p>
         {describeDetail(entry) ? <p className="muted activity-detail">{describeDetail(entry)}</p> : null}
       </div>
       <time className="muted activity-time" dateTime={isoTimestamp(entry.at)}>
@@ -31,7 +50,7 @@ export function ActivityPage() {
     queryFn: () => listActivity(limit),
     placeholderData: keepPreviousData,
   })
-  usePageTitle('Activity')
+  usePageTitle(AREA.activity)
 
   const shown = entries.data
   const loadingMore = entries.isPlaceholderData
@@ -39,7 +58,7 @@ export function ActivityPage() {
 
   return (
     <>
-      <PageHeader title="Activity" description="What people did in this panel, newest first." />
+      <PageHeader title={AREA.activity} description="What people did in this panel, newest first." />
       {entries.status === 'pending' ? <LoadingState label="Loading activity…" /> : null}
       {entries.status === 'error' ? (
         <ErrorState title="Couldn't load the activity" message={errorMessage(entries.error)} onRetry={() => entries.refetch()} />

@@ -36,7 +36,7 @@ export function overviewRows(modules: PanelModule[], counts: (module: PanelModul
     return [
       {
         key: `overview:${module.id}`,
-        label: row.label ?? module.label,
+        label: module.label,
         href: hrefFor(base),
         icon: row.icon,
         detail: count === null ? undefined : String(count),
@@ -77,7 +77,7 @@ export function railEntries(modules: PanelModule[], currentModule: string | null
       ? [
           {
             key: module.id,
-            label: module.railEntry.label ?? module.label,
+            label: module.label,
             href: hrefFor(module.basePath.replace(/^\//, '')),
             icon: module.railEntry.icon,
             current: currentModule === module.id && rowKey === null,

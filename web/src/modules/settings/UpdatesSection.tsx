@@ -329,13 +329,17 @@ function Loaded({ info }: { info: UpdateInfo }) {
   }
 
   async function check() {
+    const noticeShown = info.check_failed
     const checking = checkUpdates.mutateAsync()
     if (!(await wentThrough(checking))) return
     const next = await checking
     setInfo(next)
     const result = checkResult(next)
-    if (result.kind === 'failed') toast.error("Couldn't check for new versions right now. Try again in a few minutes.")
-    else if (result.kind === 'current') toast.success('ownpanel is up to date')
+    // A failed check is said once: by the notice that appears on the page (check_failed), or, when
+    // it was already there and "Check again" failed too, by a toast.
+    if (result.kind === 'failed') {
+      if (noticeShown) toast.error("Still couldn't check for new versions. Try again in a few minutes.")
+    } else if (result.kind === 'current') toast.success('ownpanel is up to date')
     else if (!next.update_available) toast.info(`${result.version} is available`)
     // Otherwise the "Update to …" button shows up.
   }
@@ -355,7 +359,7 @@ function Loaded({ info }: { info: UpdateInfo }) {
         {busy ? <Progress info={info} unreachable={unreachable} /> : <LastResult info={info} />}
         {info.check_failed ? (
           <div className="notice update-check-failed">
-            <span>Couldn't check for new versions right now. Try again in a few minutes.</span>
+            <span role="status">Couldn't check for new versions right now. Try again in a few minutes.</span>
             <Button disabled={busy} pendingAnnouncement="Checking for updates" onClick={check}>
               Check again
             </Button>

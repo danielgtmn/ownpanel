@@ -93,8 +93,8 @@ describe('app passwords', () => {
 describe('password changed', () => {
   it('says so, and warns when app passwords are left', () => {
     expect(passwordChangedNotice(false, undefined)).toEqual({ kind: 'success', text: 'Your password was changed.' })
-    expect(passwordChangedNotice(true, undefined).text).toMatch(/all app passwords were revoked/)
-    const warning = 'Your password was changed, but 1 app password could not be revoked. Revoke it below.'
+    expect(passwordChangedNotice(true, undefined).text).toMatch(/all app passwords were deleted/)
+    const warning = 'Your password was changed, but 1 app password could not be deleted. Delete it below.'
     expect(passwordChangedNotice(true, warning)).toEqual({ kind: 'warning', text: warning })
   })
 })

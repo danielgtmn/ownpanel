@@ -4,9 +4,10 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
+import { ADD, AREA } from '../../shared/areas/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
 import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
-import { EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge } from '../../shared/ui/index.ts'
+import { EmptyState, ErrorState, LoadingState, PageHeader, Section, StatusBadge } from '../../shared/ui/index.ts'
 import { createToken, deleteToken, listTokens } from './api.ts'
 import { accessLabel, expiryLabel, lastUsedLabel, scopeLabel } from './rules.ts'
 import { SecretDialog } from './SecretDialog.tsx'
@@ -17,7 +18,7 @@ function TokenRow({ token, onDelete }: { token: Token; onDelete: (token: Token) 
   return (
     <li className="record-row">
       <div className="record-main">
-        <h2 className="record-title">{token.name}</h2>
+        <h3 className="record-title">{token.name}</h3>
         <ul className="record-facts">
           {token.expired ? (
             <li>
@@ -50,7 +51,7 @@ export function AccessPage() {
   // The new token is shown once from state, never kept with the mutation.
   const createNewToken = useMutation({ mutationFn: createToken, gcTime: 0 })
   const removeToken = useMutation({ mutationFn: deleteToken, meta: { errorToast: true } })
-  usePageTitle('Access tokens')
+  usePageTitle(AREA.tokens)
 
   async function create(token: NewToken) {
     const result = await createNewToken.mutateAsync(token)
@@ -70,18 +71,18 @@ export function AccessPage() {
     if (await wentThrough(removeToken.mutateAsync(token.id))) toast.success(`${token.name} was deleted.`)
   }
 
-  const newTokenButton = (
+  const addButton = (
     <Button data-variant="solid" onClick={() => setCreating(true)}>
-      New token
+      {ADD.token}
     </Button>
   )
 
   return (
     <>
       <PageHeader
-        title="Access tokens"
+        title={AREA.tokens}
         description="Tokens let programs and scripts act on your behalf without your password."
-        actions={tokens.status === 'success' && tokens.data.length > 0 ? newTokenButton : null}
+        actions={tokens.status === 'success' && tokens.data.length > 0 ? addButton : null}
       />
       {tokens.status === 'pending' ? <LoadingState label="Loading your tokens…" /> : null}
       {tokens.status === 'error' ? (
@@ -90,16 +91,18 @@ export function AccessPage() {
       {tokens.status === 'success' && tokens.data.length === 0 ? (
         <EmptyState
           title="No access tokens yet"
-          description="Create a token when a program or script needs to work with your sites."
-          action={newTokenButton}
+          description="Add a token when a program or script needs to work with your sites."
+          action={addButton}
         />
       ) : null}
       {tokens.status === 'success' && tokens.data.length > 0 ? (
-        <ul className="record-list" aria-label="Your access tokens">
-          {tokens.data.map((token) => (
-            <TokenRow key={token.id} token={token} onDelete={remove} />
-          ))}
-        </ul>
+        <Section title="Your tokens" description="Each one works until it expires or you delete it.">
+          <ul className="record-list" aria-label="Your access tokens">
+            {tokens.data.map((token) => (
+              <TokenRow key={token.id} token={token} onDelete={remove} />
+            ))}
+          </ul>
+        </Section>
       ) : null}
       <TokenFormDialog open={creating} onOpenChange={setCreating} onSubmit={create} />
       <SecretDialog name={secretName} secret={secret} onClose={() => setSecret(null)} />

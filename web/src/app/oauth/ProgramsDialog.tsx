@@ -38,14 +38,14 @@ function ProgramsList() {
   async function remove(connection: Connection) {
     const name = connection.client.client_name || 'this program'
     const yes = await confirm({
-      title: `Disconnect ${name}?`,
+      title: `Remove ${name}?`,
       description: `${name} can no longer use ownpanel as you. To use it again, connect it again from the program.`,
-      confirmLabel: 'Disconnect',
+      confirmLabel: 'Remove program',
       cancelLabel: 'Cancel',
     })
     if (!yes) return
     if (await wentThrough(disconnectProgram.mutateAsync(connection.client.client_id))) {
-      toast.success(`${name} was disconnected.`)
+      toast.success(`${name} was removed.`)
     }
   }
 
@@ -80,8 +80,8 @@ function ProgramsList() {
                     Connected <time dateTime={isoTimestamp(connection.created_at)}>{formatDate(connection.created_at)}</time>
                   </p>
                 </div>
-                <Button data-variant="destructive" pendingAnnouncement="Disconnecting" onClick={() => remove(connection)}>
-                  Disconnect<span className="visually-hidden"> {connection.client.client_name}</span>
+                <Button data-variant="destructive" pendingAnnouncement="Removing" onClick={() => remove(connection)}>
+                  Remove<span className="visually-hidden"> {connection.client.client_name}</span>
                 </Button>
               </li>
             )

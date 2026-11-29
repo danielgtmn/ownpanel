@@ -1,5 +1,6 @@
 import { Checkbox, CheckboxIndicator } from '@ui-sdk/react/checkbox'
 import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
+import { guideHref } from '../../shared/routing/index.ts'
 import { ALL_PARTS, type BackupPart } from './api.ts'
 import { normalParts, PART_INFO } from './rules.ts'
 
@@ -14,6 +15,20 @@ export function LeaveOutHint() {
       and{' '}
       <a className="inline-link" href="#/mail">
         E-mail
+      </a>
+      .
+    </p>
+  )
+}
+
+// Bringing a whole server back happens outside the panel (it may be the thing that's gone): the guide
+// says how. Single site versions and mailboxes are restored on their own pages.
+export function RestoreHint() {
+  return (
+    <p className="muted backup-fine">
+      Single site versions and mailboxes come back from their own pages. To bring back the whole server, follow{' '}
+      <a className="inline-link" href={guideHref('Backup-and-Restore', 'restore-from-a-backup-target')} target="_blank" rel="noreferrer noopener">
+        the restore guide<span className="visually-hidden"> (opens in a new tab)</span>
       </a>
       .
     </p>

@@ -43,6 +43,7 @@ import {
   type FamilyRow,
   type FamilyStatus,
 } from '../../shared/families/index.ts'
+import { ADD, AREA } from '../../shared/areas/index.ts'
 import { hrefWithQuery } from '../../shared/routing/index.ts'
 import { ROLE_LABEL, useSession } from '../../shared/session/index.ts'
 import {
@@ -307,10 +308,10 @@ function Rail({
             <TileLabel>Add</TileLabel>
           </TipTrigger>
           <MenuContent side="right" align="start">
-            <MenuItem render={<a href={hrefWithQuery(['sites'], { new: '1' })} />}>New site</MenuItem>
-            <MenuItem render={<a href={hrefWithQuery(['dns'], { add: '1' })} />}>Add a domain</MenuItem>
-            <MenuItem render={<a href={hrefWithQuery(['redirects'], { new: '1' })} />}>New redirect</MenuItem>
-            <MenuItem render={<a href={hrefWithQuery(['mail'], { new: '1' })} />}>Turn on e-mail for a domain</MenuItem>
+            <MenuItem render={<a href={hrefWithQuery(['sites'], { new: '1' })} />}>{ADD.site}</MenuItem>
+            <MenuItem render={<a href={hrefWithQuery(['dns'], { add: '1' })} />}>{ADD.domain}</MenuItem>
+            <MenuItem render={<a href={hrefWithQuery(['redirects'], { new: '1' })} />}>{ADD.redirect}</MenuItem>
+            <MenuItem render={<a href={hrefWithQuery(['mail'], { new: '1' })} />}>{ADD.mail}</MenuItem>
           </MenuContent>
         </Menu>
       </div>
@@ -425,7 +426,7 @@ function Rail({
             <MenuItem onSelect={onChangePassword}>Change password</MenuItem>
             <MenuItem onSelect={onChangeEmail}>E-mail address</MenuItem>
             <MenuItem onSelect={onTwoFactor}>Two-factor sign-in</MenuItem>
-            <MenuItem onSelect={onPrograms}>Connected programs</MenuItem>
+            <MenuItem onSelect={onPrograms}>{AREA.programs}</MenuItem>
             <MenuItem onSelect={signOut}>Sign out</MenuItem>
             <MenuItem onSelect={signOutEverywhere}>Sign out everywhere</MenuItem>
           </MenuContent>
@@ -481,7 +482,7 @@ function Column({ column }: SidebarProps) {
   return (
     <div className="column">
       <header className="column-head">
-        <strong className="column-title">{column.title}</strong>
+        <h2 className="column-title">{column.title}</h2>
         <span className="column-summary">{column.summary}</span>
       </header>
       <NavigationMenu aria-label={`Pages of ${column.title}`} orientation="vertical" className="column-nav">

@@ -50,7 +50,7 @@ Adding, checking and removing connections needs a password sign-in or an access 
 
 ## Which domains are in the panel
 
-The DNS page and the sidebar list the domains that are **in the panel**:
+The **Domains & DNS** page and the sidebar list the domains that are **in the panel**:
 
 - domains you chose to manage here (**DNS → Add domain**, or **Manage DNS here** on a domain's page),
 - domains you added whose DNS is managed elsewhere (below), and
@@ -68,7 +68,7 @@ A domain you added whose DNS is managed elsewhere has **Remove from the panel** 
 
 **Stop managing here** on a zone's page takes a chosen domain out of the panel. The zone and its records stay at Hetzner unchanged, and you can add it again any time. A domain that something of yours uses cannot be taken out; the page says what uses it.
 
-**What uses a domain** is linked wherever it shows: each row of the DNS page names the sites, redirects, e-mail and the panel address that use the domain (**Used by**), a zone's page has a **Used by** section, the DNS part of a domain's page (`#/d/<domain>`) lists the same, and when deleting a domain is refused the dialog lists what still uses it the same way. Each entry opens the site, the redirects of that domain, the e-mail domain or (for administrators) Settings; things of other people are named without a link.
+**What uses a domain** is linked wherever it shows: each row of the **Domains & DNS** page names the sites, redirects, e-mail and the panel address that use the domain (**Used by**), a zone's page has a **Used by** section, the DNS part of a domain's page (`#/d/<domain>`) lists the same, and when deleting a domain is refused the dialog lists what still uses it the same way. Each entry opens the site, the redirects of that domain, the e-mail domain or (for administrators) Settings; things of other people are named without a link.
 
 Upgrading from a version before this existed adopts nothing: zones that something of yours uses stay visible, all others disappear from the sidebar but stay available under **Add domain**. Nothing is deleted at Hetzner.
 
@@ -97,7 +97,7 @@ Open a zone to see its record sets (all records of one name and type), with `@` 
 | Rule | Detail |
 |---|---|
 | Types you can change | `A`, `AAAA`, `CNAME`, `TXT`, `MX`, `CAA`, `SRV`, `NS` (the panel refuses to change other types; whether the record list shows them depends on what Hetzner returns) |
-| TTL | 60 to 86400 seconds, or empty for the zone's default |
+| Cache time (TTL) | 60 to 86400 seconds, or empty for the zone's default |
 | Values | at least one, at most 50; duplicates are removed |
 | Name | `@` for the zone, or a name relative to the zone; underscores are allowed (`_dmarc`), the first label may be `*`; non-ASCII names must be given in punycode (`xn--…`) |
 | `A` / `AAAA` | an IPv4 / IPv6 address |
@@ -156,7 +156,7 @@ For each domain, the status is one of:
 
 **The status asks the zone's authoritative nameservers directly**, not a normal (recursive) resolver. A recursive resolver can remember "no such domain" for up to an hour (the zone's negative cache time), so a record you just created would keep showing "no record". Asking the zone's own nameservers avoids that. If no authoritative nameserver can be reached, the system resolver is used instead. Results are cached for 30 seconds; a lookup times out after 8 seconds. CNAME chains are followed.
 
-If the zone of a domain is found among your connections, the status also tells which connection and zone "point to this server" would use. Otherwise the web interface offers **How to point it here**: the records to create where the domain's DNS is managed.
+If the zone of a domain is found among your connections, the status also tells which connection and zone "point to this server" would use. Otherwise the web interface offers **How to point it here**: a link to connect the account at the company that manages the domain, and the server's addresses to point it to by hand.
 
 ## Point to this server
 

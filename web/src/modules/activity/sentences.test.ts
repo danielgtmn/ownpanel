@@ -207,7 +207,7 @@ describe('organisations, display names and app passwords', () => {
     ['mail.mailbox.display-name', 'info@example.com', 'anna changed the display name of info@example.com'],
     ['mail.mailbox.app-passwords-only', 'info@example.com', 'anna changed how mail programs sign in to info@example.com'],
     ['mail.mailbox.app-password-create', 'info@example.com', 'anna created an app password for info@example.com'],
-    ['mail.mailbox.app-password-revoke', 'info@example.com', 'anna revoked an app password of info@example.com'],
+    ['mail.mailbox.app-password-revoke', 'info@example.com', 'anna deleted an app password of info@example.com'],
   ])('describes %s', (action, target, sentence) => {
     expect(describeActivity(entry(action, target))).toBe(sentence)
   })
@@ -220,14 +220,14 @@ describe('organisations, display names and app passwords', () => {
     expect(self('mail.mailbox.app-passwords-only')).toBe('info@example.com changed how mail programs sign in to it')
     expect(self('mail.mailbox.app-password-created')).toBe('info@example.com created an app password')
     expect(describeActivity({ actor: 'mail', action: 'mail.mailbox.mcp-granted', target: 'info@example.com' })).toBe(
-      'An AI program was connected to info@example.com',
+      'A program was connected to info@example.com',
     )
     expect(describeActivity({ actor: 'mail', action: 'mail.mailbox.mcp-revoked', target: '' })).toBe(
-      'An AI program was disconnected from a mailbox',
+      'A connected program was removed from a mailbox',
     )
-    expect(self('mail.mailbox.app-password-revoked')).toBe('info@example.com revoked an app password')
+    expect(self('mail.mailbox.app-password-revoked')).toBe('info@example.com deleted an app password')
     expect(describeActivity({ actor: 'mail', action: 'mail.mailbox.app-password-revoked', target: '' })).toBe(
-      'An app password was revoked',
+      'An app password was deleted',
     )
   })
 

@@ -53,13 +53,16 @@ The shell (`src/app/Shell.tsx`, `src/app/sidebar/`) draws a sidebar organised
 by domain: a narrow rail with an "All" tile and an add menu at the top, one
 tile per domain family in the middle (only this part scrolls) and the module
 entries and account at the bottom, and a column with the rows of the
-selected tile. Modules hang
-into it only through optional fields on `PanelModule`:
+selected tile, titled by an `h2`. On a phone the sidebar is a drawer (the
+rail keeps to its icons on narrow screens) and the top bar shows the page's
+title. Modules hang
+into it only through optional fields on `PanelModule` (the rail tile and the
+overview row both show the module's `label`):
 
-- `railEntry: { icon, label? }` adds an icon tile to the rail's bottom group
+- `railEntry: { icon }` adds an icon tile to the rail's bottom group
   (Settings, People, …). It follows `visible`, so admin-only modules stay
   hidden from members.
-- `overviewRow: { icon, label?, count }` adds a row with a count to the
+- `overviewRow: { icon, count }` adds a row with a count to the
   column of the "All" tile. `count` gets everyone's `DomainSources`.
 - `familyRows(family)` returns the rows a module contributes to one domain
   family (`FamilyRow` from `src/shared/families`): label, link, icon, an
@@ -134,9 +137,43 @@ show a secret a change returns from component state, never from
 wrap with `withQuery()` from `src/shared/query/testing.tsx` and fill in
 answers with `setQueryData`.
 
+## Names, actions and headings
+
+- **Area names** come from `AREA` in `src/shared/areas`: a module's `label`
+  is the name in the rail, the row of "All domains", its page title and
+  links in text ("Domains & DNS", not "DNS domains" here and "DNS" there).
+  Within one domain's column an area is just its short name (`DOMAIN_DNS`).
+  Program access is one pair: **Access tokens** (made here, handed to a
+  program) and **Connected programs** (programs that sent you to sign in).
+- **Add** creates something: the Add menu, header buttons, dialog titles and
+  their submit buttons say "Add …" (`ADD` in `src/shared/areas`), never
+  "New …" or "Create …". E-mail is the exception: it is **turned on** for a
+  domain that exists. A list's add button sits in the page header once the
+  list has loaded with entries; while it is empty the empty state carries
+  it instead (never both, never neither).
+- **Delete** when something is destroyed (a site, a token, a mailbox, an app
+  password, a redirect, a record); **Remove** when it is only taken off the
+  panel or a list and lives on elsewhere (a connected account, a backup
+  place, a person's access, a connected program). An action that has its
+  own opposite keeps it (Link/Unlink, Turn on/Turn off, Stop sharing). The
+  confirm button names the thing ("Delete token", "Remove place"), never a
+  bare "Delete", "Remove" or "Continue".
+- A button "Change" opens a dialog titled "Change …", "Edit" one titled
+  "Edit …".
+- **Headings**: the page title is the only `h1` (`PageHeader`). Lists live in
+  a `Section` (`h2`) and their row titles are `h3`. `EmptyState` and
+  `ErrorState` take the next level below the `Section` they are in by
+  themselves (`inSection` for a section that isn't a `Section`). After
+  navigating, the shell moves focus to the page's `h1` and names `<main>`
+  with the page title (`usePageTitle`), which the phone's top bar shows too.
+- Things that send people outside the panel for what it can't do (restoring
+  a whole server, setting up a program with a token) link to the guide with
+  `guideHref()` from `src/shared/routing`.
+
 ## Rules
 
 - Text shown to people describes what happens for them. No library,
   protocol or implementation names in labels, titles, hints or messages.
+  "Cache time", not "TTL"; "point it to these addresses", not record types.
 - Passwords and token secrets are never written to storage or logs.
 - The build output goes to `../internal/webui/dist`, which the Go daemon embeds.

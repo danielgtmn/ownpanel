@@ -192,10 +192,10 @@ const sourcePath = (site: string) => `/sites/${encodeURIComponent(site)}/source`
 export const setSitePreviews = (site: string, input: PreviewsInput) =>
   request<SiteSourceState>(`${sourcePath(site)}/previews`, { method: 'PUT', body: input })
 
-/** Which pull requests get previews, in a few words. */
+/** Which pull requests are built as versions, in a few words. */
 export function previewsSummary(source: SiteSource): string {
-  if (!source.pull_request_previews) return 'Pull requests: no previews'
-  return source.fork_previews ? 'Pull requests: previews, also from forks' : 'Pull requests: previews'
+  if (!source.pull_request_previews) return 'Pull requests: not built'
+  return source.fork_previews ? 'Pull requests: built, also from forks' : 'Pull requests: built'
 }
 
 export const getSiteSource = (site: string) => request<SiteSourceState>(sourcePath(site))

@@ -127,9 +127,9 @@ describe('previews of pull requests', () => {
   }
 
   it('sums up which pull requests get previews', () => {
-    expect(previewsSummary(linked)).toBe('Pull requests: previews')
-    expect(previewsSummary({ ...linked, fork_previews: true })).toBe('Pull requests: previews, also from forks')
-    expect(previewsSummary({ ...linked, pull_request_previews: false })).toBe('Pull requests: no previews')
+    expect(previewsSummary(linked)).toBe('Pull requests: built')
+    expect(previewsSummary({ ...linked, fork_previews: true })).toBe('Pull requests: built, also from forks')
+    expect(previewsSummary({ ...linked, pull_request_previews: false })).toBe('Pull requests: not built')
   })
 })
 
