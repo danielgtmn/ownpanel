@@ -5,6 +5,7 @@
 //	/account/api/…                     the self-service API (GET /account/api/health here,
 //	                                   everything else from Options.Account)
 //	/dav/…, /.well-known/caldav|carddav calendars and contacts (from Options.DAV)
+//	/mcp                               the mailbox's endpoint for AI programs (from Options.MCP)
 //
 // Only Caddy can connect to the socket, so the X-Forwarded-For header it
 // sets is trusted on this listener alone (ClientIP).
@@ -29,7 +30,13 @@ const (
 	IdleTimeout       = 2 * time.Minute
 	MaxHeaderBytes    = 64 << 10
 	MaxBodyBytes      = 16 << 20
+	// MaxMCPBodyBytes is the limit of /mcp alone (drafts and, later,
+	// attachments to send); Caddy has the same in its own route.
+	MaxMCPBodyBytes = 32 << 20
 )
+
+// MCPPath is where the mailbox's MCP endpoint is served.
+const MCPPath = "/mcp"
 
 // Options configure the handler.
 type Options struct {
@@ -39,6 +46,9 @@ type Options struct {
 	// DAV serves /dav/… and /.well-known/caldav|carddav (package dav).
 	// nil answers 501 and 404.
 	DAV http.Handler
+	// MCP serves /mcp, the mailbox's endpoint for AI programs (package
+	// mcpd). nil answers 404.
+	MCP http.Handler
 }
 
 // NewServer returns the HTTP server for the web socket, with its time and
@@ -78,13 +88,20 @@ func Handler(o Options) http.Handler {
 		mux.HandleFunc("/dav", notImplemented)
 		mux.HandleFunc("/dav/", notImplemented)
 	}
+	if o.MCP != nil {
+		mux.Handle(MCPPath, o.MCP)
+	}
 	mux.HandleFunc("/", notFound)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Cache-Control", "no-store")
-		r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
+		limit := int64(MaxBodyBytes)
+		if r.URL.Path == MCPPath {
+			limit = MaxMCPBodyBytes
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		if ip, ok := forwardedFor(r); ok {
 			r = r.WithContext(context.WithValue(r.Context(), clientIPKey{}, ip))
 		}

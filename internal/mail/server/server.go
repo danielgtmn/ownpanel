@@ -54,6 +54,9 @@ type Options struct {
 	// DAVHandler serves calendars and contacts on the web socket (see
 	// web.Options.DAV).
 	DAVHandler http.Handler
+	// MCPHandler serves /mcp, the mailbox's endpoint for AI programs, on
+	// the web socket (see web.Options.MCP).
+	MCPHandler http.Handler
 	// Listener addresses: SMTP (port 25), submission with STARTTLS (587),
 	// submission with TLS (465) and IMAPS (993). An empty address leaves
 	// that listener closed.
