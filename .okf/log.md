@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-11-29
+* **Update**: review of #144 — unreadable variables, secrets made plain, restart reads settings first, room for a settings copy, port kept when left out — [Apps runtime](/subsystems/apps-runtime.md).
 * **Update**: port and variables of a running app (#144) — `app_envs`, the sealed variables' purpose, restarting the live version under a new instance name without downtime — [Apps runtime](/subsystems/apps-runtime.md), [Sealed secrets](/concepts/secrets.md).
 * **Update**: review of #143 — in-flight hand-overs, `letGo` guard, switch holds the sync lock, preview upstream check, port rotation in the app service — [Apps runtime](/subsystems/apps-runtime.md).
 * **Update**: sites that run as an app (#143) — site kind, app versions as releases plus `app_versions` rows, zero-downtime switching, Caddy routes and app previews, the reconcile loop — [Apps runtime](/subsystems/apps-runtime.md), [Sites, versions and previews](/concepts/sites-and-versions.md).

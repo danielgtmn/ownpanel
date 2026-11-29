@@ -126,6 +126,14 @@ Marked `draft` because the epic is still in progress.[^issue-32]
   it under its own name and clears `Instance`. A `-s<n>` instance that is not
   live is let go at once by the reconcile loop (never treated as a preview),
   so one left by a panel restart mid-change goes at the next round.[^appsettings-go]
+* Variables that cannot be unsealed (new `secret.key`) keep their blob and
+  the port: other settings changes, going live, previews and restarts are
+  refused until the full list is sent again, and the live copy is then only
+  replaced next to itself, never in place. A secret sent back without a
+  value and `secret: false` is refused (it would show the stored value).
+  A change first makes room for its copy (previews, then draining copies),
+  since the app service knows at most four copies of an app; a port left
+  out of a change keeps the stored one.[^appsettings-go]
 * Names the server sets are refused (`PORT`, `HOSTNAME`, `HOME`, `PATH`,
   `GCONV_PATH`, `LD_*`, `OWNPANEL_*`); at most 50 variables, 32 KB each,
   128 KB together, one line each, secret values ≥ 4 bytes. Activity
