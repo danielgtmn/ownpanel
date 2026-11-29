@@ -44,7 +44,6 @@ export function MailboxRestore({ target, onSettled }: { target: Target; onSettle
     })
     if (!yes) return
     if (await wentThrough(stopRestore.mutateAsync(target))) toast.success('Restoring was stopped.')
-    await restore.refetch()
   }
 
   if (!current) return null

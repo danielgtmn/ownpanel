@@ -285,7 +285,7 @@ function Body(props: Omit<FormProps, 'available'>) {
 }
 
 function WithAvailable({ accounts, domain, onAdopt, onCreate, onElsewhere }: Omit<FormProps, 'available'>) {
-  const available = useQuery({ queryKey: dnsAvailableZonesKey, queryFn: listAvailableZones })
+  const available = useQuery({ queryKey: dnsAvailableZonesKey, queryFn: listAvailableZones, meta: { slow: true } })
   if (available.status === 'pending') return <LoadingState label="Loading the domains of your accounts…" />
   if (available.status === 'error') {
     return (

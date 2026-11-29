@@ -25,11 +25,10 @@ type RowProps = {
   site: string
   source: SiteSource
   publishingAvailable: boolean
-  onChange: () => Promise<void>
   onSecret: (secret: ShownSecret) => void
 }
 
-function SourceRow({ site, source, publishingAvailable, onChange, onSecret }: RowProps) {
+function SourceRow({ site, source, publishingAvailable, onSecret }: RowProps) {
   const problem = sourceProblem(source)
   return (
     <ul className="record-list" aria-label="Source">
@@ -67,7 +66,7 @@ function SourceRow({ site, source, publishingAvailable, onChange, onSecret }: Ro
               {problem}
             </p>
           ) : null}
-          {source.kind === 'git' ? <GitSourceDetails site={site} source={source} onChange={onChange} onSecret={onSecret} /> : null}
+          {source.kind === 'git' ? <GitSourceDetails site={site} source={source} onSecret={onSecret} /> : null}
           {source.publish_on_push && !publishingAvailable ? (
             <p className="notice">
               Publishing on push starts once building on the server is available. Until then, publish files as before.
@@ -88,23 +87,17 @@ export function SourceSection({ site }: { site: string }) {
   const [previews, setPreviews] = useState(false)
   const unlinkSource = useMutation({ mutationFn: () => removeSiteSource(site), meta: { errorToast: true } })
 
-  async function reload() {
-    await state.refetch()
-  }
-
-  async function previewsSaved() {
+  function previewsSaved() {
     setPreviews(false)
     toast.success(`Saved which pull requests are built as previews of ${site}.`)
-    await reload()
   }
 
-  async function linked(next: SiteSourceState) {
+  function linked(next: SiteSourceState) {
     setEditing(false)
     if (next.source) toast.success(`${site} is linked to ${next.source.repository}, branch ${next.source.branch}.`)
     if (next.source && next.notify_secret) {
       setSecret({ secret: next.notify_secret, url: next.source.notify_url ?? '', server: next.source.server })
     }
-    await reload()
   }
 
   async function unlink(source: SiteSource) {
@@ -116,7 +109,6 @@ export function SourceSection({ site }: { site: string }) {
     })
     if (!yes) return
     if (await wentThrough(unlinkSource.mutateAsync())) toast.success(`${site} is no longer linked to ${source.repository}.`)
-    await reload()
   }
 
   if (state.status === 'pending') {
@@ -165,7 +157,6 @@ export function SourceSection({ site }: { site: string }) {
           site={site}
           source={source}
           publishingAvailable={publishingAvailable}
-          onChange={reload}
           onSecret={setSecret}
         />
       ) : (

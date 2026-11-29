@@ -19,10 +19,9 @@ import type { Site } from './types.ts'
 type Props = {
   site: Site
   redirects: UseQueryResult<Redirect[]>
-  onChanged: () => Promise<void>
 }
 
-export function PathRedirectsSection({ site, redirects, onChanged }: Props) {
+export function PathRedirectsSection({ site, redirects }: Props) {
   const [dialog, setDialog] = useState<{ open: boolean; existing: Redirect | null }>({ open: false, existing: null })
   const hasDomains = site.domains.length > 0
   const saveRedirect = useMutation({
@@ -41,7 +40,6 @@ export function PathRedirectsSection({ site, redirects, onChanged }: Props) {
       toast.warning(errorMessage(error))
     }
     setDialog((current) => ({ ...current, open: false }))
-    await onChanged()
   }
 
   async function remove(redirect: Redirect) {
@@ -54,7 +52,6 @@ export function PathRedirectsSection({ site, redirects, onChanged }: Props) {
     })
     if (!yes) return
     if (await wentThrough(removeRedirect.mutateAsync(redirect.id))) toast.success(`${from} no longer redirects.`)
-    await onChanged()
   }
 
   const addButton = hasDomains ? (

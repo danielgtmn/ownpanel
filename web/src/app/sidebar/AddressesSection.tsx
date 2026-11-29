@@ -98,7 +98,11 @@ function AddressRow({ address, domain, usable, checked, onUse }: RowProps) {
 
 export function AddressesSection({ family, sources }: { family: Family; sources: DomainSources }) {
   const zoneKey = family.zones.map((zone) => `${zone.connectionId}/${zone.name}`).join(',')
-  const records = useQuery({ queryKey: ['zone-records', zoneKey], queryFn: () => loadZoneRecords(family.zones) })
+  const records = useQuery({
+    queryKey: ['zone-records', zoneKey],
+    queryFn: () => loadZoneRecords(family.zones),
+    meta: { slow: true },
+  })
   const zones = records.status === 'success' ? records.data.zones : undefined
   const addresses = useMemo(() => collectAddresses(family.domain, sources, zones), [family.domain, sources, zones])
   const [redirectHost, setRedirectHost] = useState<string | null>(null)

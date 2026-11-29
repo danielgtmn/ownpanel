@@ -157,25 +157,19 @@ export function BackupsPage() {
       if (change) await editTarget.mutateAsync({ id: dialog.target.id, change })
       setDialogOpen(false)
       toast.success(`${request.name} was saved.`)
-      await reload()
     } else {
-      try {
-        const added = await createTarget.mutateAsync({ name: request.name, settings: request.settings, parts: request.parts })
-        setDialogOpen(false)
-        // Shown above the pages, so it survives this page being left meanwhile.
-        if (added.recovery_key) showRecoveryKey(added.recovery_key)
-        else toast.success(`${request.name} is set up. The first backup runs at the next scheduled time.`)
-      } finally {
-        // Also when the answer got lost: the place may be set up, and then
-        // the new state brings its recovery key back.
-        await reload()
-      }
+      // When the answer got lost, the place may be set up anyway: the state loaded after the change
+      // brings its recovery key back.
+      const added = await createTarget.mutateAsync({ name: request.name, settings: request.settings, parts: request.parts })
+      setDialogOpen(false)
+      // Shown above the pages, so it survives this page being left meanwhile.
+      if (added.recovery_key) showRecoveryKey(added.recovery_key)
+      else toast.success(`${request.name} is set up. The first backup runs at the next scheduled time.`)
     }
   }
 
   async function run(target: BackupTarget) {
     if (await wentThrough(startBackup.mutateAsync(target.id))) toast.success('The backup starts in a few seconds.')
-    await reload()
   }
 
   async function test(target: BackupTarget) {
@@ -183,7 +177,6 @@ export function BackupsPage() {
     const result = await testPlace.mutateAsync(target.id).catch(() => undefined)
     if (result?.ok) toast.success(`${target.name} can be reached and its backups are there.`)
     else if (result) toast.error(explainError(result.error ?? ''))
-    await reload()
   }
 
   async function remove(target: BackupTarget) {
@@ -196,19 +189,14 @@ export function BackupsPage() {
     })
     if (!yes) return
     if (await wentThrough(removePlace.mutateAsync(target.id))) toast.success(`${target.name} was removed.`)
-    await reload()
   }
 
   async function saveSchedule(change: ScheduleChange) {
     if (!scheduleFor) return
-    try {
-      await saveTimes.mutateAsync({ id: scheduleFor.id, change })
-      setScheduleFor(null)
-      if (change.schedule || change.retention) toast.success('Saved.')
-    } finally {
-      // Even if only part of it was saved, the page shows what is stored now.
-      await reload()
-    }
+    // Even if only part of it was saved, the page shows what is stored now (the refresh after every change).
+    await saveTimes.mutateAsync({ id: scheduleFor.id, change })
+    setScheduleFor(null)
+    if (change.schedule || change.retention) toast.success('Saved.')
   }
 
   const canAdd = status?.can_connect ?? false

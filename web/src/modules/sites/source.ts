@@ -207,8 +207,9 @@ export const removeSiteSource = (site: string) => request<void>(sourcePath(site)
 
 const gitPath = (site: string) => `${sourcePath(site)}/git`
 
+// Only looks at the repository; nothing is saved.
 export const inspectGitRepository = (site: string, repository: string) =>
-  request<GitRepositoryCheck>(`${gitPath(site)}/inspect`, { method: 'POST', body: { repository } })
+  request<GitRepositoryCheck>(`${gitPath(site)}/inspect`, { method: 'POST', body: { repository }, changesNoData: true })
 
 export const setGitSource = (site: string, input: GitSourceInput) =>
   request<SiteSourceState>(gitPath(site), { method: 'PUT', body: input })

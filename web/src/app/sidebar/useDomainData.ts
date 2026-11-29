@@ -34,6 +34,8 @@ export function useDomainData(): DomainData {
     enabled: sources !== undefined,
     // Keep the dots of the last check while the next one runs.
     placeholderData: (previous) => previous,
+    // Looked up in DNS: a change doesn't wait for it.
+    meta: { slow: true },
   })
 
   const families = useMemo(() => (sources ? buildFamilies(sources) : []), [sources])

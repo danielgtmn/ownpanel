@@ -43,7 +43,7 @@ import type { DomainData } from './useDomainData.ts'
 function DnsOffer({ domain }: { domain: string }) {
   const { user } = useSession()
   const connections = useQuery({ queryKey: dnsConnectionsKey, queryFn: listConnections })
-  const available = useQuery({ queryKey: dnsAvailableZonesKey, queryFn: listAvailableZones })
+  const available = useQuery({ queryKey: dnsAvailableZonesKey, queryFn: listAvailableZones, meta: { slow: true } })
   const manageHere = useMutation({
     mutationFn: (zone: Zone) => adoptZone(zone.connection_id, zone.name),
     meta: { errorToast: true },

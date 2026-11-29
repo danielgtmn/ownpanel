@@ -94,10 +94,9 @@ type LoadedProps = {
   connectionId: string
   zoneInfo: Zone
   records: RecordSet[]
-  reload: () => Promise<void>
 }
 
-function Loaded({ connectionId, zoneInfo, records, reload }: LoadedProps) {
+function Loaded({ connectionId, zoneInfo, records }: LoadedProps) {
   const zone = zoneInfo.name
   const [dialog, setDialog] = useState<{ open: boolean; existing: RecordSet | null }>({ open: false, existing: null })
   const [deleting, setDeleting] = useState(false)
@@ -153,10 +152,9 @@ function Loaded({ connectionId, zoneInfo, records, reload }: LoadedProps) {
     confirmed(setKey(saved), saved)
     toast.success(`Saved the ${type} record for ${fullName(name, zone)}. DNS changes can take a few minutes to be visible.`)
     setDialog((current) => ({ ...current, open: false }))
-    await reload()
   }
 
-  async function templateApplied(title: string, result: TemplateResult) {
+  function templateApplied(title: string, result: TemplateResult) {
     const { writes } = summarize(result.changes)
     setTemplating(false)
     toast.success(
@@ -164,7 +162,6 @@ function Loaded({ connectionId, zoneInfo, records, reload }: LoadedProps) {
         ? `${title}: everything was already set up.`
         : `${title} is set up. DNS changes can take a few minutes to be visible.`,
     )
-    await reload()
   }
 
   async function remove(set: RecordSet) {
@@ -180,7 +177,6 @@ function Loaded({ connectionId, zoneInfo, records, reload }: LoadedProps) {
       confirmed(setKey(set), null)
       toast.success(`Deleted the ${set.type} record for ${target}.`)
     }
-    await reload().catch(() => undefined)
   }
 
   const sorted = sortRecordSets(withChanges(records, changes))
@@ -289,6 +285,7 @@ function NotManaged({ connectionId, zone, onAdopted }: { connectionId: string | 
     queryFn: listAvailableZones,
     enabled: connectionId !== null,
     select: (list) => zonesNamed(list.zones, zone).filter((z) => z.connection_id === connectionId),
+    meta: { slow: true },
   })
   const match = available.status === 'success' ? available.data[0] : undefined
   if (available.isLoading) return <LoadingState label="Loading…" />
@@ -332,6 +329,7 @@ export function ZonePage({ connectionId, zone }: { connectionId: string | null; 
       const zoneInfo = findZone(zones, connectionId, zone)
       return zoneInfo ? { zoneInfo, records } : null
     },
+    meta: { slow: true },
   })
   const reload = async () => {
     await data.refetch()
@@ -349,5 +347,5 @@ export function ZonePage({ connectionId, zone }: { connectionId: string | null; 
   if (data.status === 'error' || data.data === null || connectionId === null) {
     return <NotManaged connectionId={connectionId} zone={zone} onAdopted={reload} />
   }
-  return <Loaded connectionId={connectionId} zoneInfo={data.data.zoneInfo} records={data.data.records} reload={reload} />
+  return <Loaded connectionId={connectionId} zoneInfo={data.data.zoneInfo} records={data.data.records} />
 }

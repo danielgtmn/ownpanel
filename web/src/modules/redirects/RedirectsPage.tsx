@@ -74,7 +74,6 @@ export function RedirectsPage() {
     }
     setDialog((current) => ({ ...current, open: false }))
     clearQuery()
-    await redirects.refetch()
   }
 
   async function remove(redirect: Redirect) {
@@ -86,7 +85,6 @@ export function RedirectsPage() {
     })
     if (!yes) return
     if (await wentThrough(removeRedirect.mutateAsync(redirect.id))) toast.success(`${redirect.source_domain} no longer redirects.`)
-    await redirects.refetch()
   }
 
   const addButton = (

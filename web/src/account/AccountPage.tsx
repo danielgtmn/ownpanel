@@ -88,7 +88,8 @@ export function AccountPage({
   const saveDelegations = useMutation({ mutationFn: setDelegations })
   // Stopping to share comes from a confirmation, not the form, so its failure is a toast.
   const stopSharing = useMutation({ mutationFn: setDelegations, meta: { errorToast: failureText } })
-  const endSession = useMutation({ mutationFn: signOut })
+  // Signing out changes nothing shown: the page goes back to signing in and forgets the loaded data.
+  const endSession = useMutation({ mutationFn: signOut, meta: { changesNoData: true } })
   const share = usageShare(me)
   const close = (open: boolean) => {
     if (!open) setDialog(null)
