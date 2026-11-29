@@ -95,7 +95,7 @@ func (b storedBooking) policy(byID map[string]store.Mailbox) *config.BookingPoli
 	p := &config.BookingPolicy{Type: b.Type, Auto: b.Auto, WindowDays: b.WindowDays, MaxMinutes: b.MaxMinutes,
 		MaxBookedMinutes: b.MaxBookedMinutes, Capacity: b.Capacity}
 	for _, id := range b.Bookers {
-		if m, ok := byID[id]; ok {
+		if m, ok := byID[id]; ok && m.Kind != config.KindResource {
 			p.Bookers = append(p.Bookers, m.StorageID)
 		}
 	}
@@ -154,7 +154,8 @@ func (s *Service) addBookers(ctx context.Context, views []Mailbox) error {
 		}
 		kept := []ResourceBooker{}
 		for _, b := range views[i].Booking.Bookers {
-			if m, ok := byID[b.MailboxID]; ok {
+			// A booker since made a room or equipment no longer books.
+			if m, ok := byID[b.MailboxID]; ok && m.Kind != config.KindResource {
 				kept = append(kept, ResourceBooker{MailboxID: m.ID, Address: m.LocalPart + "@" + m.Domain, DisplayName: m.DisplayName})
 			}
 		}

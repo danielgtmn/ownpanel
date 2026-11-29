@@ -108,6 +108,19 @@ func TestResourceBooking(t *testing.T) {
 		!slices.Equal(p.Bookers, []string{info.StorageID, teamP.StorageID}) || p.WindowDays != 30 {
 		t.Fatalf("pushed %+v", pushed.Booking)
 	}
+	// A booker made a room itself no longer books (view and push).
+	if _, err := svc.SetMailboxKind(ctx, bob, team.ID, "resource", ""); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := svc.MailboxOf(ctx, bob, room.ID); len(v.Booking.Bookers) != 1 {
+		t.Fatalf("bookers after the team became a room: %+v", v.Booking.Bookers)
+	}
+	if p := pushedMailbox(t, w.mail.last(), "beamer@bobsite.example.com").Booking; !slices.Equal(p.Bookers, []string{info.StorageID}) {
+		t.Fatalf("pushed bookers %+v", p.Bookers)
+	}
+	if _, err := svc.SetMailboxKind(ctx, bob, team.ID, "shared", ""); err != nil {
+		t.Fatal(err)
+	}
 	// Bookers never come from outside the organisation, nor are rooms.
 	for _, addr := range []string{"root@rootsite.example.com", "ghost@bobsite.example.com", "beamer@bobsite.example.com", "not an address"} {
 		if _, err := svc.SetResourceBooking(ctx, bob, room.ID, BookingInput{Type: "room", Bookers: []string{addr}}); KindOf(err) != Invalid {
