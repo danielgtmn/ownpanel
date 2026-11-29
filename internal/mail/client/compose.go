@@ -56,6 +56,10 @@ type OutAttachment struct {
 	Filename    string
 	ContentType string
 	Data        []byte
+	// Verbatim: a whole message from the store attached as it is
+	// (message/rfc822, 8bit), only for forwarding. Attachments callers hand
+	// in that claim to be messages go as files (base64) instead.
+	Verbatim bool
 }
 
 // composed is what the server decides about a message beyond the Draft.
@@ -207,8 +211,14 @@ func (c *Client) sender(dir *directory.Directory, t target, from string) (string
 		return "", invalid("the sender address is not valid")
 	}
 	addr := directory.Normalize(a.Address)
-	if mode, _ := dir.SendMode(me, addr); mode == directory.SendDenied {
+	mode, owner := dir.SendMode(me, addr)
+	if mode == directory.SendDenied {
 		return "", invalid("you may not send as %s", addr)
+	}
+	// The address of another mailbox this client may not reach (one kept
+	// from AI programs) is as unknown here as the mailbox itself.
+	if owner != nil && owner.StorageID != me.StorageID && c.opts.Reachable != nil && !c.opts.Reachable(owner) {
+		return "", ErrNotFound
 	}
 	return addr, nil
 }
@@ -309,8 +319,11 @@ func (c *Client) DeleteDraft(ctx context.Context, id string) error {
 }
 
 // withAttachments writes a multipart/mixed message: the text (and HTML)
-// first, then the attachments. A message/rfc822 attachment (a forwarded
-// message) is kept as it is (8bit, as RFC 2046 wants); others are base64.
+// first, then the attachments. A forwarded message (Verbatim) is kept as
+// it is (message/rfc822, 8bit, as RFC 2046 wants); everything else is
+// base64, and a message/rfc822 handed in by a caller goes as a file
+// (RFC 2046 forbids base64 for message/rfc822, and its bytes are not
+// checked).
 func withAttachments(buf *bytes.Buffer, h mail.Header, d Draft, atts []OutAttachment) ([]byte, error) {
 	mw, err := mail.CreateWriter(buf, h)
 	if err != nil {
@@ -345,6 +358,9 @@ func withAttachments(buf *bytes.Buffer, h mail.Header, d Draft, atts []OutAttach
 	for _, a := range atts {
 		var ah mail.AttachmentHeader
 		ct := attachmentType(a.ContentType)
+		if ct == "message/rfc822" && !a.Verbatim {
+			ct = "application/octet-stream"
+		}
 		ah.SetContentType(ct, nil)
 		if name := cleanName(a.Filename); name != "" {
 			ah.SetFilename(name)
