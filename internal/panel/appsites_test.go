@@ -570,13 +570,12 @@ func TestAppPreview(t *testing.T) {
 	if err != nil || ans.Pass || ans.Status != 503 || !strings.Contains(ans.Page, "starting") {
 		t.Fatalf("first: %+v %v", ans, err)
 	}
+	// The live version's preview names an address too: wait for v2's own.
+	var in apps.Instance
 	waitFor(t, func() bool {
-		return runner.running("acme", v2) && strings.Contains(appConfig(web), "Preview-Upstream\":[\"127.0.0.1:")
+		in, _ = runner.Get(ctx, "acme", v2)
+		return runner.running("acme", v2) && in.Upstream != "" && strings.Contains(appConfig(web), in.Upstream)
 	})
-	in, _ := runner.Get(ctx, "acme", v2)
-	if !strings.Contains(appConfig(web), in.Upstream) {
-		t.Fatal("the preview is not in the config")
-	}
 	// M4: only a config that sends the request where the version runs now
 	// passes; an old or not yet loaded one gets the waiting page.
 	for _, up := range []string{"none", "127.0.0.1:29999"} {
