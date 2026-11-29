@@ -233,6 +233,20 @@ type davDeletionRec struct {
 	At           time.Time `db:"at,index"`
 }
 
+// davShareRec: a collection shared by its owner (a storage id) with a
+// receiver mailbox (G4b). DisplayName and Color are the receiver's own name
+// and colour for it ("" for the default).
+type davShareRec struct {
+	ID           string    `db:"id,id"`
+	CollectionID string    `db:"collection_id,ref=dav_collections,cascade"`
+	Owner        string    `db:"owner,index"`
+	Receiver     string    `db:"receiver,index"`
+	Access       string    `db:"access"`
+	DisplayName  string    `db:"display_name"`
+	Color        string    `db:"color"`
+	Created      time.Time `db:"created"`
+}
+
 // sieveScriptRec: ActiveFor holds the storage id while the script is the
 // active one and is nil otherwise; its unique index allows one active
 // script per mailbox. Size is the content's length in bytes.
@@ -285,6 +299,7 @@ type repos struct {
 	davCollections  *ablage.Repository[davCollectionRec]
 	davObjects      *ablage.Repository[davObjectRec]
 	davDeletions    *ablage.Repository[davDeletionRec]
+	davShares       *ablage.Repository[davShareRec]
 	sieveScripts    *ablage.Repository[sieveScriptRec]
 	sieveReplies    *ablage.Repository[sieveReplyRec]
 	sieveDuplicates *ablage.Repository[sieveDuplicateRec]
@@ -319,6 +334,7 @@ func newRepos(st ablage.Store) (*repos, error) {
 			ablage.WithUniqueIndex("collection_id", "uid"), ablage.WithIndex("collection_id", "seq")),
 		davDeletions: mk[davDeletionRec](st, &err, "dav_deletions", ablage.WithUniqueIndex("collection_id", "name"),
 			ablage.WithIndex("collection_id", "seq")),
+		davShares:       mk[davShareRec](st, &err, "dav_shares", ablage.WithUniqueIndex("collection_id", "receiver")),
 		sieveScripts:    mk[sieveScriptRec](st, &err, "sieve_scripts", ablage.WithUniqueIndex("storage_id", "name")),
 		sieveReplies:    mk[sieveReplyRec](st, &err, "sieve_replies", ablage.WithUniqueIndex("storage_id", "handle", "sender")),
 		sieveDuplicates: mk[sieveDuplicateRec](st, &err, "sieve_duplicates", ablage.WithUniqueIndex("storage_id", "key")),
@@ -365,6 +381,7 @@ func (r *repos) with(st ablage.Store) *repos {
 		davCollections:  r.davCollections.With(st),
 		davObjects:      r.davObjects.With(st),
 		davDeletions:    r.davDeletions.With(st),
+		davShares:       r.davShares.With(st),
 		sieveScripts:    r.sieveScripts.With(st),
 		sieveReplies:    r.sieveReplies.With(st),
 		sieveDuplicates: r.sieveDuplicates.With(st),
