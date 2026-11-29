@@ -95,8 +95,6 @@ export function ConnectedAccountsSection() {
       if (result.last_error.trim()) toast.warning(`${connection.name}: ${result.last_error.trim()}`)
       else toast.success(`${connection.name} is working.`)
     }
-    // Keep the button busy until the new state shows.
-    await connections.refetch()
   }
 
   async function remove(connection: Connection) {
@@ -109,7 +107,6 @@ export function ConnectedAccountsSection() {
     })
     if (!yes) return
     if (await wentThrough(removeAccount.mutateAsync(connection.id))) toast.success(`${connection.name} was removed.`)
-    await connections.refetch()
   }
 
   const connectButton = (

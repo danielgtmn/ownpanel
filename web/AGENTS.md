@@ -79,39 +79,47 @@ such a query is used up.
 ## Data
 
 Pages load server data with `useQuery` from `src/shared/query` (never import
-`@tanstack/react-query` directly). Every request through `request()` that
-changed something (`onDataChange` in `src/shared/api`) marks all queries as
-outdated, so what is on screen loads again by itself; await the query's
-`refetch()` only where the code needs the fresh data before going on (closing
-a dialog, a toast that reads it). Data that is slow to look at and can't
-change by a change in the panel opts out with
-`meta: { refreshAfterChanges: false }`. Poll with `refetchInterval`, not
-timers. Keys are arrays starting with the area (`['sites', name, 'runs']`);
-one key always means the same loader, so put shared keys next to the loader.
-Changes go through `useMutation` in the component: call
-`await mutation.mutateAsync(variables)` in the handler and keep the usual
-try/catch, toasts and returned promise (buttons and dialogs show the busy
-state from it). One mutation per action, with the row's id in the variables
-for lists; no `onSuccess` invalidation (the refresh above covers it). Finished
-changes aren't kept (`gcTime: 0` is the default for mutations, since their
-variables and answers can hold passwords, codes or new secrets); show a
-secret a change returns from component state, never from `mutation.data`. A request that alters no
-data on the pages (signing out) passes `changesNoData: true` to `request()`.
-A change started from a button or a confirmation (delete, start, switch)
-shows its failure as a toast: give the mutation `meta: { errorToast: true }`
-(or a function for its own text, `null` for none) and await it with
-`wentThrough(mutation.mutateAsync(v))` instead of try/catch. Changes the
-panel saves before it updates the web server (redirects, live version,
-deleting a site, mailbox sharing) add `notAppliedWarning: true`: their 502
-("saved, but not applied") is a warning; any other 502 is an outside
-service that failed and stays an error. Changes made in a form leave
-`errorToast` out and show the failure next to the fields; a mutation used by
-both gets two mutations.
+`@tanstack/react-query` directly). Keys are arrays starting with the area
+(`['sites', name, 'runs']`); one key always means the same loader, so put
+shared keys next to the loader. Poll with `refetchInterval`, not timers.
 Failures are not retried: show `ErrorState` with
-`onRetry={() => query.refetch()}`. The account area's `request()` doesn't
-trigger the refresh; refresh its queries yourself. Secrets shown once (new
-tokens, recovery keys) stay out of queries. In tests, wrap with `withQuery()`
-from `src/shared/query/testing.tsx` and fill in answers with `setQueryData`.
+`onRetry={() => query.refetch()}`.
+
+Changes go through `useMutation` in the component, one mutation per action
+(the row's id in the variables for lists), awaited with
+`mutation.mutateAsync(variables)` so buttons and dialogs show the busy state.
+**Every change refreshes by itself**, also a failed one: it marks all queries
+as outdated and `mutateAsync` resolves once what is on screen has loaded
+again. So don't refetch after a change. Exceptions:
+
+- `meta: { slow: true }` on a query looked up outside the panel (DNS
+  answers, a provider's zones and records, mail health, panel address
+  checks; the sidebar, which lists the zones): it
+  loads again, but changes don't wait for it; await its `refetch()` where
+  the fresh value must show right after a change.
+- `meta: { refreshAfterChanges: false }` on data that is slow to look at and
+  can't change by a change in the panel (the backups stored at a target).
+- `meta: { changesNoData: true }` on a mutation that alters nothing on the
+  pages (signing out, looking at a repository), and `changesNoData: true`
+  for such a `request()` outside a mutation.
+
+A change started from a button or a confirmation (delete, start, switch)
+shows its failure as a toast: `meta: { errorToast: true }` (or a function
+for its own text, `null` for none), awaited with
+`wentThrough(mutation.mutateAsync(v))` instead of try/catch. A 502 the
+server marks `not_applied` ("saved, but not applied yet") is a warning, any
+other 502 an error (an outside service failed and nothing changed). Changes
+made in a form leave `errorToast` out and show the failure next to the
+fields; a mutation used by both gets two mutations. To leave a page whose
+data a change removes (deleting a site), navigate in the mutation's
+`onSuccess`, before the refresh would load it again.
+
+Finished changes aren't kept (`gcTime: 0` is the default for mutations,
+since their variables and answers can hold passwords, codes or new secrets);
+show a secret a change returns from component state, never from
+`mutation.data` or a query. Signing out clears all loaded data. In tests,
+wrap with `withQuery()` from `src/shared/query/testing.tsx` and fill in
+answers with `setQueryData`.
 
 ## Rules
 

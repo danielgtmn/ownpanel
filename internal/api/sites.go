@@ -225,8 +225,9 @@ func writePublication(w http.ResponseWriter, p panel.Publication, err error) {
 		msg := err.Error()
 		writeJSON(w, http.StatusBadGateway, struct {
 			Error string `json:"error"`
+			Code  string `json:"code"`
 			panel.Publication
-		}{strings.ToUpper(msg[:1]) + msg[1:], p})
+		}{strings.ToUpper(msg[:1]) + msg[1:], panel.CodeNotApplied, p})
 	default:
 		writeFailure(w, err)
 	}

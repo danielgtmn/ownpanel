@@ -234,12 +234,20 @@ function Wizard({ initial }: { initial: PanelSettings }) {
   }
 
   async function finish() {
-    // Only finishing can fail here, and its failure is already on screen as a toast (meta.errorToast).
+    // A failed finish is already on screen as a toast (meta.errorToast); anything else is unexpected.
+    let finishFailed = false
     const done = await runFinish(settings, {
       loadChecks: getPanelChecks,
       ask: confirm,
-      complete: () => finishSetup.mutateAsync(),
-    }).catch(() => null)
+      complete: () =>
+        finishSetup.mutateAsync().catch((error: unknown) => {
+          finishFailed = true
+          throw error
+        }),
+    }).catch((error: unknown) => {
+      if (finishFailed) return null
+      throw error
+    })
     if (!done || done.status === 'cancelled') return
     warnIfNotApplied(done.result)
     if (done.outcome === 'app') {

@@ -246,7 +246,7 @@ function RenameForm({ current, onSubmit }: { current: string; onSubmit: (name: s
   )
 }
 
-export function OrganisationSection({ mail, onChange }: { mail: MailDomain; onChange: () => void }) {
+export function OrganisationSection({ mail }: { mail: MailDomain }) {
   const [open, setOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const organisation = mail.organisation
@@ -255,7 +255,7 @@ export function OrganisationSection({ mail, onChange }: { mail: MailDomain; onCh
   const changeName = useMutation({
     mutationFn: ({ id, name }: { id: string; name: string }) => renameOrganisation(id, name),
   })
-  const removeOrganisation = useMutation({ mutationFn: deleteOrganisation, meta: { errorToast: true, notAppliedWarning: true } })
+  const removeOrganisation = useMutation({ mutationFn: deleteOrganisation, meta: { errorToast: true } })
   const chooseOrganisation = useMutation({
     mutationFn: ({ domain, organisation }: { domain: string; organisation: string }) =>
       setDomainOrganisation(domain, organisation),
@@ -268,7 +268,6 @@ export function OrganisationSection({ mail, onChange }: { mail: MailDomain; onCh
       toast.success(`The organisation is now called ${name}.`)
     }
     setRenaming(false)
-    onChange()
   }
 
   async function remove() {
@@ -283,7 +282,6 @@ export function OrganisationSection({ mail, onChange }: { mail: MailDomain; onCh
     if (await wentThrough(removeOrganisation.mutateAsync(organisation.id))) {
       toast.success(`The organisation ${organisation.name} was deleted.`)
     }
-    onChange()
   }
 
   async function save(id: string) {
@@ -301,7 +299,6 @@ export function OrganisationSection({ mail, onChange }: { mail: MailDomain; onCh
       toast.warning(errorMessage(error))
     }
     setOpen(false)
-    onChange()
   }
 
   return (

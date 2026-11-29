@@ -10,7 +10,6 @@ import type { Site } from './types.ts'
 
 type VersionsSectionProps = {
   site: Site
-  onChanged: () => Promise<void>
 }
 
 function NoPreviewAddresses() {
@@ -28,11 +27,11 @@ function NoPreviewAddresses() {
   )
 }
 
-export function VersionsSection({ site, onChanged }: VersionsSectionProps) {
+export function VersionsSection({ site }: VersionsSectionProps) {
   const versions = siteVersions(site)
   const app = isApp(site)
   const wait = site.app?.health_timeout_seconds ?? 60
-  const switchVersion = useMutation({ mutationFn: (release: string) => makeLive(site.name, release), meta: { errorToast: true, notAppliedWarning: true } })
+  const switchVersion = useMutation({ mutationFn: (release: string) => makeLive(site.name, release), meta: { errorToast: true } })
 
   async function switchTo(release: string) {
     const label = formatReleaseDate(release)
@@ -46,7 +45,6 @@ export function VersionsSection({ site, onChanged }: VersionsSectionProps) {
     })
     if (!yes) return
     if (await wentThrough(switchVersion.mutateAsync(release))) toast.success(`The version from ${label} is live.`)
-    await onChanged()
   }
 
   return (

@@ -343,14 +343,12 @@ function BuildControls({
   site,
   app,
   settings,
-  onChanged,
   onStarted,
 }: {
   site: string
   app: boolean
   settings: BuildSettings
-  onChanged: () => Promise<void>
-  onStarted: (run: Run) => Promise<void>
+  onStarted: (run: Run) => void
 }) {
   const [editing, setEditing] = useState(false)
   const buildSite = useMutation({ mutationFn: () => startBuild(site), meta: { errorToast: true } })
@@ -359,7 +357,7 @@ function BuildControls({
     const run = await buildSite.mutateAsync().catch(() => undefined)
     if (!run) return
     toast.success(`Building ${site} from commit ${run.short_commit}.`)
-    await onStarted(run)
+    onStarted(run)
   }
   if (app) {
     return (
@@ -393,10 +391,9 @@ function BuildControls({
         onOpenChange={setEditing}
         site={site}
         settings={settings}
-        onSaved={async () => {
+        onSaved={() => {
           setEditing(false)
           toast.success(`The build settings of ${site} are saved.`)
-          await onChanged()
         }}
       />
     </>
@@ -433,7 +430,6 @@ export function RunsSection({ site, app = false }: { site: string; app?: boolean
   async function cancel(run: Run) {
     const next = await cancelBuild.mutateAsync(run.id).catch(() => undefined)
     if (next) toast.success(next.status === 'cancelled' ? `The build of ${run.short_commit} is cancelled.` : 'Stopping the build…')
-    await runs.refetch()
   }
 
   if (runs.status === 'pending') {
@@ -464,13 +460,7 @@ export function RunsSection({ site, app = false }: { site: string; app?: boolean
           site={site}
           app={app}
           settings={settings.data}
-          onChanged={async () => {
-            await settings.refetch()
-          }}
-          onStarted={async (run) => {
-            await runs.refetch()
-            setOpenId(run.id)
-          }}
+          onStarted={(run) => setOpenId(run.id)}
         />
       ) : null}
       {publishingAvailable && settings.status === 'error' ? (

@@ -236,13 +236,10 @@ export function GitHubSection({ onSetPanelDomain }: { onSetPanelDomain?: () => v
     })
     if (!yes) return
     await wentThrough(removeGitHubConnection.mutateAsync(connection.id).then(setRemoved))
-    await github.refetch()
   }
 
   async function checkAgain() {
     await wentThrough(refresh.mutateAsync())
-    // Keep the button busy until the new state shows.
-    await github.refetch()
   }
 
   const ready = github.status === 'success' && github.data.ready

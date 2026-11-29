@@ -66,8 +66,6 @@ export function CalendarsSection({
     const adding = addFile.mutateAsync({ collection, file })
     if (await wentThrough(adding)) toast.success(`${collection.display_name}: ${importedText(await adding, collection.kind)}`)
     setBusy(null)
-    // The account's requests don't refresh the page's data by themselves.
-    await collections.refetch()
   }
 
   const calendars = data?.collections.filter((c) => c.kind === 'calendar') ?? []

@@ -53,6 +53,8 @@ export function DomainsStatus({ siteName, domains }: { siteName: string; domains
   const statuses = useQuery({
     queryKey: ['sites', siteName, 'domain-status', domains.join(',')],
     queryFn: () => getDomainStatuses(siteName),
+    // Looks the domains up in DNS.
+    meta: { slow: true },
   })
   const point = useMutation({ mutationFn: (domain: string) => pointDomain(siteName, domain), meta: { errorToast: true } })
 

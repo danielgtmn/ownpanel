@@ -104,31 +104,19 @@ async function saved(run: () => Promise<unknown>, success: string) {
 
 // ---- status ----
 
-function StatusSection({
-  mail,
-  isAdmin,
-  serverNamed,
-  onChecked,
-}: {
-  mail: MailDomain
-  isAdmin: boolean
-  serverNamed: boolean
-  onChecked: (next: MailDomain) => void
-}) {
+function StatusSection({ mail, isAdmin, serverNamed }: { mail: MailDomain; isAdmin: boolean; serverNamed: boolean }) {
   const state = domainState(mail)
   const activateDomain = useMutation({ mutationFn: activateMailDomain, meta: { errorToast: true } })
   const checkDomain = useMutation({ mutationFn: checkMailDomain, meta: { errorToast: true } })
-  // A failure is shown by the change itself (meta.errorToast).
+  // A failure is shown by the change itself (meta.errorToast); the page shows the domain as the change left it.
   async function activate() {
     const next = await activateDomain.mutateAsync(mail.domain).catch(() => null)
     if (!next) return
-    onChecked(next)
     toast.success(`${mail.domain} now receives mail here.`)
   }
   async function check() {
     const next = await checkDomain.mutateAsync(mail.domain).catch(() => null)
     if (!next) return
-    onChecked(next)
     if (next.active) toast.success(`${mail.domain} now receives mail here.`)
     else toast.info('Not yet. The records are checked again every few minutes.')
   }
@@ -168,7 +156,6 @@ function MailboxRow({
   onDisplayName,
   onLimits,
   onCreateAppPassword,
-  onMailboxChanged,
   onImport,
   onChooseFolders,
   onImportsSettled,
@@ -186,7 +173,6 @@ function MailboxRow({
   onDisplayName: (mailbox: Mailbox) => void
   onLimits: (mailbox: Mailbox) => void
   onCreateAppPassword: (mailbox: Mailbox) => void
-  onMailboxChanged: () => Promise<void>
   onImport: (mailbox: Mailbox) => void
   onChooseFolders: (mailbox: Mailbox, job: MailImport) => void
   onImportsSettled: () => void
@@ -258,9 +244,7 @@ function MailboxRow({
           ))}
           {isAdmin && mailbox.owner ? <li>Owner: {mailbox.owner}</li> : null}
         </ul>
-        {showsBackupSwitch(mailbox) ? (
-          <MailboxBackupSwitch mailbox={mailbox} onChanged={onMailboxChanged} />
-        ) : null}
+        {showsBackupSwitch(mailbox) ? <MailboxBackupSwitch mailbox={mailbox} /> : null}
       </div>
       <div className="record-actions">
         {shared ? null : (
@@ -326,26 +310,22 @@ function MailboxRow({
         <div id={accessId} className="mail-apps-panel">
           <h4>{shared ? 'People with access' : 'Sharing'}</h4>
           {shared ? (
-            <SharedAccessPanel mailbox={mailbox} onMailboxChanged={onMailboxChanged} />
+            <SharedAccessPanel mailbox={mailbox} />
           ) : (
-            <PersonalAccessPanel mailbox={mailbox} onMailboxChanged={onMailboxChanged} />
+            <PersonalAccessPanel mailbox={mailbox} />
           )}
         </div>
       ) : null}
       {appsOpen && !shared ? (
         <div id={appsId} className="mail-apps-panel">
           <h4>App passwords</h4>
-          <MailboxAppPasswords
-            mailbox={mailbox}
-            onCreate={onCreateAppPassword}
-            onMailboxChanged={onMailboxChanged}
-          />
+          <MailboxAppPasswords mailbox={mailbox} onCreate={onCreateAppPassword} />
         </div>
       ) : null}
       {rulesOpen ? (
         <div id={rulesId} className="mail-apps-panel">
           <h4>Out-of-office and forwarding</h4>
-          <MailboxRulesPanel mailbox={mailbox} onChanged={() => void onMailboxChanged()} />
+          <MailboxRulesPanel mailbox={mailbox} />
         </div>
       ) : null}
       <MailboxImports
@@ -368,7 +348,7 @@ function startDownload(href: string) {
   link.remove()
 }
 
-function MailboxesSection({ domain, onChange }: { domain: string; onChange: () => void }) {
+function MailboxesSection({ domain }: { domain: string }) {
   const mailboxes = useQuery({ queryKey: mailKeys.mailboxes(domain), queryFn: () => listMailboxes(domain) })
   const queryClient = useQueryClient()
   const { isAdmin } = useSession()
@@ -393,7 +373,7 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
   // Making a mailbox shared comes from a confirmation, not a form, so its failure is a toast.
   const makeSharedMailbox = useMutation({
     mutationFn: (id: string) => setMailboxKind(id, 'shared'),
-    meta: { errorToast: true, notAppliedWarning: true },
+    meta: { errorToast: true },
   })
   const changeMailbox = useMutation({
     mutationFn: ({ id, change }: { id: string; change: MailboxChange }) => updateMailbox(id, change),
@@ -435,11 +415,6 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
     if (yes) startDownload(exportHref(mailbox.domain, mailbox.local_part))
   }
 
-  async function refresh() {
-    await mailboxes.refetch()
-    onChange()
-  }
-
   async function create(mailbox: NewMailbox) {
     const address = `${mailbox.local_part}@${domain}`
     await saved(
@@ -449,7 +424,6 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
         : `${address} was created.`,
     )
     setCreating(false)
-    await refresh()
   }
 
   async function makeShared(mailbox: Mailbox) {
@@ -462,7 +436,6 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
     })
     if (!yes) return
     if (await wentThrough(makeSharedMailbox.mutateAsync(mailbox.id))) toast.success(`${mailbox.address} is now a shared mailbox.`)
-    await refresh()
   }
 
   async function makePersonal(password: string) {
@@ -473,7 +446,6 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
       `${mailbox.address} is now a personal mailbox.`,
     )
     setPersonalFor(null)
-    await refresh()
   }
 
   async function setDisplayName(name: string) {
@@ -485,7 +457,6 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
       )
     }
     setNameFor(null)
-    await refresh()
   }
 
   async function createApp(name: string) {
@@ -515,12 +486,10 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
       )
     }
     setLimitsFor(null)
-    await refresh()
   }
 
   async function unblock(mailbox: Mailbox) {
     if (await wentThrough(allowSending.mutateAsync(mailbox.id))) toast.success(`${mailbox.address} can send again.`)
-    await refresh()
   }
 
   async function remove(mailbox: Mailbox) {
@@ -532,7 +501,6 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
     })
     if (!yes) return
     if (await wentThrough(removeMailbox.mutateAsync(mailbox.id))) toast.success(`${mailbox.address} was deleted.`)
-    await refresh()
   }
 
   const addButton = (
@@ -562,7 +530,6 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
               onDisplayName={setNameFor}
               onLimits={setLimitsFor}
               onCreateAppPassword={setAppFor}
-              onMailboxChanged={refresh}
               onImport={(box) => openImport(box, null)}
               onChooseFolders={openImport}
               onImportsSettled={() => void mailboxes.refetch()}
@@ -614,7 +581,7 @@ function MailboxesSection({ domain, onChange }: { domain: string; onChange: () =
 
 type AliasChange = { existing: MailAlias | null; localPart: string; targets: string[]; options: AliasOptions }
 
-function AliasesSection({ domain, onChange }: { domain: string; onChange: () => void }) {
+function AliasesSection({ domain }: { domain: string }) {
   const aliases = useQuery({ queryKey: mailKeys.aliases(domain), queryFn: () => listAliases(domain) })
   const [dialog, setDialog] = useState<{ open: boolean; existing: MailAlias | null }>({ open: false, existing: null })
   const saveAlias = useMutation({
@@ -625,11 +592,6 @@ function AliasesSection({ domain, onChange }: { domain: string; onChange: () => 
   })
   const removeAlias = useMutation({ mutationFn: deleteAlias, meta: { errorToast: true } })
 
-  async function refresh() {
-    await aliases.refetch()
-    onChange()
-  }
-
   async function save(localPart: string, targets: string[], options: AliasOptions) {
     const existing = dialog.existing
     const label = localPart === '*' ? `Mail to all other addresses on ${domain}` : `Mail to ${localPart}@${domain}`
@@ -638,7 +600,6 @@ function AliasesSection({ domain, onChange }: { domain: string; onChange: () => 
       `${label} now goes to ${targets.join(', ')}.`,
     )
     setDialog((current) => ({ ...current, open: false }))
-    await refresh()
   }
 
   async function remove(alias: MailAlias) {
@@ -650,7 +611,6 @@ function AliasesSection({ domain, onChange }: { domain: string; onChange: () => 
     })
     if (!yes) return
     if (await wentThrough(removeAlias.mutateAsync(alias.id))) toast.success('The forwarding was deleted.')
-    await refresh()
   }
 
   const addButton = <Button onClick={() => setDialog({ open: true, existing: null })}>Add forwarding</Button>
@@ -801,8 +761,18 @@ function DeleteForm({ domain, onDelete }: { domain: string; onDelete: (confirm: 
 
 function DangerSection({ mail }: { mail: MailDomain }) {
   const [open, setOpen] = useState(false)
+  // Leaves the page as soon as e-mail is gone here, before the refresh after the change would load the
+  // domain again and find nothing. Saved but not applied yet: it is gone anyway.
+  const leave = () => {
+    setOpen(false)
+    navigate('mail')
+  }
   const deleteDomain = useMutation({
     mutationFn: ({ domain, confirm }: { domain: string; confirm: string }) => deleteMailDomain(domain, confirm),
+    onSuccess: leave,
+    onError: (error) => {
+      if (isSavedButNotApplied(error)) leave()
+    },
   })
 
   async function remove(typed: string) {
@@ -813,8 +783,6 @@ function DangerSection({ mail }: { mail: MailDomain }) {
       if (!isSavedButNotApplied(error)) throw error
       toast.warning(errorMessage(error))
     }
-    setOpen(false)
-    navigate('mail')
   }
 
   return (
@@ -845,8 +813,8 @@ function DangerSection({ mail }: { mail: MailDomain }) {
 export function MailDomainPage({ domain }: { domain: string }) {
   const { isAdmin } = useSession()
   const resource = useQuery({ queryKey: mailKeys.domain(domain), queryFn: () => getMailDomain(domain) })
-  const status = useQuery({ queryKey: mailKeys.status, queryFn: getMailStatus })
-  const [checked, setChecked] = useState<MailDomain | null>(null)
+  // The mail service's own state: changes don't wait for it.
+  const status = useQuery({ queryKey: mailKeys.status, queryFn: getMailStatus, meta: { slow: true } })
   usePageTitle(`E-mail of ${domain}`)
 
   const back = (
@@ -870,14 +838,10 @@ export function MailDomainPage({ domain }: { domain: string }) {
     return <ErrorState title="Couldn't load the e-mail" message={errorMessage(resource.error)} onRetry={() => resource.refetch()} />
   }
 
-  const mail = checked && checked.domain === resource.data.domain && !resource.data.active ? checked : resource.data
+  const mail = resource.data
   // Until the status is known, assume the server has a name rather than flashing a warning.
   const serverNamed = status.status !== 'success' || Boolean(status.data.client.server)
   const state = domainState(mail)
-  const reload = () => {
-    setChecked(null)
-    void resource.refetch()
-  }
 
   return (
     <>
@@ -896,19 +860,11 @@ export function MailDomainPage({ domain }: { domain: string }) {
           {isAdmin ? <a href={hrefFor('settings')}>Open settings</a> : null}
         </div>
       )}
-      <StatusSection
-        mail={mail}
-        isAdmin={isAdmin}
-        serverNamed={serverNamed}
-        onChecked={(next) => {
-          if (next.active) reload()
-          else setChecked(next)
-        }}
-      />
-      <MailboxesSection domain={mail.domain} onChange={reload} />
-      <AliasesSection domain={mail.domain} onChange={reload} />
-      <OrganisationSection mail={mail} onChange={reload} />
-      {serverNamed ? <RecordsSection domain={mail.domain} onApplied={reload} /> : null}
+      <StatusSection mail={mail} isAdmin={isAdmin} serverNamed={serverNamed} />
+      <MailboxesSection domain={mail.domain} />
+      <AliasesSection domain={mail.domain} />
+      <OrganisationSection mail={mail} />
+      {serverNamed ? <RecordsSection domain={mail.domain} /> : null}
       {status.status === 'success' ? <ClientSection data={status.data} /> : null}
       <DangerSection mail={mail} />
     </>

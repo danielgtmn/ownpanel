@@ -8,7 +8,8 @@ import { domainCheckKey } from './queries.ts'
 import { foundText, pointedMessage, statusAction, statusText, statusTone } from './status.ts'
 
 export function DomainCheck({ domain }: { domain: string }) {
-  const status = useQuery({ queryKey: domainCheckKey(domain), queryFn: () => getDomainStatus(domain) })
+  // Looks the domain up in DNS: changes don't wait for it.
+  const status = useQuery({ queryKey: domainCheckKey(domain), queryFn: () => getDomainStatus(domain), meta: { slow: true } })
   const pointToServer = useMutation({ mutationFn: () => pointAnyDomain(domain), meta: { errorToast: true } })
 
   if (status.status === 'pending') return <p className="muted domain-check">Checking where {domain} points…</p>

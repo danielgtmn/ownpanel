@@ -4,7 +4,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage, isNotFound } from '../../shared/api/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
+import { useMutation, useQuery, useQueryClient, wentThrough } from '../../shared/query/index.ts'
 import { hrefFor, navigate } from '../../shared/routing/index.ts'
 import { ArrowLeftIcon, EmptyState, ErrorState, LoadingState, PageHeader, Section } from '../../shared/ui/index.ts'
 import { dnsAvailableZonesKey, staysBecause, zonesNamed, providerLabel } from '../../shared/dns/index.ts'
@@ -94,18 +94,27 @@ type LoadedProps = {
   connectionId: string
   zoneInfo: Zone
   records: RecordSet[]
-  reload: () => Promise<void>
 }
 
-function Loaded({ connectionId, zoneInfo, records, reload }: LoadedProps) {
+function Loaded({ connectionId, zoneInfo, records }: LoadedProps) {
   const zone = zoneInfo.name
   const [dialog, setDialog] = useState<{ open: boolean; existing: RecordSet | null }>({ open: false, existing: null })
   const [deleting, setDeleting] = useState(false)
   const [templating, setTemplating] = useState(false)
   const [changes, setChanges] = useState<ConfirmedChanges>(new Map())
   const editable = !zoneInfo.read_only
-  const stopManagingZone = useMutation({ mutationFn: () => releaseZone(connectionId, zone), meta: { errorToast: true } })
-  const deleteDomain = useMutation({ mutationFn: (confirmName: string) => deleteZone(connectionId, zone, confirmName) })
+  const queryClient = useQueryClient()
+  // Both leave the page as soon as the domain is gone here, before the refresh after the change would
+  // load it again and find nothing.
+  const stopManagingZone = useMutation({
+    mutationFn: () => releaseZone(connectionId, zone),
+    meta: { errorToast: true },
+    onSuccess: () => navigate('dns'),
+  })
+  const deleteDomain = useMutation({
+    mutationFn: (confirmName: string) => deleteZone(connectionId, zone, confirmName),
+    onSuccess: () => navigate('dns'),
+  })
   const saveRecordSet = useMutation({
     mutationFn: ({ name, type, body }: { name: string; type: string; body: RecordBody }) =>
       saveRecord(connectionId, zone, name, type, body),
@@ -135,17 +144,13 @@ function Loaded({ connectionId, zoneInfo, records, reload }: LoadedProps) {
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    if (await wentThrough(stopManagingZone.mutateAsync())) {
-      toast.success(`${zone} is no longer managed here.`)
-      navigate('dns')
-    }
+    if (await wentThrough(stopManagingZone.mutateAsync())) toast.success(`${zone} is no longer managed here.`)
   }
 
   async function removeDomain(confirmName: string) {
     await deleteDomain.mutateAsync(confirmName)
     setDeleting(false)
     toast.success(`${zone} was deleted.`)
-    navigate('dns')
   }
 
   const save: RecordSubmit = async (name, type, body) => {
@@ -153,18 +158,18 @@ function Loaded({ connectionId, zoneInfo, records, reload }: LoadedProps) {
     confirmed(setKey(saved), saved)
     toast.success(`Saved the ${type} record for ${fullName(name, zone)}. DNS changes can take a few minutes to be visible.`)
     setDialog((current) => ({ ...current, open: false }))
-    await reload()
   }
 
   async function templateApplied(title: string, result: TemplateResult) {
     const { writes } = summarize(result.changes)
     setTemplating(false)
+    // The records come from the provider, which changes don't wait for: show the new ones first.
+    await queryClient.refetchQueries({ queryKey: ['dns', 'zones', connectionId, zone] })
     toast.success(
       writes === 0
         ? `${title}: everything was already set up.`
         : `${title} is set up. DNS changes can take a few minutes to be visible.`,
     )
-    await reload()
   }
 
   async function remove(set: RecordSet) {
@@ -180,7 +185,6 @@ function Loaded({ connectionId, zoneInfo, records, reload }: LoadedProps) {
       confirmed(setKey(set), null)
       toast.success(`Deleted the ${set.type} record for ${target}.`)
     }
-    await reload().catch(() => undefined)
   }
 
   const sorted = sortRecordSets(withChanges(records, changes))
@@ -289,6 +293,7 @@ function NotManaged({ connectionId, zone, onAdopted }: { connectionId: string | 
     queryFn: listAvailableZones,
     enabled: connectionId !== null,
     select: (list) => zonesNamed(list.zones, zone).filter((z) => z.connection_id === connectionId),
+    meta: { slow: true },
   })
   const match = available.status === 'success' ? available.data[0] : undefined
   if (available.isLoading) return <LoadingState label="Loading…" />
@@ -332,6 +337,7 @@ export function ZonePage({ connectionId, zone }: { connectionId: string | null; 
       const zoneInfo = findZone(zones, connectionId, zone)
       return zoneInfo ? { zoneInfo, records } : null
     },
+    meta: { slow: true },
   })
   const reload = async () => {
     await data.refetch()
@@ -349,5 +355,5 @@ export function ZonePage({ connectionId, zone }: { connectionId: string | null; 
   if (data.status === 'error' || data.data === null || connectionId === null) {
     return <NotManaged connectionId={connectionId} zone={zone} onAdopted={reload} />
   }
-  return <Loaded connectionId={connectionId} zoneInfo={data.data.zoneInfo} records={data.data.records} reload={reload} />
+  return <Loaded connectionId={connectionId} zoneInfo={data.data.zoneInfo} records={data.data.records} />
 }

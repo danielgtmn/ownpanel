@@ -307,7 +307,8 @@ function SpamChecksForm({ settings, onSaved, onDone }: DialogFormProps) {
 }
 
 function MailHealthList({ version }: { version: string }) {
-  const health = useQuery({ queryKey: ['settings', 'mail-health', version], queryFn: getMailHealth })
+  // Looks up the mail server's DNS records: changes don't wait for it.
+  const health = useQuery({ queryKey: ['settings', 'mail-health', version], queryFn: getMailHealth, meta: { slow: true } })
   const addSPF = useMutation({ mutationFn: setUpMailHostSPF, meta: { errorToast: true } })
   if (health.status === 'pending') return <p className="muted">Checking the mail server…</p>
   if (health.status === 'error') {

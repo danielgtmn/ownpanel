@@ -29,7 +29,6 @@ export type ShownSecret = { secret: string; url: string; server?: string }
 type Props = {
   site: string
   source: SiteSource
-  onChange: () => Promise<void>
   onSecret: (secret: ShownSecret) => void
 }
 
@@ -39,7 +38,7 @@ type Props = {
  * pushes are reported. Nothing here is secret; the notification secret is
  * only shown once, in NotifySecretDialog.
  */
-export function GitSourceDetails({ site, source, onChange, onSecret }: Props) {
+export function GitSourceDetails({ site, source, onSecret }: Props) {
   const steps = gitHostSteps(source.server)
   const checkAccess = useMutation({ mutationFn: () => checkGitSource(site), meta: { errorToast: true } })
   const newDeployKey = useMutation({ mutationFn: () => replaceDeployKey(site), meta: { errorToast: true } })
@@ -60,7 +59,6 @@ export function GitSourceDetails({ site, source, onChange, onSecret }: Props) {
     } else if (result) {
       toast.success(`The panel can read the repository, and its branch ${source.branch} is there.`)
     }
-    await onChange()
   }
 
   async function newKey() {
@@ -73,7 +71,6 @@ export function GitSourceDetails({ site, source, onChange, onSecret }: Props) {
     })
     if (!yes) return
     if (await wentThrough(newDeployKey.mutateAsync())) toast.success('New deploy key made. Add it to the repository.')
-    await onChange()
   }
 
   async function newSecret() {
@@ -89,7 +86,6 @@ export function GitSourceDetails({ site, source, onChange, onSecret }: Props) {
     if (state?.notify_secret) {
       onSecret({ secret: state.notify_secret, url: state.source?.notify_url ?? '', server: state.source?.server })
     }
-    await onChange()
   }
 
   async function accept(fingerprint: string) {
@@ -103,7 +99,6 @@ export function GitSourceDetails({ site, source, onChange, onSecret }: Props) {
     if (await wentThrough(trustHostKey.mutateAsync(fingerprint))) {
       toast.success(`The panel trusts the new server key of ${source.server}.`)
     }
-    await onChange()
   }
 
   return (

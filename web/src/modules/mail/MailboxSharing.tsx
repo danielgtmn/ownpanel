@@ -179,13 +179,7 @@ function AccessorItem({
 
 // ---- a shared mailbox: who has access, and its copy of sent mail ----
 
-export function SharedAccessPanel({
-  mailbox,
-  onMailboxChanged,
-}: {
-  mailbox: Mailbox
-  onMailboxChanged: () => Promise<void>
-}) {
+export function SharedAccessPanel({ mailbox }: { mailbox: Mailbox }) {
   const [dialog, setDialog] = useState<{ open: boolean; existing: MailboxAccessor | null }>({
     open: false,
     existing: null,
@@ -194,11 +188,11 @@ export function SharedAccessPanel({
   const saveGrant = useMutation({ mutationFn: ({ id, address, rights }: Grant) => setMailboxGrant(id, address, rights) })
   const removeGrant = useMutation({
     mutationFn: ({ id, granteeId }: GrantRemoval) => removeMailboxGrant(id, granteeId),
-    meta: { errorToast: true, notAppliedWarning: true },
+    meta: { errorToast: true },
   })
   const keepSentCopy = useMutation({
     mutationFn: ({ id, keep }: { id: string; keep: boolean }) => setKeepSentCopy(id, keep),
-    meta: { errorToast: true, notAppliedWarning: true },
+    meta: { errorToast: true },
   })
 
   async function grant(address: string, rights: string[]) {
@@ -214,7 +208,6 @@ export function SharedAccessPanel({
       toast.warning(errorMessage(error))
     }
     setDialog((current) => ({ ...current, open: false }))
-    await onMailboxChanged()
   }
 
   async function remove(person: MailboxAccessor) {
@@ -229,7 +222,6 @@ export function SharedAccessPanel({
       removeGrant.mutateAsync({ id: mailbox.id, granteeId: person.mailbox_id }),
       `${person.address} no longer has access.`,
     )
-    await onMailboxChanged()
   }
 
   async function setKeep(next: boolean) {
@@ -240,7 +232,6 @@ export function SharedAccessPanel({
         ? `Mail sent for ${mailbox.address} is now kept in its Sent folder.`
         : `Mail sent for ${mailbox.address} is no longer kept in its Sent folder.`,
     )
-    await onMailboxChanged()
     setSwitching(false)
   }
 
@@ -299,16 +290,10 @@ export function SharedAccessPanel({
 
 // ---- a personal mailbox: what it can use and who it is shared with ----
 
-export function PersonalAccessPanel({
-  mailbox,
-  onMailboxChanged,
-}: {
-  mailbox: Mailbox
-  onMailboxChanged: () => Promise<void>
-}) {
+export function PersonalAccessPanel({ mailbox }: { mailbox: Mailbox }) {
   const removeGrant = useMutation({
     mutationFn: ({ id, granteeId }: GrantRemoval) => removeMailboxGrant(id, granteeId),
-    meta: { errorToast: true, notAppliedWarning: true },
+    meta: { errorToast: true },
   })
 
   async function remove(person: MailboxAccessor) {
@@ -323,7 +308,6 @@ export function PersonalAccessPanel({
       removeGrant.mutateAsync({ id: mailbox.id, granteeId: person.mailbox_id }),
       `${person.address} no longer has access.`,
     )
-    await onMailboxChanged()
   }
 
   return (

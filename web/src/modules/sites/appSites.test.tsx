@@ -30,8 +30,6 @@ const site: Site = {
   ],
 }
 
-const noop = async () => undefined
-
 describe('app sites', () => {
   it('tells apps from sites of files', () => {
     expect(isApp(site)).toBe(true)
@@ -59,7 +57,7 @@ describe('app sites', () => {
   })
 
   it('shows why a version did not start and which need a new build', () => {
-    const html = renderToStaticMarkup(withQuery(<VersionsSection site={site} onChanged={noop} />))
+    const html = renderToStaticMarkup(withQuery(<VersionsSection site={site} />))
     expect(html).toContain('did not answer at /health within 45 seconds')
     expect(html).toContain('Build it again to make it live')
     expect(html).toContain('Every build of your app becomes a version')
@@ -71,14 +69,14 @@ describe('app sites', () => {
 
   it('never shows an old failure next to the live version', () => {
     const live = { ...site, versions: [{ ...(site.versions ?? [])[2], app: { state: 'failed' as const, message: 'old reason' } }] }
-    const html = renderToStaticMarkup(withQuery(<VersionsSection site={live} onChanged={noop} />))
+    const html = renderToStaticMarkup(withQuery(<VersionsSection site={live} />))
     expect(html).toContain('Live')
     expect(html).not.toContain('old reason')
   })
 
   it('shows the settings without technology names', () => {
     const withPort: Site = { ...site, app: { ...site.app!, port: 3000 } }
-    const html = renderToStaticMarkup(withQuery(<AppSettingsSection site={withPort} onChanged={noop} />))
+    const html = renderToStaticMarkup(withQuery(<AppSettingsSection site={withPort} />))
     expect(html).toContain('Address to check')
     expect(html).toContain('<code>/health</code>')
     expect(html).toContain('45')
@@ -94,14 +92,14 @@ describe('app sites', () => {
       { name: 'MODE', value: 'production', secret: false },
     ]
     const withVars: Site = { ...site, app: { ...site.app!, variables } }
-    const html = renderToStaticMarkup(withQuery(<AppVariablesSection site={withVars} onChanged={noop} />))
+    const html = renderToStaticMarkup(withQuery(<AppVariablesSection site={withVars} />))
     expect(html).toContain('API_KEY')
     expect(html).toContain('Secret, hidden')
     expect(html).toContain('<code>production</code>')
     expect(html).not.toMatch(/environment|container|encrypt/i)
-    expect(renderToStaticMarkup(withQuery(<AppVariablesSection site={site} onChanged={noop} />))).toContain('No variables yet')
+    expect(renderToStaticMarkup(withQuery(<AppVariablesSection site={site} />))).toContain('No variables yet')
     const unreadable: Site = { ...site, app: { ...site.app!, variables_unreadable: true } }
-    expect(renderToStaticMarkup(withQuery(<AppVariablesSection site={unreadable} onChanged={noop} />))).toContain(
+    expect(renderToStaticMarkup(withQuery(<AppVariablesSection site={unreadable} />))).toContain(
       'enter all variables again',
     )
     expect(appVariableRows(variables)[0]).toMatchObject({ name: 'API_KEY', value: '', secret: true, stored: true })

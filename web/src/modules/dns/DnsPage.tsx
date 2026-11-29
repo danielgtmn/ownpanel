@@ -17,7 +17,8 @@ import { ZonesSection } from './ZonesSection.tsx'
 function Overview() {
   const { user } = useSession()
   const connections = useQuery({ queryKey: dnsConnectionsKey, queryFn: listConnections })
-  const zones = useQuery({ queryKey: dnsZonesKey, queryFn: listZones })
+  // Slow: the zones come from the DNS providers.
+  const zones = useQuery({ queryKey: dnsZonesKey, queryFn: listZones, meta: { slow: true } })
   const query = useSearchParams()
   const [adding, setAdding] = useState(false)
   const adoptDomain = useMutation({ mutationFn: (zone: Zone) => adoptZone(zone.connection_id, zone.name) })

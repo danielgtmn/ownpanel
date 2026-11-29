@@ -13,7 +13,7 @@ type Props = {
   onOpenChange: (open: boolean) => void
   site: string
   source: SiteSource
-  onSaved: (state: SiteSourceState) => Promise<void>
+  onSaved: (state: SiteSourceState) => void
 }
 
 function PreviewsForm({ site, source, onSaved }: Omit<Props, 'open' | 'onOpenChange'>) {
@@ -28,7 +28,7 @@ function PreviewsForm({ site, source, onSaved }: Omit<Props, 'open' | 'onOpenCha
     setError(null)
     setBusy(true)
     try {
-      await onSaved(await savePreviews.mutateAsync({ pull_requests: pullRequests, forks: pullRequests && forks }))
+      onSaved(await savePreviews.mutateAsync({ pull_requests: pullRequests, forks: pullRequests && forks }))
     } catch (err) {
       setError(errorMessage(err))
       setBusy(false)

@@ -68,8 +68,6 @@ export function AccessPage() {
     })
     if (!yes) return
     if (await wentThrough(removeToken.mutateAsync(token.id))) toast.success(`${token.name} was deleted.`)
-    // A token that was already gone fails without changing anything: show the list as it is now.
-    await tokens.refetch()
   }
 
   const newTokenButton = (

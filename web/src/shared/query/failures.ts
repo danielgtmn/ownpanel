@@ -10,29 +10,30 @@ declare module '@tanstack/react-query' {
       // Shows a failure of this change as a toast: `true` with the server's message, or a function for
       // a message of its own (undefined for the server's message, null for no toast, e.g. when the
       // sign-in screen takes over). Leave it out for changes made in a form, which show the failure next
-      // to the fields.
+      // to the fields. "Saved, but not applied yet" (a 502 the server marks so) is a warning.
       errorToast?: ErrorToast
-      // For changes the panel saves before it updates the web server: a 502 then means "saved, but not
-      // applied yet" and is a warning. Without it a 502 is an error: an outside service (DNS provider,
-      // GitHub, a backup target) couldn't be reached and nothing changed.
-      notAppliedWarning?: boolean
+      // For a change that alters no data on the pages (signing out): nothing loads again afterwards.
+      changesNoData?: boolean
     }
   }
 }
 
 // The toast for a failed change, if the change asked for one (meta.errorToast).
-export function showFailure(error: unknown, errorToast: ErrorToast | undefined, notAppliedWarning = false) {
+export function showFailure(error: unknown, errorToast: ErrorToast | undefined) {
   if (!errorToast) return
   const own = errorToast === true ? undefined : errorToast(error)
   if (own === null) return
   const message = own ?? errorMessage(error)
-  if (notAppliedWarning && isSavedButNotApplied(error)) toast.warning(message)
+  if (isSavedButNotApplied(error)) toast.warning(message)
   else toast.error(message)
 }
 
-export function createMutationCache(): MutationCache {
+// `refresh` runs after every change, also a failed one (it may have changed something, or shown that
+// what is on screen is outdated); the change counts as done once it has finished.
+export function createMutationCache(refresh: () => Promise<unknown> = () => Promise.resolve()): MutationCache {
   return new MutationCache({
-    onError: (error, _variables, _context, mutation) => showFailure(error, mutation.meta?.errorToast, mutation.meta?.notAppliedWarning),
+    onError: (error, _variables, _context, mutation) => showFailure(error, mutation.meta?.errorToast),
+    onSettled: (_data, _error, _variables, _context, mutation) => (mutation.meta?.changesNoData ? undefined : refresh()),
   })
 }
 

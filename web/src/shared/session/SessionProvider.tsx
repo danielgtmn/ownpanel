@@ -7,8 +7,8 @@ import type { User } from './types.ts'
 
 export function SessionProvider({ user, children }: { user: User; children: ReactNode }) {
   // mutateAsync keeps the same function across renders, so the callbacks below stay stable.
-  const { mutateAsync: signOutHere } = useMutation({ mutationFn: signOutNow, meta: { errorToast: true } })
-  const { mutateAsync: signOutAll } = useMutation({ mutationFn: signOutEverywhereNow, meta: { errorToast: true } })
+  const { mutateAsync: signOutHere } = useMutation({ mutationFn: signOutNow, meta: { errorToast: true, changesNoData: true } })
+  const { mutateAsync: signOutAll } = useMutation({ mutationFn: signOutEverywhereNow, meta: { errorToast: true, changesNoData: true } })
 
   const signOut = useCallback(async () => {
     if (await wentThrough(signOutHere())) window.location.hash = ''

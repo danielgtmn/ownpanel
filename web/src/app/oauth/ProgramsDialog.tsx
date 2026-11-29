@@ -47,8 +47,6 @@ function ProgramsList() {
     if (await wentThrough(disconnectProgram.mutateAsync(connection.client.client_id))) {
       toast.success(`${name} was disconnected.`)
     }
-    // A program that was already disconnected fails without changing anything: show the list as it is now.
-    await programs.refetch()
   }
 
   return (
