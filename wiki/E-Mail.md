@@ -434,7 +434,9 @@ first calendar that takes events), waiting for an answer. Each person also
 gets a short **message about it** ("Anna Example invited you to …"), which
 they can turn off on their mailbox's own page with **Tell me by mail about
 invitations from my organisation**; the message has no buttons to answer,
-the event in the calendar is where they answer. Programs that show
+the event in the calendar is where they answer. At most 10 such messages
+an hour and 50 a day come from one organiser; after that, changes only
+show in the calendar for a while. Programs that show
 scheduling notices (Apple Calendar, for example) show one as well; the
 notices are kept 30 days (at most 200), count towards the mailbox's
 storage, and are left out when it is full. When they accept, decline or

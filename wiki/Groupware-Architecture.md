@@ -1795,14 +1795,28 @@ mailbox whose component set has VEVENT. Received and team calendars give
   `METHOD:CANCEL` notice.
 - **Deviation, the organiser's notice:** built from the organiser's event
   (time, summary, only the answering attendee), since the job's reduced
-  reply has no `DTSTART` to index. Written when the answer is applied
-  (`2.0`).
+  reply has no `DTSTART` to index. It holds only the components the
+  answer actually changed; an answer that changed nothing (out of date, an
+  occurrence that does not exist, a repeat) leaves no notice.
+- **Partly applied answers:** an internal reply reports `2.0` when any
+  part of it was applied, and `5.1` only when the override limits refused
+  it and nothing else applied.
 - **Notification mail:** `From` is the organiser's name with the
   `ORGANIZER` address, the envelope sender is empty (no bounce, no
   out-of-office reply), and it goes through the person's filters
   (`Deliverer.Deliver`). It is handed over **at most once**: the
   recipient's `notified` is saved before. Subjects as iMIP ("Invitation:",
   "Updated invitation:", "Cancelled:"). It ends with how to turn it off.
+  A change a holder made in a team calendar (actor not the organiser) adds
+  `Sender:` with the holder's address.
+- **Mail limits (security review):** at most 10 mails an hour and 50 a
+  day per (organiser, recipient), and 500 an hour per organiser (send log
+  keys `schednotice:<organiser>[:<recipient>]`). The per-organiser bound
+  also covers an organiser spreading changes over many events to get
+  around the per-event change limit (`recordChange` only bounds changes
+  per event). Beyond the limits only the inbox notice is written; the mail
+  that uses up a pair's limit says that further changes only show in the
+  calendar for a while.
 - **Deviation, settings:** stored as `invitation_mail_off` (the zero value
   is "on", so earlier `account_prefs` rows keep the default) and
   `schedule_default` (the calendar's id). Writing one setting keeps the
@@ -1818,12 +1832,15 @@ mailbox whose component set has VEVENT. Received and team calendars give
 - **Restore:** item files found without an index row after a restore are
   not indexed again (the calendars hold what they announced).
 - **Server-made overrides:** made only when the answer differs from the
-  attendee's answer to the series. The override is the master without
-  `RRULE`, `RDATE`, `EXDATE`, `DTEND`, `DUE`; `DTSTART` and
-  `RECURRENCE-ID` are written like the master's `DTSTART` (same zone or
-  date), the length as `DURATION`. `ApplyReply` is shared, so **answers by
-  mail make them too** (bounded the same way); only the internal path
-  gives `5.1` at the limit.
+  attendee's answer to the series. **Slim (security review):** only `UID`,
+  `DTSTAMP`, `SEQUENCE`, `SUMMARY`, `LOCATION`, `STATUS`, `CLASS`,
+  `TRANSP`, `ORGANIZER` and the `ATTENDEE`s of the master, no
+  description, attachments or alarms; `DTSTART` and `RECURRENCE-ID` are
+  written like the master's `DTSTART` (same zone or date), the length as
+  `DURATION`. An override that would grow the event past `MaxCopyBytes`
+  (256 KiB, what can still be copied to attendees) is refused like one
+  past the count limit. `ApplyReply` is shared, so **answers by mail make
+  them too** (bounded the same way); only the internal path gives `5.1`.
 - **Reconcile:** "significant change" of a marked override compares start
   and end as points in time, so a program that writes the end as `DTEND`
   keeps it the server's; a program that dropped the mark on an unchanged
@@ -1835,7 +1852,10 @@ mailbox whose component set has VEVENT. Received and team calendars give
   `SCHEDULE-STATUS=1.2` onto every component of the organiser's event, the
   server-made overrides included (G5a/G5b-1a behaviour).
 - **Tests:** `storage/davinbox_test.go`, `davobj/occurrence_test.go`,
-  `sched/override_test.go`, `sched/internal_test.go`,
+  `sched/override_test.go`, `sched/override_size_test.go`,
+  `sched/internal_test.go`, `dav/inbox_limits_test.go` (mail caps, the
+  delegate's `Sender`, no notice for an ignored answer, partly applied
+  answers and the size bound),
   `dav/inbox_test.go` (notices, sync, privileges, `PUT` `403`, deletes,
   move detection and UID lookups not seeing the inbox, retries, mail off,
   shared mailboxes, full mailbox, default calendar, overrides with a stale
