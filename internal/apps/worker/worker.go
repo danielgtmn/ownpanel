@@ -900,7 +900,7 @@ func (w *Worker) start(ctx context.Context, v *version) {
 		// A version saved before apps had data (or whose data was lost
 		// with the state): it gets its data now.
 		w.mu.Lock()
-		if _, err = w.claimDataLocked(v.app, v.spec.DataKey); err == nil {
+		if _, err = w.claimDataLocked(v.app, v.spec.DataKey, v.spec.DataSince); err == nil {
 			limit = w.data[v.app].limit
 			err = w.saveLocked()
 		}

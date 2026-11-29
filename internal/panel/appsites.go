@@ -367,6 +367,8 @@ func appSpec(set store.SiteApp, v store.AppVersion, env appEnv) apps.Spec {
 		},
 		// The app's data belongs to this app site (#147, appdata.go).
 		DataKey: set.ID,
+		// Data without a key older than this site is an earlier site's.
+		DataSince: unixOrZero(set.CreatedAt),
 	}
 }
 

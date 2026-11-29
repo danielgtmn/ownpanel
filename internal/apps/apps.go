@@ -245,6 +245,10 @@ type Spec struct {
 	// name of a deleted one never gets the deleted one's data ("" is a
 	// key too). Every version of an app has its data at DataPath.
 	DataKey string `json:"data_key,omitempty"`
+	// DataSince is when the app the key stands for came to be (Unix
+	// seconds, 0 for unknown): data without a key that is older is an
+	// earlier app's and never taken over.
+	DataSince int64 `json:"data_since,omitempty"`
 }
 
 // HealthCheck is an HTTP check of a running version: the service asks

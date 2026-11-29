@@ -55,6 +55,8 @@ var dataQuotaWait = 20 * time.Second
 type appData struct {
 	key   string
 	limit int64
+	// created is when the data was claimed.
+	created time.Time
 	// restoring: a restore runs; holding: its versions are kept stopped
 	// while the folders are swapped; removing: the data is being removed;
 	// packing counts the copies being read.
@@ -64,8 +66,9 @@ type appData struct {
 }
 
 type savedData struct {
-	Key   string `json:"key,omitempty"`
-	Limit int64  `json:"limit"`
+	Key     string    `json:"key,omitempty"`
+	Limit   int64     `json:"limit"`
+	Created time.Time `json:"created,omitempty"`
 }
 
 func (w *Worker) dataDir(app string) string   { return w.path(dirData, app) }
@@ -215,7 +218,7 @@ func (w *Worker) ensureDataDir(ctx context.Context, app string, slot int, limit 
 
 // dataInfoLocked is the view of an app's data (usage read by the caller).
 func (w *Worker) dataInfoLocked(app string, d *appData) apps.Data {
-	out := apps.Data{App: app, Key: d.key, LimitBytes: d.limit, FilesLimit: apps.DataFilesLimit(d.limit), State: apps.DataReady, Message: d.message}
+	out := apps.Data{App: app, Key: d.key, CreatedAt: stamp(d.created), LimitBytes: d.limit, FilesLimit: apps.DataFilesLimit(d.limit), State: apps.DataReady, Message: d.message}
 	if d.restoring {
 		out.State = apps.DataRestoring
 	}
@@ -488,7 +491,7 @@ func (w *Worker) heldLocked(app string) bool {
 
 // claimDataLocked gives a new app its data (or checks the key of the data
 // it has). It returns an error for the panel.
-func (w *Worker) claimDataLocked(app, key string) (created bool, _ error) {
+func (w *Worker) claimDataLocked(app, key string, since int64) (created bool, _ error) {
 	d := w.data[app]
 	switch {
 	case d == nil:
@@ -496,11 +499,14 @@ func (w *Worker) claimDataLocked(app, key string) (created bool, _ error) {
 		if limit == 0 {
 			return false, errorf(statusNoSpace, "the room for the data of apps is taken by the other apps (raise OWNPANEL_APPS_DATA_SIZE, or lower the limit of another app's data)")
 		}
-		w.data[app] = &appData{key: key, limit: limit}
+		w.data[app] = &appData{key: key, limit: limit, created: w.cfg.Now()}
 		return true, nil
-	case d.key == "" && key != "":
+	case d.key == "" && key != "" && (d.created.IsZero() || d.created.Unix() >= since):
 		// Data claimed without a key (a version saved before keys
-		// existed) takes the first key given.
+		// existed) takes the first key given, unless it is older than
+		// the app it is given for (since: when its site was created;
+		// data from before creation times were kept counts as not):
+		// then it is an earlier app's, and the panel removes it.
 		d.key = key
 	case d.key != key:
 		return false, errorf(statusConflict, "the data of an earlier app named %s is still there; it is removed first, try again in a moment", app)
@@ -518,7 +524,7 @@ func (w *Worker) loadDataLocked(saved map[string]savedData) {
 			w.log.Warn("leaving out the data of an app of the state file", "app", app)
 			continue
 		}
-		w.data[app] = &appData{key: sd.Key, limit: sd.Limit}
+		w.data[app] = &appData{key: sd.Key, limit: sd.Limit, created: sd.Created}
 	}
 }
 

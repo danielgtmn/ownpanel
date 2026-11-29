@@ -224,3 +224,32 @@ func TestDataOfAnOlderVersion(t *testing.T) {
 		t.Errorf("key %q", d.Key)
 	}
 }
+
+// Data without a key is taken over only by an app that is not newer than
+// the data (#147 review L5).
+func TestKeylessDataIsNotTakenByANewerApp(t *testing.T) {
+	work := t.TempDir()
+	e := start(t, work, nil)
+	ctx := context.Background()
+	if _, err := e.w.RunVersion(ctx, "shop", "v1", spec()); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := e.w.DataOf("shop")
+	created, err := time.Parse(time.RFC3339, d.CreatedAt)
+	if err != nil {
+		t.Fatalf("created %q", d.CreatedAt)
+	}
+	newer := keyed("k2")
+	newer.DataSince = created.Add(time.Hour).Unix()
+	if _, err := e.w.RunVersion(ctx, "shop", "v2", newer); !isStatus(err, statusConflict) {
+		t.Errorf("a newer app took the data: %v", err)
+	}
+	older := keyed("k1")
+	older.DataSince = created.Add(-time.Hour).Unix()
+	if _, err := e.w.RunVersion(ctx, "shop", "v2", older); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := e.w.DataOf("shop"); d.Key != "k1" {
+		t.Errorf("key %q", d.Key)
+	}
+}

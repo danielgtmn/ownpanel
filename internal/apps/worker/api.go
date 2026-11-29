@@ -189,7 +189,7 @@ func (w *Worker) RunVersion(ctx context.Context, app, ver string, spec apps.Spec
 		w.mu.Unlock()
 		return apps.Instance{}, errorf(statusTooMany, "this server runs at most %d apps", w.cfg.MaxApps)
 	}
-	created, err := w.claimDataLocked(app, spec.DataKey)
+	created, err := w.claimDataLocked(app, spec.DataKey, spec.DataSince)
 	if err != nil {
 		w.mu.Unlock()
 		return apps.Instance{}, err

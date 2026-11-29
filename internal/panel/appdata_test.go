@@ -243,20 +243,16 @@ func TestReconcileAppData(t *testing.T) {
 	}
 }
 
-// dataTargets are fake backup targets that also hold apps' data.
+// dataTargets are fake backup targets that also hold apps' data: rows
+// are what a scan finds, streams what a restore sends by backup id.
 type dataTargets struct {
 	*fakeTargets
+	rows    []BackupAppDataRow
 	streams map[string][]byte // backup → stream
 }
 
 func (d *dataTargets) AppDataBackups(_ context.Context, c target.Config, key, app string) (BackupAppDataScan, error) {
-	return BackupAppDataScan{Backups: []BackupAppDataRow{
-		{Snapshot: "20990101T030000Z-0001", SnapshotTime: time.Now().Add(time.Hour), Files: 2, Bytes: 10},
-		{Snapshot: "20990102T030000Z-0002", SnapshotTime: time.Now().Add(2 * time.Hour), Files: 3, Bytes: 20},
-		// Before the site existed: of an earlier site of the name.
-		{Snapshot: "20000101T030000Z-0003", SnapshotTime: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC), Files: 1, Bytes: 1},
-		{Snapshot: "bad id/x", SnapshotTime: time.Now(), Files: 1, Bytes: 1},
-	}}, nil
+	return BackupAppDataScan{Backups: d.rows}, nil
 }
 
 func (d *dataTargets) RestoreAppData(_ context.Context, c target.Config, key, backup, app string, w io.Writer) error {
@@ -289,20 +285,13 @@ func appStream(app, key string, entries ...*tar.Header) []byte {
 	return b.Bytes()
 }
 
-func TestRestoreAppData(t *testing.T) {
+// dataBackupService is an app site "acme" with a version, a backup
+// target holding rows and streams, and a panel with a secret key.
+func dataBackupService(t *testing.T) (*Service, *dataRunner, *dataTargets, string, store.SiteApp) {
+	t.Helper()
 	svc, dr := dataService(t)
 	ctx := context.Background()
-	key := make([]byte, panzerschrank.KeySize)
-	rand.Read(key)
-	box, err := panzerschrank.New(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc.secrets = box
-	dt := &dataTargets{fakeTargets: &fakeTargets{places: map[string]fakePlace{}}, streams: map[string][]byte{
-		"20990102T030000Z-0002": appStream("acme", "", &tar.Header{Name: "db", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"}),
-		"20990101T030000Z-0001": appStream("other", ""),
-	}}
+	dt := &dataTargets{fakeTargets: &fakeTargets{places: map[string]fakePlace{}}, streams: map[string][]byte{}}
 	svc.backups = newBackups(BackupConfig{Dir: t.TempDir(), Targets: dt})
 	added, err := svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "Box", Settings: s3Settings("b1")})
 	if err != nil {
@@ -311,6 +300,32 @@ func TestRestoreAppData(t *testing.T) {
 	if _, err := buildApp(t, svc, true); err != nil {
 		t.Fatal(err)
 	}
+	set, err := svc.store.SiteApp(ctx, "acme")
+	if err != nil || set.ID == "" || set.CreatedAt.IsZero() {
+		t.Fatalf("%+v %v", set, err)
+	}
+	return svc, dr, dt, added.Target.ID, set
+}
+
+func TestRestoreAppData(t *testing.T) {
+	svc, dr, dt, target, set := dataBackupService(t)
+	ctx := context.Background()
+	later := time.Now().Add(time.Hour)
+	dt.rows = []BackupAppDataRow{
+		{Snapshot: "20990101T030000Z-0001", SnapshotTime: later, Files: 2, Bytes: 10, Key: set.ID},
+		{Snapshot: "20990102T030000Z-0002", SnapshotTime: later.Add(time.Hour), Files: 3, Bytes: 20, Key: set.ID},
+		// Before the site existed, of an earlier site of the name, without
+		// a key, a bad id: not offered.
+		{Snapshot: "20000101T030000Z-0003", SnapshotTime: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC), Files: 1, Bytes: 1, Key: set.ID},
+		{Snapshot: "20990103T030000Z-0004", SnapshotTime: later, Files: 1, Bytes: 1, Key: "earliersite"},
+		{Snapshot: "20990104T030000Z-0005", SnapshotTime: later, Files: 1, Bytes: 1},
+		{Snapshot: "bad id/x", SnapshotTime: later, Files: 1, Bytes: 1, Key: set.ID},
+	}
+	dt.streams["20990102T030000Z-0002"] = appStream("acme", set.ID, &tar.Header{Name: "db", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"})
+	dt.streams["20990101T030000Z-0001"] = appStream("other", set.ID)
+	// The list says one thing, the stream another: the stream's key wins.
+	dt.streams["20990103T030000Z-0004"] = appStream("acme", set.ID)
+
 	if d, err := svc.SiteAppData(ctx, admin, "acme"); err != nil || !d.CanRestore {
 		t.Errorf("restore not offered with a target: %+v %v", d, err)
 	}
@@ -322,11 +337,11 @@ func TestRestoreAppData(t *testing.T) {
 	if _, err := svc.SiteAppDataBackups(ctx, ro, "acme"); KindOf(err) != Forbidden {
 		t.Errorf("read-only lists: %v", err)
 	}
-	if _, err := svc.RestoreSiteAppData(ctx, ro, "acme", RestoreAppDataInput{Target: added.Target.ID, Backup: "20990102T030000Z-0002"}); KindOf(err) != Forbidden {
+	if _, err := svc.RestoreSiteAppData(ctx, ro, "acme", RestoreAppDataInput{Target: target, Backup: "20990102T030000Z-0002"}); KindOf(err) != Forbidden {
 		t.Errorf("read-only restores: %v", err)
 	}
 
-	if _, err := svc.RestoreSiteAppData(ctx, admin, "acme", RestoreAppDataInput{Target: added.Target.ID, Backup: "20990102T030000Z-0002"}); err != nil {
+	if _, err := svc.RestoreSiteAppData(ctx, admin, "acme", RestoreAppDataInput{Target: target, Backup: "20990102T030000Z-0002"}); err != nil {
 		t.Fatal(err)
 	}
 	dr.dmu.Lock()
@@ -338,19 +353,95 @@ func TestRestoreAppData(t *testing.T) {
 	if acts := activities(t, svc, "site.app-data-restored"); len(acts) != 1 || !strings.Contains(acts[0].Detail, "Box") {
 		t.Errorf("activity %+v", acts)
 	}
-	// The data of another app in the stream is refused before it reaches
-	// the app service.
+	// Backups the list does not offer cannot be restored by their id
+	// (#147 review H2), and a stream of another app is refused before it
+	// reaches the app service.
 	dr.dmu.Lock()
 	delete(dr.restored, "acme")
 	dr.dmu.Unlock()
-	_, err = svc.RestoreSiteAppData(ctx, admin, "acme", RestoreAppDataInput{Target: added.Target.ID, Backup: "20990101T030000Z-0001"})
-	if KindOf(err) != Invalid && KindOf(err) != Unavailable {
+	for _, b := range []string{"20000101T030000Z-0003", "20990103T030000Z-0004", "20990104T030000Z-0005", "20990109T030000Z-0009"} {
+		if _, err := svc.RestoreSiteAppData(ctx, admin, "acme", RestoreAppDataInput{Target: target, Backup: b}); KindOf(err) != NotFound {
+			t.Errorf("%s: %v", b, err)
+		}
+	}
+	if _, err := svc.RestoreSiteAppData(ctx, admin, "acme", RestoreAppDataInput{Target: target, Backup: "20990101T030000Z-0001"}); KindOf(err) != Invalid && KindOf(err) != Unavailable {
 		t.Errorf("another app's data: %v", err)
 	}
-	if _, err := svc.RestoreSiteAppData(ctx, admin, "acme", RestoreAppDataInput{Target: added.Target.ID, Backup: "20990103T030000Z-0009"}); KindOf(err) != NotFound {
-		t.Errorf("not in the backup: %v", err)
-	}
-	if _, err := svc.RestoreSiteAppData(ctx, admin, "acme", RestoreAppDataInput{Target: added.Target.ID, Backup: "../x"}); KindOf(err) != Invalid {
+	if _, err := svc.RestoreSiteAppData(ctx, admin, "acme", RestoreAppDataInput{Target: target, Backup: "../x"}); KindOf(err) != Invalid {
 		t.Errorf("bad id: %v", err)
+	}
+	dr.dmu.Lock()
+	n := len(dr.restored)
+	dr.dmu.Unlock()
+	if n != 0 {
+		t.Error("data that is not the site's reached the app service")
+	}
+}
+
+// A new site with the name of a deleted one never gets the deleted one's
+// data back: not offered, not restorable by its id, also when the new
+// owner knows the backup (#147 review H2).
+func TestAppDataOfAnEarlierSite(t *testing.T) {
+	svc, dr, dt, target, old := dataBackupService(t)
+	ctx := context.Background()
+	dt.rows = []BackupAppDataRow{{Snapshot: "20990101T030000Z-0001", SnapshotTime: time.Now().Add(time.Hour), Files: 1, Bytes: 1, Key: old.ID}}
+	dt.streams["20990101T030000Z-0001"] = appStream("acme", old.ID)
+	if err := svc.DeleteSite(ctx, admin, "acme"); err != nil {
+		t.Fatal(err)
+	}
+	bob := addUser(t, svc, "bob", store.RoleMember)
+	bobActor := Actor{UserID: bob.ID, Name: "bob", Via: ViaSession}
+	if _, err := svc.CreateAppSite(ctx, bobActor, "acme", nil, AppSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	set, _ := svc.store.SiteApp(ctx, "acme")
+	if set.ID == old.ID {
+		t.Fatal("the new site has the old key")
+	}
+	for _, who := range []Actor{bobActor, admin} {
+		list, err := svc.SiteAppDataBackups(ctx, who, "acme")
+		if err != nil || len(list.Backups) != 0 {
+			t.Errorf("%s sees %+v %v", who.Name, list, err)
+		}
+		if _, err := svc.RestoreSiteAppData(ctx, who, "acme", RestoreAppDataInput{Target: target, Backup: "20990101T030000Z-0001"}); KindOf(err) != NotFound {
+			t.Errorf("%s restores: %v", who.Name, err)
+		}
+	}
+	dr.dmu.Lock()
+	n := len(dr.restored)
+	dr.dmu.Unlock()
+	if n != 0 {
+		t.Error("the earlier site's data was restored")
+	}
+}
+
+// Data without a key that is older than the site is an earlier site's: the
+// reconcile loop removes it (#147 review L5).
+func TestKeylessDataOlderThanTheSite(t *testing.T) {
+	svc, dr := dataService(t)
+	ctx := context.Background()
+	set, _ := svc.store.SiteApp(ctx, "acme")
+	dr.dmu.Lock()
+	dr.data["acme"] = apps.Data{App: "acme", CreatedAt: set.CreatedAt.Add(-time.Hour).Format(time.RFC3339)}
+	dr.dmu.Unlock()
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	dr.dmu.Lock()
+	removed := slices.Clone(dr.removed)
+	dr.data["acme"] = apps.Data{App: "acme", CreatedAt: set.CreatedAt.Add(time.Hour).Format(time.RFC3339)}
+	dr.removed = nil
+	dr.dmu.Unlock()
+	if !slices.Equal(removed, []string{"acme"}) {
+		t.Errorf("older keyless data kept: %v", removed)
+	}
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	dr.dmu.Lock()
+	removed = slices.Clone(dr.removed)
+	dr.dmu.Unlock()
+	if len(removed) != 0 {
+		t.Errorf("newer keyless data removed: %v", removed)
 	}
 }

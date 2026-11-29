@@ -27,6 +27,8 @@ type SiteApp struct {
 	// recognise it).
 	Preset    string
 	UpdatedAt time.Time
+	// CreatedAt is when the app site was made; zero if not known.
+	CreatedAt time.Time
 }
 
 // States of an app version (AppVersion.State).
@@ -95,7 +97,7 @@ func (s *Store) SiteApps(ctx context.Context, sites []string) (map[string]SiteAp
 
 func siteAppOf(row siteAppRow) SiteApp {
 	return SiteApp{ID: row.ID, Site: row.SiteName, HealthPath: row.HealthPath, HealthTimeoutSeconds: row.HealthTimeoutSeconds,
-		Preset: row.Preset, UpdatedAt: row.UpdatedAt}
+		Preset: row.Preset, UpdatedAt: row.UpdatedAt, CreatedAt: row.CreatedAt}
 }
 
 // PutSiteApp replaces the settings of an app site.

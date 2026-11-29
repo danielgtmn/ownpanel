@@ -50,6 +50,8 @@ type Data struct {
 	App string `json:"app"`
 	// Key is the DataKey of the specs the data belongs to (Spec.DataKey).
 	Key string `json:"key,omitempty"`
+	// CreatedAt is when the data was made (RFC 3339; empty if not known).
+	CreatedAt string `json:"created_at,omitempty"`
 	// UsedBytes and Files are what it holds, LimitBytes how much it may.
 	UsedBytes  int64 `json:"used_bytes"`
 	LimitBytes int64 `json:"limit_bytes"`

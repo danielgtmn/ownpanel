@@ -185,7 +185,8 @@ func (s *Service) reconcileAppData(ctx context.Context, appSites map[string]stor
 	for _, d := range list {
 		_, isApp := appSites[d.App]
 		set, hasSet := sets[d.App]
-		stale := !isApp || (hasSet && d.Key != "" && set.ID != "" && d.Key != set.ID)
+		stale := !isApp || (hasSet && d.Key != "" && set.ID != "" && d.Key != set.ID) ||
+			(hasSet && d.Key == "" && keylessOlder(d, set))
 		if !stale || d.State == apps.DataRestoring {
 			continue
 		}
@@ -198,6 +199,16 @@ func (s *Service) reconcileAppData(ctx context.Context, appSites map[string]stor
 		}
 		slog.Info("removed the data of an app whose site is gone", "app", d.App)
 	}
+}
+
+// keylessOlder: data without a key that is older than the app site (an
+// earlier site's of the same name, from before keys existed).
+func keylessOlder(d apps.Data, set store.SiteApp) bool {
+	if set.CreatedAt.IsZero() {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339, d.CreatedAt)
+	return err == nil && at.Unix() < set.CreatedAt.Unix()
 }
 
 // BackupAppData is what the panel needs of the backup targets for the
@@ -277,8 +288,13 @@ func (s *Service) SiteAppDataBackups(ctx context.Context, a Actor, name string) 
 		return out, err
 	}
 	out.Excluded = site.BackupExcluded
-	if targets == nil || s.secrets == nil {
+	open, since := backupVersionsOpen(a, site)
+	if targets == nil || s.secrets == nil || !open {
 		return out, nil
+	}
+	set, err := s.store.SiteApp(ctx, site.Name)
+	if err != nil {
+		return out, storeError(err)
 	}
 	list, err := s.store.BackupTargets(ctx)
 	if err != nil || len(list) == 0 {
@@ -317,9 +333,7 @@ func (s *Service) SiteAppDataBackups(ctx context.Context, a Actor, name string) 
 				Error: "some backups on this target could not be read through, so backups of the data may be missing"})
 		}
 		for _, b := range scan.Backups {
-			// Only backups of this site, not of an earlier one of its name.
-			if !backupSnapshotRe.MatchString(b.Snapshot) || b.Files < 0 || b.Bytes < 0 ||
-				(!site.CreatedAt.IsZero() && b.SnapshotTime.Before(site.CreatedAt)) {
+			if !appDataOfSite(b, set, since) {
 				continue
 			}
 			out.Backups = append(out.Backups, AppDataBackup{Target: t.ID, TargetName: t.Name, Backup: b.Snapshot,
@@ -328,6 +342,15 @@ func (s *Service) SiteAppDataBackups(ctx context.Context, a Actor, name string) 
 	}
 	slices.SortFunc(out.Backups, func(x, y AppDataBackup) int { return y.BackupTime.Compare(x.BackupTime) })
 	return out, nil
+}
+
+// appDataOfSite: a backup's data belongs to the app site: it names the
+// key of the site's app settings (new for every site, also one with the
+// name of a deleted one), and the backup was made after the site was
+// created (since; zero when that is not known, see backupVersionsOpen).
+func appDataOfSite(b BackupAppDataRow, set store.SiteApp, since time.Time) bool {
+	return backupSnapshotRe.MatchString(b.Snapshot) && b.Files >= 0 && b.Bytes >= 0 &&
+		set.ID != "" && b.Key == set.ID && (since.IsZero() || !b.SnapshotTime.Before(since.Add(time.Second)))
 }
 
 // RestoreSiteAppData replaces the data of an app site with its data in a
@@ -343,6 +366,14 @@ func (s *Service) RestoreSiteAppData(ctx context.Context, a Actor, name string, 
 	}
 	if targets == nil || s.secrets == nil {
 		return AppData{}, errorf(NotFound, "backup target not found")
+	}
+	open, since := backupVersionsOpen(a, site)
+	if !open {
+		return AppData{}, errorf(NotFound, "the data of this app is not in that backup")
+	}
+	set, err := s.store.SiteApp(ctx, site.Name)
+	if err != nil {
+		return AppData{}, storeError(err)
 	}
 	t, err := s.store.BackupTarget(ctx, in.Target)
 	if err != nil {
@@ -360,6 +391,23 @@ func (s *Service) RestoreSiteAppData(ctx context.Context, a Actor, name string, 
 		return AppData{}, newError(Internal, err)
 	}
 	key := k.Reveal()
+	// The backup must be one the list offers: of this site (its key) and
+	// made since it exists, by the target's own word, not the request's.
+	lctx, lcancel := context.WithTimeout(ctx, backupListTimeout)
+	scan, err := targets.AppDataBackups(lctx, c, key, site.Name)
+	lcancel()
+	if err != nil {
+		if ctx.Err() != nil {
+			return AppData{}, ctx.Err()
+		}
+		return AppData{}, backupFailure(err, c, key)
+	}
+	if !slices.ContainsFunc(scan.Backups, func(b BackupAppDataRow) bool { return b.Snapshot == in.Backup && appDataOfSite(b, set, since) }) {
+		if site.BackupExcluded {
+			return AppData{}, errorf(NotFound, "the data of this app is not in that backup: the site is left out of backups")
+		}
+		return AppData{}, errorf(NotFound, "the data of this app is not in that backup")
+	}
 	if !s.siteJobs.start("restore data " + site.Name) {
 		return AppData{}, errorf(Conflict, "the data of this app is being restored already; try again when that is done")
 	}
@@ -382,7 +430,7 @@ func (s *Service) RestoreSiteAppData(ctx context.Context, a Actor, name string, 
 	}()
 	go func() {
 		tw := tar.NewWriter(toService)
-		_, checkErr = appdata.Check(fromTarget, tw, appdata.CheckOptions{From: site.Name, To: site.Name})
+		_, checkErr = appdata.Check(fromTarget, tw, appdata.CheckOptions{From: site.Name, To: site.Name, Key: set.ID})
 		if checkErr == nil {
 			checkErr = tw.Close()
 		}

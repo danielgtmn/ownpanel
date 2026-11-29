@@ -115,7 +115,7 @@ func (w *Worker) saveLocked() error {
 		st.Slots[app] = slot
 	}
 	for app, d := range w.data {
-		st.Data[app] = savedData{Key: d.key, Limit: d.limit}
+		st.Data[app] = savedData{Key: d.key, Limit: d.limit, Created: d.created}
 	}
 	for _, v := range w.versions {
 		if v.gone {
