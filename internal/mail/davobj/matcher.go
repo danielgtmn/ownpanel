@@ -244,12 +244,11 @@ func (m *Matcher) overlaps(c *ical.Component, tz *tzSet, qs, qe time.Time) (bool
 	if !e.expanded {
 		return hit(t.start, t.end), nil
 	}
-	d := t.duration()
 	for _, v := range e.occ {
 		if !qe.IsZero() && !v.Before(qe) {
 			return false, nil
 		}
-		if hit(v, v.Add(d)) {
+		if hit(v, t.endOf(v)) {
 			return true, nil
 		}
 	}

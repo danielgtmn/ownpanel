@@ -211,6 +211,17 @@ type timing struct {
 	// for ever).
 	unexpanded bool
 	lastStart  time.Time
+	// periodEnds are the ends of RDATE;VALUE=PERIOD occurrences, by start
+	// (Unix seconds); other occurrences last duration().
+	periodEnds map[int64]time.Time
+}
+
+// endOf is the end of the occurrence starting at v.
+func (t timing) endOf(v time.Time) time.Time {
+	if e, ok := t.periodEnds[v.Unix()]; ok {
+		return e
+	}
+	return v.Add(t.duration())
 }
 
 // unsafeRule tells whether a rule must never be handed to rrule-go:
@@ -360,9 +371,21 @@ func timingOf(c *ical.Component, tz *tzSet) (timing, error) {
 		}
 	}
 	set.DTStart(t.start)
+	if len(rules) == 0 && len(c.Props.Values(ical.PropRecurrenceRule)) == 0 {
+		// RDATEs only: DTSTART is still the first occurrence (RFC 5545),
+		// which the set does not yield by itself.
+		set.RDate(t.start)
+	}
 	for _, p := range rdates {
-		for _, v := range tz.parseList(&p) {
+		list, ends := tz.parsePeriods(&p)
+		for _, v := range list {
 			set.RDate(v)
+		}
+		for k, e := range ends {
+			if t.periodEnds == nil {
+				t.periodEnds = map[int64]time.Time{}
+			}
+			t.periodEnds[k] = e
 		}
 	}
 	for _, p := range c.Props.Values(ical.PropExceptionDates) {
@@ -394,7 +417,7 @@ func spanOf(c *ical.Component, tz *tzSet) (span, error) {
 	}
 	if t.recur != nil {
 		next := t.recur.Iterator()
-		last, n := t.start, 0
+		lastEnd, n := t.end, 0
 		for {
 			v, ok := next()
 			if !ok {
@@ -403,7 +426,9 @@ func spanOf(c *ical.Component, tz *tzSet) (span, error) {
 			if v.Before(sp0(sp)) {
 				sp.start = v.Unix()
 			}
-			last = v
+			if e := t.endOf(v); e.After(lastEnd) {
+				lastEnd = e
+			}
 			if n++; n > MaxInstances {
 				sp.end = NoEnd
 				break
@@ -413,7 +438,7 @@ func spanOf(c *ical.Component, tz *tzSet) (span, error) {
 			sp.end = NoEnd
 		}
 		if sp.end != NoEnd {
-			sp.end = max(sp.end, last.Add(t.duration()).Unix())
+			sp.end = max(sp.end, lastEnd.Unix())
 		}
 	}
 	if t.widen {
