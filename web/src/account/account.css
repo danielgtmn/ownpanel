@@ -398,11 +398,12 @@
   list-style: none;
 }
 
+/* The person or the address on a line of its own, the choice and the button below. */
 .share-row,
 .share-add {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(10rem, auto) auto;
-  align-items: start;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
   gap: 0.5rem;
 }
 
@@ -411,12 +412,16 @@
   border-bottom: 1px solid var(--ui-border);
 }
 
+.share-person,
+.share-add-address {
+  grid-column: 1 / -1;
+}
+
 .share-person {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
   min-width: 0;
-  padding-top: 0.375rem;
 }
 
 .share-person-name {
@@ -431,22 +436,6 @@
   font-size: 0.8125rem;
 }
 
-.share-add {
-  align-items: end;
-}
-
 .share-empty {
   margin: 0;
-}
-
-@media (max-width: 600px) {
-  .share-row,
-  .share-add {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .share-person,
-  .share-add-address {
-    grid-column: 1 / -1;
-  }
 }
