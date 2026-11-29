@@ -288,27 +288,32 @@ func TestTools(t *testing.T) {
 	cs := e.connect(e.tokens["alice@example.org"])
 	ctx := context.Background()
 
-	// Every tool is there with annotations; destructive ones say so; none
-	// reaches outside.
+	// Every tool is there with annotations; destructive ones say so; only
+	// the sending tools reach outside, and they are destructive.
 	lt, err := cs.ListTools(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	names := map[string]*sdk.Tool{}
+	sending := map[string]bool{"send_message": true, "reply_message": true, "forward_message": true}
 	for _, tl := range lt.Tools {
 		names[tl.Name] = tl
-		if tl.Annotations == nil || tl.Annotations.OpenWorldHint == nil || *tl.Annotations.OpenWorldHint {
-			t.Fatalf("%s: annotations %+v", tl.Name, tl.Annotations)
+		a := tl.Annotations
+		if a == nil || a.OpenWorldHint == nil || *a.OpenWorldHint != sending[tl.Name] {
+			t.Fatalf("%s: annotations %+v", tl.Name, a)
+		}
+		if sending[tl.Name] && (a.ReadOnlyHint || a.IdempotentHint || a.DestructiveHint == nil || !*a.DestructiveHint) {
+			t.Fatalf("%s: annotations %+v", tl.Name, a)
 		}
 	}
 	for _, n := range []string{"list_mailboxes", "list_folders", "search_messages", "get_message", "get_attachment", "get_thread",
 		"set_flags", "move_messages", "copy_messages", "delete_messages", "create_folder", "rename_folder", "delete_folder",
-		"save_draft", "delete_draft", "get_out_of_office", "set_out_of_office"} {
+		"save_draft", "delete_draft", "get_out_of_office", "set_out_of_office", "send_message", "reply_message", "forward_message"} {
 		if names[n] == nil {
 			t.Fatalf("tool %s missing", n)
 		}
 	}
-	if len(names) != 17 {
+	if len(names) != 20 {
 		t.Fatalf("%d tools", len(names))
 	}
 	for _, n := range []string{"delete_messages", "delete_folder", "delete_draft"} {

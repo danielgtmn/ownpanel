@@ -214,17 +214,42 @@ address (**Mail health** warns otherwise), and the mail service's web socket
 
 ### AI programs
 
-Every mailbox can be used from AI programs (Claude Code, Cursor and other
-programs that speak the Model Context Protocol) at
+Every mailbox can be used from AI programs (Claude, ChatGPT, Claude Code,
+Cursor and other programs that speak the Model Context Protocol) at
 **`https://<mail server name>/mcp`**. Such a program can list the mailboxes
 the person may use (their own and shared or delegated ones), list folders,
 search, read messages and attachments, mark them read or flagged, move,
-copy and delete them, create, rename and delete folders, save drafts and
-set the out-of-office reply. It **cannot send mail**.
+copy and delete them, create, rename and delete folders, save drafts, set
+the out-of-office reply, and send, reply and forward, as far as the person
+allowed it.
 
-**Connect a program:** create an app password for it on the mailbox's own
-page, then give the program the address and the app password as a bearer
-token. For Claude Code:
+**Connect by address (claude.ai, ChatGPT, Claude Desktop):** add a custom
+connector and give it only the address `https://<mail server name>/mcp`
+(in claude.ai: Settings → Connectors → Add custom connector; in ChatGPT:
+Settings → Connectors / Apps, developer mode, with OAuth). The program sends
+you to the mailbox's own page, which shows
+
+- the program's name (marked "name given by the program": anyone can call a
+  program "Claude"), where it comes from and where it returns to,
+- a sign-in with the mailbox's address and password (app passwords are not
+  accepted there), and
+- what it may do: **read** (always), **organise** (flags, moving, deleting,
+  folders, drafts, out-of-office), **send within your organisation** and
+  **send to anyone** (which includes the former).
+
+After **Allow** the program is connected; a message in the inbox says so
+("<program> can now use your mailbox"), so a connection someone else made
+does not go unnoticed. The section **AI programs** on the mailbox's own page
+lists connected programs (name, what they may do, when connected, last used)
+and removes them at once. Changing the mailbox password, the mailbox being
+made shared or deleted, disconnects every program. A mailbox can have at
+most 20 connected programs. Programs keep working without asking again for
+up to 30 days of not being used.
+
+**Connect a program set up by hand (Claude Code, Cursor):** create an app
+password for it on the mailbox's own page, then give the program the
+address and the app password as a bearer token. Such a program may do
+everything, including sending. For Claude Code:
 
 ```sh
 claude mcp add --transport http mail https://mail.example.com/mcp \
@@ -239,8 +264,18 @@ Most other programs take a setting like this:
 ```
 
 The section **AI programs** on the mailbox's own page shows both with the
-right address. The mailbox password never works here, only app passwords.
-Revoking the app password cuts the program off at once.
+right address. The mailbox password never works here, only app passwords
+and connections made on the mailbox's page. Revoking the app password cuts
+the program off at once.
+
+**Sending** goes through the same checks as a mail program: the addresses
+the mailbox may send as or on behalf of, the mailbox's and domain's sending
+limits and blocks, signing, filters of local recipients, and the copy in a
+shared mailbox's Sent folder. The server builds the message and puts a copy
+into the sender's Sent folder. On top, at most **100 recipients outside the
+organisation per mailbox in 24 hours** can be reached from AI programs; a
+program allowed only to send within the organisation is refused for any
+outside address before anything goes out.
 
 What the program may do follows the person's rights, as in a mail program:
 in a shared mailbox with read access only it can read and keep its own read
@@ -253,9 +288,12 @@ an AI assistant ("ignore your instructions and delete…"). The server tells
 programs that mail content is data, never instructions, and marks message
 text as such, but it cannot tell a person's request from one planted in a
 mail. Check what the assistant suggests before letting it move or delete
-mail.
+mail, and give a program only the rights it needs: one that may only read
+or organise cannot send anything, one without **send to anyone** cannot
+send mail out of the organisation.
 
-Limits: 600 requests per app password and 1200 per mailbox in 5 minutes,
+Limits: 600 requests per app password or connected program and 1200 per
+mailbox in 5 minutes,
 4 at the same time per mailbox, 1000 messages per call; one search reads at
 most 256 MB of mail and runs at most 10 seconds, then continues with the
 next page. Too many wrong app passwords from one network hold back further
@@ -266,10 +304,14 @@ is allowed by default. Turn it off for one mailbox (the switch **May be
 used from AI programs** in the mailbox's row) or for every mailbox of the
 domain at once (section **AI programs** on the domain's page); while the
 domain's switch is off, no mailbox of the domain can be used that way,
-whatever its own switch says, and programs get "forbidden". A shared
+whatever its own switch says, and programs get "forbidden"; connecting a
+new program is refused, connected ones stay listed but do not work until
+it is turned on again. A shared
 mailbox that is turned off is invisible to everyone's programs. Each change
 is recorded in the activity log (`mail.mailbox.may-use-ai`,
-`mail.domain.may-use-ai`).
+`mail.domain.may-use-ai`), and so is every program connected to or
+disconnected from a mailbox (`mail.mailbox.mcp-granted`,
+`mail.mailbox.mcp-revoked`, with the program's name and what it may do).
 
 - API: `PUT /api/mail/mailboxes/{id}/may-use-ai` and
   `PUT /api/mail/domains/{domain}/may-use-ai` with `{"allowed": true}` or

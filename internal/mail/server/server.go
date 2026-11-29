@@ -57,6 +57,9 @@ type Options struct {
 	// MCPHandler serves /mcp, the mailbox's endpoint for AI programs, on
 	// the web socket (see web.Options.MCP).
 	MCPHandler http.Handler
+	// OAuthHandler serves the authorization server of /mcp on the web
+	// socket (see web.Options.OAuth).
+	OAuthHandler http.Handler
 	// Listener addresses: SMTP (port 25), submission with STARTTLS (587),
 	// submission with TLS (465) and IMAPS (993). An empty address leaves
 	// that listener closed.
@@ -138,6 +141,9 @@ type Server struct {
 	// deliver stores incoming mail and runs the mailboxes' filters (port 25
 	// and submission share it).
 	deliver *maildeliver.Deliverer
+	// pipe sends the messages of signed-in mailboxes that do not come in
+	// over SMTP (the mailbox's MCP endpoint).
+	pipe *submission.Pipeline
 
 	lisMu       sync.Mutex
 	smtp        listenerState
@@ -242,6 +248,10 @@ func New(opts Options) (*Server, error) {
 		Logger:       s.log,
 	})
 	s.deliver = maildeliver.New(maildeliver.Options{Store: store, Queue: s.queue, Signer: s.signer, SRS: s.srs, Event: s.event, Logger: s.log})
+	s.pipe = submission.NewPipeline(submission.PipelineOptions{
+		Store: store, Directory: s.Directory, Limits: s.limits, Queue: s.queue, Signer: s.signer, Deliver: s.deliver,
+		FreeBytes: opts.FreeBytes, Logger: s.log,
+	})
 	imp := transfer.Options{
 		Store:        store,
 		Directory:    s.Directory,
@@ -570,6 +580,11 @@ func (s *Server) SubmissionAddr() string { return s.boundAddr(&s.submission) }
 // SubmissionsAddr is the address the submission (TLS) listener is bound to
 // ("" if none).
 func (s *Server) SubmissionsAddr() string { return s.boundAddr(&s.submissions) }
+
+// Sender sends messages of signed-in mailboxes through the checks of
+// submission (sending limits, send-as, DKIM, the queue), for senders other
+// than SMTP.
+func (s *Server) Sender() *submission.Pipeline { return s.pipe }
 
 // Queue is the outbound queue.
 func (s *Server) Queue() *queue.Queue { return s.queue }

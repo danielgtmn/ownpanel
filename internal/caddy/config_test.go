@@ -274,7 +274,7 @@ func TestBuildMailWeb(t *testing.T) {
 	got := js(base)
 	for _, want := range []string{
 		`"dial":"unix//run/ownpanel-mail-web/web.sock"`,
-		`"path":["/dav","/dav/*","/.well-known/caldav","/.well-known/carddav","/account/api/*"]`,
+		`"path":["/dav","/dav/*","/.well-known/caldav","/.well-known/carddav","/account/api/*","/oauth/*","/.well-known/oauth-protected-resource","/.well-known/oauth-protected-resource/*","/.well-known/oauth-authorization-server"]`,
 		`"path":["/api","/api/*","/mcp/*"]`,
 		`"max_size":16777216`,
 		`{"handle":[{"handler":"request_body","max_size":33554432},{"handler":"reverse_proxy"`,

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"mime"
 	netmail "net/mail"
 	"strings"
 	"time"
@@ -17,7 +18,7 @@ import (
 
 // Composing messages. The server builds every message itself (Date,
 // Message-ID, MIME, encoded header fields); callers never hand in raw
-// header fields. Drafts use it now, sending (G7b) will too.
+// header fields. Drafts and sending (send.go) use it.
 
 // Limits of a composed message.
 const (
@@ -44,8 +45,35 @@ type Draft struct {
 }
 
 // Build makes the message for d, sent from from (a checked address) at
-// now. hostname names the server in the Message-ID.
+// now. hostname names the server in the Message-ID. Bcc is kept in the
+// header (a draft).
 func Build(d Draft, from string, now time.Time, hostname string, maxRecipients int) ([]byte, error) {
+	return build(d, composed{from: from, keepBcc: true}, now, hostname, maxRecipients)
+}
+
+// OutAttachment is a file attached to a message being sent.
+type OutAttachment struct {
+	Filename    string
+	ContentType string
+	Data        []byte
+	// Verbatim: a whole message from the store attached as it is
+	// (message/rfc822, 8bit), only for forwarding. Attachments callers hand
+	// in that claim to be messages go as files (base64) instead.
+	Verbatim bool
+}
+
+// composed is what the server decides about a message beyond the Draft.
+type composed struct {
+	from string
+	// sender, when set, is the Sender header (sending on behalf).
+	sender string
+	// keepBcc keeps the Bcc header (drafts); sent messages leave it out.
+	keepBcc     bool
+	attachments []OutAttachment
+}
+
+func build(d Draft, o composed, now time.Time, hostname string, maxRecipients int) ([]byte, error) {
+	from := o.from
 	var h mail.Header
 	h.SetDate(now)
 	if err := h.GenerateMessageIDWithHostname(hostname); err != nil {
@@ -56,6 +84,9 @@ func Build(d Draft, from string, now time.Time, hostname string, maxRecipients i
 		return nil, invalid("the sender address is not valid")
 	}
 	h.SetAddressList("From", fromAddr)
+	if o.sender != "" {
+		h.SetAddressList("Sender", []*mail.Address{{Address: o.sender}})
+	}
 	n := 0
 	for _, f := range []struct {
 		key  string
@@ -66,7 +97,7 @@ func Build(d Draft, from string, now time.Time, hostname string, maxRecipients i
 			return nil, err
 		}
 		n += len(l)
-		if len(l) > 0 {
+		if len(l) > 0 && (f.key != "Bcc" || o.keepBcc) {
 			h.SetAddressList(f.key, l)
 		}
 	}
@@ -97,6 +128,9 @@ func Build(d Draft, from string, now time.Time, hostname string, maxRecipients i
 		return nil, invalid("the text is too long")
 	}
 	var buf bytes.Buffer
+	if len(o.attachments) > 0 {
+		return withAttachments(&buf, h, d, o.attachments)
+	}
 	if d.HTML == "" {
 		h.SetContentType("text/plain", map[string]string{"charset": "utf-8"})
 		w, err := mail.CreateSingleInlineWriter(&buf, h)
@@ -177,8 +211,14 @@ func (c *Client) sender(dir *directory.Directory, t target, from string) (string
 		return "", invalid("the sender address is not valid")
 	}
 	addr := directory.Normalize(a.Address)
-	if mode, _ := dir.SendMode(me, addr); mode == directory.SendDenied {
+	mode, owner := dir.SendMode(me, addr)
+	if mode == directory.SendDenied {
 		return "", invalid("you may not send as %s", addr)
+	}
+	// The address of another mailbox this client may not reach (one kept
+	// from AI programs) is as unknown here as the mailbox itself.
+	if owner != nil && owner.StorageID != me.StorageID && c.opts.Reachable != nil && !c.opts.Reachable(owner) {
+		return "", ErrNotFound
 	}
 	return addr, nil
 }
@@ -276,4 +316,81 @@ func (c *Client) DeleteDraft(ctx context.Context, id string) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// withAttachments writes a multipart/mixed message: the text (and HTML)
+// first, then the attachments. A forwarded message (Verbatim) is kept as
+// it is (message/rfc822, 8bit, as RFC 2046 wants); everything else is
+// base64, and a message/rfc822 handed in by a caller goes as a file
+// (RFC 2046 forbids base64 for message/rfc822, and its bytes are not
+// checked).
+func withAttachments(buf *bytes.Buffer, h mail.Header, d Draft, atts []OutAttachment) ([]byte, error) {
+	mw, err := mail.CreateWriter(buf, h)
+	if err != nil {
+		return nil, err
+	}
+	if d.HTML == "" {
+		var ph mail.InlineHeader
+		ph.SetContentType("text/plain", map[string]string{"charset": "utf-8"})
+		pw, err := mw.CreateSingleInline(ph)
+		if err != nil {
+			return nil, err
+		}
+		io.WriteString(pw, toUTF8(d.Text))
+		pw.Close()
+	} else {
+		tw, err := mw.CreateInline()
+		if err != nil {
+			return nil, err
+		}
+		for _, part := range []struct{ ct, body string }{{"text/plain", d.Text}, {"text/html", d.HTML}} {
+			var ph mail.InlineHeader
+			ph.SetContentType(part.ct, map[string]string{"charset": "utf-8"})
+			pw, err := tw.CreatePart(ph)
+			if err != nil {
+				return nil, err
+			}
+			io.WriteString(pw, toUTF8(part.body))
+			pw.Close()
+		}
+		tw.Close()
+	}
+	for _, a := range atts {
+		var ah mail.AttachmentHeader
+		ct := attachmentType(a.ContentType)
+		if ct == "message/rfc822" && !a.Verbatim {
+			ct = "application/octet-stream"
+		}
+		ah.SetContentType(ct, nil)
+		if name := cleanName(a.Filename); name != "" {
+			ah.SetFilename(name)
+		}
+		if ct == "message/rfc822" {
+			ah.Set("Content-Transfer-Encoding", "8bit")
+		}
+		aw, err := mw.CreateAttachment(ah)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := aw.Write(a.Data); err != nil {
+			return nil, err
+		}
+		if err := aw.Close(); err != nil {
+			return nil, err
+		}
+	}
+	if err := mw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// attachmentType is a valid media type without parameters, or
+// application/octet-stream.
+func attachmentType(s string) string {
+	mt, _, err := mime.ParseMediaType(oneLine(s))
+	if err != nil || !strings.Contains(mt, "/") || strings.HasPrefix(mt, "multipart/") {
+		return "application/octet-stream"
+	}
+	return mt
 }

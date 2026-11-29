@@ -332,6 +332,10 @@ const (
 	// KeyBlocklistRefused + zone: a blocklist refused our queries (an
 	// event is recorded at most once a day).
 	KeyBlocklistRefused = "blrefused:"
+	// KeyAIOutside + storage id: one entry per recipient outside the
+	// organisation of a message sent from an AI program (the mailbox's
+	// MCP endpoint), for its daily cap.
+	KeyAIOutside = "aiout:"
 )
 
 // SendLimit is at most Max entries of Key since Since.
@@ -419,6 +423,46 @@ func (s *Store) MarkOnce(ctx context.Context, key, value string, since, now time
 		return err
 	})
 	return added, distinct, err
+}
+
+// ReserveMarks records n entries of key at now if the entries after since
+// stay at most max with them, in one transaction. ok is false (nothing
+// recorded) when they would not.
+func (s *Store) ReserveMarks(ctx context.Context, key string, n, max int, since, now time.Time) (ok bool, err error) {
+	err = s.write(ctx, func(tx *repos, _ *changes) error {
+		have, err := tx.sendLog.Count(ctx, ablage.And(ablage.Eq("key", key), ablage.Gt("at", sec(since))))
+		if err != nil {
+			return err
+		}
+		if int(have)+n > max {
+			return nil
+		}
+		for range n {
+			if err := tx.sendLog.Create(ctx, &sendLogRec{Key: key, At: sec(now)}); err != nil {
+				return err
+			}
+		}
+		ok = true
+		return nil
+	})
+	return ok, err
+}
+
+// ReleaseMarks takes back up to n entries of key that ReserveMarks
+// recorded at now (a message that was not sent after all).
+func (s *Store) ReleaseMarks(ctx context.Context, key string, n int, now time.Time) error {
+	return s.write(ctx, func(tx *repos, _ *changes) error {
+		list, err := tx.sendLog.Find(ctx, ablage.Query{Where: ablage.And(ablage.Eq("key", key), ablage.Eq("value", ""), ablage.Eq("at", sec(now))), Limit: n})
+		if err != nil || len(list) == 0 {
+			return err
+		}
+		ids := make([]string, len(list))
+		for i, e := range list {
+			ids[i] = e.ID
+		}
+		_, err = tx.sendLog.DeleteWhere(ctx, ablage.In("id", ids...))
+		return err
+	})
 }
 
 // CountMarks is the number of entries of key after since.

@@ -1,10 +1,30 @@
+import { confirm } from '@ui-sdk/react/alert-dialog'
 import { Button } from '@ui-sdk/react/button'
+import { toast } from '@ui-sdk/react/toast'
+import { formatDateTime } from '../shared/format/index.ts'
+import { useMutation, useQuery, wentThrough } from '../shared/query/index.ts'
 import { copyText, Section } from '../shared/ui/index.ts'
-import { APP_PASSWORD_PLACEHOLDER, claudeCommand, programSettings } from './aiPrograms.ts'
-import type { AIPrograms } from './api.ts'
+import { APP_PASSWORD_PLACEHOLDER, claudeCommand, programName, programSettings, rightsText } from './aiPrograms.ts'
+import {
+  accountErrorMessage,
+  isSessionEnded,
+  loadConnectedPrograms,
+  removeConnectedProgram,
+  type AIPrograms,
+  type ConnectedProgram,
+} from './api.ts'
+import { connectedProgramsKey } from './queries.ts'
 
-// AI programs: the address and example settings for programs set up by hand, with an app password.
+// AI programs: those connected to the mailbox (with what they may do), and the address and example settings
+// for programs set up by hand with an app password.
 export function AIProgramsSection({ ai }: { ai: AIPrograms }) {
+  const programs = useQuery({ queryKey: connectedProgramsKey, queryFn: loadConnectedPrograms, enabled: ai.allowed })
+  const remove = useMutation({
+    mutationFn: (program: ConnectedProgram) => removeConnectedProgram(program.id),
+    // A session that ended leads back to signing in; nothing to say then.
+    meta: { errorToast: (err) => (isSessionEnded(err) ? null : accountErrorMessage(err)) },
+  })
+
   if (!ai.allowed) {
     return (
       <Section title="AI programs" description="Programs such as AI assistants that read and organise your mail.">
@@ -14,6 +34,19 @@ export function AIProgramsSection({ ai }: { ai: AIPrograms }) {
       </Section>
     )
   }
+
+  async function disconnect(program: ConnectedProgram) {
+    const yes = await confirm({
+      title: `Remove ${program.name}?`,
+      description: "It can't use your mailbox any more, at once. To use it again, connect it again from the program.",
+      confirmLabel: 'Remove',
+      cancelLabel: 'Keep it',
+    })
+    if (!yes) return
+    if (await wentThrough(remove.mutateAsync(program))) toast.success(`${program.name} was removed.`)
+  }
+
+  const listError = programs.isError && !isSessionEnded(programs.error) ? accountErrorMessage(programs.error) : ''
   const examples = [
     { label: 'Claude Code', value: claudeCommand(ai.url) },
     { label: 'Other programs', value: programSettings(ai.url) },
@@ -21,8 +54,24 @@ export function AIProgramsSection({ ai }: { ai: AIPrograms }) {
   return (
     <Section
       title="AI programs"
-      description="An AI assistant can search, read and organise your mail, and that of mailboxes you have access to. It can't send mail."
+      description="An AI assistant can search and read your mail, and that of mailboxes you have access to. What else it may do, you decide when you connect it."
     >
+      <div className="account-apps">
+        <h3 className="account-collection-title">Connected programs</h3>
+        {listError ? (
+          <p className="form-error" role="alert">
+            {listError}
+          </p>
+        ) : programs.data ? (
+          <ConnectedProgramsList programs={programs.data} onRemove={(program) => void disconnect(program)} />
+        ) : (
+          <p className="muted account-empty">Loading…</p>
+        )}
+      </div>
+      <p className="muted">
+        To connect a program such as Claude or ChatGPT, give it the address below. It sends you here to sign in and
+        choose what it may do.
+      </p>
       <dl className="account-client">
         <div>
           <dt>Address</dt>
@@ -34,9 +83,12 @@ export function AIProgramsSection({ ai }: { ai: AIPrograms }) {
           </dd>
         </div>
         <div>
-          <dt>Password</dt>
+          <dt>Set up by hand</dt>
           <dd>
-            <span>An app password of its own: create one above for each program, and revoke it to cut the program off.</span>
+            <span>
+              Programs you set up yourself use an app password of their own: create one above for each program, and
+              revoke it to cut the program off. They may do everything, including sending mail.
+            </span>
           </dd>
         </div>
       </dl>
@@ -55,8 +107,44 @@ export function AIProgramsSection({ ai }: { ai: AIPrograms }) {
       ))}
       <p className="muted">
         Replace {APP_PASSWORD_PLACEHOLDER} with the app password. Mail can contain text written to mislead an assistant:
-        check what it suggests before you let it move or delete mail.
+        check what it suggests before you let it move, delete or send mail.
       </p>
     </Section>
+  )
+}
+
+export function ConnectedProgramsList({
+  programs,
+  onRemove,
+}: {
+  programs: ConnectedProgram[]
+  onRemove: (program: ConnectedProgram) => void
+}) {
+  if (programs.length === 0) {
+    return (
+      <p className="muted account-empty">
+        No programs connected yet. When you connect one, it shows up here and you can remove it again.
+      </p>
+    )
+  }
+  return (
+    <ul aria-label="Connected programs">
+      {programs.map((program) => (
+        <li className="account-app" key={program.id}>
+          <div className="account-app-main">
+            <strong>{programName(program)}</strong>
+            <ul className="record-facts">
+              <li>{program.host}</li>
+              <li>{rightsText(program.rights)}</li>
+              <li>Connected {formatDateTime(program.created_at)}</li>
+              <li>{program.last_used_at ? `Last used ${formatDateTime(program.last_used_at)}` : 'Not used yet'}</li>
+            </ul>
+          </div>
+          <Button data-variant="destructive" pendingAnnouncement="Removing" onClick={() => onRemove(program)}>
+            Remove<span className="visually-hidden"> {program.name}</span>
+          </Button>
+        </li>
+      ))}
+    </ul>
   )
 }

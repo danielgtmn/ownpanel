@@ -6,6 +6,7 @@
 //	                                   everything else from Options.Account)
 //	/dav/…, /.well-known/caldav|carddav calendars and contacts (from Options.DAV)
 //	/mcp                               the mailbox's endpoint for AI programs (from Options.MCP)
+//	/oauth/…, /.well-known/oauth-…      connecting AI programs by address (from Options.OAuth)
 //
 // Only Caddy can connect to the socket, so the X-Forwarded-For header it
 // sets is trusted on this listener alone (ClientIP).
@@ -38,6 +39,11 @@ const (
 // MCPPath is where the mailbox's MCP endpoint is served.
 const MCPPath = "/mcp"
 
+// OAuthPaths are served by Options.OAuth (patterns of http.ServeMux): the
+// authorization server of /mcp and its discovery documents.
+var OAuthPaths = []string{"/oauth/", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/",
+	"/.well-known/oauth-authorization-server"}
+
 // Options configure the handler.
 type Options struct {
 	// Account serves everything below /account/api/ except
@@ -49,6 +55,8 @@ type Options struct {
 	// MCP serves /mcp, the mailbox's endpoint for AI programs (package
 	// mcpd). nil answers 404.
 	MCP http.Handler
+	// OAuth serves OAuthPaths (package oauth). nil answers 404.
+	OAuth http.Handler
 }
 
 // NewServer returns the HTTP server for the web socket, with its time and
@@ -90,6 +98,11 @@ func Handler(o Options) http.Handler {
 	}
 	if o.MCP != nil {
 		mux.Handle(MCPPath, o.MCP)
+	}
+	if o.OAuth != nil {
+		for _, p := range OAuthPaths {
+			mux.Handle(p, o.OAuth)
+		}
 	}
 	mux.HandleFunc("/", notFound)
 

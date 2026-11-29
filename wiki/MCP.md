@@ -239,18 +239,53 @@ delegated mailboxes it may use. How people connect it is described in
 [[E-Mail|E-Mail]] ("AI programs").
 
 - **Transport:** streamable HTTP, stateless, JSON responses, as above.
-- **Authentication:** `Authorization: Bearer op_…` with an **app password**
-  of the mailbox (created on the mailbox's own page). The mailbox password
-  is never accepted, nor panel tokens. Every request is checked again, so a
-  revoked app password, a changed mailbox password or a deleted mailbox
-  stop it at once. Wrong app passwords count like failed sign-ins of mail
-  programs (`429` after too many from one network). Sign-in by address with
-  OAuth and sending mail come later (G7b).
+- **Authentication, two ways** (the mailbox password and panel tokens are
+  never accepted):
+  - **Connect by address (OAuth 2.1):** a program that gets `401` reads the
+    `resource_metadata` named in `WWW-Authenticate`
+    (`/.well-known/oauth-protected-resource/mcp` on the mail server name,
+    also at `/.well-known/oauth-protected-resource`), then
+    `/.well-known/oauth-authorization-server` (issuer
+    `https://<mail server name>`). It identifies itself by a Client ID
+    Metadata Document (an https address; fetched only from public addresses,
+    at most 5 KB, 5 s, cached an hour, `client_id` must equal the address)
+    or registers itself (`POST /oauth/register`, public programs only,
+    return addresses https or on the own computer). `GET /oauth/authorize`
+    takes the authorization code flow with PKCE `S256` only and `resource`
+    `https://<mail server name>/mcp`; the person signs in on the mailbox's
+    own page and chooses what the program may do (read, organise, send
+    within the organisation, send to anyone). `POST /oauth/token` exchanges
+    the code (single use, 60 s) and refresh tokens (30 days, a new one each
+    time; the old one is accepted once more within 30 s, which revokes what
+    its first use issued; any other reuse, or using a revoked token, ends the
+    connection); access tokens (`opa_…`) last an hour. `POST /oauth/revoke`
+    (RFC 7009) ends a connection from the program's side. The `scope` is
+    always `mail`: what a program may do is chosen on the page, not by
+    scopes. These endpoints answer CORS. A connection ends with a changed
+    mailbox password, a mailbox made shared or deleted, or when the person
+    removes it on the mailbox's page.
+  - **App password:** `Authorization: Bearer op_…` with an app password of
+    the mailbox (created on the mailbox's own page); it may do everything.
+    Wrong app passwords count like failed sign-ins of mail programs (`429`
+    after too many from one network).
+
+  Every request is checked again, so a revoked app password or connection,
+  a changed mailbox password or a deleted mailbox stop it at once.
+- **Rights of a connection:** a program sees only the tools it may use
+  (7 to read, 17 with organise, 20 with sending) and every call checks
+  again. Sending to an address outside the mailbox's organisation (another
+  domain, another organisation on this server, an alias that forwards out)
+  needs **send to anyone**; otherwise the whole message is refused before
+  anything goes out. An alias of the organisation that delivers to another
+  organisation's mailbox counts as outside; filters of a mailbox that
+  redirect its mail elsewhere are not considered. Without **organise**,
+  sending a draft keeps it and replies and forwards do not mark the
+  original (the answer's `warning` says so).
 - **Turned off:** when the people who manage the domain turned AI programs
   off for the mailbox or its domain, every request answers `403`; shared
   mailboxes turned off do not appear.
-- **Limits:** 600 requests per app password and 1200 per mailbox in 5
-  minutes, 4 at once per mailbox (`429` with `Retry-After`); requests that
+- **Limits:** 600 requests per app password or connection and 1200 per
+  mailbox in 5 minutes, 4 at once per mailbox (`429` with `Retry-After`); requests that
   reach a shared or delegated mailbox count against its limit too; request
   bodies up to 32 MB; one JSON-RPC message per request (batches get
   `400`); 1000 message ids per call; 50 messages per page.
@@ -279,6 +314,22 @@ delegated mailboxes it may use. How people connect it is described in
 | `create_folder`, `rename_folder`, `delete_folder` | as in mail programs; `delete_folder` needs `confirm` |
 | `save_draft`, `delete_draft` | a draft in the Drafts folder, replaced by `draft_id`; nothing is sent |
 | `get_out_of_office`, `set_out_of_office` | the out-of-office reply of the own mailbox or one it manages; never replaces filters written in a mail program |
+| `send_message` | `to`, `cc`, `bcc`, `subject`, `text`, optional `html`, `attachments`, `from` (own address, alias, send as or on behalf of), `mailbox`; `draft_id` sends a saved draft (alone: as saved, without its HTML part) and removes it |
+| `reply_message` | `id`, `reply_all`, `text`, `html`, `from`, `cc`, `bcc`, `attachments`: subject `Re:`, recipients, `In-Reply-To`, `References` and the quoted original are built; marks the original answered |
+| `forward_message` | `id`, `to`, `cc`, `bcc`, `text`, `from`, `attachments`: subject `Fwd:`, the original attached whole (`message/rfc822`); marks it `$Forwarded` |
+
+Attachments are `{"filename", "content_type", "data"}` (base64) or
+`{"message_id", "index"}` (an attachment of another message); together at
+most the server's message size limit and 20 MB. Recipients up to the
+server's recipient limit. The sending tools answer `{"message_id",
+"sent_copy_id", "warning"}` and are marked as reaching outside and not undoable
+(`openWorldHint`, `destructiveHint`), so programs ask before sending.
+Sending goes through the same checks as mail programs (send as / on behalf,
+sending limits and blocks, signing, filters of local recipients); the server
+builds the message (no raw header fields) and stores a copy in the sender's
+Sent folder. Bcc recipients are not in the header of the sent message nor of
+the copy. At most 100 recipients outside the organisation per mailbox in 24
+hours, for app passwords too.
 
 Rights are those of IMAP: changes need write access to the mailbox; with
 read access to a shared mailbox a program can still set its own read state.

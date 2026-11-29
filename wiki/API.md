@@ -436,6 +436,10 @@ Paths match regardless of case. Caddy passes them to the panel only for `autocon
 | `PUT` | `/out-of-office` | `{"out_of_office": {"enabled", "subject", "text", "start", "end", "zone", "days"}, "replace"}` | as `GET /filters`. `409` when filters written in a mail program are active and `replace` is not set |
 | `PUT` | `/forwarding` | `{"forwarding": {"enabled", "to", "keep_copy"}, "replace"}` | as `GET /filters`; `400` when the mailbox may not forward |
 | `PUT` | `/filters` | `{"filters": [{"name", "match_any", "conditions": [{"field": "from"\|"to"\|"subject"\|"list", "op": "contains"\|"is", "value"}], "folder", "mark_read", "forward_to", "delete"}], "replace"}` (at most 50 rules of 10 conditions; body up to 256 KiB) | as `GET /filters` |
+| `GET` | `/connect/{request}` | | No sign-in needed. `{"program": {"name", "self_reported", "host", "redirect_host"}, "expires_at"}`: the AI program asking to be connected (the request id comes from `/?connect=<request>`, where `/oauth/authorize` sends the browser). `self_reported`: the program gave this name itself. `404` when the request is unknown or older than 10 minutes |
+| `POST` | `/connect/{request}` | `{"accept": true, "rights": ["read", "organise", "send-inside", "send-outside"]}` (`read` is always included, `send-outside` includes `send-inside`) | `{"redirect_to"}`: where to send the browser, back to the program with a code, or with `error=access_denied` for `"accept": false`. `403` when AI programs are turned off for the mailbox or its domain, `409` at 20 connected programs, `404` expired |
+| `GET` | `/connected-programs` | | `{"programs": [{"id", "name", "self_reported", "host", "rights", "created_at", "last_used_at"}]}`; `last_used_at` is `null` until the program used it |
+| `DELETE` | `/connected-programs/{id}` | | `204`: the program's tokens stop working at once. `404` unknown |
 | `GET` | `/health` | | `{"status": "ok"}`, no sign-in |
 
 For record routes, `{name}` is `@` for the zone itself, and `{type}` is for example `A` or `TXT`. See [[DNS|DNS]] for what is allowed.

@@ -173,7 +173,9 @@ func TestRealCaddyMailWeb(t *testing.T) {
 				PanelDomain: panelDomain, MailHost: host,
 				MailWeb: MailWeb{Host: host, Socket: sock, Certificates: []Certificate{cert}},
 			})
-			for _, p := range []string{"/account/api/health", "/dav/x", "/.well-known/caldav", "/.well-known/carddav", "/mcp"} {
+			for _, p := range []string{"/account/api/health", "/dav/x", "/.well-known/caldav", "/.well-known/carddav", "/mcp",
+				"/oauth/authorize", "/oauth/token", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource",
+				"/.well-known/oauth-authorization-server"} {
 				if code, body := do("GET", p, ""); code != 200 || !strings.HasPrefix(body, "mail path="+p) || !strings.Contains(body, "xff=127.0.0.1") {
 					t.Fatalf("%s: %d %q", p, code, body)
 				}
@@ -183,7 +185,7 @@ func TestRealCaddyMailWeb(t *testing.T) {
 					t.Fatalf("%s: %d %q", p, code, body)
 				}
 			}
-			for _, p := range []string{"/", "/assets/app.js", "/account"} {
+			for _, p := range []string{"/", "/assets/app.js", "/account", "/oauth", "/.well-known/openid-configuration"} {
 				if code, body := do("GET", p, ""); code != 200 || body != "panel host="+host+" path="+p {
 					t.Fatalf("%s: %d %q", p, code, body)
 				}
