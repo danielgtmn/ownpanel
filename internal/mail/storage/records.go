@@ -303,6 +303,9 @@ type repos struct {
 	sieveScripts    *ablage.Repository[sieveScriptRec]
 	sieveReplies    *ablage.Repository[sieveReplyRec]
 	sieveDuplicates *ablage.Repository[sieveDuplicateRec]
+	mcpClients      *ablage.Repository[mcpClientRec]
+	mcpGrants       *ablage.Repository[mcpGrantRec]
+	mcpTokens       *ablage.Repository[mcpTokenRec]
 }
 
 // newRepos declares every table of mail.db on st.
@@ -338,6 +341,9 @@ func newRepos(st ablage.Store) (*repos, error) {
 		sieveScripts:    mk[sieveScriptRec](st, &err, "sieve_scripts", ablage.WithUniqueIndex("storage_id", "name")),
 		sieveReplies:    mk[sieveReplyRec](st, &err, "sieve_replies", ablage.WithUniqueIndex("storage_id", "handle", "sender")),
 		sieveDuplicates: mk[sieveDuplicateRec](st, &err, "sieve_duplicates", ablage.WithUniqueIndex("storage_id", "key")),
+		mcpClients:      mk[mcpClientRec](st, &err, "mcp_clients", ablage.WithIndex("authorised", "created")),
+		mcpGrants:       mk[mcpGrantRec](st, &err, "mcp_grants"),
+		mcpTokens:       mk[mcpTokenRec](st, &err, "mcp_tokens"),
 	}
 	if err != nil {
 		return nil, err
@@ -385,6 +391,9 @@ func (r *repos) with(st ablage.Store) *repos {
 		sieveScripts:    r.sieveScripts.With(st),
 		sieveReplies:    r.sieveReplies.With(st),
 		sieveDuplicates: r.sieveDuplicates.With(st),
+		mcpClients:      r.mcpClients.With(st),
+		mcpGrants:       r.mcpGrants.With(st),
+		mcpTokens:       r.mcpTokens.With(st),
 	}
 }
 
