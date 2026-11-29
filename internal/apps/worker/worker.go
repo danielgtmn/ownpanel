@@ -338,6 +338,11 @@ func (w *Worker) prepare(ctx context.Context) error {
 	if err := w.load(); err != nil {
 		return unavailable(apps.UnavailableDisk, "reading what should run: %v", err)
 	}
+	// A restore of an app's data that the service did not finish (it
+	// stopped meanwhile) is put in order before any version starts.
+	if err := w.repairData(ctx); err != nil {
+		return unavailable(apps.UnavailableDisk, "%v", err)
+	}
 	// Root sets the data limits from this file (also after an update that
 	// brought them).
 	w.mu.Lock()

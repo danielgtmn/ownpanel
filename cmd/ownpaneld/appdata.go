@@ -27,6 +27,7 @@ import (
 //	pack     write files/ of -dir as the app's data stream to stdout
 //	unpack   read the app's data stream from stdin into -dir/restore
 //	swap     make -dir/restore the new files/, remove the old one
+//	repair   put -dir in order after a restore or swap was cut off
 //
 // A failure ends with one line on stderr (the runtime passes it on).
 func runAppData(args []string) error {
@@ -80,6 +81,8 @@ func appData(op, dir, app string, base int) error {
 		return err
 	case "swap":
 		return appdata.Swap(dir)
+	case "repair":
+		return appdata.Repair(dir, base)
 	}
 	return fmt.Errorf("unknown operation %q", op)
 }

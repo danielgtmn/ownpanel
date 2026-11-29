@@ -172,3 +172,48 @@ func TestUnpackStaysInside(t *testing.T) {
 		t.Error("unpacked into a folder that was there")
 	}
 }
+
+// A swap cut off between its two renames is put right.
+func TestRepair(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "restore", "x"), "restored")
+	write(t, filepath.Join(dir, "old-1", "x"), "old")
+	if err := Repair(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "files", "x")); string(data) != "restored" {
+		t.Errorf("files: %q", data)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("left %v", entries)
+	}
+	// Only an old one: it comes back.
+	dir = t.TempDir()
+	write(t, filepath.Join(dir, "old-5", "x"), "old")
+	if err := Repair(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "files", "x")); string(data) != "old" {
+		t.Errorf("files: %q", data)
+	}
+	// Nothing: an empty folder.
+	dir = t.TempDir()
+	if err := Repair(dir, os.Getuid()); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(filepath.Join(dir, "files")); err != nil || fi.Mode().Perm() != 0o777 {
+		t.Errorf("files: %v %v", fi, err)
+	}
+	// In order: leftovers go, files stays.
+	write(t, filepath.Join(dir, "files", "keep"), "k")
+	write(t, filepath.Join(dir, "restore", "y"), "y")
+	if err := Repair(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "files", "keep")); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "restore")); err == nil {
+		t.Error("restore left")
+	}
+}

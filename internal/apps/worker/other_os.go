@@ -94,3 +94,6 @@ func (p *Podman) UnpackData(context.Context, string, string, int64, io.Reader) e
 
 // SwapData implements Runtime.
 func (p *Podman) SwapData(context.Context, string) error { return errNotLinux }
+
+// RepairData implements Runtime.
+func (p *Podman) RepairData(context.Context, string, int64) error { return errNotLinux }

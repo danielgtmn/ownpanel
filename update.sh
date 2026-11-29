@@ -223,6 +223,9 @@ do_backup() {
     bin=$UPDATE_ROOT/.ownpaneld-backup
     install -m 0755 -o root -g root "$src/ownpaneld" "$bin"
   fi
+  # The apps' data is not changed by an update and can be large: left out
+  # (by an ownpaneld that knows it).
+  if "$bin" backup -h 2>&1 | grep -q -- '-no-app-data'; then args+=(-no-app-data); fi
   # Caddy's certificates, once they live in their own directory.
   [ -d "$CADDY_DATA/storage" ] && [ ! -L "$CADDY_DATA/storage" ] && args+=(-caddy-storage "$CADDY_DATA/storage")
   file=$BACKUP_DIR/ownpanel-$(date -u +%Y%m%dT%H%M%SZ)-${old_version//[^A-Za-z0-9._-]/_}.tar.gz

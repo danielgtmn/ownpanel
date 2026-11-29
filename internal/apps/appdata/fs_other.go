@@ -23,3 +23,6 @@ func Clean(string) error { return errLinux }
 
 // Prepare is only implemented on Linux.
 func Prepare(string, int) error { return errLinux }
+
+// Repair is only implemented on Linux.
+func Repair(string, int) error { return errLinux }

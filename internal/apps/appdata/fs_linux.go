@@ -586,3 +586,57 @@ func Prepare(dir string, base int) error {
 	}
 	return unix.Fchmod(fd, 0o700)
 }
+
+// Repair puts an app's folder appDir in order after the service stopped
+// in the middle of a restore: files/ missing (a swap cut off) is taken
+// back from restore/ (complete before a swap starts) or the newest old-*;
+// without either, files/ is made empty for the app's root (base). Then
+// what is left of restores and swaps goes.
+func Repair(appDir string, base int) error {
+	fd, err := unix.Open(appDir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstatat(fd, "files", &st, unix.AT_SYMLINK_NOFOLLOW); err == nil {
+		if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+			return errors.New("the data folder of the app is not a folder")
+		}
+		return Clean(appDir)
+	} else if !errors.Is(err, unix.ENOENT) {
+		return err
+	}
+	from := ""
+	if err := unix.Fstatat(fd, "restore", &st, unix.AT_SYMLINK_NOFOLLOW); err == nil && st.Mode&unix.S_IFMT == unix.S_IFDIR {
+		from = "restore"
+	} else {
+		names, err := readNames(fd)
+		if err != nil {
+			return err
+		}
+		slices.Sort(names)
+		for i := len(names) - 1; i >= 0; i-- {
+			if strings.HasPrefix(names[i], "old-") {
+				from = names[i]
+				break
+			}
+		}
+	}
+	if from != "" {
+		if err := unix.Renameat(fd, from, fd, "files"); err != nil {
+			return err
+		}
+	} else {
+		if err := unix.Mkdirat(fd, "files", 0o700); err != nil {
+			return err
+		}
+		if err := unix.Fchownat(fd, "files", base, base, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			return err
+		}
+		if err := unix.Fchmodat(fd, "files", 0o777, 0); err != nil {
+			return err
+		}
+	}
+	return Clean(appDir)
+}

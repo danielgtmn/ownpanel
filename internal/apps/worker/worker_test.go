@@ -49,7 +49,7 @@ type fakeRuntime struct {
 	// sweeps are the keep lists Sweep was called with.
 	sweeps [][]string
 	// prepared and swaps are the data folders given to apps and swapped.
-	prepared, swaps []string
+	prepared, swaps, repaired []string
 }
 
 type fakeContainer struct {
@@ -217,6 +217,13 @@ func (f *fakeRuntime) SwapData(_ context.Context, dir string) error {
 		return errors.New("swapped while a version runs")
 	}
 	return appdata.Swap(dir)
+}
+
+func (f *fakeRuntime) RepairData(_ context.Context, dir string, _ int64) error {
+	f.mu.Lock()
+	f.repaired = append(f.repaired, dir)
+	f.mu.Unlock()
+	return nil
 }
 
 // crash ends a running container by itself.

@@ -78,6 +78,9 @@ type Runtime interface {
 	UnpackData(ctx context.Context, dir, app string, idBase int64, r io.Reader) error
 	// SwapData makes dir/restore the app's files/ and removes the old one.
 	SwapData(ctx context.Context, dir string) error
+	// RepairData puts dir in order after a restore or swap was cut off
+	// (the service stopped in the middle).
+	RepairData(ctx context.Context, dir string, idBase int64) error
 }
 
 // RuntimeInfo describes the machine and the runtime.

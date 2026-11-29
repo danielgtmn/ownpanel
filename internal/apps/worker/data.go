@@ -522,5 +522,31 @@ func (w *Worker) loadDataLocked(saved map[string]savedData) {
 	}
 }
 
+// repairData has the runtime put every app's data folder in order (a
+// restore or swap may have been cut off when the service stopped).
+func (w *Worker) repairData(ctx context.Context) error {
+	w.mu.Lock()
+	type one struct {
+		app  string
+		slot int
+	}
+	var list []one
+	for app := range w.data {
+		if slot, ok := w.slots[app]; ok {
+			list = append(list, one{app, slot})
+		}
+	}
+	w.mu.Unlock()
+	for _, o := range list {
+		if _, err := os.Lstat(w.dataDir(o.app)); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err := w.cfg.Runtime.RepairData(ctx, w.dataDir(o.app), idBaseOf(o.slot)); err != nil {
+			return fmt.Errorf("putting the data of %s in order: %v", o.app, err)
+		}
+	}
+	return nil
+}
+
 // appOfDataDir is the app of its data folder data/<app>.
 func appOfDataDir(dir string) string { return filepath.Base(dir) }

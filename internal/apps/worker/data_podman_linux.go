@@ -34,3 +34,8 @@ func (p *Podman) SwapData(ctx context.Context, dir string) error {
 	// The ids do not matter for a swap; the folder belongs to the app.
 	return p.agent().data(ctx, dataOpSwap, appOfDataDir(dir), 1, nil, nil)
 }
+
+// RepairData implements Runtime.
+func (p *Podman) RepairData(ctx context.Context, dir string, idBase int64) error {
+	return p.agent().data(ctx, dataOpRepair, appOfDataDir(dir), idBase, nil, nil)
+}
