@@ -825,3 +825,29 @@ func TestAppReleasesAndClearCurrent(t *testing.T) {
 		t.Fatalf("remove: %v", err)
 	}
 }
+
+func TestIsAppAndMarkerOnlyUploads(t *testing.T) {
+	m := &Manager{Base: t.TempDir()}
+	id, err := m.NewReleaseID("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.AddApp("acme", id, ""); err != nil {
+		t.Fatal(err)
+	}
+	files, err := m.Add(context.Background(), "acme", archive(t, entry{name: "index.html", body: "x"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.IsApp("acme", id) || m.IsApp("acme", files) || m.IsApp("acme", "nope") {
+		t.Fatal("IsApp tells app versions from files wrongly")
+	}
+	// A release of files with the marker and more is files.
+	mixed, err := m.Add(context.Background(), "acme", archive(t, entry{name: AppMarker, body: "x"}, entry{name: "index.html", body: "x"}))
+	if err != nil || m.IsApp("acme", mixed) {
+		t.Fatalf("mixed: %v", err)
+	}
+	if _, err := m.Add(context.Background(), "acme", archive(t, entry{name: AppMarker, body: "x"})); !errors.Is(err, ErrBadArchive) {
+		t.Fatalf("an upload of nothing but the marker: %v", err)
+	}
+}

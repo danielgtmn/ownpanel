@@ -17,7 +17,7 @@ import (
 )
 
 // Sites that run as an app (#143). A site is static (files) or an app
-// (store.Site.Kind, fixed when it is created). An app's versions are
+// (store.Site.Kind; ChangeSiteKind changes it, sitekind.go). An app's versions are
 // releases of internal/deploy like a static site's, so "live", "not live
 // yet", pull request previews, retention and going back work the same;
 // the release holds only a marker, and store.AppVersion what the app
@@ -417,6 +417,9 @@ func (s *Service) withApp(ctx context.Context, views ...*Site) {
 		v.App = &as
 		for i := range v.Versions {
 			av, ok := versions[v.Name][v.Versions[i].ID]
+			if v.Versions[i].Kind != "app" {
+				continue // files from before the site became an app (#216)
+			}
 			if !ok {
 				v.Versions[i].App = &AppVersionState{State: store.AppVersionFailed, Message: "this version is not complete; build it again", ImageGone: true}
 				continue
@@ -447,6 +450,13 @@ func (s *Service) appInFlight(site, version string) func() {
 func (s *Service) appVersionAdded(ctx context.Context, site, version, tag string, img AppImage) error {
 	unlock := s.appLock(site)
 	defer unlock()
+	// A build that started before the site became a site of files never
+	// adds a version of an app to it (#216).
+	if st, err := s.store.Site(ctx, site); err != nil {
+		return storeError(err)
+	} else if st.Kind != store.SiteKindApp {
+		return errServesFiles
+	}
 	port := appDefaultPort
 	if len(img.Ports) > 0 && img.Ports[0] > 0 && img.Ports[0] < 65536 {
 		port = img.Ports[0]
@@ -478,13 +488,23 @@ func (s *Service) makeAppLive(ctx context.Context, a Actor, site store.Site, ver
 	ctx = context.WithoutCancel(ctx)
 	unlock := s.appLock(site.Name)
 	defer unlock()
+	// The kind may have changed while this waited for the lock (#216).
+	if st, err := s.store.Site(ctx, site.Name); err != nil {
+		return storeError(err)
+	} else if st.Kind != store.SiteKindApp {
+		return errorf(Conflict, "this site serves files now; its versions of an app cannot be made live")
+	}
 	old := s.deploys.Current(site.Name)
 	envRow, env, err := s.loadAppEnv(ctx, site.Name)
 	if err != nil {
 		return err
 	}
-	// oldInst is the name the live version runs under (#144).
+	// oldInst is the name the live version runs under (#144); none while
+	// a version of files is live (a site that just became an app, #216).
 	oldInst := liveInstanceOf(old, envRow.Instance)
+	if old != "" && !s.deploys.IsApp(site.Name, old) {
+		oldInst = ""
+	}
 	if version == "" {
 		version = s.deploys.Previous(site.Name)
 		if version == "" {
@@ -493,6 +513,9 @@ func (s *Service) makeAppLive(ctx context.Context, a Actor, site store.Site, ver
 	}
 	if !s.deploys.HasRelease(site.Name, version) {
 		return errorf(Conflict, "there is no version %q", version)
+	}
+	if !s.deploys.IsApp(site.Name, version) {
+		return errOtherKind(version, true)
 	}
 	v, err := s.store.AppVersion(ctx, site.Name, version)
 	if err != nil {
@@ -819,31 +842,22 @@ func (s *Service) makeRoomForImage(ctx context.Context, site string, size int64)
 	}
 }
 
-// caddyApp is the app part of a site's web server config.
+// caddyApp is the app part of a site's web server config. A site that
+// became an app keeps serving its live version of files until the first
+// version of the app goes live (#216): it has no app part until then.
 func (s *Service) caddyApp(site store.Site, rows map[string]store.AppVersion) *caddy.App {
 	if site.Kind != store.SiteKindApp {
 		return nil
 	}
 	cur := s.deploys.Current(site.Name)
+	if cur != "" && !s.deploys.IsApp(site.Name, cur) {
+		return nil
+	}
 	up := rows[cur].Upstream
 	if !caddy.ValidAppUpstream(up) {
 		up = ""
 	}
 	return &caddy.App{Upstream: up}
-}
-
-// caddyAppPreviews are the previews of an app site's versions.
-func (s *Service) caddyAppPreviews(site string, rows map[string]store.AppVersion) []caddy.Preview {
-	if !s.previewsServed() {
-		return nil
-	}
-	live := s.deploys.Current(site)
-	var out []caddy.Preview
-	for _, r := range s.deploys.Releases(site) {
-		out = append(out, caddy.Preview{Label: s.previewLabel(site, r), Key: s.previewKey(site, r),
-			App: s.caddyAppPreview(site, r, live, rows)})
-	}
-	return out
 }
 
 // caddyAppPreview is the app part of a version's preview.
@@ -956,7 +970,7 @@ func (s *Service) findAppPreview(ctx context.Context, label string) (string, str
 	}
 	site, version, _ := strings.Cut(key, "/")
 	// The map may be a few seconds old: the version must still be kept.
-	if !s.deploys.HasRelease(site, version) {
+	if !s.deploys.IsApp(site, version) {
 		return "", "", false
 	}
 	if st, err := s.store.Site(ctx, site); err != nil || st.Kind != store.SiteKindApp {
@@ -978,7 +992,9 @@ func (s *Service) appPreviewLabels(ctx context.Context) (map[string]string, erro
 			continue
 		}
 		for _, r := range s.deploys.Releases(site.Name) {
-			out[s.previewLabel(site.Name, r)] = appKey(site.Name, r)
+			if s.deploys.IsApp(site.Name, r) { // files are served by the web server (#216)
+				out[s.previewLabel(site.Name, r)] = appKey(site.Name, r)
+			}
 		}
 	}
 	return out, nil

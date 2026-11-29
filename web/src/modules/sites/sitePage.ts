@@ -1,6 +1,7 @@
 import { appStateText, type AppVersion } from './app.ts'
 import type { BuildSettings } from './builds.ts'
 import { formatReleaseDate, hasContent, isApp } from './releases.ts'
+import { servesFiles } from './siteKind.ts'
 import type { SiteSource } from './source.ts'
 import type { Site } from './types.ts'
 
@@ -109,6 +110,8 @@ export function siteStatus(site: Site, appVersions?: AppVersion[] | null): { lab
   if (!isApp(site)) {
     return hasContent(site) ? { label: 'Live', tone: 'positive' } : { label: 'No content yet', tone: 'neutral' }
   }
+  // It became an app and serves its files until the app's first version answers.
+  if (servesFiles(site)) return { label: 'Live', tone: 'positive' }
   if (!hasContent(site)) {
     if (versions.some((v) => v.app?.state === 'switching')) return { label: 'Starting', tone: 'neutral' }
     return { label: 'Not built yet', tone: 'neutral' }

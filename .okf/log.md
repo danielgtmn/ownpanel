@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-11-29
+* **Update**: a site's kind can change between files and app (#216) — `ChangeSiteKind` in `internal/panel/sitekind.go`; app versions are releases holding only the marker (`deploy.IsApp`), files stay served until the first app version is healthy, app → files deletes the app and its data — [Apps runtime](/subsystems/apps-runtime.md), [Sites, versions and previews](/concepts/sites-and-versions.md).
 * **Update**: e-mail setup without dead ends (#217) — `RowActions` with a More menu for list rows, section order by state, links that scroll to a setting; admins point the mail host at the server through their DNS connection (`PointMailHost`) — [UI patterns](/conventions/ui-patterns.md), [Mail service](/subsystems/mail-service.md).
 * **Update**: first run with e-mail and builds/apps steps, no automatic redirect at the end, and a start page at `#/` with a getting-started list (#215) — [UI patterns](/conventions/ui-patterns.md).
 * **Update**: dense pages (#212) and the site page as overview card plus tabs in the address (#213); address changes inside a page keep focus — [UI patterns](/conventions/ui-patterns.md).

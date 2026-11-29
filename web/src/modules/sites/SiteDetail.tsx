@@ -60,6 +60,7 @@ import {
   type SiteTab,
 } from './sitePage.ts'
 import { getSiteSource } from './source.ts'
+import { SiteKindSection } from './SiteKindSection.tsx'
 import { SourceSection } from './SourceSection.tsx'
 import { UploadDialog } from './UploadDialog.tsx'
 import { VersionsSection } from './VersionsSection.tsx'
@@ -350,6 +351,7 @@ function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
         ) : null}
         <TabsPanel value="settings">
           <SourceSection site={site.name} app={app} />
+          <SiteKindSection site={site} source={source.status === 'success' ? source.data.source : undefined} />
           {!app && known === 'repository' ? <BuildSettingsSection site={site.name} /> : null}
           {app ? <AppSettingsSection site={site} /> : null}
           {app ? <AppVariablesSection site={site} /> : null}

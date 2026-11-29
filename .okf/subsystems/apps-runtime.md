@@ -5,7 +5,7 @@ description: Sites that run as a server process; each app version runs isolated 
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/apps
 tags: [apps, podman, isolation]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T21:00:00Z }
 stale_after: 2027-01-31
 sources:
   - id: issue-32
@@ -41,6 +41,12 @@ sources:
   - id: worker-data-go
     resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/apps/worker/data.go
     title: internal/apps/worker/data.go
+  - id: sitekind-go
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/sitekind.go
+    title: internal/panel/sitekind.go
+  - id: issue-216
+    resource: https://github.com/danielgtmn/ownpanel/issues/216
+    title: "Issue #216: change a site's kind between files and app (decisions in a comment)"
   - id: deploy-dir
     resource: https://github.com/danielgtmn/ownpanel/tree/main/deploy
     title: deploy/ (systemd units, incl. ownpanel-apps-runtime.service)
@@ -82,7 +88,7 @@ Marked `draft` because the epic is still in progress.[^issue-32]
 
 # Sites that run as an app (#143)
 
-* `store.Site.Kind` is `""` (files) or `"app"`, fixed at creation; app
+* `store.Site.Kind` is `""` (files) or `"app"` (changeable, see below); app
   settings (`site_apps`: health path, time to wait, preset) and one
   `app_versions` row per version (image, port, upstream, state ready /
   switching / failed, image gone). Each version is also a release of
@@ -110,6 +116,31 @@ Marked `draft` because the epic is still in progress.[^issue-32]
   lets go of unused ones, removes pruned versions and apps of deleted
   sites, and keeps the stored upstream when the service does not
   answer.[^appsites-go]
+
+# Changing the kind (#216)
+
+* `ChangeSiteKind` (`internal/panel/sitekind.go`): one operation for HTTP
+  (`PUT /api/sites/{name}/kind`) and MCP (`change_site_kind`), activity
+  `site.kind`. A version is an app version when its release holds only
+  `deploy.AppMarker` (`deploy.IsApp`); uploads made of nothing but the
+  marker are refused, so no store field is needed.[^sitekind-go] [^issue-216]
+* Files → app: needs a linked source and `appsOffered`; `MakeAppSite`
+  creates a new `site_apps` row (new data key and creation time), then a
+  build starts. `caddyApp` returns nil while the live release is files, so
+  Caddy keeps serving them until `makeAppLive` switches to the first
+  healthy app version (it never drains a files release).[^sitekind-go]
+* App → files: needs `delete_data`. Under the app lock and `syncMu`:
+  `MakeFilesSite` (kind only), `current` → newest untagged files release
+  or none, Caddy load; on failure all of it is put back. Then
+  `DropAppRows` (settings, env, version rows), `removeAppOf`,
+  `removeAppDataOf`; the reconcile loop catches what fails.[^sitekind-go]
+* Refused while a build of the site runs or waits in the build line, a
+  switch runs, or a data restore holds `siteJobs`. `makeAppLive` and
+  `appVersionAdded` re-check the kind under the app lock, publishing files
+  to an app returns `errRunsAsApp`. Versions of the other kind cannot be
+  made live (`CodeSiteKind`); files previews stay on both kinds, app
+  previews only while the site is an app (`sitePreviews`,
+  `appPreviewLabels`).[^sitekind-go]
 
 # Port and variables of a running app (#144)
 
@@ -182,6 +213,8 @@ Marked `draft` because the epic is still in progress.[^issue-32]
   mountinfo (path on the app disk, its device, options).[^wiki-security]
 
 [^issue-147]: Issue #147: persistent data for apps (design comment on the issue)
+[^sitekind-go]: internal/panel/sitekind.go
+[^issue-216]: Issue #216: change a site's kind between files and app (decisions in a comment)
 [^worker-data-go]: internal/apps/worker/data.go
 
 [^issue-32]: Issue #32: apps in containers, with sub-issues #141–#148

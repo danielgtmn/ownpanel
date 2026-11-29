@@ -134,18 +134,6 @@ func (s *Service) previewURL(site, release string) string {
 	return fmt.Sprintf("%s://%s/?%s=%s", scheme, host, caddy.PreviewQuery, s.previewKey(site, release))
 }
 
-// caddyPreviews are the previews of one site for the web server config.
-func (s *Service) caddyPreviews(site string) []caddy.Preview {
-	if !s.previewsServed() {
-		return nil
-	}
-	var out []caddy.Preview
-	for _, r := range s.deploys.Releases(site) {
-		out = append(out, caddy.Preview{Label: s.previewLabel(site, r), Root: s.deploys.ReleaseDir(site, r), Key: s.previewKey(site, r)})
-	}
-	return out
-}
-
 // PreviewCertificateAllowed tells the web server whether host is the
 // address of a kept version, so that it may obtain a certificate for it.
 // It answers nothing else: host names that are not previews, the preview
@@ -281,15 +269,50 @@ func (s *Service) PointPreviewDomain(ctx context.Context, a Actor) (PointResult,
 	return s.pointDomain(ctx, a, "*."+pd)
 }
 
-// versionsView lists the kept versions of a site, newest first.
-func (s *Service) versionsView(site string) []Version {
-	releases := s.deploys.Releases(site)
-	cur := s.deploys.Current(site)
+// versionsView lists the kept versions of a site, newest first. A site
+// keeps the versions of the kind it had before (#216): versions of files
+// keep their preview on both kinds, versions of an app have one only
+// while the site runs as an app.
+func (s *Service) versionsView(site store.Site) []Version {
+	releases := s.deploys.Releases(site.Name)
+	cur := s.deploys.Current(site.Name)
 	out := make([]Version, 0, len(releases))
 	for _, r := range slices.Backward(releases) {
-		_, pr, _ := parsePreviewTag(s.deploys.Tag(site, r))
-		out = append(out, Version{ID: r, Live: r == cur, Pending: s.deploys.Pending(site, r), PreviewURL: s.previewURL(site, r),
-			PullRequest: pr, RestoredFrom: s.deploys.RestoredFrom(site, r)})
+		_, pr, _ := parsePreviewTag(s.deploys.Tag(site.Name, r))
+		v := Version{ID: r, Kind: "static", Live: r == cur, Pending: s.deploys.Pending(site.Name, r),
+			PullRequest: pr, RestoredFrom: s.deploys.RestoredFrom(site.Name, r)}
+		if s.deploys.IsApp(site.Name, r) {
+			v.Kind = "app"
+		}
+		if v.Kind == "static" || site.Kind == store.SiteKindApp {
+			v.PreviewURL = s.previewURL(site.Name, r)
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// sitePreviews are the previews of one site for the web server config:
+// versions of files as files, versions of an app (only while the site
+// runs as one) through the panel.
+func (s *Service) sitePreviews(site store.Site, rows map[string]store.AppVersion) []caddy.Preview {
+	if !s.previewsServed() {
+		return nil
+	}
+	isApp := site.Kind == store.SiteKindApp
+	live := s.deploys.Current(site.Name)
+	var out []caddy.Preview
+	for _, r := range s.deploys.Releases(site.Name) {
+		p := caddy.Preview{Label: s.previewLabel(site.Name, r), Key: s.previewKey(site.Name, r)}
+		switch {
+		case !s.deploys.IsApp(site.Name, r):
+			p.Root = s.deploys.ReleaseDir(site.Name, r)
+		case isApp:
+			p.App = s.caddyAppPreview(site.Name, r, live, rows)
+		default:
+			continue
+		}
+		out = append(out, p)
 	}
 	return out
 }
