@@ -9,11 +9,15 @@
 //
 // Security rules:
 //
-//   - Sign-in is an app password as a bearer token ("Authorization: Bearer
-//     op_…"), checked through the same signin.Checker as IMAP, SMTP and DAV
-//     (throttle per network, events), on every request: a revoked app
-//     password or a changed mailbox stops working at once. The main
-//     password is never accepted here. (OAuth comes with G7b.)
+//   - Sign-in is a bearer token on every request, one of two kinds: an
+//     access token of package oauth (programs connected by address, with
+//     the rights the person chose), or an app password ("op_…") checked
+//     through the same signin.Checker as IMAP, SMTP and DAV (throttle per
+//     network, events). A revoked app password or grant, or a changed
+//     mailbox, stops working at once. The main password is never accepted
+//     here. A request without a valid token gets 401 naming the
+//     protected-resource metadata (RFC 9728), where programs find how to
+//     connect.
 //   - A mailbox or domain the domain owner kept from AI programs
 //     (config.Mailbox.NoMCP, config.Domain.NoMCP) answers 403, and other
 //     such mailboxes are invisible to the tools.
@@ -93,6 +97,14 @@ type Options struct {
 	// OutsideCap replaces the constant of the same name (tests); 0 means
 	// OutsideCap.
 	OutsideCap int
+	// OAuth checks access tokens of programs connected by address; nil
+	// accepts app passwords only.
+	OAuth TokenVerifier
+}
+
+// TokenVerifier checks access tokens (*oauth.Server).
+type TokenVerifier interface {
+	Verify(ctx context.Context, token string) (oauth.Access, error)
 }
 
 type callKey struct{}
@@ -179,27 +191,54 @@ func authenticate(o Options, lim *limiter, next http.Handler) http.Handler {
 			writeJSONError(w, http.StatusBadRequest, "send one request per HTTP request; batches are not accepted")
 			return
 		}
+		dir := o.Backend.Directory()
+		challenge := `Bearer realm="mail", resource_metadata="` + oauth.ResourceMetadataURL(dir) + `"`
 		scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 		token = strings.TrimSpace(token)
 		if !strings.EqualFold(scheme, "Bearer") || token == "" {
-			unauthorized(w, `Bearer realm="mail"`, "send an app password of the mailbox as \"Authorization: Bearer op_...\"")
+			unauthorized(w, challenge, "connect this program to the mailbox, or send an app password as \"Authorization: Bearer op_...\"")
 			return
 		}
-		dir := o.Backend.Directory()
 		ip, _ := web.ClientIP(r) // unknown clients share one bucket
-		g, err := o.Backend.SignIn().CheckToken(dir, ip, token)
-		switch {
-		case errors.Is(err, signin.ErrThrottled):
-			w.Header().Set("Retry-After", strconv.Itoa(int(signin.Window/time.Second)))
-			writeJSONError(w, http.StatusTooManyRequests, "too many failed sign-ins; try again in 15 minutes")
-			return
-		case err != nil:
-			unauthorized(w, `Bearer realm="mail", error="invalid_token"`, "the app password is not valid")
-			return
+		var g signin.Grant
+		rights, credential := oauth.AllRights, ""
+		if oauth.IsToken(token) && o.OAuth != nil {
+			a, err := o.OAuth.Verify(r.Context(), token)
+			switch {
+			case errors.Is(err, oauth.ErrNotAllowed):
+				writeJSONError(w, http.StatusForbidden, "this mailbox may not be used from AI programs; the people who manage it turned this off")
+				return
+			case errors.Is(err, oauth.ErrInvalidToken):
+				unauthorized(w, challenge+`, error="invalid_token"`, "the access token is not valid or expired")
+				return
+			case err != nil:
+				o.Logger.Error("mcp: check access token", "err", err)
+				writeJSONError(w, http.StatusInternalServerError, "something went wrong on the server")
+				return
+			}
+			m, ok := dir.MailboxByStorageID(a.StorageID)
+			if !ok {
+				unauthorized(w, challenge+`, error="invalid_token"`, "the access token is not valid or expired")
+				return
+			}
+			g, rights, credential = signin.Grant{Mailbox: *m}, a.Rights, "grant:"+a.GrantID
+		} else {
+			var err error
+			g, err = o.Backend.SignIn().CheckToken(dir, ip, token)
+			switch {
+			case errors.Is(err, signin.ErrThrottled):
+				w.Header().Set("Retry-After", strconv.Itoa(int(signin.Window/time.Second)))
+				writeJSONError(w, http.StatusTooManyRequests, "too many failed sign-ins; try again in 15 minutes")
+				return
+			case err != nil:
+				unauthorized(w, challenge+`, error="invalid_token"`, "the app password is not valid")
+				return
+			}
+			credential = "app:" + g.AppPassword
 		}
 		m, ok := dir.MailboxByStorageID(g.StorageID)
 		if !ok {
-			unauthorized(w, `Bearer realm="mail", error="invalid_token"`, "the app password is not valid")
+			unauthorized(w, challenge+`, error="invalid_token"`, "the credential is not valid")
 			return
 		}
 		if !dir.MayUseAI(m) {
@@ -211,7 +250,7 @@ func authenticate(o Options, lim *limiter, next http.Handler) http.Handler {
 			writeJSONError(w, http.StatusInternalServerError, "something went wrong on the server")
 			return
 		}
-		release, retry, ok := lim.acquire(g.StorageID+"/"+g.AppPassword, g.StorageID)
+		release, retry, ok := lim.acquire(g.StorageID+"/"+credential, g.StorageID)
 		if !ok {
 			w.Header().Set("Retry-After", strconv.Itoa(max(1, int(retry.Round(time.Second)/time.Second))))
 			writeJSONError(w, http.StatusTooManyRequests, "too many requests for this mailbox; wait a moment")
@@ -228,7 +267,7 @@ func authenticate(o Options, lim *limiter, next http.Handler) http.Handler {
 			}
 			return nil
 		}
-		c := call{c: client.New(o.Backend, g, copts), dir: dir, rights: oauth.AllRights, sid: g.StorageID, ip: ip, slot: func() (func(), bool) { return lim.toolSlot(g.StorageID) }}
+		c := call{c: client.New(o.Backend, g, copts), dir: dir, rights: rights, sid: g.StorageID, ip: ip, slot: func() (func(), bool) { return lim.toolSlot(g.StorageID) }}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callKey{}, c)))
 	})
 }

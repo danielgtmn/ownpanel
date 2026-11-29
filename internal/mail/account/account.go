@@ -47,6 +47,7 @@ import (
 
 	"github.com/danielgtmn/ownpanel/internal/mail/config"
 	"github.com/danielgtmn/ownpanel/internal/mail/directory"
+	"github.com/danielgtmn/ownpanel/internal/mail/oauth"
 	"github.com/danielgtmn/ownpanel/internal/mail/server"
 	"github.com/danielgtmn/ownpanel/internal/mail/signin"
 	"github.com/danielgtmn/ownpanel/internal/mail/storage"
@@ -99,6 +100,9 @@ type Options struct {
 	Slots passwd.Slots
 	// Now is the clock (tests); nil means time.Now.
 	Now func() time.Time
+	// OAuth is the authorization server of programs connected by address
+	// (consent page, connected programs); nil offers none.
+	OAuth *oauth.Server
 }
 
 // Handler serves /account/api/… (everything but health, which package web
@@ -155,6 +159,7 @@ func New(opts Options) *Handler {
 	mux.HandleFunc("GET /account/api/collections/people", h.authed(h.sharePeople))
 	mux.HandleFunc("DELETE /account/api/collections/received/{id}", h.authed(h.removeReceived))
 	h.filterRoutes(mux)
+	h.connectRoutes(mux)
 	mux.HandleFunc("/account/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "Not found.")
 	})
