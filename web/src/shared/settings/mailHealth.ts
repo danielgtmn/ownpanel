@@ -1,5 +1,5 @@
-import { request } from '../../shared/api/index.ts'
-import { normalizeDomain } from '../../shared/settings/index.ts'
+import { request } from '../api/index.ts'
+import { normalizeDomain } from './rules.ts'
 
 export type HealthState = 'ok' | 'warning' | 'error' | 'unknown'
 
@@ -15,6 +15,9 @@ export type HealthCheck = {
 
 export type MailHealth = { mail_host: string; checks: HealthCheck[] }
 
+/** `getMailHealth()`; the rest of the key names what was looked up, so a change of the settings checks again. */
+export const mailHealthKey = ['settings', 'mail-health'] as const
+
 export async function getMailHealth(): Promise<MailHealth> {
   const data = await request<MailHealth>('/mail/health')
   return {
@@ -29,7 +32,31 @@ export async function getMailHealth(): Promise<MailHealth> {
   }
 }
 
-export const setUpMailHostSPF = () => request<unknown>('/mail/host-spf', { method: 'POST' })
+// The checks that need the hosting provider (reverse name, outgoing mail) for a name that may not be saved yet.
+export const mailReadinessKey = (host: string) => ['settings', 'mail-readiness', host] as const
+
+export async function getMailReadiness(host: string, signal?: AbortSignal): Promise<MailHealth> {
+  const data = await request<MailHealth>(`/mail/readiness?host=${encodeURIComponent(host)}`, { signal })
+  return {
+    mail_host: data.mail_host ?? '',
+    checks: (data.checks ?? []).map((check) => ({
+      ...check,
+      found: check.found ?? [],
+      expected: check.expected ?? [],
+      detail: check.detail ?? '',
+    })),
+  }
+}
+
+// Whether the panel runs with its mail service (GET /api/mail/status; the rest of the answer isn't needed here).
+export const mailServiceKey = ['settings', 'mail-service'] as const
+
+export async function getMailService(signal?: AbortSignal): Promise<{ installed: boolean }> {
+  const data = await request<{ service_set_up?: boolean }>('/mail/status', { signal })
+  return { installed: data.service_set_up === true }
+}
+
+export const setUpMailHostSPF =() => request<unknown>('/mail/host-spf', { method: 'POST' })
 
 // ownDetail: the hint already says what the server's detail says, in plainer words.
 export type HealthLine = {
@@ -103,7 +130,10 @@ function sentence(check: HealthCheck, host: string): { title: string; hint?: str
           .join(' '),
         ownDetail: check.expected.length > 0,
       }
-    case 'ptr':
+    case 'ptr': {
+      // The server sends "address → name" pairs; the hint names the addresses, and only names that exist.
+      const addresses = check.expected.map((pair) => pair.split(' → ')[0])
+      const current = check.found.filter((pair) => !pair.endsWith('(none)') && !pair.endsWith('(lookup failed)'))
       return ok
         ? {
             title: `The server's addresses carry the name ${name}.`,
@@ -111,8 +141,9 @@ function sentence(check: HealthCheck, host: string): { title: string; hint?: str
           }
         : {
             title: `The server's addresses don't carry the name ${name} yet.`,
-            hint: `Many mail servers turn mail away without it. Ask your hosting provider to set the reverse name (often called reverse DNS or PTR) of ${check.expected.length > 0 ? list(check.expected) : "this server's addresses"} to ${name}.${check.found.length > 0 ? ` Now: ${list(check.found)}.` : ''}`,
+            hint: `Many mail servers turn mail away without it. Ask your hosting provider to set the reverse name (often called reverse DNS or PTR) of ${addresses.length > 0 ? list(addresses) : "this server's addresses"} to ${name}.${current.length > 0 ? ` Now: ${list(current)}.` : ''}`,
           }
+    }
     case 'outbound_port':
       return ok
         ? { title: 'This server can deliver mail to other mail servers.' }

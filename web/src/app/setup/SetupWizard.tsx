@@ -5,15 +5,19 @@ import { Field, FieldDescription, FieldError, FieldLabel } from '@ui-sdk/react/f
 import { Input } from '@ui-sdk/react/input'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
+import { registrableDomain } from '../../shared/families/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
 import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { newMailHref } from '../../shared/routing/index.ts'
 import { markSetupComplete } from '../../shared/session/index.ts'
 import {
   AddressPicker,
   ADDRESSES_PURPOSE,
   CERTIFICATE_EMAIL_LABEL,
   finishWizard,
+  getMailService,
   getPanelChecks,
+  mailServiceKey,
   settingsQuery,
   initialAddressSelection,
   LockedField,
@@ -26,17 +30,22 @@ import {
 } from '../../shared/settings/index.ts'
 import { ErrorState, LoadingState } from '../../shared/ui/index.ts'
 import { StepIndicator } from './StepIndicator.tsx'
+import { MailStep, ServerStep, type MailErrors } from './steps.tsx'
 import {
   canContinue,
   canSkip,
+  checkMailStep,
   checkPanelStep,
+  followSuggestions,
   continueHint,
   initialStep,
+  mailDraft,
+  mailHostToCheck,
   nextStep,
   previousStep,
-  REDIRECT_DELAY,
   runFinish,
-  SKIP_NOTE,
+  skipNote,
+  type MailDraft,
   type PanelDraft,
   type StepId,
 } from './wizard.ts'
@@ -46,12 +55,10 @@ type Finished = { outcome: 'open' | 'wait'; domain: string; url: string }
 
 function FinishedView({ finished }: { finished: Finished }) {
   const headingRef = useRef<HTMLHeadingElement>(null)
+  const mailDomain = registrableDomain(finished.domain)
 
   useEffect(() => {
     headingRef.current?.focus()
-    if (finished.outcome !== 'open') return
-    const timer = setTimeout(() => window.location.assign(finished.url), REDIRECT_DELAY)
-    return () => clearTimeout(timer)
   }, [finished])
 
   return (
@@ -60,17 +67,24 @@ function FinishedView({ finished }: { finished: Finished }) {
         {finished.outcome === 'open' ? 'Your panel is ready' : 'Setup finished'}
       </h2>
       {finished.outcome === 'open' ? (
-        <p>From now on, this IP address sends you to {finished.domain}. Taking you there in a few seconds.</p>
+        <p>From now on, this IP address sends you to {finished.domain}.</p>
       ) : (
         <p>
           From now on, this IP address sends you to {finished.domain}. That works once the domain points to this server
-          and its certificate is ready, usually a few minutes after the DNS records are in place. Until then the link below
-          won't open yet; try again a little later.
+          and its certificate is ready, usually a few minutes after the DNS records are in place. Until then the links
+          below won't open yet; try again a little later.
         </p>
       )}
-      <Button data-variant="solid" className="wizard-open" render={<a href={finished.url} />}>
-        Open your panel at {finished.url}
-      </Button>
+      <div className="wizard-done-actions">
+        <Button data-variant="solid" className="wizard-open" render={<a href={finished.url} />}>
+          Open your panel at {finished.url}
+        </Button>
+        {mailDomain ? (
+          <Button className="wizard-open" render={<a href={`${finished.url}/${newMailHref(mailDomain)}`} />}>
+            Turn on e-mail for {mailDomain}
+          </Button>
+        ) : null}
+      </div>
     </div>
   )
 }
@@ -94,6 +108,16 @@ function Summary({ settings }: { settings: PanelSettings }) {
         <dt>E-mail for certificate notices</dt>
         <dd>{settings.acme_email || 'Not set'}</dd>
       </div>
+      <div>
+        <dt>Mail server</dt>
+        <dd>{settings.mail_host || 'Not set up yet'}</dd>
+      </div>
+      {settings.mail_host ? (
+        <div>
+          <dt>Reports about mail problems go to</dt>
+          <dd>{settings.postmaster_address || 'Nobody'}</dd>
+        </div>
+      ) : null}
     </dl>
   )
 }
@@ -166,6 +190,12 @@ function Wizard({ initial }: { initial: PanelSettings }) {
   const [addressError, setAddressError] = useState<string | undefined>()
   const [panelDraft, setPanelDraft] = useState<PanelDraft>({ domain: initial.panel_domain, email: initial.acme_email })
   const [panelErrors, setPanelErrors] = useState<PanelErrors>({})
+  const [mail, setMail] = useState<MailDraft>(() => mailDraft(initial))
+  const [mailErrors, setMailErrors] = useState<MailErrors>({})
+  const [checkedHost, setCheckedHost] = useState('')
+  const mailService = useQuery({ queryKey: mailServiceKey, queryFn: ({ signal }) => getMailService(signal) })
+  // Without an answer the step still offers the fields: the save tells whether it works.
+  const mailInstalled = mailService.status === 'pending' ? null : (mailService.data?.installed ?? true)
   const [finished, setFinished] = useState<Finished | null>(null)
   const saveStep = useMutation({ mutationFn: saveSettings })
   const finishSetup = useMutation({ mutationFn: finishWizard, meta: { errorToast: true } })
@@ -182,8 +212,8 @@ function Wizard({ initial }: { initial: PanelSettings }) {
 
   const context = { settings, selectedAddresses: selected }
   const allowed = canContinue(step, context)
-  const skippable = canSkip(step, settings)
-  const hint = skippable ? SKIP_NOTE : continueHint(step, context)
+  const skippable = canSkip(step, settings) && !(step === 'mail' && mailInstalled === false)
+  const hint = skippable ? skipNote(step) : continueHint(step, context)
 
   async function continueFromAddresses() {
     if (!settings.server_ips_locked && !sameAddresses(selected, settings.server_ips)) {
@@ -201,6 +231,7 @@ function Wizard({ initial }: { initial: PanelSettings }) {
   }
 
   async function continueFromPanel() {
+    let settingsAfterPanel: PanelSettings | null = null
     const check = checkPanelStep(settings, panelDraft)
     if (check.domainError || check.emailError) {
       setPanelErrors({ domain: check.domainError ?? undefined, email: check.emailError ?? undefined })
@@ -210,6 +241,7 @@ function Wizard({ initial }: { initial: PanelSettings }) {
       try {
         const result = await saveStep.mutateAsync(check.change)
         setSettings(result.settings)
+        settingsAfterPanel = result.settings
         setPanelDraft({ domain: result.settings.panel_domain, email: result.settings.acme_email })
         warnIfNotApplied(result)
       } catch (error) {
@@ -218,19 +250,58 @@ function Wizard({ initial }: { initial: PanelSettings }) {
       }
     }
     setPanelErrors({})
-    setStep(nextStep('panel'))
+    enterMail(settingsAfterPanel ?? settings)
+  }
+
+  function enterMail(current: PanelSettings) {
+    const next = followSuggestions(mail, settings, current)
+    setMail(next)
+    setCheckedHost(mailHostToCheck(current, next))
+    setStep('mail')
+  }
+
+  async function continueFromMail() {
+    if (mailInstalled === false) {
+      setStep(nextStep('mail'))
+      return
+    }
+    const check = checkMailStep(settings, mail)
+    if (check.hostError || check.postmasterError) {
+      setMailErrors({ host: check.hostError ?? undefined, postmaster: check.postmasterError ?? undefined })
+      return
+    }
+    if (Object.keys(check.change).length > 0) {
+      try {
+        const result = await saveStep.mutateAsync(check.change)
+        setSettings(result.settings)
+        setMail(mailDraft(result.settings))
+        warnIfNotApplied(result)
+      } catch (error) {
+        setMailErrors({ form: errorMessage(error) })
+        return
+      }
+    }
+    setMailErrors({})
+    setStep(nextStep('mail'))
   }
 
   async function goOn() {
     if (step === 'addresses') return continueFromAddresses()
     if (step === 'panel') return continueFromPanel()
+    if (step === 'mail') return continueFromMail()
     setStep(nextStep(step))
   }
 
   function skip() {
+    if (step === 'mail') {
+      setMail(mailDraft(settings))
+      setMailErrors({})
+      setStep(nextStep('mail'))
+      return
+    }
     setPanelDraft({ domain: settings.panel_domain, email: settings.acme_email })
     setPanelErrors({})
-    setStep('done')
+    enterMail(settings)
   }
 
   async function finish() {
@@ -252,7 +323,7 @@ function Wizard({ initial }: { initial: PanelSettings }) {
     warnIfNotApplied(done.result)
     if (done.outcome === 'app') {
       toast.success('Setup finished.')
-      window.location.hash = ''
+      window.location.hash = '#/'
       markSetupComplete()
       return
     }
@@ -261,7 +332,7 @@ function Wizard({ initial }: { initial: PanelSettings }) {
   }
 
   // The panel step is one form, so Enter in a field continues like the Continue button.
-  const asForm = !finished && step === 'panel'
+  const asForm = !finished && (step === 'panel' || step === 'mail')
   const Card = asForm ? 'form' : 'div'
 
   return (
@@ -320,6 +391,37 @@ function Wizard({ initial }: { initial: PanelSettings }) {
               }}
               errors={panelErrors}
             />
+          </section>
+        ) : step === 'mail' ? (
+          <section className="wizard-step" aria-labelledby="wizard-heading">
+            <div className="wizard-intro">
+              <h2 id="wizard-heading" ref={headingRef} tabIndex={-1}>
+                Send and receive e-mail
+              </h2>
+              <p className="muted">One mail server for all your domains. You turn e-mail on for each domain later.</p>
+            </div>
+            <MailStep
+              settings={settings}
+              installed={mailInstalled}
+              draft={mail}
+              onDraftChange={(next, field) => {
+                setMail(next)
+                setMailErrors((current) => ({ ...current, [field]: undefined, form: undefined }))
+              }}
+              onHostBlur={() => setCheckedHost(mailHostToCheck(settings, mail))}
+              checkedHost={checkedHost}
+              errors={mailErrors}
+            />
+          </section>
+        ) : step === 'server' ? (
+          <section className="wizard-step" aria-labelledby="wizard-heading">
+            <div className="wizard-intro">
+              <h2 id="wizard-heading" ref={headingRef} tabIndex={-1}>
+                What this server can do
+              </h2>
+              <p className="muted">Building sites from their source and running sites with a program of their own.</p>
+            </div>
+            <ServerStep />
           </section>
         ) : (
           <section className="wizard-step" aria-labelledby="wizard-heading">

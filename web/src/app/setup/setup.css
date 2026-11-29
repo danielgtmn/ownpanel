@@ -1,10 +1,18 @@
 /* Every step, including the account step, uses the same card width so it doesn't jump. */
 .gate-card.wizard-card {
   max-width: 40rem;
+  min-width: 0;
+}
+
+.wizard-card > *,
+.wizard-step > * {
+  min-width: 0;
 }
 
 /* Centered like the sign-in card; the page scrolls when a step is taller than the window. */
 .wizard {
+  grid-template-columns: minmax(0, 40rem);
+  justify-content: center;
   padding-block: 2rem;
 }
 
@@ -65,6 +73,10 @@
   gap: 0.375rem;
 }
 
+.wizard-intro code {
+  white-space: nowrap;
+}
+
 /* Forms stay at a comfortable line length inside the wider card. */
 .wizard-fields {
   display: flex;
@@ -117,15 +129,56 @@
   overflow-wrap: anywhere;
 }
 
+.wizard-open[data-slot='button'][data-variant='solid'] {
+  color: var(--ui-primary-foreground);
+}
+
 .wizard-open[data-slot='button'] {
   height: auto;
-  color: var(--ui-primary-foreground);
   min-height: calc(var(--ui-spacing) * 9);
   padding-block: 0.375rem;
   overflow-wrap: anywhere;
   text-align: center;
   text-decoration: none;
   white-space: normal;
+}
+
+/* Notes and commands may use the full width of the card. */
+.wizard-fields.wizard-wide {
+  max-width: none;
+  gap: 0.75rem;
+}
+
+.capability-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--ui-border);
+  border-radius: calc(var(--ui-radius) * 1.5);
+  list-style: none;
+}
+
+.capability {
+  padding: 0.75rem 1rem;
+}
+
+.capability + .capability {
+  border-top: 1px solid var(--ui-border);
+}
+
+.capability-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.wizard-done-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
 
 @media (max-width: 480px) {

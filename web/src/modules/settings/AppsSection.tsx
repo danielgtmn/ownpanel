@@ -4,31 +4,17 @@ import { useQuery } from '../../shared/query/index.ts'
 import { LoadingState, Section, StatusBadge } from '../../shared/ui/index.ts'
 import { hrefFor } from '../../shared/routing/index.ts'
 import {
-  appActivityText,
+  appAvailabilityQuery,
   appStateLabel,
-  appSummary,
+  AppsStatus,
   appUsageText,
-  getAppAvailability,
   listApps,
   mainVersion,
-  type AppAvailability,
   type AppOverview,
-} from './apps.ts'
+} from '../../shared/settings/index.ts'
 
 const TITLE = 'Running apps'
 const DESCRIPTION = 'Whether this server can run sites that come with a program of their own.'
-
-export function AppsStatus({ info }: { info: AppAvailability }) {
-  const summary = appSummary(info)
-  const activity = appActivityText(info)
-  return (
-    <div className="build-status">
-      <StatusBadge tone={summary.tone}>{summary.title}</StatusBadge>
-      <p className={info.available ? undefined : 'muted'}>{summary.text}</p>
-      {activity ? <p className="muted">Right now: {activity}.</p> : null}
-    </div>
-  )
-}
 
 /** Every app on the server and what it uses; nothing while there is none. */
 export function AppsList({ list }: { list: AppOverview[] }) {
@@ -71,7 +57,7 @@ export function AppsList({ list }: { list: AppOverview[] }) {
 }
 
 export function AppsSection() {
-  const status = useQuery({ queryKey: ['settings', 'apps', 'availability'], queryFn: ({ signal }) => getAppAvailability(signal) })
+  const status = useQuery(appAvailabilityQuery)
   const list = useQuery({ queryKey: ['settings', 'apps', 'list'], queryFn: ({ signal }) => listApps(signal) })
   return (
     <Section title={TITLE} description={DESCRIPTION}>
