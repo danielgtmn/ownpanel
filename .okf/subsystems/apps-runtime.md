@@ -83,12 +83,17 @@ Marked `draft` because the epic is still in progress.[^issue-32]
   (`Client.Forget`: stop and forget, image kept). Failure at any step leaves
   the live version untouched and marks the new one failed. One switch per
   site (a per-site lock); every stop re-checks live / switching / draining
-  under it.[^appsites-go] [^wiki-sites]
+  under it, and `letGo` itself refuses those. The switch holds the sync
+  lock from pointing `current` at the new version until its own Caddy load,
+  so a refused load leaves the old config; a version being handed over is
+  marked in flight and never removed by the reconcile loop.[^appsites-go] [^wiki-sites]
 * Caddy routes a site's domains only to the live version's
   `127.0.0.1:port` (validated), strips client forwarding headers, 100 MB
   bodies, WebSockets kept across reloads. Previews of app versions ask the
-  panel first (forward-auth with the preview key), which starts them on
-  demand; idle 15 min → let go.[^wiki-sites] [^wiki-security]
+  panel first (forward-auth with the preview key and the upstream the
+  config names; the panel passes only when that is where the version runs),
+  which starts them on demand; idle 15 min → let go. The app service hands
+  out ports in turn, so a freed port is not reused at once.[^wiki-sites] [^wiki-security]
 * A reconcile loop (15 s) runs the live version if the service lost it,
   lets go of unused ones, removes pruned versions and apps of deleted
   sites, and keeps the stored upstream when the service does not
