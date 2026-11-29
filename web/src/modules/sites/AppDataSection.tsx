@@ -6,7 +6,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
-import { useQuery, useQueryClient } from '../../shared/query/index.ts'
+import { useMutation, useQuery, useQueryClient } from '../../shared/query/index.ts'
 import { ErrorState, LoadingState, Section } from '../../shared/ui/index.ts'
 import { usedPercent } from './app.ts'
 import {
@@ -141,7 +141,8 @@ function DataUsage({ data }: { data: AppData }) {
 function LimitForm({ site, data, onSaved }: { site: string; data: AppData; onSaved: (d: AppData) => void }) {
   const [text, setText] = useState(String(Math.round(data.limit_bytes / (1 << 20))))
   const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const saveLimit = useMutation({ mutationFn: (bytes: number) => setAppDataLimit(site, bytes) })
+  const busy = saveLimit.isPending
   const changed = text !== String(Math.round(data.limit_bytes / (1 << 20)))
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -151,14 +152,11 @@ function LimitForm({ site, data, onSaved }: { site: string; data: AppData; onSav
       setError(parsed.error)
       return
     }
-    setBusy(true)
     try {
-      onSaved(await setAppDataLimit(site, parsed.bytes))
+      onSaved(await saveLimit.mutateAsync(parsed.bytes))
       toast.success('The limit of the stored data was changed.')
     } catch (err) {
       setError(errorMessage(err))
-    } finally {
-      setBusy(false)
     }
   }
 
@@ -203,6 +201,7 @@ type BackupsState =
 
 function DataBackups({ site, onRestored }: { site: string; onRestored: () => Promise<void> }) {
   const [state, setState] = useState<BackupsState>({ kind: 'idle' })
+  const restore = useMutation({ mutationFn: (b: AppDataBackup) => restoreAppData(site, b) })
 
   async function look() {
     setState({ kind: 'loading' })
@@ -213,7 +212,7 @@ function DataBackups({ site, onRestored }: { site: string; onRestored: () => Pro
     }
   }
 
-  async function restore(b: AppDataBackup) {
+  async function restoreFrom(b: AppDataBackup) {
     const when = formatDateTime(b.backup_time)
     const yes = await confirm({
       title: 'Replace the stored data?',
@@ -223,7 +222,7 @@ function DataBackups({ site, onRestored }: { site: string; onRestored: () => Pro
     })
     if (!yes) return
     try {
-      await restoreAppData(site, b)
+      await restore.mutateAsync(b)
       toast.success(`The data from the backup of ${when} is back.`)
     } catch (err) {
       toast.error(errorMessage(err))
@@ -268,7 +267,7 @@ function DataBackups({ site, onRestored }: { site: string; onRestored: () => Pro
                     </span>
                   </div>
                   <div className="version-actions">
-                    <Button pendingAnnouncement="Restoring the data" onClick={() => restore(b)}>
+                    <Button pendingAnnouncement="Restoring the data" onClick={() => restoreFrom(b)}>
                       Restore<span className="visually-hidden"> (backup of {formatDateTime(b.backup_time)})</span>
                     </Button>
                   </div>
