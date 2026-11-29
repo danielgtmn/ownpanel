@@ -1,6 +1,7 @@
-import { ApiError, encodeSegment, fallbackMessage, request } from '../../shared/api/index.ts'
+import { ApiError, encodeSegment, fallbackMessage, isNotFound, request } from '../../shared/api/index.ts'
 import type {
   AppPassword,
+  BookingChange,
   ApplyResult,
   ImportCheck,
   ImportChoices,
@@ -72,8 +73,12 @@ export const setMailDomainMayUseAI = async (domain: string, allowed: boolean) =>
 function withMailboxLists(mailbox: Mailbox): Mailbox {
   return {
     ...mailbox,
-    kind: mailbox.kind === 'shared' ? 'shared' : 'personal',
+    kind: mailbox.kind === 'shared' || mailbox.kind === 'resource' ? mailbox.kind : 'personal',
     keep_sent_copy: mailbox.keep_sent_copy ?? false,
+    booking:
+      mailbox.kind === 'resource' && mailbox.booking
+        ? { ...mailbox.booking, bookers: mailbox.booking.bookers ?? [] }
+        : null,
     shared_with: (mailbox.shared_with ?? []).map((entry) => ({ ...entry, rights: entry.rights ?? [] })),
     access_to: (mailbox.access_to ?? []).map((entry) => ({ ...entry, rights: entry.rights ?? [] })),
   }
@@ -100,6 +105,19 @@ export const setMailboxKind = async (id: string, kind: MailboxKind, password = '
       body: kind === 'personal' ? { kind, password } : { kind },
     }),
   )
+// The booking rules of a room or equipment.
+export const setResourceBooking = async (id: string, change: BookingChange) =>
+  withMailboxLists(await request<Mailbox>(`${mailboxIdPath(id)}/booking`, { method: 'PUT', body: change }))
+// The kinds of mailbox the mail server offers; an older panel answers 404: personal and shared.
+export const getMailboxKinds = async (): Promise<MailboxKind[]> => {
+  try {
+    const answer = await request<{ kinds: string[] | null }>('/mail/mailbox-kinds')
+    return (answer.kinds ?? []).filter((k): k is MailboxKind => k === 'personal' || k === 'shared' || k === 'resource')
+  } catch (error) {
+    if (isNotFound(error)) return ['personal', 'shared']
+    throw error
+  }
+}
 export const setKeepSentCopy = async (id: string, keep: boolean) =>
   withMailboxLists(
     await request<Mailbox>(`${mailboxIdPath(id)}/keep-sent-copy`, { method: 'PUT', body: { keep_sent_copy: keep } }),

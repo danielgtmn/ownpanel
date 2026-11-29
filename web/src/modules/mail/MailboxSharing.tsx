@@ -237,10 +237,18 @@ export function SharedAccessPanel({ mailbox }: { mailbox: Mailbox }) {
 
   return (
     <div className="mail-apps">
-      <p className="muted mail-apps-empty">
-        People of the organisation use this mailbox with their own sign-in. It shows up in their mail program next to
-        their own mailbox.
-      </p>
+      {mailbox.kind === 'resource' ? (
+        <p className="muted mail-apps-empty">
+          People with read access see its calendar with every booking. Those with write access also accept, decline and
+          cancel bookings there, and get a mail when a booking waits for approval. Everyone of the organisation sees when
+          it is free.
+        </p>
+      ) : (
+        <p className="muted mail-apps-empty">
+          People of the organisation use this mailbox with their own sign-in. It shows up in their mail program next to
+          their own mailbox.
+        </p>
+      )}
       {mailbox.shared_with.length === 0 ? (
         <p className="muted access-empty">Nobody has access yet.</p>
       ) : (
@@ -268,15 +276,21 @@ export function SharedAccessPanel({ mailbox }: { mailbox: Mailbox }) {
           Give a person access<span className="visually-hidden"> to {mailbox.address}</span>
         </Button>
       </div>
-      <Field className="mail-apps-switch">
-        <Switch checked={mailbox.keep_sent_copy} disabled={switching} onCheckedChange={(next) => void setKeep(next === true)}>
-          <SwitchThumb />
-        </Switch>
-        <div className="choice-text">
-          <FieldLabel>Keep a copy of mail sent for this mailbox in its Sent folder</FieldLabel>
-          <FieldDescription>So everyone with access sees what was sent from it, whoever sent it.</FieldDescription>
-        </div>
-      </Field>
+      {mailbox.kind === 'shared' ? (
+        <Field className="mail-apps-switch">
+          <Switch
+            checked={mailbox.keep_sent_copy}
+            disabled={switching}
+            onCheckedChange={(next) => void setKeep(next === true)}
+          >
+            <SwitchThumb />
+          </Switch>
+          <div className="choice-text">
+            <FieldLabel>Keep a copy of mail sent for this mailbox in its Sent folder</FieldLabel>
+            <FieldDescription>So everyone with access sees what was sent from it, whoever sent it.</FieldDescription>
+          </div>
+        </Field>
+      ) : null}
       <GrantDialog
         mailbox={mailbox}
         open={dialog.open}
@@ -323,6 +337,7 @@ export function PersonalAccessPanel({ mailbox }: { mailbox: Mailbox }) {
                 <strong>
                   {access.address}
                   {access.kind === 'shared' ? <StatusBadge tone="neutral">Shared</StatusBadge> : null}
+                  {access.kind === 'resource' ? <StatusBadge tone="neutral">Room or equipment</StatusBadge> : null}
                 </strong>
                 <ul className="record-facts">
                   <li>{rightsText(access.rights)}</li>
