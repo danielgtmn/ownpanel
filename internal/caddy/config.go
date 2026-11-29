@@ -115,13 +115,20 @@ type Certificate struct {
 // Paths of the mail host passed to the mail service's web socket.
 var MailWebServicePaths = []string{"/dav", "/dav/*", "/.well-known/caldav", "/.well-known/carddav", "/account/api/*"}
 
+// MailWebMCPPaths are passed to the web socket too, with a body limit of
+// their own (MailWebMCPMaxBody): the mailbox's endpoint for AI programs.
+// The panel's own /mcp stays on the panel domain.
+var MailWebMCPPaths = []string{"/mcp"}
+
 // Paths of the mail host that never reach anything (the panel's API).
-var MailWebBlockedPaths = []string{"/api", "/api/*", "/mcp", "/mcp/*"}
+var MailWebBlockedPaths = []string{"/api", "/api/*", "/mcp/*"}
 
 // Request size limits on the mail host: uploads of calendar entries and
-// contacts, and the plain page requests of the web app.
+// contacts, requests of AI programs, and the plain page requests of the
+// web app.
 const (
 	MailWebMaxBody    = 16 << 20
+	MailWebMCPMaxBody = 32 << 20
 	MailWebAppMaxBody = 64 << 10
 )
 
@@ -722,6 +729,11 @@ func (o Options) mailWebRoute() (obj, error) {
 			{
 				"match":    []obj{{"path": MailWebServicePaths}},
 				"handle":   []obj{{"handler": "request_body", "max_size": MailWebMaxBody}, service},
+				"terminal": true,
+			},
+			{
+				"match":    []obj{{"path": MailWebMCPPaths}},
+				"handle":   []obj{{"handler": "request_body", "max_size": MailWebMCPMaxBody}, service},
 				"terminal": true,
 			},
 			{

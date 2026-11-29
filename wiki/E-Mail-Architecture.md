@@ -190,7 +190,9 @@ Caddy's certificates are private to Caddy, so the panel obtains one for
   admin socket and ends up in Caddy's saved config (`autosave.json` in its
   0700 home), next to Caddy's own keys. Routes: `/dav*`,
   `/.well-known/caldav`, `/.well-known/carddav`, `/account/api/*` → the
-  mail service's web socket (16 MB request limit); `/api*`, `/mcp*` → 404;
+  mail service's web socket (16 MB request limit); `/mcp` → the web socket
+  too (32 MB, the mailbox's endpoint for AI programs, see
+  Groupware-Architecture G7); `/api*`, `/mcp/*` → 404;
   everything else → the panel, which serves only the web app there (64 KB
   request limit). A `-tags caddy` test covers the routes, the certificate
   and that Caddy never manages the name.

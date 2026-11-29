@@ -24,6 +24,8 @@ type MailDomain struct {
 	OrganisationID      string
 	OrganisationName    string
 	OrganisationOwnerID string
+	// NoMCP: no mailbox of the domain may be used from AI programs.
+	NoMCP bool
 }
 
 // DKIMKey is one DKIM key of a mail domain. PrivateKey is sealed by the
@@ -78,6 +80,8 @@ type Mailbox struct {
 	// BackupExcluded: its mail, calendars and contacts are left out of
 	// every backup.
 	BackupExcluded bool
+	// NoMCP: the mailbox may not be used from AI programs.
+	NoMCP bool
 }
 
 // MailAlias delivers mail for LocalPart@Domain to Targets. LocalPart "*" is
@@ -165,7 +169,7 @@ func mailDomainsOf(ctx context.Context, r repos, rows []mailDomainRow) ([]MailDo
 	out := make([]MailDomain, len(rows))
 	for i, d := range rows {
 		m := MailDomain{Domain: d.ID, OwnerID: d.OwnerID, Owner: names[d.OwnerID], Active: d.Active, ActivatedAt: d.ActivatedAt,
-			CheckedAt: d.CheckedAt, CheckError: d.CheckError, CreatedAt: d.CreatedAt, Mailboxes: mailboxes[d.ID], Aliases: aliases[d.ID]}
+			CheckedAt: d.CheckedAt, CheckError: d.CheckError, CreatedAt: d.CreatedAt, Mailboxes: mailboxes[d.ID], Aliases: aliases[d.ID], NoMCP: d.NoMCP}
 		if o, ok := orgs[deref(d.OrganisationID)]; ok {
 			m.OrganisationID, m.OrganisationName, m.OrganisationOwnerID = o.ID, o.Name, o.OwnerID
 		}
@@ -367,7 +371,7 @@ func mailboxOf(m mailboxRow) Mailbox {
 		DisplayName: m.DisplayName, AppPasswordsOnly: m.AppPasswordsOnly, Revision: m.Revision,
 		AdminPasswordAt: m.AdminPasswordAt, AdminDisplayNameAt: m.AdminDisplayNameAt,
 		AdminAppPasswordsOnlyAt: m.AdminAppPasswordsOnlyAt, Kind: m.Kind, KeepSentCopy: m.KeepSentCopy,
-		AdminGrantsAt: m.AdminGrantsAt, BackupExcluded: m.BackupExcluded}
+		AdminGrantsAt: m.AdminGrantsAt, BackupExcluded: m.BackupExcluded, NoMCP: m.NoMCP}
 }
 
 func findMailbox(ctx context.Context, r repos, where ablage.Cond) (Mailbox, error) {
@@ -514,6 +518,20 @@ func (s *Store) SetMailboxLimits(ctx context.Context, id string, quota int64, pe
 // contacts are left out of every backup.
 func (s *Store) SetMailboxBackupExcluded(ctx context.Context, id string, excluded bool) error {
 	return s.updateMailbox(ctx, id, ablage.Row{"backup_excluded": excluded})
+}
+
+// SetMailboxNoMCP sets whether a mailbox may not be used from AI programs.
+func (s *Store) SetMailboxNoMCP(ctx context.Context, id string, off bool) error {
+	return s.updateMailbox(ctx, id, ablage.Row{"no_mcp": off})
+}
+
+// SetMailDomainNoMCP sets whether no mailbox of a domain may be used from
+// AI programs.
+func (s *Store) SetMailDomainNoMCP(ctx context.Context, domain string, off bool) error {
+	if domain == "" {
+		return errMailDomainNotFound
+	}
+	return missing(s.r.mailDomains.Patch(ctx, domain, ablage.Row{"no_mcp": off}), errMailDomainNotFound)
 }
 
 func (s *Store) updateMailbox(ctx context.Context, id string, set ablage.Row) error {

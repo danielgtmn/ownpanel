@@ -14,6 +14,7 @@ import (
 
 	"github.com/danielgtmn/ownpanel/internal/mail/account"
 	"github.com/danielgtmn/ownpanel/internal/mail/dav"
+	"github.com/danielgtmn/ownpanel/internal/mail/mcpd"
 	"github.com/danielgtmn/ownpanel/internal/mail/server"
 )
 
@@ -49,6 +50,7 @@ func runMail(args []string) error {
 	// they are set right after New.
 	var acct *account.Handler
 	var davH *dav.Handler
+	var mcpH http.Handler
 	srv, err := server.New(server.Options{
 		DataDir:         *dataDir,
 		AdminSocket:     *admin,
@@ -63,6 +65,7 @@ func runMail(args []string) error {
 		AllowPrivateMX:  *allowPrivateMX,
 		AccountHandler:  http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { acct.ServeHTTP(w, r) }),
 		DAVHandler:      http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { davH.ServeHTTP(w, r) }),
+		MCPHandler:      http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { mcpH.ServeHTTP(w, r) }),
 		Logger:          slog.Default(),
 	})
 	if err != nil {
@@ -70,6 +73,7 @@ func runMail(args []string) error {
 	}
 	acct = account.New(account.Options{Backend: srv, Logger: slog.Default()})
 	davH = dav.New(dav.Options{Backend: srv, Logger: slog.Default()})
+	mcpH = mcpd.Handler(mcpd.Options{Backend: srv, Logger: slog.Default(), Version: version})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if webPath != "" {

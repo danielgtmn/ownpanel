@@ -64,6 +64,9 @@ export const setDomainOrganisation = async (domain: string, organisation: string
   withDomainLists(
     await request<MailDomain>(`${domainPath(domain)}/organisation`, { method: 'PUT', body: { organisation } }),
   )
+// The domain's mailboxes may be used from AI programs, or none of them.
+export const setMailDomainMayUseAI = async (domain: string, allowed: boolean) =>
+  withDomainLists(await request<MailDomain>(`${domainPath(domain)}/may-use-ai`, { method: 'PUT', body: { allowed } }))
 
 // Lists may come as null (or, from an older server, not at all); the interface always sees them.
 function withMailboxLists(mailbox: Mailbox): Mailbox {
@@ -111,6 +114,9 @@ export const setMailboxPassword = (id: string, password: string) =>
 // The mailbox's mail, calendars and contacts are left out of every backup, or taken in again.
 export const setMailboxBackupExcluded = async (id: string, excluded: boolean) =>
   withMailboxLists(await request<Mailbox>(`${mailboxIdPath(id)}/backup`, { method: 'PUT', body: { excluded } }))
+// The mailbox may be used from AI programs, or not.
+export const setMailboxMayUseAI = async (id: string, allowed: boolean) =>
+  withMailboxLists(await request<Mailbox>(`${mailboxIdPath(id)}/may-use-ai`, { method: 'PUT', body: { allowed } }))
 
 export const setMailboxLimits = (id: string, change: LimitsChange) => updateMailbox(id, change)
 export const updateMailbox = (id: string, change: MailboxChange) =>

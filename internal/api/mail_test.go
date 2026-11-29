@@ -127,8 +127,8 @@ func newMailEnvWith(t *testing.T, mail panel.MailService) *env {
 }
 
 var (
-	mailDomainKeys = []string{"domain", "owner", "active", "activated_at", "checked_at", "problem", "mailboxes", "aliases", "dkim_selector", "dkim_record", "created_at", "organisation"}
-	mailboxKeys    = []string{"id", "address", "domain", "local_part", "owner", "quota_bytes", "send_per_hour", "send_per_day", "created_at", "usage", "display_name", "app_passwords_only", "kind", "keep_sent_copy", "shared_with", "access_to", "backup_excluded", "backup_exclusion_offered"}
+	mailDomainKeys = []string{"domain", "owner", "active", "activated_at", "checked_at", "problem", "mailboxes", "aliases", "dkim_selector", "dkim_record", "created_at", "organisation", "may_use_ai"}
+	mailboxKeys    = []string{"id", "address", "domain", "local_part", "owner", "quota_bytes", "send_per_hour", "send_per_day", "created_at", "usage", "display_name", "app_passwords_only", "kind", "keep_sent_copy", "shared_with", "access_to", "backup_excluded", "backup_exclusion_offered", "may_use_ai"}
 	aliasKeys      = []string{"id", "address", "domain", "local_part", "catch_all", "targets", "owner", "created_at", "sender_policy", "hide_from_directory"}
 )
 
@@ -204,6 +204,28 @@ func TestMailRoutes(t *testing.T) {
 	}
 	wantStatus(t, e.as("PUT", "/api/mail/mailboxes/"+id+"/backup", `{}`), 400, "excluded")
 	wantStatus(t, e.as("PUT", "/api/mail/mailboxes/x/backup", `{"excluded":true}`), 404, "")
+
+	// May be used from AI programs: per mailbox and per domain.
+	rec = e.as("PUT", "/api/mail/mailboxes/"+id+"/may-use-ai", `{"allowed":false}`)
+	wantStatus(t, rec, 200, "")
+	wantKeys(t, rec.Body.Bytes(), mailboxKeys...)
+	if m := decode[panel.Mailbox](t, rec); m.MayUseAI || m.ID != box.ID {
+		t.Fatalf("may use AI %s", rec.Body)
+	}
+	wantStatus(t, e.as("PUT", "/api/mail/mailboxes/"+id+"/may-use-ai", `{}`), 400, "allowed")
+	wantStatus(t, e.as("PUT", "/api/mail/mailboxes/x/may-use-ai", `{"allowed":true}`), 404, "")
+	rec = e.as("PUT", "/api/mail/domains/example.com/may-use-ai", `{"allowed":false}`)
+	wantStatus(t, rec, 200, "")
+	wantKeys(t, rec.Body.Bytes(), mailDomainKeys...)
+	if d := decode[panel.MailDomain](t, rec); d.MayUseAI || d.Domain != "example.com" {
+		t.Fatalf("domain may use AI %s", rec.Body)
+	}
+	if d := decode[panel.MailDomain](t, e.as("GET", "/api/mail/domains/example.com", "")); d.MayUseAI {
+		t.Fatal("domain switch not kept")
+	}
+	wantStatus(t, e.as("PUT", "/api/mail/domains/example.com/may-use-ai", `{"allowed":true}`), 200, "")
+	wantStatus(t, e.as("PUT", "/api/mail/domains/example.com/may-use-ai", `{}`), 400, "allowed")
+	wantStatus(t, e.as("PUT", "/api/mail/domains/missing.example/may-use-ai", `{"allowed":true}`), 404, "")
 
 	// Aliases.
 	rec = e.as("POST", "/api/mail/domains/example.com/aliases", `{"local_part":"sales","targets":["info@example.com"]}`)

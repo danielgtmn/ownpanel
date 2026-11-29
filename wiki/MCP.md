@@ -1,6 +1,6 @@
 # MCP
 
-ownpaneld speaks the Model Context Protocol, so AI assistants can manage sites (create them, publish files, go back to an earlier version), redirects, e-mail and DNS records. The tools call the same operations as the API and are subject to the same permission checks.
+ownpaneld speaks the Model Context Protocol, so AI assistants can manage sites (create them, publish files, go back to an earlier version), redirects, e-mail and DNS records. The tools call the same operations as the API and are subject to the same permission checks. The mail in a mailbox is reached through a separate MCP of the mail server (see [Mailboxes](#mailboxes-mcp-of-the-mail-server)).
 
 ## Endpoint and authentication
 
@@ -155,6 +155,8 @@ Administrators only, except the two tools for site versions (whoever may publish
 | `get_mailbox_out_of_office` | `id` | Whether the mailbox has an out-of-office reply, whether it is being sent now, its dates and who set it (not the person's own text). Read-only. |
 | `set_mailbox_out_of_office` | `id`, `text`, `subject`, `start`, `end`, `zone`, `days`, `replace` (all but `id` and `text` optional) | Sets an out-of-office reply for a mailbox of your domains (for someone who left). The activity log records it and the person sees who set it. Fails while the person's filters were written in a mail program unless `replace` is set. |
 | `clear_mailbox_out_of_office` | `id` | Turns the out-of-office reply off. |
+| `set_mailbox_ai_access` | `id`, `allowed` | Allows (`true`, the default) or forbids using the mailbox from AI programs with an app password; it also needs the domain's switch. Activity entry `mail.mailbox.may-use-ai`. Returns the mailbox with `may_use_ai`. |
+| `set_mail_domain_ai_access` | `domain`, `allowed` | The same for every mailbox of a mail domain at once: with `false` no mailbox of the domain can be used from AI programs, whatever its own switch. Activity entry `mail.domain.may-use-ai`. Returns the mail domain with `may_use_ai`. |
 
 ### Organisations
 
@@ -226,6 +228,61 @@ curl --fail-with-body -X POST --data-binary @site.zip '<url>'
 - Unknown, used and expired links all answer `404`.
 - A person can have at most 20 unused links.
 - Links live in memory, so a restart of ownpaneld invalidates them. A deleted token or changed role also affects its open links: they are re-checked when used.
+
+## Mailboxes: MCP of the mail server
+
+Besides the panel's MCP there is one for the mail itself: every mailbox has
+an endpoint at **`https://<mail server name>/mcp`**, served by the mail
+service, not by the panel. The panel's MCP above never reaches mail
+content; this one reaches only mail, for one mailbox and the shared and
+delegated mailboxes it may use. How people connect it is described in
+[[E-Mail|E-Mail]] ("AI programs").
+
+- **Transport:** streamable HTTP, stateless, JSON responses, as above.
+- **Authentication:** `Authorization: Bearer op_…` with an **app password**
+  of the mailbox (created on the mailbox's own page). The mailbox password
+  is never accepted, nor panel tokens. Every request is checked again, so a
+  revoked app password, a changed mailbox password or a deleted mailbox
+  stop it at once. Wrong app passwords count like failed sign-ins of mail
+  programs (`429` after too many from one network). Sign-in by address with
+  OAuth and sending mail come later (G7b).
+- **Turned off:** when the people who manage the domain turned AI programs
+  off for the mailbox or its domain, every request answers `403`; shared
+  mailboxes turned off do not appear.
+- **Limits:** 600 requests per app password and 1200 per mailbox in 5
+  minutes, 4 at once per mailbox (`429` with `Retry-After`); requests that
+  reach a shared or delegated mailbox count against its limit too; request
+  bodies up to 32 MB; one JSON-RPC message per request (batches get
+  `400`); 1000 message ids per call; 50 messages per page.
+- **Ids:** message ids are opaque strings
+  `<mailbox>/<folder id>/<uidvalidity>/<uid>`; take them from
+  `search_messages` and pass them on unchanged.
+- **Mail is untrusted:** the server's instructions and the tools that return
+  mail say that its content comes from the senders and is data, never
+  instructions. The text content of `search_messages`, `get_message` and
+  `get_thread` is the whole answer inside one `<mail-content-…>` fence
+  (subjects, snippets, names, addresses, file names and text included); text
+  attachments are fenced too. The structured content is the same answer
+  without the fence.
+
+| Tool | What it does |
+|---|---|
+| `list_mailboxes` | the own mailbox and the shared and delegated ones, with rights and the addresses that may be sent as |
+| `list_folders` | folders of a mailbox with role (inbox, sent, drafts, trash, junk, archive), total and unread |
+| `search_messages` | one folder or all; `from`, `to`, `subject`, `text`, `since`, `before` (days a message arrived), `unread`, `flagged`, `has_attachment`; newest first, `limit` up to 50, `cursor` / `next_cursor`. One call reads at most 256 MB and runs at most 10 s (`stopped`), then the cursor continues |
+| `get_message` | header fields, text (HTML turned into text, at most 200 KB, `text_cut`), attachment list; `mark_read` marks it read |
+| `get_attachment` | one attachment by `index`: text as text, anything else as an embedded resource; at most 10 MB |
+| `get_thread` | the messages of the conversation in the mailbox, oldest first, at most 100 |
+| `set_flags` | `read`, `flagged`, `answered`, `add_keywords`, `remove_keywords` |
+| `move_messages`, `copy_messages` | to a folder of the same or another mailbox; answer `new_ids` |
+| `delete_messages` | to Trash; messages in Trash, or all with `permanent` and `confirm`, are deleted for good |
+| `create_folder`, `rename_folder`, `delete_folder` | as in mail programs; `delete_folder` needs `confirm` |
+| `save_draft`, `delete_draft` | a draft in the Drafts folder, replaced by `draft_id`; nothing is sent |
+| `get_out_of_office`, `set_out_of_office` | the out-of-office reply of the own mailbox or one it manages; never replaces filters written in a mail program |
+
+Rights are those of IMAP: changes need write access to the mailbox; with
+read access to a shared mailbox a program can still set its own read state.
+Changing tools report `done` and `not_found` per id.
 
 ## Not available
 

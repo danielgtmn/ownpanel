@@ -38,7 +38,11 @@ export type Me = {
   access: MailboxAccess[]
   // Only on the answer to a password change: the password was changed, but not all that came with it.
   warning?: string
+  // How AI programs set up by hand reach the mailbox, and whether the people who manage it allow it.
+  ai_programs: AIPrograms
 }
+
+export type AIPrograms = { allowed: boolean; url: string }
 
 // Rights are "read", "write", "manage", "send-as", "send-on-behalf" (src/shared/sharing).
 export type Delegate = { address: string; display_name: string; rights: string[] }

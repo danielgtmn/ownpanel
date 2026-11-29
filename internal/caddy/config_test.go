@@ -275,8 +275,10 @@ func TestBuildMailWeb(t *testing.T) {
 	for _, want := range []string{
 		`"dial":"unix//run/ownpanel-mail-web/web.sock"`,
 		`"path":["/dav","/dav/*","/.well-known/caldav","/.well-known/carddav","/account/api/*"]`,
-		`"path":["/api","/api/*","/mcp","/mcp/*"]`,
+		`"path":["/api","/api/*","/mcp/*"]`,
 		`"max_size":16777216`,
+		`{"handle":[{"handler":"request_body","max_size":33554432},{"handler":"reverse_proxy"`,
+		`"match":[{"path":["/mcp"]}]`,
 		`"load_pem":[{"certificate":`,
 		`"tags":["ownpanel-mail-host"]`,
 		`"automatic_https":{"skip_certificates":["mail.example.com"]}`,

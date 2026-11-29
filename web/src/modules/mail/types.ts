@@ -14,6 +14,9 @@ export type MailDomain = {
   created_at: string
   // The group of domains whose mailboxes may share with each other; null: the domain stands alone.
   organisation: MailDomainOrganisation | null
+  // The domain's mailboxes may be used from AI programs; false turns it off for all of them.
+  // Older panels don't send it (allowed).
+  may_use_ai?: boolean
 }
 
 export type MailDomainOrganisation = {
@@ -71,6 +74,9 @@ export type Mailbox = {
   // The switch that leaves it out of backups applies: the person may manage it and a backup
   // target backs up mail, or it is left out already. Older panels don't send it.
   backup_exclusion_offered?: boolean
+  // The mailbox may be used from AI programs (only while its domain allows it too). Older panels
+  // don't send it (allowed).
+  may_use_ai?: boolean
 }
 
 export type MailboxKind = 'personal' | 'shared'

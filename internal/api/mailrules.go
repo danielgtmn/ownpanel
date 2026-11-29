@@ -13,6 +13,8 @@ func (s *Server) mailRulesRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/mail/mailboxes/{id}/out-of-office", s.setMailboxOutOfOffice)
 	mux.HandleFunc("PUT /api/mail/mailboxes/{id}/forwarding", s.setMailboxForwarding)
 	mux.HandleFunc("PUT /api/mail/mailboxes/{id}/may-forward", s.setMailboxMayForward)
+	mux.HandleFunc("PUT /api/mail/mailboxes/{id}/may-use-ai", s.setMailboxMayUseAI)
+	mux.HandleFunc("PUT /api/mail/domains/{domain}/may-use-ai", s.setMailDomainMayUseAI)
 }
 
 func (s *Server) getMailboxRules(w http.ResponseWriter, r *http.Request) {
@@ -73,4 +75,41 @@ func (s *Server) setMailboxMayForward(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// mayUseAIBody reads {"allowed": bool}; a missing value is refused rather
+// than taken as "off".
+func mayUseAIBody(w http.ResponseWriter, r *http.Request) (bool, bool) {
+	var body struct {
+		Allowed *bool `json:"allowed"`
+	}
+	if !decodeJSON(w, r, &body, `{"allowed": false}`) {
+		return false, false
+	}
+	if body.Allowed == nil {
+		writeError(w, http.StatusBadRequest, `say whether AI programs may be used: {"allowed": false}`)
+		return false, false
+	}
+	return *body.Allowed, true
+}
+
+// setMailboxMayUseAI allows or forbids using a mailbox from AI programs.
+func (s *Server) setMailboxMayUseAI(w http.ResponseWriter, r *http.Request) {
+	allowed, ok := mayUseAIBody(w, r)
+	if !ok {
+		return
+	}
+	v, err := s.Panel.SetMailboxMayUseAI(r.Context(), actorOf(r), r.PathValue("id"), allowed)
+	answer(w, http.StatusOK, v, err)
+}
+
+// setMailDomainMayUseAI allows or forbids using the mailboxes of a domain
+// from AI programs.
+func (s *Server) setMailDomainMayUseAI(w http.ResponseWriter, r *http.Request) {
+	allowed, ok := mayUseAIBody(w, r)
+	if !ok {
+		return
+	}
+	v, err := s.Panel.SetMailDomainMayUseAI(r.Context(), actorOf(r), r.PathValue("domain"), allowed)
+	answer(w, http.StatusOK, v, err)
 }
