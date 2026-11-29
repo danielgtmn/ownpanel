@@ -21,6 +21,7 @@ const me: Me = {
     { id: 'abcdefghijklmnop', name: 'Phone', created_at: '2026-11-20T10:00:00Z', last_used_at: null, last_used_network: '' },
   ],
   app_passwords_only: false,
+  free_busy_shown: true,
   app_passwords_available: true,
   uses_known_days: 30,
   client: { server: 'mail.example.com', imap_port: 993, smtp_port: 465, smtp_starttls_port: 587, user_name_is_address: true },

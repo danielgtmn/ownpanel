@@ -1,5 +1,7 @@
 import { confirm } from '@ui-sdk/react/alert-dialog'
 import { Button } from '@ui-sdk/react/button'
+import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
+import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
 import { toast } from '@ui-sdk/react/toast'
 import { useRef, useState } from 'react'
 import { useMutation, useQuery, wentThrough } from '../shared/query/index.ts'
@@ -14,9 +16,11 @@ import {
   loadSharePeople,
   removeReceivedCollection,
   setCollectionShares,
+  setFreeBusyShown,
   type ClientSettings,
   type Collection,
   type Collections,
+  type Me,
   type ReceivedCollection,
 } from './api.ts'
 import { CollectionShareDialog, type ShareInput } from './CollectionShareDialog.tsx'
@@ -24,16 +28,21 @@ import { ACCESS_LABEL, receivedFromText, sharedWithText, whatText } from './coll
 import { collectionsKey, receivedCollectionsKey, sharePeopleKey } from './queries.ts'
 import { calendarRows, entriesText, importedText, importFileError } from './rules.ts'
 
-// Calendars and address books: the settings for calendar and contacts programs, the upload and download of
-// each calendar and address book, who each one is shared with, and those others shared with the person.
+// Calendars and address books: the settings for calendar and contacts programs, whether others in the
+// organisation see when the person is busy, the upload and download of each calendar and address book, who each
+// one is shared with, and those others shared with the person.
 export function CalendarsSection({
   client,
   address,
   appPasswordsOnly,
+  freeBusyShown,
+  onChange,
 }: {
   client: ClientSettings
   address: string
   appPasswordsOnly: boolean
+  freeBusyShown: boolean
+  onChange: (me: Me) => void
 }) {
   const collections = useQuery({ queryKey: collectionsKey, queryFn: loadCollections })
   const received = useQuery({ queryKey: receivedCollectionsKey, queryFn: loadReceivedCollections })
@@ -55,6 +64,11 @@ export function CalendarsSection({
   const saveShares = useMutation({
     mutationFn: ({ collection, shares }: { collection: Collection; shares: ShareInput[] }) =>
       setCollectionShares(collection, shares),
+  })
+  // A switch: its failure is a toast (a session that ended leads back to signing in).
+  const busyTimes = useMutation({
+    mutationFn: setFreeBusyShown,
+    meta: { errorToast: (err) => (isSessionEnded(err) ? null : accountErrorMessage(err)) },
   })
   const removeReceived = useMutation({
     mutationFn: (item: ReceivedCollection) => removeReceivedCollection(item.id),
@@ -96,6 +110,17 @@ export function CalendarsSection({
       shares.length === 0
         ? `${collection.display_name} is no longer shared.`
         : `Who sees ${collection.display_name} was saved.`,
+    )
+  }
+
+  async function showBusy(next: boolean) {
+    const saving = busyTimes.mutateAsync(next)
+    if (!(await wentThrough(saving))) return
+    onChange(await saving)
+    toast.success(
+      next
+        ? 'Others in your organisation can see when you’re busy again.'
+        : 'Others in your organisation no longer see when you’re busy.',
     )
   }
 
@@ -141,6 +166,22 @@ export function CalendarsSection({
         On an iPhone, iPad or Mac, the setup for Apple devices above adds calendars and contacts as well. Most other
         programs only need your e-mail address and password and find the rest by themselves.
       </p>
+      <Field className="account-choice">
+        <Switch
+          checked={freeBusyShown}
+          disabled={busyTimes.isPending}
+          onCheckedChange={(next) => void showBusy(next === true)}
+        >
+          <SwitchThumb />
+        </Switch>
+        <div className="choice-text">
+          <FieldLabel>Others in my organisation can see when I’m busy</FieldLabel>
+          <FieldDescription>
+            When they invite you, their calendar program shows the times you’re busy, never what you’re doing. Turn it
+            off to keep even the times to yourself.
+          </FieldDescription>
+        </div>
+      </Field>
       <input
         ref={fileInput}
         type="file"
