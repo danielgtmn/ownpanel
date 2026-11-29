@@ -35,8 +35,11 @@ export type AppDataBackups = {
 
 const dataPath = (site: string) => `/sites/${encodeURIComponent(site)}/app/data`
 
-export function getAppData(site: string): Promise<AppData> {
-  return request<AppData>(dataPath(site))
+/** The query key of an app's data. */
+export const appDataKey = (site: string) => ['sites', site, 'app', 'data'] as const
+
+export function getAppData(site: string, signal?: AbortSignal): Promise<AppData> {
+  return request<AppData>(dataPath(site), { signal })
 }
 
 export function setAppDataLimit(site: string, bytes: number): Promise<AppData> {

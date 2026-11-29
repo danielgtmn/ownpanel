@@ -3,14 +3,16 @@ import { Button } from '@ui-sdk/react/button'
 import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
 import { Input } from '@ui-sdk/react/input'
 import { toast } from '@ui-sdk/react/toast'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
-import { LoadingState, Section } from '../../shared/ui/index.ts'
+import { useQuery, useQueryClient } from '../../shared/query/index.ts'
+import { ErrorState, LoadingState, Section } from '../../shared/ui/index.ts'
 import { usedPercent } from './app.ts'
 import {
   dataUsedText,
   formatDataSize,
+  appDataKey,
   getAppData,
   getAppDataBackups,
   parseLimitMB,
@@ -30,41 +32,30 @@ type Props = {
  * (administrators), and getting it back from a backup.
  */
 export function AppDataSection({ site }: Props) {
-  const [data, setData] = useState<AppData | null>(null)
-  const [error, setError] = useState<string | null>(null)
-
-  async function load() {
-    try {
-      setData(await getAppData(site))
-      setError(null)
-    } catch (err) {
-      setError(errorMessage(err))
-    }
-  }
-
-  useEffect(() => {
-    let current = true
-    getAppData(site)
-      .then((d) => current && setData(d))
-      .catch((err) => current && setError(errorMessage(err)))
-    return () => {
-      current = false
-    }
-  }, [site])
+  const queryClient = useQueryClient()
+  const query = useQuery({
+    queryKey: appDataKey(site),
+    queryFn: ({ signal }) => getAppData(site, signal),
+  })
 
   return (
     <Section
       title="Stored data"
       description="Files the app saves stay when a new version goes live and when the app or the server restarts. They are deleted with the site."
     >
-      {error && !data ? (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
-      ) : !data ? (
+      {query.isError && !query.data ? (
+        <ErrorState title="Couldn't load the stored data" message={errorMessage(query.error)} onRetry={() => query.refetch()} />
+      ) : !query.data ? (
         <LoadingState label="Loading the stored data…" />
       ) : (
-        <AppDataBody site={site} data={data} onSaved={setData} onRestored={load} />
+        <AppDataBody
+          site={site}
+          data={query.data}
+          onSaved={(d) => queryClient.setQueryData(appDataKey(site), d)}
+          onRestored={async () => {
+            await query.refetch()
+          }}
+        />
       )}
     </Section>
   )
