@@ -112,8 +112,12 @@ type Certificate struct {
 	KeyPEM  string
 }
 
-// Paths of the mail host passed to the mail service's web socket.
-var MailWebServicePaths = []string{"/dav", "/dav/*", "/.well-known/caldav", "/.well-known/carddav", "/account/api/*"}
+// Paths of the mail host passed to the mail service's web socket: the
+// self-service API, calendars and contacts, and connecting AI programs by
+// address (the authorization server of /mcp and its discovery documents).
+var MailWebServicePaths = []string{"/dav", "/dav/*", "/.well-known/caldav", "/.well-known/carddav", "/account/api/*",
+	"/oauth/*", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/*",
+	"/.well-known/oauth-authorization-server"}
 
 // MailWebMCPPaths are passed to the web socket too, with a body limit of
 // their own (MailWebMCPMaxBody): the mailbox's endpoint for AI programs.
