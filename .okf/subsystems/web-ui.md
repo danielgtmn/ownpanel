@@ -59,8 +59,8 @@ outdated, so what is on screen loads again; code that needs the fresh data
 before going on awaits `refetch()`. Queries with
 `meta: { refreshAfterChanges: false }` are left out (the backups stored at a
 target, slow to list). Polling uses `refetchInterval`. Changes go through `useMutation` with
-`mutateAsync` in the existing handlers; mutations that return or send a secret
-use `gcTime: 0` so it doesn't stay in the mutation cache, and signing out
+`mutateAsync` in the existing handlers; finished mutations aren't kept
+(`gcTime: 0` by default), since their variables and answers can hold secrets, and signing out
 passes `changesNoData` so nothing loads again just before the session ends. Keys are arrays that
 start with the area (`['sites', name, 'runs']`); one key always goes with the
 same loader, shared keys live next to the loader in `shared/`.[^web-query] [^web-client]

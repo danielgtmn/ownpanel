@@ -92,10 +92,10 @@ Changes go through `useMutation` in the component: call
 `await mutation.mutateAsync(variables)` in the handler and keep the usual
 try/catch, toasts and returned promise (buttons and dialogs show the busy
 state from it). One mutation per action, with the row's id in the variables
-for lists; no `onSuccess` invalidation (the refresh above covers it). A
-change that returns or sends a secret (new token, app password, recovery
-key, two-factor codes, passwords) gets `gcTime: 0` and the secret is shown
-from component state, never from `mutation.data`. A request that alters no
+for lists; no `onSuccess` invalidation (the refresh above covers it). Finished
+changes aren't kept (`gcTime: 0` is the default for mutations, since their
+variables and answers can hold passwords, codes or new secrets); show a
+secret a change returns from component state, never from `mutation.data`. A request that alters no
 data on the pages (signing out) passes `changesNoData: true` to `request()`.
 Failures are not retried: show `ErrorState` with
 `onRetry={() => query.refetch()}`. The account area's `request()` doesn't

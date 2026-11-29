@@ -13,7 +13,9 @@ export function createQueryClient(): QueryClient {
         retry: false,
         refetchOnWindowFocus: false,
       },
-      mutations: { retry: false },
+      // A finished change isn't kept: its variables and answer can hold passwords, codes or new
+      // secrets, and nothing reads old changes back.
+      mutations: { retry: false, gcTime: 0 },
     },
   })
 }
