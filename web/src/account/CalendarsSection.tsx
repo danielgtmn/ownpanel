@@ -1,7 +1,7 @@
 import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
 import { useRef, useState } from 'react'
-import { useMutation, useQuery } from '../shared/query/index.ts'
+import { useMutation, useQuery, wentThrough } from '../shared/query/index.ts'
 import { copyText, Section } from '../shared/ui/index.ts'
 import {
   accountErrorMessage,
@@ -38,6 +38,8 @@ export function CalendarsSection({
     mutationFn: ({ collection, file }: { collection: Collection; file: File }) => importFile(collection, file),
     // The variables hold the file: not kept once it is sent.
     gcTime: 0,
+    // A session that ended leads back to signing in; nothing to say then.
+    meta: { errorToast: (err) => (isSessionEnded(err) ? null : accountErrorMessage(err)) },
   })
 
   const rows = calendarRows(client, address, appPasswordsOnly)
@@ -61,12 +63,8 @@ export function CalendarsSection({
       return
     }
     setBusy(collection.kind + '/' + collection.name)
-    try {
-      const result = await addFile.mutateAsync({ collection, file })
-      toast.success(`${collection.display_name}: ${importedText(result, collection.kind)}`)
-    } catch (err) {
-      if (!isSessionEnded(err)) toast.error(accountErrorMessage(err))
-    }
+    const adding = addFile.mutateAsync({ collection, file })
+    if (await wentThrough(adding)) toast.success(`${collection.display_name}: ${importedText(await adding, collection.kind)}`)
     setBusy(null)
     // The account's requests don't refresh the page's data by themselves.
     await collections.refetch()

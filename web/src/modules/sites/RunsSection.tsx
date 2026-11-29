@@ -353,15 +353,13 @@ function BuildControls({
   onStarted: (run: Run) => Promise<void>
 }) {
   const [editing, setEditing] = useState(false)
-  const buildSite = useMutation({ mutationFn: () => startBuild(site) })
+  const buildSite = useMutation({ mutationFn: () => startBuild(site), meta: { errorToast: true } })
   async function buildNow() {
-    try {
-      const run = await buildSite.mutateAsync()
-      toast.success(`Building ${site} from commit ${run.short_commit}.`)
-      await onStarted(run)
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
+    // A failure shows its own toast (meta.errorToast): undefined then.
+    const run = await buildSite.mutateAsync().catch(() => undefined)
+    if (!run) return
+    toast.success(`Building ${site} from commit ${run.short_commit}.`)
+    await onStarted(run)
   }
   if (app) {
     return (
@@ -418,7 +416,7 @@ export function RunsSection({ site, app = false }: { site: string; app?: boolean
     refetchOnWindowFocus: true,
   })
   const settings = useQuery({ queryKey: ['sites', site, 'build-settings'], queryFn: () => getBuildSettings(site) })
-  const cancelBuild = useMutation({ mutationFn: (run: string) => cancelRun(site, run) })
+  const cancelBuild = useMutation({ mutationFn: (run: string) => cancelRun(site, run), meta: { errorToast: true } })
   const query = useSearchParams()
   const [openId, setOpenId] = useState<string | null>(null)
   // A link to a run (from GitHub) opens it once.
@@ -433,12 +431,8 @@ export function RunsSection({ site, app = false }: { site: string; app?: boolean
   }, [fromQuery])
 
   async function cancel(run: Run) {
-    try {
-      const next = await cancelBuild.mutateAsync(run.id)
-      toast.success(next.status === 'cancelled' ? `The build of ${run.short_commit} is cancelled.` : 'Stopping the build…')
-    } catch (error) {
-      toast.error(errorMessage(error))
-    }
+    const next = await cancelBuild.mutateAsync(run.id).catch(() => undefined)
+    if (next) toast.success(next.status === 'cancelled' ? `The build of ${run.short_commit} is cancelled.` : 'Stopping the build…')
     await runs.refetch()
   }
 

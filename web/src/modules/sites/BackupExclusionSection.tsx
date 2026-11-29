@@ -16,7 +16,10 @@ import type { Site } from './types.ts'
 export function BackupExclusionSection({ site, onChanged }: { site: Site; onChanged: () => Promise<void> }) {
   const [busy, setBusy] = useState(false)
   const excluded = site.backup_excluded === true
-  const saveExcluded = useMutation({ mutationFn: (next: boolean) => setSiteBackupExcluded(site.name, next) })
+  const saveExcluded = useMutation({
+    mutationFn: (next: boolean) => setSiteBackupExcluded(site.name, next),
+    meta: { errorToast: true },
+  })
 
   async function change(next: boolean) {
     setBusy(true)

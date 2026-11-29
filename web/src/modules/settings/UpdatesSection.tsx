@@ -8,7 +8,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useEffect, useState } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDate, formatDateTime } from '../../shared/format/index.ts'
-import { useMutation, useQuery, useQueryClient } from '../../shared/query/index.ts'
+import { useMutation, useQuery, useQueryClient, wentThrough } from '../../shared/query/index.ts'
 import { startPolling } from '../../shared/settings/index.ts'
 import { ExternalIcon, FormDialog, LoadingState, Section, StatusBadge } from '../../shared/ui/index.ts'
 import {
@@ -282,8 +282,10 @@ function Loaded({ info }: { info: UpdateInfo }) {
   const setInfo = (next: UpdateInfo) => queryClient.setQueryData(updatesKey, next)
   const [watching, setWatching] = useState(() => isBusy(info.status))
   const [unreachable, setUnreachable] = useState(false)
-  const checkUpdates = useMutation({ mutationFn: checkForUpdates })
-  const startUpdate = useMutation({ mutationFn: requestUpdate })
+  // The check button shows a failure; the check before an install keeps what is known instead.
+  const checkUpdates = useMutation({ mutationFn: checkForUpdates, meta: { errorToast: true } })
+  const checkBeforeInstall = useMutation({ mutationFn: checkForUpdates })
+  const startUpdate = useMutation({ mutationFn: requestUpdate, meta: { errorToast: true } })
   const now = useNow()
   // Also when an update turns up that was started elsewhere (the answer loads again in the background).
   const polling = watching || isBusy(info.status)
@@ -315,32 +317,27 @@ function Loaded({ info }: { info: UpdateInfo }) {
   }, [polling, queryClient])
 
   async function install(channel: Channel) {
-    const current = await latestBeforeInstall(info, () => checkUpdates.mutateAsync())
+    const current = await latestBeforeInstall(info, () => checkBeforeInstall.mutateAsync())
     setInfo(current)
     const release = current.available[channel]
     const yes = await confirm({ ...updateQuestion(current, channel), cancelLabel: 'Cancel' })
     if (!yes) return
-    try {
-      const next = await startUpdate.mutateAsync({ channel, allow_downgrade: release?.older === true })
-      setInfo(next)
-      setWatching(true)
-    } catch (caught) {
-      toast.error(errorMessage(caught))
-    }
+    const starting = startUpdate.mutateAsync({ channel, allow_downgrade: release?.older === true })
+    if (!(await wentThrough(starting))) return
+    setInfo(await starting)
+    setWatching(true)
   }
 
   async function check() {
-    try {
-      const next = await checkUpdates.mutateAsync()
-      setInfo(next)
-      const result = checkResult(next)
-      if (result.kind === 'failed') toast.error("Couldn't check for new versions right now. Try again in a few minutes.")
-      else if (result.kind === 'current') toast.success('ownpanel is up to date')
-      else if (!next.update_available) toast.info(`${result.version} is available`)
-      // Otherwise the "Update to …" button shows up.
-    } catch (caught) {
-      toast.error(errorMessage(caught))
-    }
+    const checking = checkUpdates.mutateAsync()
+    if (!(await wentThrough(checking))) return
+    const next = await checking
+    setInfo(next)
+    const result = checkResult(next)
+    if (result.kind === 'failed') toast.error("Couldn't check for new versions right now. Try again in a few minutes.")
+    else if (result.kind === 'current') toast.success('ownpanel is up to date')
+    else if (!next.update_available) toast.info(`${result.version} is available`)
+    // Otherwise the "Update to …" button shows up.
   }
 
   const busy = polling
