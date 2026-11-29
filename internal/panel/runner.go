@@ -184,6 +184,12 @@ func (s *Service) buildQueuedRun(ctx context.Context, run store.Run, ar *activeR
 	s.setCommitStatus(bg, run, github.StatusPending, pending)
 
 	b, ok, err := s.siteBuildSettings(ctx, run.Site)
+	isApp := false
+	if st, serr := s.store.Site(ctx, run.Site); serr == nil && st.Kind == store.SiteKindApp {
+		// An app is built from its Dockerfile or a preset: it needs no
+		// settings (its build variables, if any, are used).
+		isApp, ok = true, true
+	}
 	if err == nil && !ok {
 		err = errorf(Conflict, "%s", runNoSettings)
 	}
@@ -201,7 +207,9 @@ func (s *Service) buildQueuedRun(ctx context.Context, run store.Run, ar *activeR
 		}
 		// The build runs from the root of the repository; the output folder
 		// is inside the site's folder (#146).
-		req.Settings.Output, err = s.outputInFolder(ctx, run.Site, req.Settings.Output)
+		if !isApp {
+			req.Settings.Output, err = s.outputInFolder(ctx, run.Site, req.Settings.Output)
+		}
 		if err == nil {
 			_, err = s.buildCommit(ctx, System, ref, req)
 		}

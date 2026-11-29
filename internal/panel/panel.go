@@ -222,6 +222,8 @@ type Service struct {
 	appKeyMu sync.Mutex
 	appKey   string
 
+	appSites appSites
+
 	builds          BuildService
 	buildsStateFile string
 	apps            AppService
@@ -374,7 +376,11 @@ type Site struct {
 	Name     string   `json:"name"`
 	Domains  []string `json:"domains"`
 	Owner    string   `json:"owner"`
-	Current  string   `json:"current_release"`
+	// Kind is "static" (files) or "app" (a program that keeps running).
+	Kind string `json:"kind"`
+	// App are the settings of an app site (nil for static sites).
+	App      *AppSettings `json:"app,omitempty"`
+	Current  string       `json:"current_release"`
 	Releases []string `json:"releases"`
 	// Versions are the kept releases, newest first, with their state.
 	Versions []Version `json:"versions"`
@@ -409,6 +415,9 @@ type Version struct {
 	// RestoredFrom is the id of the version in a backup this one was
 	// restored from ("" if it was not restored).
 	RestoredFrom string `json:"restored_from,omitempty"`
+	// App is the state of a version of an app site (nil for static
+	// sites).
+	App *AppVersionState `json:"app,omitempty"`
 }
 
 func (s *Service) view(site store.Site) Site {
@@ -416,12 +425,20 @@ func (s *Service) view(site store.Site) Site {
 		Name:             site.Name,
 		Domains:          site.Domains,
 		Owner:            site.Owner,
+		Kind:             siteKind(site),
 		Current:          s.deploys.Current(site.Name),
 		Releases:         s.deploys.Releases(site.Name),
 		Versions:         s.versionsView(site.Name),
 		PreviewAddresses: s.previewsServed(),
 		BackupExcluded:   site.BackupExcluded,
 	}
+}
+
+func siteKind(site store.Site) string {
+	if site.Kind == store.SiteKindApp {
+		return "app"
+	}
+	return "static"
 }
 
 // visibleSite returns a site the actor may see. Sites it may not see answer
@@ -467,6 +484,7 @@ func (s *Service) Sites(ctx context.Context, a Actor) ([]Site, error) {
 		views[i] = &out[i]
 	}
 	s.offerSiteExclusion(ctx, a, views...)
+	s.withApp(ctx, views...)
 	return out, nil
 }
 
@@ -481,10 +499,11 @@ func (s *Service) Site(ctx context.Context, a Actor, name string) (Site, error) 
 	// backups of one that no longer backs up sites can still hold
 	// versions); the switch only one that backs up sites now.
 	c := s.backupCover(ctx)
-	if ok, _ := backupVersionsOpen(a, site); ok && !a.ReadOnly {
+	if ok, _ := backupVersionsOpen(a, site); ok && !a.ReadOnly && site.Kind != store.SiteKindApp {
 		v.Backups = c.Any
 	}
 	v.BackupExclusionOffered = needWrite(a) == nil && (c.Sites || v.BackupExcluded)
+	s.withApp(ctx, &v)
 	return v, nil
 }
 
@@ -493,6 +512,12 @@ func (s *Service) Site(ctx context.Context, a Actor, name string) (Site, error) 
 // together with a NotSynced error.
 func (s *Service) SaveSite(ctx context.Context, a Actor, name string, domains []string) (view Site, _ error) {
 	defer s.offerSiteExclusion(ctx, a, &view)
+	return s.saveSite(ctx, a, name, domains, nil)
+}
+
+// saveSite is SaveSite; with app it creates a site that runs as an app
+// (CreateAppSite), and never changes an existing one.
+func (s *Service) saveSite(ctx context.Context, a Actor, name string, domains []string, app *AppSettings) (Site, error) {
 	if err := needAuth(a); err != nil {
 		return Site{}, err
 	}
@@ -517,7 +542,7 @@ func (s *Service) SaveSite(ctx context.Context, a Actor, name string, domains []
 	action := "site.domains"
 	switch {
 	case err == nil:
-		if !a.canSee(existing) {
+		if !a.canSee(existing) || app != nil {
 			// Creating would fail anyway; say so without revealing more.
 			return Site{}, errorf(Conflict, "the site name %q is already taken", name)
 		}
@@ -545,24 +570,33 @@ func (s *Service) SaveSite(ctx context.Context, a Actor, name string, domains []
 			return Site{}, storeError(err)
 		}
 		action = "site.create"
-		site, err = s.createSite(ctx, name, clean, a.UserID)
+		if app != nil {
+			action = "site.create-app"
+		}
+		site, err = s.createSite(ctx, name, clean, a.UserID, app)
 	}
 	if err != nil {
 		return Site{}, s.domainError(ctx, a, err)
 	}
 	s.record(ctx, a, action, name, strings.Join(site.Domains, ", "))
-	return s.view(site), s.syncSaved(ctx)
+	v := s.view(site)
+	s.withApp(ctx, &v)
+	return v, s.syncSaved(ctx)
 }
 
 // createSite stores a new site. Files left behind by an earlier site of
 // the same name (a removal that failed) are removed first, so they never
 // become the new site's releases. syncMu keeps removeOrphanSites from
 // deciding about the name meanwhile.
-func (s *Service) createSite(ctx context.Context, name string, domains []string, owner string) (store.Site, error) {
+func (s *Service) createSite(ctx context.Context, name string, domains []string, owner string, app *AppSettings) (store.Site, error) {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
 	if err := s.deploys.Remove(name); err != nil {
 		return store.Site{}, newError(Internal, err)
+	}
+	if app != nil {
+		return s.store.CreateAppSite(ctx, name, domains, owner, store.SiteApp{HealthPath: app.HealthPath,
+			HealthTimeoutSeconds: app.HealthTimeoutSeconds, Preset: app.Preset})
 	}
 	return s.store.CreateSite(ctx, name, domains, owner)
 }
@@ -614,7 +648,39 @@ func (s *Service) DeleteSite(ctx context.Context, a Actor, name string) error {
 	if err := s.deploys.Remove(name); err != nil {
 		return newError(Internal, err)
 	}
+	if site.Kind == store.SiteKindApp {
+		s.removeAppOf(ctx, name)
+	}
 	return nil
+}
+
+// removeAppOf removes every version of a deleted site's app from the app
+// service, with their images (reconcileApps catches what fails here).
+func (s *Service) removeAppOf(ctx context.Context, site string) {
+	r := s.appRunner()
+	if r == nil {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	unlock := s.appLock(site)
+	defer unlock()
+	list, err := r.List(ctx)
+	if err == nil {
+		for _, in := range list {
+			if in.App == site {
+				_ = r.Remove(ctx, site, in.Version)
+			}
+		}
+	}
+	if imgs, err := r.Images(ctx); err == nil {
+		for _, img := range imgs {
+			for _, k := range img.Kept {
+				if app, ver, ok := strings.Cut(k, "/"); ok && app == site {
+					_ = r.Remove(ctx, site, ver)
+				}
+			}
+		}
+	}
 }
 
 // Publish unpacks an archive as a new release and makes it live.
@@ -656,6 +722,9 @@ func (s *Service) publishVersion(ctx context.Context, a Actor, name string, arch
 	}
 	if err := needWrite(a); err != nil {
 		return Publication{}, err
+	}
+	if site.Kind == store.SiteKindApp {
+		return Publication{}, errorf(Conflict, "this site runs as an app: its versions are built from its source, not uploaded as files")
 	}
 	first := s.deploys.Current(site.Name) == ""
 	add, action := s.deploys.Deploy, actionLive
@@ -701,6 +770,14 @@ func (s *Service) MakeLive(ctx context.Context, a Actor, name, release string) (
 	if err := needWrite(a); err != nil {
 		return Site{}, err
 	}
+	if site.Kind == store.SiteKindApp {
+		if err := s.makeAppLive(ctx, a, site, release); err != nil {
+			return Site{}, err
+		}
+		v := s.view(site)
+		s.withApp(ctx, &v)
+		return v, nil
+	}
 	first := s.deploys.Current(site.Name) == ""
 	id, err := s.deploys.Rollback(site.Name, release)
 	if err != nil {
@@ -738,15 +815,31 @@ func (s *Service) sync(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var appNames []string
+	for _, site := range all {
+		if site.Kind == store.SiteKindApp {
+			appNames = append(appNames, site.Name)
+		}
+	}
+	appRows, err := s.store.AppVersions(ctx, appNames...)
+	if err != nil {
+		return err
+	}
 	var sites []caddy.Site
 	for _, site := range all {
-		sites = append(sites, caddy.Site{
-			Name:     site.Name,
-			Domains:  site.Domains,
-			Root:     s.deploys.Root(site.Name),
-			Live:     s.deploys.Current(site.Name) != "",
-			Previews: s.caddyPreviews(site.Name),
-		})
+		cs := caddy.Site{
+			Name:    site.Name,
+			Domains: site.Domains,
+			Root:    s.deploys.Root(site.Name),
+			Live:    s.deploys.Current(site.Name) != "",
+			App:     s.caddyApp(site, appRows[site.Name]),
+		}
+		if cs.App != nil {
+			cs.Previews = s.caddyAppPreviews(site.Name, appRows[site.Name])
+		} else {
+			cs.Previews = s.caddyPreviews(site.Name)
+		}
+		sites = append(sites, cs)
 	}
 	redirects, err := s.caddyRedirects(ctx)
 	if err != nil {
@@ -817,6 +910,7 @@ func (s *Service) syncSaved(ctx context.Context) error {
 // retries often and quietly; only then does it warn.
 func (s *Service) Run(ctx context.Context, interval time.Duration) {
 	go s.runMail(ctx, interval)
+	go s.runApps(ctx)
 	go s.cleanUpAuth(ctx)
 	healthy := true
 	starting := true

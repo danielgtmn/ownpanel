@@ -149,6 +149,16 @@ type Site struct {
 	Live    bool   // false until the first deployment exists
 	// Previews are the site's releases served below Options.PreviewDomain.
 	Previews []Preview
+	// App, when set, makes the site an app (#143): its domains are passed
+	// to the live version instead of serving Root (see App).
+	App *App
+}
+
+// App is how the domains of a site that runs as an app reach it.
+type App struct {
+	// Upstream is the address of the live version ("127.0.0.1:port", see
+	// AppUpstream), "" when it does not run: then a plain page says so.
+	Upstream string
 }
 
 // Preview is one release served on <Label>.<PreviewDomain>. Only a request
@@ -160,7 +170,26 @@ type Preview struct {
 	Label string // lowercase DNS label
 	Root  string // absolute path of the release directory
 	Key   string // lowercase letters and digits, at least 20
+	// App, when set, is a version of an app instead of files: every
+	// request first asks the panel (AppPreviewPath), which records it and
+	// starts the version when it does not run; only when the panel
+	// answers 2xx is the request passed to Upstream.
+	App *PreviewApp
 }
+
+// PreviewApp is the app part of a Preview.
+type PreviewApp struct {
+	// Upstream is where the version runs ("" while it does not).
+	Upstream string
+}
+
+// AppPreviewPath is the panel's address Caddy asks before it passes a
+// request to the preview of an app; the label follows. The request carries
+// the preview's key in AppPreviewKeyHeader, set by Caddy.
+const (
+	AppPreviewPath      = "/api/previews/app/"
+	AppPreviewKeyHeader = "X-Ownpanel-Preview-Key"
+)
 
 // PreviewQuery is the query parameter of a preview link that carries its
 // key. A request with it is redirected to the same path without a query,
@@ -295,13 +324,28 @@ func Build(opts Options, sites []Site, redirects ...Redirect) (obj, error) {
 			})
 		}
 		var handlers []obj
-		if s.Live {
+		switch {
+		case s.App != nil && s.Live:
+			if s.App.Upstream == "" {
+				handlers = []obj{{
+					"handler":     "static_response",
+					"status_code": 502,
+					"headers":     obj{"Retry-After": []string{"10"}, "Cache-Control": []string{"no-store"}},
+					"body":        "This site is not running right now.\n",
+				}}
+				break
+			}
+			if !ValidAppUpstream(s.App.Upstream) {
+				return nil, fmt.Errorf("the address %q of the app of site %s is not an app's address", s.App.Upstream, s.Name)
+			}
+			handlers = appHandlers(s.App.Upstream)
+		case s.Live && s.App == nil:
 			handlers = []obj{
 				{"handler": "vars", "root": s.Root},
 				{"handler": "encode", "encodings": obj{"zstd": obj{}, "gzip": obj{}}},
 				{"handler": "file_server"},
 			}
-		} else {
+		default:
 			handlers = []obj{{
 				"handler":     "static_response",
 				"status_code": 503,
@@ -478,8 +522,12 @@ func buildPreviews(opts Options, sites []Site) (obj, error) {
 				return nil, fmt.Errorf("preview label %q of site %s is not a DNS label", p.Label, s.Name)
 			case !previewKeyRE.MatchString(p.Key):
 				return nil, fmt.Errorf("preview key of site %s is not valid", s.Name)
-			case !filepath.IsAbs(p.Root):
+			case p.App == nil && !filepath.IsAbs(p.Root):
 				return nil, fmt.Errorf("preview root %q of site %s is not absolute", p.Root, s.Name)
+			case p.App != nil && p.App.Upstream != "" && !ValidAppUpstream(p.App.Upstream):
+				return nil, fmt.Errorf("the address %q of a preview of site %s is not an app's address", p.App.Upstream, s.Name)
+			case p.App != nil && opts.PanelUpstream == "":
+				return nil, fmt.Errorf("previews of apps need the panel's address")
 			case seen[p.Label]:
 				return nil, fmt.Errorf("preview label %q is used twice", p.Label)
 			}
@@ -504,12 +552,8 @@ func buildPreviews(opts Options, sites []Site) (obj, error) {
 						"terminal": true,
 					},
 					{
-						"match": []obj{{"header": obj{"Cookie": []string{"*" + name + "=" + p.Key + "*"}}}},
-						"handle": []obj{
-							{"handler": "vars", "root": p.Root},
-							{"handler": "encode", "encodings": obj{"zstd": obj{}, "gzip": obj{}}},
-							{"handler": "file_server"},
-						},
+						"match":    []obj{{"header": obj{"Cookie": []string{"*" + name + "=" + p.Key + "*"}}}},
+						"handle":   previewHandlers(opts, p),
 						"terminal": true,
 					},
 					{"handle": []obj{{"handler": "static_response", "status_code": 403, "body": "Open this preview with its link from the panel.\n"}}},
@@ -531,6 +575,99 @@ func buildPreviews(opts Options, sites []Site) (obj, error) {
 		},
 		"terminal": true,
 	}, nil
+}
+
+// previewHandlers serve a preview whose key was shown.
+func previewHandlers(opts Options, p Preview) []obj {
+	if p.App == nil {
+		return []obj{
+			{"handler": "vars", "root": p.Root},
+			{"handler": "encode", "encodings": obj{"zstd": obj{}, "gzip": obj{}}},
+			{"handler": "file_server"},
+		}
+	}
+	// Ask the panel first, like a forward-auth: the request goes to the
+	// panel as a GET without its body, with the preview's key set here
+	// (never the client's). A 2xx answer lets the request go on to the
+	// next handler; any other answer is what the client gets.
+	gate := proxyTo(opts.PanelUpstream)
+	gate["rewrite"] = obj{"method": "GET", "uri": AppPreviewPath + p.Label}
+	gate["headers"] = obj{"request": obj{
+		"set":    obj{AppPreviewKeyHeader: []string{p.Key}, "Content-Length": []string{"0"}},
+		"delete": []string{"Cookie", "Authorization"},
+	}}
+	gate["transport"].(obj)["response_header_timeout"] = "30s"
+	gate["handle_response"] = []obj{{
+		"match":  obj{"status_code": []int{2}},
+		"routes": []obj{{"handle": []obj{{"handler": "vars"}}}},
+	}}
+	if p.App.Upstream == "" {
+		// The panel said it runs, but this config does not know where
+		// yet: the next one will.
+		return []obj{gate, {
+			"handler": "static_response", "status_code": 503,
+			"headers": obj{"Retry-After": []string{"3"}, "Cache-Control": []string{"no-store"}},
+			"body":    "This preview is starting. Reload the page in a moment.\n",
+		}}
+	}
+	return append([]obj{gate}, appHandlers(p.App.Upstream)...)
+}
+
+// Limits of requests to apps.
+const (
+	// AppMaxBody is the largest request body passed to an app.
+	AppMaxBody = 100 << 20
+	// AppResponseHeaderTimeout bounds how long an app may take to start
+	// answering, counted once the request was passed on.
+	AppResponseHeaderTimeout = "5m"
+	// AppStreamCloseDelay is how long WebSockets and other upgraded
+	// connections to an app stay open after a new config was loaded
+	// (every change in the panel loads one); the version they reach is
+	// stopped by then anyway when it was replaced.
+	AppStreamCloseDelay = "1h"
+)
+
+// appClientHeaders are headers about the client or earlier proxies that a
+// client could send to make an app believe something about it: they are
+// removed before a request reaches an app. X-Forwarded-For, -Proto and
+// -Host are set by the proxy itself (Caddy keeps a client's only from
+// trusted proxies, and there are none); X-Real-Ip is replaced.
+var appClientHeaders = []string{
+	"Forwarded", "X-Forwarded-Port", "X-Forwarded-Server", "X-Forwarded-Prefix",
+	"X-Forwarded-Ssl", "X-Forwarded-Scheme", "X-Url-Scheme", "X-Client-Ip", "X-Cluster-Client-Ip",
+	"True-Client-Ip", "Cf-Connecting-Ip", "Fastly-Client-Ip", "X-Original-Forwarded-For",
+	AppPreviewKeyHeader,
+}
+
+// appHandlers pass a request to an app listening on upstream.
+func appHandlers(upstream string) []obj {
+	p := proxyTo(upstream)
+	t := p["transport"].(obj)
+	t["response_header_timeout"] = AppResponseHeaderTimeout
+	p["stream_close_delay"] = AppStreamCloseDelay
+	p["headers"] = obj{"request": obj{
+		"delete": appClientHeaders,
+		"set":    obj{"X-Real-Ip": []string{"{http.request.remote.host}"}},
+	}}
+	return []obj{
+		{"handler": "request_body", "max_size": AppMaxBody},
+		p,
+	}
+}
+
+// AppFirstPort is the lowest port an app may be reached on.
+const (
+	AppFirstPort = 1024
+)
+
+// ValidAppUpstream tells whether s is an address an app may be reached
+// on: 127.0.0.1 and a port, nothing else.
+func ValidAppUpstream(s string) bool {
+	ap, err := netip.ParseAddrPort(s)
+	if err != nil || ap.Addr() != netip.AddrFrom4([4]byte{127, 0, 0, 1}) {
+		return false
+	}
+	return int(ap.Port()) >= AppFirstPort && ap.String() == s
 }
 
 // mailWebRoute is the route of the mail host's site, or nil when there is

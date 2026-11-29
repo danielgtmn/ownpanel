@@ -194,6 +194,74 @@ func (m *Manager) AddRestored(ctx context.Context, site string, tarStream io.Rea
 	return m.add(ctx, site, tarStream, addOptions{restoredFrom: from})
 }
 
+// AppMarker is the only file of a release of a site that runs as an app
+// (#143): its image is held by the app service, not here.
+const AppMarker = "ownpanel-app-version"
+
+// NewReleaseID hands out the id of a release that is added later
+// (AddApp): it sorts after every release of the site so far and is never
+// handed out twice.
+func (m *Manager) NewReleaseID(site string) (string, error) {
+	return m.nextReleaseID(site)
+}
+
+// AddApp adds a release of an app site under id (from NewReleaseID) that
+// holds nothing but AppMarker. Like Add it is pending (and tagged, with a
+// tag); it is made live with Rollback.
+func (m *Manager) AddApp(site, id, tag string) error {
+	if !ValidReleaseID(id) {
+		return fmt.Errorf("%q is not a valid release id", id)
+	}
+	if tag != "" && !ValidTag(tag) {
+		return fmt.Errorf("%q is not a valid tag", tag)
+	}
+	relDir := m.releasesDir(site)
+	if err := os.MkdirAll(relDir, 0o755); err != nil {
+		return err
+	}
+	if m.HasRelease(site, id) {
+		return fmt.Errorf("release %s exists already", id)
+	}
+	tmp := filepath.Join(relDir, ".tmp-"+id)
+	_ = os.RemoveAll(tmp)
+	if err := os.Mkdir(tmp, 0o755); err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	if err := os.WriteFile(filepath.Join(tmp, AppMarker), []byte("the image of this version is kept by the app service\n"), 0o644); err != nil {
+		return err
+	}
+	if err := m.markPending(site, id); err != nil {
+		return err
+	}
+	if tag != "" {
+		if err := m.markTag(site, id, tag); err != nil {
+			_ = os.Remove(filepath.Join(m.pendingDir(site), id))
+			return err
+		}
+	}
+	if err := os.Rename(tmp, filepath.Join(relDir, id)); err != nil {
+		_ = os.Remove(filepath.Join(m.pendingDir(site), id))
+		_ = os.Remove(filepath.Join(m.tagsDir(site), id))
+		return err
+	}
+	m.prune(site)
+	return nil
+}
+
+// RemoveRelease removes one release that is not live.
+func (m *Manager) RemoveRelease(site, id string) error {
+	if !m.HasRelease(site, id) {
+		return nil
+	}
+	if id == m.Current(site) {
+		return fmt.Errorf("release %s is live", id)
+	}
+	err := os.RemoveAll(m.ReleaseDir(site, id))
+	m.removeStaleMarkers(site)
+	return err
+}
+
 var releaseIDRe = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,99}$`)
 
 // ValidReleaseID reports whether id can be the id of a release: letters,
@@ -430,6 +498,15 @@ func (m *Manager) previous(site string, releases []string) string {
 		}
 	}
 	return ""
+}
+
+// Previous is the release Rollback goes back to without an id, "" if
+// there is none.
+func (m *Manager) Previous(site string) string {
+	if m.Current(site) == "" {
+		return ""
+	}
+	return m.previous(site, m.Releases(site))
 }
 
 // Rollback activates the given release, or the one before the current release

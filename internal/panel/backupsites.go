@@ -107,6 +107,9 @@ func (s *Service) needSiteRestore(ctx context.Context, a Actor, name string) (st
 	if err := needWrite(a); err != nil {
 		return store.Site{}, err
 	}
+	if site.Kind == store.SiteKindApp {
+		return store.Site{}, errorf(Conflict, "versions of an app are not kept in backups; build the version again instead")
+	}
 	return site, nil
 }
 

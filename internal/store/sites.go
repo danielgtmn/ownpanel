@@ -22,7 +22,13 @@ type Site struct {
 	CreatedAt time.Time
 	// BackupExcluded: the site's files are left out of every backup.
 	BackupExcluded bool
+	// Kind is "" for a site of files and SiteKindApp for one that runs as
+	// an app (#143).
+	Kind string
 }
+
+// SiteKindApp is the Kind of a site that runs as an app.
+const SiteKindApp = "app"
 
 var errSiteNotFound = notFoundf("site not found")
 
@@ -59,7 +65,7 @@ func querySites(ctx context.Context, r repos, where ablage.Cond) ([]Site, error)
 	names := make([]string, len(rows))
 	owners := make([]string, 0, len(rows))
 	for i, row := range rows {
-		out[i] = Site{Name: row.ID, Domains: []string{}, OwnerID: deref(row.OwnerID), CreatedAt: row.CreatedAt, BackupExcluded: row.BackupExcluded}
+		out[i] = Site{Name: row.ID, Domains: []string{}, OwnerID: deref(row.OwnerID), CreatedAt: row.CreatedAt, BackupExcluded: row.BackupExcluded, Kind: row.Kind}
 		index[row.ID] = i
 		names[i] = row.ID
 		owners = append(owners, out[i].OwnerID)
@@ -88,6 +94,16 @@ func querySites(ctx context.Context, r repos, where ablage.Cond) ([]Site, error)
 // CreateSite adds a site owned by ownerID ("" for nobody). Domains are
 // normalized and must not belong to another site.
 func (s *Store) CreateSite(ctx context.Context, name string, domains []string, ownerID string) (Site, error) {
+	return s.createSite(ctx, name, domains, ownerID, nil)
+}
+
+// CreateAppSite adds a site that runs as an app (#143), with its settings,
+// like CreateSite.
+func (s *Store) CreateAppSite(ctx context.Context, name string, domains []string, ownerID string, app SiteApp) (Site, error) {
+	return s.createSite(ctx, name, domains, ownerID, &app)
+}
+
+func (s *Store) createSite(ctx context.Context, name string, domains []string, ownerID string, app *SiteApp) (Site, error) {
 	if err := ValidateName(name); err != nil {
 		return Site{}, err
 	}
@@ -97,7 +113,11 @@ func (s *Store) CreateSite(ctx context.Context, name string, domains []string, o
 	}
 	var site Site
 	err = s.tx(ctx, func(r repos) error {
-		if err := r.sites.Create(ctx, &siteRow{ID: name, OwnerID: optional(ownerID), CreatedAt: s.now()}); err != nil {
+		row := &siteRow{ID: name, OwnerID: optional(ownerID), CreatedAt: s.now()}
+		if app != nil {
+			row.Kind = SiteKindApp
+		}
+		if err := r.sites.Create(ctx, row); err != nil {
 			if errors.Is(err, ablage.ErrReference) {
 				return errUserNotFound
 			}
@@ -105,6 +125,12 @@ func (s *Store) CreateSite(ctx context.Context, name string, domains []string, o
 		}
 		if err := replaceDomains(ctx, r, name, clean); err != nil {
 			return err
+		}
+		if app != nil {
+			if err := r.siteApps.Create(ctx, &siteAppRow{SiteName: name, HealthPath: app.HealthPath,
+				HealthTimeoutSeconds: app.HealthTimeoutSeconds, Preset: app.Preset, UpdatedAt: s.now()}); err != nil {
+				return err
+			}
 		}
 		site, err = siteIn(ctx, r, name)
 		return err

@@ -58,6 +58,38 @@ type siteRow struct {
 	// BackupExcluded: the site's files are left out of every backup
 	// (#179).
 	BackupExcluded bool
+	// Kind is "" for a site of files, SiteKindApp for an app (#143). Set
+	// when the site is created, never changed.
+	Kind string
+}
+
+// siteAppRow holds the settings of a site that runs as an app (#143). #144
+// adds what the running app needs.
+type siteAppRow struct {
+	ID                   string
+	SiteName             string `db:",ref=sites,cascade,unique"`
+	HealthPath           string
+	HealthTimeoutSeconds int
+	Preset               string
+	UpdatedAt            time.Time
+}
+
+// appVersionRow is a version of an app site (#143): the release of
+// internal/deploy with the same id holds no files, this row what the app
+// service needs. The id is "<site>/<version>".
+type appVersionRow struct {
+	ID        string
+	SiteName  string `db:",ref=sites,cascade,index"`
+	Version   string
+	Image     string
+	Port      int
+	Recipe    string
+	Upstream  string
+	State     string
+	Message   string
+	ImageGone bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // siteDomainRow: the id is the domain.
@@ -554,6 +586,8 @@ type repos struct {
 	backupTgts   *ablage.Repository[backupTargetRow]
 	backupRuns   *ablage.Repository[backupRunRow]
 	backupKeys   *ablage.Repository[backupKeyRow]
+	siteApps     *ablage.Repository[siteAppRow]
+	appVersions  *ablage.Repository[appVersionRow]
 	format       *ablage.Repository[formatRow]
 }
 
@@ -630,6 +664,10 @@ func newRepos(st ablage.Store) (repos, error) {
 	add(err)
 	r.backupKeys, err = ablage.NewRepository[backupKeyRow](st, "backup_keys")
 	add(err)
+	r.siteApps, err = ablage.NewRepository[siteAppRow](st, "site_apps")
+	add(err)
+	r.appVersions, err = ablage.NewRepository[appVersionRow](st, "app_versions")
+	add(err)
 	r.format, err = ablage.NewRepository[formatRow](st, "store_format")
 	add(err)
 	return r, errors.Join(errs...)
@@ -670,6 +708,8 @@ func (r repos) with(tx ablage.Store) repos {
 		backupTgts:   r.backupTgts.With(tx),
 		backupRuns:   r.backupRuns.With(tx),
 		backupKeys:   r.backupKeys.With(tx),
+		siteApps:     r.siteApps.With(tx),
+		appVersions:  r.appVersions.With(tx),
 		format:       r.format.With(tx),
 	}
 }

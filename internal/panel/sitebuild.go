@@ -15,6 +15,7 @@ import (
 	"github.com/danielgtmn/ownpanel/internal/apps"
 	"github.com/danielgtmn/ownpanel/internal/build"
 	"github.com/danielgtmn/ownpanel/internal/deploy"
+	"github.com/danielgtmn/ownpanel/internal/store"
 )
 
 // Building a site (#113): the source tree goes to the build service, the
@@ -304,11 +305,25 @@ func (s *Service) BuildSite(ctx context.Context, a Actor, req BuildRequest) (Bui
 	if req.Live && req.Tag != "" {
 		return BuildResult{}, errorf(Invalid, "a live version cannot be the preview of a pull request")
 	}
+	if site.Kind == store.SiteKindApp && req.App == nil {
+		if req.Untrusted {
+			return BuildResult{}, errorf(Invalid, "apps are not built from untrusted sources such as pull requests from forks")
+		}
+		set, err := s.store.SiteApp(ctx, site.Name)
+		if err != nil {
+			return BuildResult{}, storeError(err)
+		}
+		ver, err := s.deploys.NewReleaseID(site.Name)
+		if err != nil {
+			return BuildResult{}, newError(Internal, err)
+		}
+		req.App = &AppBuild{Version: ver, Preset: set.Preset, record: true}
+	}
 	if req.App != nil {
 		if req.Untrusted {
-			// Until previews of apps exist (#143), an image built from
-			// a source nobody of the site vouches for is not made.
-			return BuildResult{}, errorf(Invalid, "an app cannot be built from an untrusted source yet")
+			// An image built from a source nobody of the site vouches
+			// for is never made: it would run with the site's address.
+			return BuildResult{}, errorf(Invalid, "apps are not built from untrusted sources such as pull requests from forks")
 		}
 		if !apps.ValidVersion(req.App.Version) {
 			return BuildResult{}, errorf(Invalid, "the version of the app is not valid")

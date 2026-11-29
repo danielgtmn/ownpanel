@@ -62,7 +62,16 @@ func (w *Worker) Handler() http.Handler {
 		reply(rw, in, err)
 	})
 	mux.HandleFunc("DELETE "+one, func(rw http.ResponseWriter, r *http.Request) {
-		if err := w.RemoveVersion(r.Context(), r.PathValue("app"), r.PathValue("version")); err != nil {
+		remove := w.RemoveVersion
+		switch r.URL.Query().Get("keep") {
+		case "":
+		case "image":
+			remove = w.ForgetVersion
+		default:
+			writeError(rw, errorf(statusBadRequest, "keep may only be image"))
+			return
+		}
+		if err := remove(r.Context(), r.PathValue("app"), r.PathValue("version")); err != nil {
 			writeError(rw, err)
 			return
 		}
