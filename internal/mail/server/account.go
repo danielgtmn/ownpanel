@@ -233,7 +233,7 @@ func checkChange(rt *runtime, cur *config.Mailbox, ch config.AccountChange) (kin
 	if ch.Grants != nil {
 		n++
 		kind = config.EventGrantsChanged
-		if cur.Shared() || config.CheckGrants(*cur, *ch.Grants) != nil {
+		if cur.NoSignIn() || config.CheckGrants(*cur, *ch.Grants) != nil {
 			return "", "", ErrInvalidChange
 		}
 		cfg := rt.dir.Config()

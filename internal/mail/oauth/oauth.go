@@ -357,7 +357,7 @@ func (s *Server) Prune(ctx context.Context) {
 // storage, a personal mailbox, the same password as at consent.
 func bound(dir *directory.Directory, g storage.MCPGrant) (*config.Mailbox, bool) {
 	m, ok := dir.MailboxByStorageID(g.StorageID)
-	if !ok || m.Shared() || m.PasswordHash == "" || Fingerprint(m.PasswordHash) != g.Credential {
+	if !ok || m.NoSignIn() || m.PasswordHash == "" || Fingerprint(m.PasswordHash) != g.Credential {
 		return nil, false
 	}
 	return m, true

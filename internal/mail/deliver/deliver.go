@@ -481,7 +481,7 @@ func (d *Deliverer) store(ctx context.Context, m *Message, box *config.Mailbox, 
 			return err
 		}
 		flags := validFlags(s.flags)
-		if box.Shared() {
+		if box.NoSignIn() {
 			flags = slices.DeleteFunc(flags, func(f string) bool { return f == storage.FlagSeen })
 		}
 		rp := "Return-Path: <" + sanitize(m.EnvelopeFrom) + ">\r\n"

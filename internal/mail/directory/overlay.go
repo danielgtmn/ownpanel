@@ -130,7 +130,7 @@ func (o *Overlay) PruneFor(m config.Mailbox) {
 
 // MergeInto applies the overlay to m (the mailbox as pushed).
 func (o *Overlay) MergeInto(m *config.Mailbox) {
-	if m.Shared() {
+	if m.NoSignIn() {
 		// A shared mailbox has no password: what it changed while it was
 		// personal no longer applies (its sessions ended with the
 		// conversion).
@@ -150,7 +150,7 @@ func (o *Overlay) MergeInto(m *config.Mailbox) {
 	}
 	// Only a personal mailbox delegates itself; the grants of a shared one
 	// are the panel's.
-	if o.Grants != nil && !m.Shared() {
+	if o.Grants != nil && !m.NoSignIn() {
 		m.Grants = slices.Clone(o.Grants.Value)
 	}
 	if len(o.Added) == 0 && len(o.Revoked) == 0 {

@@ -112,7 +112,7 @@ func (s *session) sharedTarget(dir *directory.Directory, m *config.Mailbox, rest
 	{
 		t := target{sid: m.StorageID, shared: true, addr: addr, rights: r, keepSent: m.KeepSentCopy,
 			name: sharedRoot + "/" + addr}
-		if m.Shared() {
+		if m.NoSignIn() {
 			t.reader = own
 		}
 		if !hasRest {
@@ -277,7 +277,7 @@ func stillFits(dir *directory.Directory, sid, reader, own string) bool {
 	if !ok || !dir.Rights(sid, own).Has(config.Read) {
 		return false
 	}
-	return m.Shared() == (reader != "")
+	return m.NoSignIn() == (reader != "")
 }
 
 // sharedFolders lists the folders of the mailboxes the session may read,
@@ -295,7 +295,7 @@ func (s *session) sharedFolders(dir *directory.Directory) (map[string]listEntry,
 		}
 		base := target{sid: a.Mailbox.StorageID, shared: true, addr: a.Mailbox.Address, rights: a.Rights,
 			keepSent: a.Mailbox.KeepSentCopy}
-		if a.Mailbox.Shared() {
+		if a.Mailbox.NoSignIn() {
 			base.reader = s.id()
 		}
 		root := sharedRoot + "/" + a.Mailbox.Address

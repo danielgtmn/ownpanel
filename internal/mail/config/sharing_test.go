@@ -34,6 +34,18 @@ func sharingConfig() *Config {
 	}
 }
 
+func TestNoSignIn(t *testing.T) {
+	for _, c := range []struct {
+		kind string
+		want bool
+	}{{"", false}, {KindPersonal, false}, {KindShared, true}} {
+		m := Mailbox{Kind: c.kind}
+		if got := m.NoSignIn(); got != c.want {
+			t.Errorf("kind %q: NoSignIn() = %v, want %v", c.kind, got, c.want)
+		}
+	}
+}
+
 func TestParseRights(t *testing.T) {
 	r, err := ParseRights([]string{RightWrite})
 	if err != nil || !r.Has(Read|Write) || r.Has(SendAs) {
