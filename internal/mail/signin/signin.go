@@ -192,7 +192,7 @@ func (c *Checker) Check(dir *directory.Directory, ip netip.Addr, address, passwo
 	ipk := pk.ip
 
 	m, ok := dir.Mailbox(address)
-	if ok && m.Shared() {
+	if ok && m.NoSignIn() {
 		// Nobody signs in to a shared mailbox: it answers like an unknown
 		// address.
 		m, ok = nil, false
@@ -263,7 +263,7 @@ func (c *Checker) CheckMain(dir *directory.Directory, ip netip.Addr, address, pa
 		return Grant{}, err
 	}
 	m, ok := dir.Mailbox(address)
-	if ok && m.Shared() {
+	if ok && m.NoSignIn() {
 		m, ok = nil, false
 	}
 	if ok && password != "" && len(password) <= MaxPasswordBytes && !config.LooksLikeAppPassword(password) {
@@ -373,7 +373,7 @@ func (c *Checker) checkApp(dir *directory.Directory, ip netip.Addr, now time.Tim
 // account change) and end themselves when it is false.
 func Valid(dir *directory.Directory, g Grant) bool {
 	cur, ok := dir.Mailbox(g.Address)
-	if !ok || cur.StorageID != g.StorageID || cur.Shared() {
+	if !ok || cur.StorageID != g.StorageID || cur.NoSignIn() {
 		return false
 	}
 	if g.AppPassword == "" {

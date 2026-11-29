@@ -163,7 +163,7 @@ func teamOwner(dir *directory.Directory, user *config.Mailbox, owner string) (*c
 		return nil, PrivNone
 	}
 	m, ok := dir.MailboxByStorageID(owner)
-	if !ok || !m.Shared() {
+	if !ok || !m.NoSignIn() {
 		return nil, PrivNone
 	}
 	privs := grantPrivileges(dir.Rights(owner, user.StorageID))

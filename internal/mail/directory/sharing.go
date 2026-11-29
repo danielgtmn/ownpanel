@@ -81,7 +81,7 @@ func (d *Directory) Ignored() []string { return d.ignored }
 // to it), else what a grant gives, else nothing.
 func (d *Directory) Rights(owner, grantee string) config.Rights {
 	if owner == grantee {
-		if m, ok := d.byStorage[owner]; ok && !m.Shared() {
+		if m, ok := d.byStorage[owner]; ok && !m.NoSignIn() {
 			return config.AllRights
 		}
 		return 0
@@ -213,7 +213,7 @@ func (d *Directory) MayShareCollection(owner, receiver string) bool {
 	}
 	o, ok := d.byStorage[owner]
 	r, ok2 := d.byStorage[receiver]
-	if !ok || !ok2 || o.Shared() || r.Shared() {
+	if !ok || !ok2 || o.NoSignIn() || r.NoSignIn() {
 		return false
 	}
 	oo, ok := d.OrganisationOf(owner)

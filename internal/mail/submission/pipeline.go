@@ -114,7 +114,7 @@ var ErrMessageTooLarge = &smtp.SMTPError{Code: 552, EnhancedCode: smtp.EnhancedC
 func (p *Pipeline) Send(ctx context.Context, me config.Mailbox, env Envelope, msg io.Reader, via Via) error {
 	dir := p.o.Directory()
 	cur, ok := dir.MailboxByStorageID(me.StorageID)
-	if !ok || cur.Shared() {
+	if !ok || cur.NoSignIn() {
 		return errSignInGone
 	}
 	tx := p.begin(dir, cur)
