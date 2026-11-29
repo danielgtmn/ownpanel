@@ -79,7 +79,11 @@ func ValidPreset(p string) bool {
 var ImageIDRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // DockerfileError is a Dockerfile the build service refuses to build.
-type DockerfileError struct{ Msg string }
+type DockerfileError struct {
+	Msg string
+	// Missing: a folder the build looks in is not in the tree.
+	Missing bool
+}
 
 func (e *DockerfileError) Error() string { return e.Msg }
 

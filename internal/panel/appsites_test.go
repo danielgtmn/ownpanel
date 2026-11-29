@@ -276,12 +276,21 @@ func TestCreateAppSite(t *testing.T) {
 	if _, err := svc.SetSiteAppSettings(ctx, bob, "blog", AppSettingsInput{}); KindOf(err) != NotFound {
 		t.Errorf("static: %v", err)
 	}
-	got, err := svc.SetSiteAppSettings(ctx, bob, "shop", AppSettingsInput{HealthPath: "/health", HealthTimeoutSeconds: 30, Preset: "astro", Dockerfile: "./apps/web/Dockerfile"})
+	got, err := svc.SetSiteAppSettings(ctx, bob, "shop", AppSettingsInput{HealthPath: "/health", HealthTimeoutSeconds: 30, Preset: "astro", Dockerfile: ptr("./apps/web/Dockerfile")})
 	if err != nil || got.App.HealthPath != "/health" || got.App.Preset != "astro" || got.App.Dockerfile != "apps/web/Dockerfile" {
 		t.Fatalf("settings: %+v %v", got.App, err)
 	}
-	if _, err := svc.SetSiteAppSettings(ctx, bob, "shop", AppSettingsInput{Dockerfile: "/etc/Dockerfile"}); KindOf(err) != Invalid {
+	if _, err := svc.SetSiteAppSettings(ctx, bob, "shop", AppSettingsInput{Dockerfile: ptr("/etc/Dockerfile")}); KindOf(err) != Invalid {
 		t.Errorf("bad Dockerfile: %v", err)
+	}
+	// Left out, the chosen Dockerfile stays; empty looks for one again.
+	got, err = svc.SetSiteAppSettings(ctx, bob, "shop", AppSettingsInput{HealthPath: "/ready"})
+	if err != nil || got.App.Dockerfile != "apps/web/Dockerfile" || got.App.HealthPath != "/ready" {
+		t.Fatalf("kept: %+v %v", got.App, err)
+	}
+	got, err = svc.SetSiteAppSettings(ctx, bob, "shop", AppSettingsInput{Dockerfile: ptr("")})
+	if err != nil || got.App.Dockerfile != "" {
+		t.Fatalf("cleared: %+v %v", got.App, err)
 	}
 	// Existing static sites stay static.
 	b, _ := svc.Site(ctx, bob, "blog")
@@ -1064,7 +1073,7 @@ func TestAppBuildFolderAndDockerfile(t *testing.T) {
 	if s := last(); s.Kind != build.KindImage || s.Folder != "apps/web" || s.Dockerfile != "" {
 		t.Fatalf("folder: %+v", s)
 	}
-	if _, err := svc.SetSiteAppSettings(ctx, admin, "acme", AppSettingsInput{HealthTimeoutSeconds: 5, Dockerfile: "deploy/web.Dockerfile"}); err != nil {
+	if _, err := svc.SetSiteAppSettings(ctx, admin, "acme", AppSettingsInput{HealthTimeoutSeconds: 5, Dockerfile: ptr("deploy/web.Dockerfile")}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.BuildCommit(ctx, admin, SourceRef{Site: "acme", Commit: "def"}, BuildSettings{Image: "node-24"}, false, ""); err != nil {
@@ -1073,11 +1082,12 @@ func TestAppBuildFolderAndDockerfile(t *testing.T) {
 	if s := last(); s.Folder != "apps/web" || s.Dockerfile != "deploy/web.Dockerfile" {
 		t.Fatalf("chosen: %+v", s)
 	}
-	// An uploaded source tree is not the repository: no folder.
+	// An uploaded source tree is not the repository: no folder, and the
+	// Dockerfile chosen in the repository does not apply.
 	if _, err := svc.BuildSite(ctx, admin, BuildRequest{Site: "acme", Tree: source(), Settings: settings}); err != nil {
 		t.Fatal(err)
 	}
-	if s := last(); s.Folder != "" || s.Dockerfile != "deploy/web.Dockerfile" {
+	if s := last(); s.Folder != "" || s.Dockerfile != "" {
 		t.Fatalf("upload: %+v", s)
 	}
 	acts, _ := svc.store.Activities(ctx, 50)

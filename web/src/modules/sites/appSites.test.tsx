@@ -135,6 +135,11 @@ describe('app sites', () => {
     const client = createTestQueryClient()
     const proposal: Partial<BuildProposal> = { dockerfiles: ['apps/web/Dockerfile'] }
     client.setQueryData(buildProposalKey('acme'), proposal)
+    const linked = (c: ReturnType<typeof createTestQueryClient>) => {
+      c.setQueryData(['sites', 'acme', 'source'], { site: 'acme', source: { repository: 'acme/mono' } })
+      return c
+    }
+    linked(client)
     const form = (s: Site, c = client) =>
       renderToStaticMarkup(
         withQuery(
@@ -149,7 +154,12 @@ describe('app sites', () => {
     expect(html).toContain('Used only when the site is built without a Dockerfile')
     expect(html).not.toContain('Looking for Dockerfiles')
     // Still loading: says so.
-    expect(form(chosen, createTestQueryClient())).toContain('Looking for Dockerfiles')
+    expect(form(chosen, linked(createTestQueryClient()))).toContain('Looking for Dockerfiles')
+    // Not linked to a repository: nothing is looked for, the saved one stays.
+    const unlinked = form(chosen, createTestQueryClient())
+    expect(unlinked).not.toContain('Looking for Dockerfiles')
+    expect(unlinked).not.toContain('Couldn’t look')
+    expect(unlinked).toMatch(/name="dockerfile"[^>]*>old\/Dockerfile</)
   })
 
   it('shows the variables, never a secret value', () => {

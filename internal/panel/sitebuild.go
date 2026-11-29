@@ -162,6 +162,10 @@ type BuildRequest struct {
 	// before one at the root, with the whole tree as context. buildCommit
 	// sets it; files use it through their output folder instead.
 	Folder string
+	// fromSource: Tree is a commit of the site's linked repository
+	// (buildCommit). Only then the Dockerfile chosen for an app applies:
+	// it is a path in that repository.
+	fromSource bool
 }
 
 // BuildResult is a build after it ended.
@@ -279,6 +283,7 @@ func (s *Service) buildCommit(ctx context.Context, a Actor, ref SourceRef, req B
 	}
 	defer tree.Close()
 	req.Site, req.Tree, req.Strip = ref.Site, tree, strip
+	req.fromSource = true
 	if src, err := s.store.SiteSource(ctx, ref.Site); err == nil {
 		req.Folder = src.Folder
 	} else if !errors.Is(err, store.ErrNotFound) {
@@ -327,7 +332,10 @@ func (s *Service) BuildSite(ctx context.Context, a Actor, req BuildRequest) (Bui
 		if err != nil {
 			return BuildResult{}, newError(Internal, err)
 		}
-		req.App = &AppBuild{Version: ver, Preset: set.Preset, Dockerfile: set.Dockerfile, record: true}
+		req.App = &AppBuild{Version: ver, Preset: set.Preset, record: true}
+		if req.fromSource {
+			req.App.Dockerfile = set.Dockerfile
+		}
 	}
 	if req.App != nil {
 		if req.Untrusted {

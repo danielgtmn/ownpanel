@@ -228,6 +228,9 @@ func (w *Worker) imageRecipe(ws, ctl string, spec build.Spec, base build.Image, 
 		dir = strings.TrimSuffix(dir, "/")
 		if dir != "" {
 			if err := plainFolder(root, dir); err != nil {
+				if de := (*build.DockerfileError)(nil); errors.As(err, &de) && de.Missing {
+					return "", "", nil, &build.DockerfileError{Msg: "the chosen Dockerfile " + spec.Dockerfile + " is not in the repository"}
+				}
 				return "", "", nil, err
 			}
 		} else {
@@ -319,7 +322,7 @@ func plainFolder(root *os.Root, folder string) error {
 		fi, err := root.Lstat(cur)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			return &build.DockerfileError{Msg: "the site's folder " + folder + " is not in the repository"}
+			return &build.DockerfileError{Msg: "the site's folder " + folder + " is not in the repository", Missing: true}
 		case err != nil:
 			return err
 		case fi.Mode()&fs.ModeSymlink != 0:

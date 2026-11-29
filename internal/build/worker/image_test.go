@@ -344,10 +344,12 @@ func TestImageDockerfileInFolderRefused(t *testing.T) {
 		folder, dockerfile, msg string
 		files                   map[string]string
 	}{
-		"folder missing":   {"apps/web", "", "not in the repository", map[string]string{"Dockerfile": "FROM x\n"}},
-		"chosen missing":   {"", "apps/web/Dockerfile", "not in the repository", map[string]string{"Dockerfile": "FROM x\n"}},
-		"folder is a file": {"apps", "", "not a folder", map[string]string{"apps": "x", "Dockerfile": "FROM x\n"}},
-		"checked":          {"apps/web", "", "--network", map[string]string{"apps/web/Dockerfile": "FROM x\nRUN --network=host true\n"}},
+		"folder missing":     {"apps/web", "", "not in the repository", map[string]string{"Dockerfile": "FROM x\n"}},
+		"chosen missing":     {"", "apps/web/Dockerfile", "the chosen Dockerfile apps/web/Dockerfile is not in the repository", map[string]string{"Dockerfile": "FROM x\n", "apps/web/x": "y"}},
+		"chosen, no folder":  {"apps/web", "deploy/x/Dockerfile", "the chosen Dockerfile deploy/x/Dockerfile is not in the repository", map[string]string{"apps/web/Dockerfile": "FROM x\n"}},
+		"folder missing msg": {"apps/web", "", "the site's folder apps/web is not in the repository", map[string]string{"Dockerfile": "FROM x\n"}},
+		"folder is a file":   {"apps", "", "not a folder", map[string]string{"apps": "x", "Dockerfile": "FROM x\n"}},
+		"checked":            {"apps/web", "", "--network", map[string]string{"apps/web/Dockerfile": "FROM x\nRUN --network=host true\n"}},
 	} {
 		s := imageSpec("acme-mono-bad")
 		s.Folder, s.Dockerfile = c.folder, c.dockerfile

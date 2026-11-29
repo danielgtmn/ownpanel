@@ -111,8 +111,9 @@ type AppSettingsInput struct {
 	HealthPath           string `json:"health_path"`
 	HealthTimeoutSeconds int    `json:"health_timeout_seconds"`
 	Preset               string `json:"preset"`
-	Dockerfile           string `json:"dockerfile"`
-	Port                 *int   `json:"port"`
+	// Dockerfile nil keeps the chosen Dockerfile; "" looks for one.
+	Dockerfile *string `json:"dockerfile"`
+	Port       *int    `json:"port"`
 }
 
 // AppVersionState is what a version of an app site is, next to Version.
@@ -326,7 +327,18 @@ func (s *Service) SetSiteAppSettings(ctx context.Context, a Actor, name string, 
 	if site.Kind != store.SiteKindApp {
 		return Site{}, errorf(NotFound, "app not found: this site does not run as an app")
 	}
-	settings := AppSettings{HealthPath: in.HealthPath, HealthTimeoutSeconds: in.HealthTimeoutSeconds, Preset: in.Preset, Dockerfile: in.Dockerfile}
+	settings := AppSettings{HealthPath: in.HealthPath, HealthTimeoutSeconds: in.HealthTimeoutSeconds, Preset: in.Preset}
+	if in.Dockerfile != nil {
+		settings.Dockerfile = *in.Dockerfile
+	} else {
+		// Left out: the chosen Dockerfile stays, as it decides what the
+		// next build makes.
+		have, err := s.store.SiteApp(ctx, site.Name)
+		if err != nil {
+			return Site{}, storeError(err)
+		}
+		settings.Dockerfile = have.Dockerfile
+	}
 	if in.Port != nil {
 		settings.Port = *in.Port
 	}
