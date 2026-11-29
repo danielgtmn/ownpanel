@@ -1396,6 +1396,122 @@ authorisation), filters other than the simple settings, IMAP-style push.
   `mailbox.app-password-used` event; `mailbox.mcp-granted`/`-revoked` come with
   G7b.
 
+**Spike (G7b): sesam's `oauthserver` or our own server.** Decided: **our
+own small authorization server** (`internal/mail/oauth`, about 1000
+lines plus tests), reusing the design of sesam's plugin but not the plugin.
+sesam's `plugins/oauthserver` runs on ablage and has metadata documents,
+registration, PKCE S256 and hashed rotating tokens, but it is a plugin of
+`sesam.Auth`: its tables reference `auth_users`, its consent and sign-in
+need sesam sessions, and its grants are keyed by sesam user ids. Mailboxes
+would have to be mirrored into `auth_users` on every configuration push and
+a second session system would sit next to the self-service one. On top,
+the spec needs things the plugin does not have: grants bound to the
+storage id and a fingerprint of the password hash (ended by a password
+change, a conversion to shared, a deletion), rights stored with the grant
+instead of scopes, a 30 s grace for reused refresh tokens (the plugin ends
+the grant at once), at most 20 grants per mailbox, a bounded client table
+that evicts never-authorised programs first and prunes unused ones,
+registration and fetch limits per network, the NoMCP switches, the inbox
+notice and the panel events. Bending the plugin to all of that would be
+more code and more risk than the small server, whose flow is narrow (one
+resource, public clients only, code + PKCE only).
+
+**Built (G7b):** how it turned out, and where it differs from the plan:
+
+- **Packages:** `internal/mail/oauth` (the authorization server: metadata,
+  authorize, token, registration, revocation, metadata document fetching,
+  the consent calls for the account API, `Verify` for `/mcp`, pruning),
+  storage in `internal/mail/storage/mcpauth.go` (tables `mcp_clients`,
+  `mcp_grants`, `mcp_tokens`; codes are rows of `mcp_tokens` too), the
+  consent and connected-programs routes in `internal/mail/account/connect.go`,
+  the submission pipeline in `internal/mail/submission/pipeline.go`
+  (`NewPipeline`, `(*Pipeline).Send(ctx, mailbox, Envelope{From, To},
+  message, Via)`), sending for MCP in `internal/mail/client/send.go` and
+  `internal/mail/mcpd/send.go`. Hooks: `web.Options.OAuth`,
+  `server.Options.OAuthHandler`, `server.Server.Sender()`,
+  `mcpd.Options.OAuth`, `account.Options.OAuth`.
+- **Endpoints** (mail host, routed by Caddy as part of
+  `MailWebServicePaths`): `/.well-known/oauth-protected-resource/mcp` (and
+  without `/mcp`), `/.well-known/oauth-authorization-server`, `/oauth/authorize`,
+  `/oauth/token`, `/oauth/register`, `/oauth/revoke`. Only the mail host
+  name is answered. The issuer is `https://<mail host>`. Everything but
+  `authorize` answers CORS (`*`, no cookies are involved).
+- **Authorize:** an unknown program, a return address it did not register
+  or one that is not https/loopback is shown in the browser as plain text
+  and never redirected to; everything else (no PKCE S256, another
+  `response_type`, a wrong `resource`) goes back with an error and `iss`.
+  The request then waits in memory (10 minutes, at most 10 000) and the
+  browser goes to `/?connect=<request>`, the self-service web app; a
+  restart of the mail service makes the person start again.
+  **Deviation:** a request without `resource` gets the MCP endpoint (there
+  is no other resource); one that names another is refused.
+- **Consent:** `GET /account/api/connect/{request}` needs no session (the
+  page shows what is asking above the sign-in); `POST` needs the session
+  and the account API's CSRF rule. Program names are cleaned of control and
+  format characters (bidi overrides, zero-width), white space folded, cut to
+  64 characters, and marked "name given by the program"; without a name the
+  host is shown. The host is the metadata document's host, or for
+  registered programs the host they return to (`this computer (…)` for
+  loopback). `frame-ancestors 'none'` comes from the web app's own policy
+  (`internal/webui`). At 20 grants consent answers `409` (no grant is
+  evicted silently).
+- **Grants and tokens:** a grant is created pending with its code at
+  consent and becomes active when the code is exchanged; the inbox notice
+  and `mailbox.mcp-granted` come then. A code used twice ends its grant.
+  Refresh: the used token is accepted again for 30 s (another new pair is
+  issued), later a reuse ends the grant (`mailbox.mcp-revoked`, "a refresh
+  token was used twice"). Binding is checked on every `Verify` and refresh
+  and by the prune (every 10 minutes): a grant whose mailbox is gone, shared
+  or has another password hash is deleted and reported. NoMCP answers `403`
+  and keeps the grant. Last use is written at most once a minute. Tokens
+  are prefixed `opa_`/`opr_`/`opc_`, so `/mcp` tells them from app
+  passwords (`op_`) without a lookup.
+- **Clients:** one table for metadata documents and registered programs,
+  at most 1000; a new one evicts the oldest never-authorised one, and
+  without one registration answers `503`. Programs not used and not new for
+  30 days are pruned (with their grants; their refresh tokens are expired
+  by then). Per network (`config.Network`) and hour: 10 registrations, 30
+  document fetches, 60 authorization requests.
+- **Metadata documents:** the fetch resolves the host itself and refuses it
+  when any address is not public (loopback, private, link-local, CGNAT,
+  multicast, reserved, NAT64/6to4 prefixes), then dials the checked
+  address; no proxy, no redirects, 5 s, 5 KB, `client_id` must equal the
+  address, no secret or other auth method, return addresses https or
+  loopback only (private-use schemes are not accepted, in documents or in
+  registration). Tests use a fake resolver.
+- **Rights on `/mcp`:** one MCP server per combination of rights, so a
+  program lists only its tools (7 read, 17 organise, 20 with sending), and
+  every call checks again. App passwords keep all rights. The limiter keys
+  a connection by its grant id like an app password.
+- **Sending:** the submission session now drives a shared `transaction`
+  step by step, so SMTP answers are unchanged (the submission tests pass
+  untouched); `Pipeline.Send` runs the same steps in one go for a built
+  message and adds two refusals only it can reach (message too large,
+  too many recipients). It looks the mailbox up again and refuses one gone
+  or shared, but does not run `signin.Valid` (the caller authenticated).
+  The Received line says `with HTTPS (AI program)`. "Outside" is a domain
+  not on this server, a domain of another organisation, an unknown local
+  address, or an alias or group that forwards to any outside address. The
+  daily cap (100 outside recipients per mailbox in a rolling 24 h) lives in
+  the existing `send_log` under `aiout:<storage id>`, reserved before
+  sending and released when the pipeline refuses. Forward attaches the
+  original as `message/rfc822` (**deviation:** not quoted) and sets
+  `$Forwarded`; reply quotes the text part and sets `\Answered` where the
+  caller may write. `draft_id` alone sends the stored draft re-read
+  (**deviation:** its HTML part is not kept). Bcc is in neither the sent
+  header nor the Sent copy. The server's own Sent copy is de-duplicated
+  with the keep-sent-copy of a shared mailbox.
+- **Activity:** `mailbox.mcp-granted` and `mailbox.mcp-revoked` with the
+  program's name (marked when self-reported), host and rights in words, never
+  a token; the panel records them as `mail.mailbox.mcp-granted` /
+  `-revoked` without code changes (it copies unknown kinds), the web app
+  words them.
+- **Not tested end to end:** the full flow ran against the mail service's
+  handlers and the real web app in a local harness (registration and token
+  by curl, consent in a browser, tools by curl), not behind Caddy with a
+  real certificate and not with claude.ai or ChatGPT themselves; metadata
+  documents were tested only with a test server.
+
 ## G6 — Webmail, web calendar and contacts
 
 Planned in [#30](https://github.com/danielgtmn/ownpanel/issues/30). It runs at
@@ -1414,6 +1530,9 @@ A spike decides before each phase:
   `emersion/go-webdav` was not a fit (see G4a, built).
 - **iCalendar/vCard:** `emersion/go-ical` (with `teambition/rrule-go` for
   RRULE) and `emersion/go-vcard` for parsing (G4a).
+- **OAuth for `/mcp`:** decided in G7b: our own small authorization server
+  (`internal/mail/oauth`) rather than sesam's `oauthserver` plugin (see the
+  spike in G7).
 
 ## Permissions
 
