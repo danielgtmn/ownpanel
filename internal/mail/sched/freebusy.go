@@ -187,10 +187,12 @@ type FreeBusyTarget struct {
 
 // ResolveFreeBusy resolves a recipient of a free/busy question asked by
 // mailbox asker: a personal mailbox of the same organisation, by its
-// address or an alias that leads to it alone, that shows its busy times.
+// address or an alias that leads to it alone, that shows its busy times,
+// or a room or equipment of the organisation, whose busy times everyone
+// of it sees (G5b-2; the details only its grant holders).
 func ResolveFreeBusy(ctx context.Context, st *storage.Store, dir *directory.Directory, asker *config.Mailbox, addr string) (FreeBusyTarget, error) {
 	m := mailboxOf(dir, addr)
-	if m == nil || m.NoSignIn() {
+	if m == nil || m.NoSignIn() && !m.Resource() {
 		return FreeBusyTarget{Status: StatusInvalidUser}, nil
 	}
 	o1, ok1 := dir.OrganisationOf(asker.StorageID)
@@ -198,7 +200,7 @@ func ResolveFreeBusy(ctx context.Context, st *storage.Store, dir *directory.Dire
 	if !ok1 || !ok2 || o1 != o2 {
 		return FreeBusyTarget{Status: StatusInvalidUser}, nil
 	}
-	if m.StorageID != asker.StorageID {
+	if m.StorageID != asker.StorageID && !m.Resource() {
 		hidden, err := st.FreeBusyHidden(ctx, m.StorageID)
 		if err != nil {
 			return FreeBusyTarget{}, err

@@ -356,7 +356,7 @@ func (s *Store) ApplyMailboxChange(ctx context.Context, storageID string, ch Mai
 		}
 		// A shared mailbox has no password and no app passwords: a change
 		// the mailbox made while it was personal, reported late, is ignored.
-		shared := m.Kind == "shared"
+		shared := NoSignInKind(m.Kind)
 		if shared && (ch.PasswordHash != nil || ch.AppPasswordsOnly != nil || ch.AddAppPassword != nil) {
 			res.Overridden = true
 			ch.PasswordHash, ch.AppPasswordsOnly, ch.AddAppPassword = nil, nil, nil
@@ -393,7 +393,7 @@ func (s *Store) ApplyMailboxChange(ctx context.Context, storageID string, ch Mai
 			// shared one are the panel's.
 			// The panel's change at or after the mailbox's wins (a removal
 			// of access must not come back with a late event).
-			if m.Kind == "shared" {
+			if NoSignInKind(m.Kind) {
 				res.Overridden = true
 			} else if taken(m.AdminGrantsAt) {
 				if err := replaceGrants(ctx, r, m.ID, *ch.Grants, s.now()); err != nil {

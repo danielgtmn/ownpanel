@@ -62,7 +62,10 @@ export type Mailbox = {
   // Mail programs can sign in only with app passwords, not with the mailbox's own password.
   app_passwords_only: boolean
   // shared: nobody signs in to it; personal mailboxes of the organisation get access to it.
+  // resource: a room or equipment, also without sign-in; its calendar answers invitations by itself.
   kind: MailboxKind
+  // Rooms and equipment only: who may book it and how its calendar answers. Older panels don't send it.
+  booking?: ResourceBooking | null
   // Shared only: mail sent for it is also kept in its Sent folder.
   keep_sent_copy: boolean
   // Mailboxes that have access to this one.
@@ -79,7 +82,32 @@ export type Mailbox = {
   may_use_ai?: boolean
 }
 
-export type MailboxKind = 'personal' | 'shared'
+export type MailboxKind = 'personal' | 'shared' | 'resource'
+
+// The booking rules of a room or equipment (internal/panel/resources.go), with the defaults filled in.
+export type ResourceBooking = {
+  type: 'room' | 'equipment'
+  // accept: a free time is booked at once; manual: it waits for someone with write access.
+  auto: 'accept' | 'manual'
+  // Empty: everyone of the organisation may book it.
+  bookers: { mailbox_id: string; address: string; display_name: string }[]
+  window_days: number
+  max_minutes: number
+  max_booked_minutes: number
+  // People a room holds, for information; 0 when not given.
+  capacity: number
+}
+
+// The booking rules to save; bookers are addresses.
+export type BookingChange = {
+  type: 'room' | 'equipment'
+  auto: 'accept' | 'manual'
+  bookers: string[]
+  window_days: number
+  max_minutes: number
+  max_booked_minutes: number
+  capacity: number
+}
 
 // Rights are "read", "write", "manage", "send-as", "send-on-behalf" (src/shared/sharing).
 // active false: the two mailboxes are no longer in the same organisation, so the access doesn't count.

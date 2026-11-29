@@ -82,10 +82,10 @@ func buildDirectory(dir *directory.Directory, org string) *dirBook {
 		return ok && o == org
 	}
 	b := &dirBook{byName: map[string]*dirCard{}}
-	add := func(addr, name string) {
+	add := func(addr, name string, thing bool) {
 		key := sha256.Sum256([]byte("ownpanel directory\x00" + addr))
 		id := hex.EncodeToString(key[:16])
-		c := &dirCard{name: id + ".vcf", data: directoryCard("ownpanel-directory-"+id, addr, name)}
+		c := &dirCard{name: id + ".vcf", data: directoryCard("ownpanel-directory-"+id, addr, name, thing)}
 		sum := sha256.Sum256(c.data)
 		c.etag = hex.EncodeToString(sum[:12])
 		b.cards = append(b.cards, c)
@@ -93,8 +93,10 @@ func buildDirectory(dir *directory.Directory, org string) *dirBook {
 	}
 	for i := range cfg.Mailboxes {
 		m := &cfg.Mailboxes[i]
+		// Rooms and equipment are listed too, so they can be invited by
+		// name (G5b-2).
 		if inOrg(m.Address) && !hidden(m) {
-			add(m.Address, m.DisplayName)
+			add(m.Address, m.DisplayName, m.Resource())
 		}
 	}
 	for i := range cfg.Aliases {
@@ -105,7 +107,7 @@ func buildDirectory(dir *directory.Directory, org string) *dirBook {
 		if _, isMailbox := dir.Mailbox(a.Address); isMailbox {
 			continue
 		}
-		add(a.Address, "")
+		add(a.Address, "", false)
 	}
 	sort.Slice(b.cards, func(i, j int) bool { return b.cards[i].name < b.cards[j].name })
 	h := sha256.New()
@@ -121,14 +123,16 @@ func buildDirectory(dir *directory.Directory, org string) *dirBook {
 	return b
 }
 
-// directoryCard is a vCard 3.0 (what every program reads) for an address.
-func directoryCard(uid, addr, name string) []byte {
+// directoryCard is a vCard 3.0 (what every program reads) for an address;
+// the name of a thing (a room, equipment) is not split into given and
+// family name.
+func directoryCard(uid, addr, name string, thing bool) []byte {
 	fn := name
 	if fn == "" {
 		fn = addr
 	}
 	family, given := fn, ""
-	if name != "" {
+	if name != "" && !thing {
 		if i := strings.LastIndexByte(name, ' '); i > 0 {
 			given, family = name[:i], name[i+1:]
 		}

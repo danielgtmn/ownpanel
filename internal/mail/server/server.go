@@ -618,7 +618,7 @@ func (s *Server) event(e config.Event) {
 // Status reports the service's state.
 func (s *Server) Status(ctx context.Context) (config.Status, error) {
 	rt := s.state.Load()
-	st := config.Status{ConfigHash: rt.hash, Listeners: s.listeners(), Web: s.webStatus(), Mailboxes: []config.MailboxStatus{}, Orphans: []string{}}
+	st := config.Status{ConfigHash: rt.hash, Listeners: s.listeners(), Web: s.webStatus(), Mailboxes: []config.MailboxStatus{}, Orphans: []string{}, Kinds: config.Kinds}
 	if len(rt.certs.certs) > 0 {
 		st.CertificateExpires = rt.certs.certs[0].Leaf.NotAfter.UTC()
 	}

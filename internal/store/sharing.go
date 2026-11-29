@@ -152,15 +152,46 @@ func (s *Store) DeleteMailboxGrant(ctx context.Context, mailboxID, granteeID str
 	})
 }
 
+// NoSignInKind tells whether nobody signs in to mailboxes of kind: shared
+// mailboxes and resources (rooms and equipment).
+func NoSignInKind(kind string) bool { return kind == "shared" || kind == "resource" }
+
 // MakeMailboxShared turns a personal mailbox into a shared one: its
 // password, app passwords and "only app passwords" go, and so do the
 // grants it holds on other mailboxes (only personal mailboxes may hold
 // grants). The time counts as the panel setting the password.
 func (s *Store) MakeMailboxShared(ctx context.Context, id string) error {
+	return s.MakeMailboxNoSignIn(ctx, id, "shared", "")
+}
+
+// MakeMailboxNoSignIn turns a mailbox into one nobody signs in to: kind
+// "shared" or "resource" (with booking, its policy as JSON). From a
+// personal mailbox it goes as MakeMailboxShared says; a shared mailbox or
+// resource keeps its grants. Only a shared mailbox keeps copies of sent
+// mail, only a resource has a booking policy.
+func (s *Store) MakeMailboxNoSignIn(ctx context.Context, id, kind, booking string) error {
+	if !NoSignInKind(kind) {
+		return invalidf("not a kind nobody signs in to")
+	}
+	if kind != "resource" {
+		booking = ""
+	}
 	now := s.now()
 	return s.tx(ctx, func(r repos) error {
-		if err := patchMailbox(ctx, r, id, ablage.Row{"kind": "shared", "password_hash": "", "app_passwords_only": false,
-			"admin_password_at": now, "admin_app_passwords_only_at": now}); err != nil {
+		cur, err := r.mailboxes.Get(ctx, id)
+		if err != nil {
+			return missing(err, errMailboxNotFound)
+		}
+		set := ablage.Row{"kind": kind, "booking": booking}
+		if kind != "shared" {
+			set["keep_sent_copy"] = false
+		}
+		if NoSignInKind(cur.Kind) {
+			return patchMailbox(ctx, r, id, set)
+		}
+		set["password_hash"], set["app_passwords_only"] = "", false
+		set["admin_password_at"], set["admin_app_passwords_only_at"] = now, now
+		if err := patchMailbox(ctx, r, id, set); err != nil {
 			return err
 		}
 		// The mailboxes whose grants change get the panel's time first.
@@ -183,11 +214,27 @@ func (s *Store) MakeMailboxShared(ctx context.Context, id string) error {
 	})
 }
 
-// MakeMailboxPersonal turns a shared mailbox into a personal one with the
-// password hash; it no longer keeps copies of sent mail. Its grants stay:
-// the person now shares their own mailbox with them.
+// MakeMailboxPersonal turns a shared mailbox or resource into a personal
+// one with the password hash; it no longer keeps copies of sent mail or
+// has a booking policy. Its grants stay: the person now shares their own
+// mailbox with them.
 func (s *Store) MakeMailboxPersonal(ctx context.Context, id, hash string) error {
-	return s.updateMailbox(ctx, id, ablage.Row{"kind": "personal", "password_hash": hash, "keep_sent_copy": false, "admin_password_at": s.now()})
+	return s.updateMailbox(ctx, id, ablage.Row{"kind": "personal", "password_hash": hash, "keep_sent_copy": false, "booking": "",
+		"admin_password_at": s.now()})
+}
+
+// SetMailboxBooking replaces the booking policy (JSON) of a resource.
+func (s *Store) SetMailboxBooking(ctx context.Context, id, booking string) error {
+	return s.tx(ctx, func(r repos) error {
+		cur, err := r.mailboxes.Get(ctx, id)
+		if err != nil {
+			return missing(err, errMailboxNotFound)
+		}
+		if cur.Kind != "resource" {
+			return invalidf("only rooms and equipment have a booking policy")
+		}
+		return patchMailbox(ctx, r, id, ablage.Row{"booking": booking})
+	})
 }
 
 // SetMailboxKeepSentCopy switches copies of sent mail of a mailbox.

@@ -34,6 +34,8 @@ func (s *Server) mailRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/mail/mailboxes/{id}/apple-profile", s.appleMailProfile)
 	mux.HandleFunc("PUT /api/mail/mailboxes/{id}/kind", s.setMailboxKind)
 	mux.HandleFunc("PUT /api/mail/mailboxes/{id}/keep-sent-copy", s.setMailboxKeepSentCopy)
+	mux.HandleFunc("PUT /api/mail/mailboxes/{id}/booking", s.setMailboxBooking)
+	mux.HandleFunc("GET /api/mail/mailbox-kinds", s.mailboxKinds)
 	mux.HandleFunc("PUT /api/mail/mailboxes/{id}/backup", s.setMailboxBackup)
 	mux.HandleFunc("PUT /api/mail/mailboxes/{id}/grants", s.setMailboxGrant)
 	mux.HandleFunc("DELETE /api/mail/mailboxes/{id}/grants/{grantee}", s.removeMailboxGrant)
@@ -194,6 +196,33 @@ func (s *Server) setMailboxKeepSentCopy(w http.ResponseWriter, r *http.Request) 
 	}
 	v, err := s.Panel.SetMailboxKeepSentCopy(r.Context(), actorOf(r), id, *body.KeepSentCopy)
 	answer(w, http.StatusOK, v, err)
+}
+
+// setMailboxBooking sets the booking rules of a room or equipment.
+func (s *Server) setMailboxBooking(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Type             string   `json:"type"`
+		Auto             string   `json:"auto"`
+		Bookers          []string `json:"bookers"`
+		WindowDays       int      `json:"window_days"`
+		MaxMinutes       int      `json:"max_minutes"`
+		MaxBookedMinutes int      `json:"max_booked_minutes"`
+		Capacity         int      `json:"capacity"`
+	}
+	if !decodeJSON(w, r, &body, `{"type": "room", "auto": "accept", "bookers": [], "window_days": 365, "max_minutes": 480, "max_booked_minutes": 2400, "capacity": 8}`) {
+		return
+	}
+	v, err := s.Panel.SetResourceBooking(r.Context(), actorOf(r), r.PathValue("id"), panel.BookingInput{
+		Type: body.Type, Auto: body.Auto, Bookers: body.Bookers, WindowDays: body.WindowDays, MaxMinutes: body.MaxMinutes,
+		MaxBookedMinutes: body.MaxBookedMinutes, Capacity: body.Capacity,
+	})
+	answer(w, http.StatusOK, v, err)
+}
+
+// mailboxKinds lists the mailbox kinds the mail server offers.
+func (s *Server) mailboxKinds(w http.ResponseWriter, r *http.Request) {
+	v, err := s.Panel.MailboxKinds(r.Context(), actorOf(r))
+	answer(w, http.StatusOK, map[string][]string{"kinds": v}, err)
 }
 
 // setMailboxBackup leaves a mailbox out of backups, or takes it in again.

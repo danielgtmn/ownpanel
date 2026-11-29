@@ -3,8 +3,8 @@ type: Subsystem
 title: Mail service and groupware
 description: ownpanel's own mail server (ownpaneld mail) for receiving, sending, filtering and sharing mail plus calendars and contacts, configured by the panel over an admin socket.
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/mail
-tags: [mail, groupware, caldav, sieve]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T20:30:00Z }
+tags: [mail, groupware, caldav, sieve, mcp, scheduling]
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T22:00:00Z }
 sources:
   - id: wiki-email
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/E-Mail.md
@@ -33,6 +33,27 @@ sources:
   - id: wiki-groupware
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Groupware-Architecture.md
     title: wiki/Groupware-Architecture.md
+  - id: pr-208
+    resource: https://github.com/danielgtmn/ownpanel/pull/208
+    title: "PR #208: share calendars and address books (G4b)"
+  - id: pr-209
+    resource: https://github.com/danielgtmn/ownpanel/pull/209
+    title: "PR #209: MCP access per mailbox (G7a)"
+  - id: pr-211
+    resource: https://github.com/danielgtmn/ownpanel/pull/211
+    title: "PR #211: connect AI programs by address and send from them (G7b)"
+  - id: pr-219
+    resource: https://github.com/danielgtmn/ownpanel/pull/219
+    title: "PR #219: free/busy and invitations to and from outside (G5a)"
+  - id: pr-225
+    resource: https://github.com/danielgtmn/ownpanel/pull/225
+    title: "PR #225: scheduling between mailboxes of one organisation (G5b-1a)"
+  - id: pr-228
+    resource: https://github.com/danielgtmn/ownpanel/pull/228
+    title: "PR #228: scheduling inbox, mail about invitations, answers to single dates (G5b-1b)"
+  - id: pr-230
+    resource: https://github.com/danielgtmn/ownpanel/pull/230
+    title: "PR #230: rooms and equipment (G5b-2)"
   - id: issue-217
     resource: https://github.com/danielgtmn/ownpanel/issues/217
     title: "Issue #217: Setting up e-mail without dead ends"
@@ -57,7 +78,10 @@ sends its own mail (password resets, backup alerts) via the admin endpoint
 | Filters | own Sieve interpreter and ManageSieve (4190), out-of-office (RFC 5230/3834), forwarding with SRS; see [Own Sieve interpreter](/decisions/own-sieve-interpreter.md) |
 | Sharing | personal and shared mailboxes; rights read, write, manage, send-as, send-on-behalf; shared folders at `Shared/<address>` with per-reader read state; distribution groups |
 | Self-service | mail host `/account/api/`: password, display name, app passwords (shown once), app-passwords-only, storage, mail-program and Apple setup; cookie `__Host-ownpanel_mailbox`, 30 min idle / 12 h max |
-| Calendars, contacts | CalDAV/CardDAV with sync-collection at `https://<mail host>/dav/`, per-organisation directory, `/.well-known` discovery |
+| Calendars, contacts | CalDAV/CardDAV with sync-collection at `https://<mail host>/dav/`, per-organisation directory, `/.well-known` discovery; sharing within the organisation (received collections appear as `shared~…` in the receiver's home, writes charged to the owner) |
+| Scheduling | `calendar-auto-schedule`: iMIP REQUEST/CANCEL/REPLY to outside (From-aligned replies only), internal invitations written straight into attendees' calendars through durable `sched_jobs`, scheduling inbox, notification mail with caps, free/busy within the organisation |
+| Rooms | mailbox kind `resource` with a booking policy; bookings decided under a per-room lock, answered before the organiser's PUT returns |
+| AI programs | MCP per mailbox at `https://<mail host>/mcp` (`internal/mail/mcpd` on `internal/mail/client`); app password as bearer or OAuth 2.1 with consent (own server in `internal/mail/oauth`); rights read / organise / send inside / send outside |
 | Import/export | IMAP pull, mbox/eml/zip upload, zip export; bounded against hostile servers and files |
 | Restore | one mailbox from a backup, via the normal import path, into a dated folder |
 
@@ -84,8 +108,21 @@ everything else to the panel web app.[^wiki-groupware] [^wiki-config]
   health sets `can_apply` on `mail_host_dns` and `mail_host_spf` when that is
   possible, so the web app and MCP offer it only then.[^wiki-mail-arch] [^issue-217]
 
-Groupware is planned in phases G0–G6 (issue #84); shared mailboxes, filters
-and calendars/contacts are done; invitations, free/busy and rooms are later.[^wiki-groupware]
+* Scheduling writes into other mailboxes only through jobs that re-check the
+  organisation at run time, and a copy is updated only when its ORGANIZER is
+  the same organiser mailbox, so a known UID never reaches someone else's
+  event.[^pr-225]
+* The mailbox MCP and its OAuth server live in the mail service, not the
+  panel: the mail service authenticates the mailbox itself and the panel
+  never reaches mail content. Grants are bound to the mailbox's password hash
+  and the domain owner's switches.[^pr-209] [^pr-211]
+* `Mailbox.NoSignIn()` (shared mailboxes and resources), not `Shared()`, is
+  the question for sign-in, grants and per-reader read state.[^pr-230]
+
+Groupware phases G0–G5b and G7 are built (issue #84): sharing of calendars,
+invitations, free/busy, scheduling between mailboxes, rooms, and MCP access
+per mailbox.[^pr-208] [^pr-219] [^pr-228] Webmail (G6) is
+next.[^wiki-groupware]
 
 [^wiki-mail-arch]: wiki/E-Mail-Architecture.md
 [^commit-mail-send]: Commit e94ea6c: feat(mail): let the panel hand its own messages to the mail server
@@ -97,3 +134,10 @@ and calendars/contacts are done; invitations, free/busy and rooms are later.[^wi
 [^commit-push-continues]: Commit d907abe: fix(email): one mailbox's data never stops the push for everyone
 [^commit-delegate-private]: Commit 7cb6066: fix(email): keep out-of-office and forwarding set by a delegate private from the panel
 [^issue-217]: Issue #217: Setting up e-mail without dead ends
+[^pr-208]: PR #208: share calendars and address books (G4b)
+[^pr-209]: PR #209: MCP access per mailbox (G7a)
+[^pr-211]: PR #211: connect AI programs by address and send from them (G7b)
+[^pr-219]: PR #219: free/busy and invitations to and from outside (G5a)
+[^pr-225]: PR #225: scheduling between mailboxes of one organisation (G5b-1a)
+[^pr-228]: PR #228: scheduling inbox, mail about invitations, answers to single dates (G5b-1b)
+[^pr-230]: PR #230: rooms and equipment (G5b-2)

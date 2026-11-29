@@ -10,6 +10,7 @@ export const mailKeys = {
   aliases: (domain: string) => ['mail', 'domains', domain, 'aliases'] as const,
   records: (domain: string) => ['mail', 'domains', domain, 'records'] as const,
   status: ['mail', 'status'] as const,
+  kinds: ['mail', 'mailbox-kinds'] as const,
   organisations: ['mail', 'organisations'] as const,
   appPasswords: (mailboxId: string) => ['mail', 'mailbox', mailboxId, 'app-passwords'] as const,
   rules: (mailboxId: string) => ['mail', 'mailbox', mailboxId, 'rules'] as const,
