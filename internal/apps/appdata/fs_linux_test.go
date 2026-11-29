@@ -281,3 +281,35 @@ func TestPackOrder(t *testing.T) {
 		}
 	}
 }
+
+// A file withdrawn in the stream (it shrank while it was copied, filled up
+// with zeros) stays withdrawn in a checked stream without the other
+// reports, as `ownpaneld backup` writes it, and is not restored from it
+// (#147 re-check L-e).
+func TestWithdrawnFileStaysWithdrawn(t *testing.T) {
+	entries := whole("acme", "",
+		entry{name: "app-data/acme/files/db", typ: tar.TypeReg, body: "\x00\x00\x00"},
+		entry{name: "app-data/acme/files/db", typ: tar.TypeReg, pax: map[string]string{PAXSkipped: SkipChanged}},
+		entry{name: "app-data/acme/files/ok", typ: tar.TypeReg, body: "ok"},
+		entry{name: "app-data/acme/files/pipe", typ: tar.TypeReg, pax: map[string]string{PAXSkipped: SkipSpecial}})
+	var archive bytes.Buffer
+	tw := tar.NewWriter(&archive)
+	if _, err := Check(bytes.NewReader(stream(t, entries...)), tw, CheckOptions{From: "acme", To: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	tw.Close()
+	got := strings.Join(names(t, archive.Bytes()), ",")
+	if !strings.Contains(got, "files/db,app-data/acme/files/db (skipped") || strings.Contains(got, "pipe") {
+		t.Errorf("archive: %s", got)
+	}
+	dir := filepath.Join(t.TempDir(), "restore")
+	if _, err := Unpack(bytes.NewReader(archive.Bytes()), dir, "acme", 0, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "db")); err == nil {
+		t.Error("the withdrawn file was restored")
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "ok")); string(data) != "ok" {
+		t.Errorf("ok: %q", data)
+	}
+}

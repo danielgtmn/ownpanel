@@ -230,7 +230,8 @@ type CheckOptions struct {
 	// (they differ when data goes into another app).
 	From, To string
 	// KeepSkipped keeps the reports of entries that were left out (for a
-	// backup target); without, they are dropped.
+	// backup target); without, they are dropped, except a report that
+	// withdraws the file right before it.
 	KeepSkipped bool
 	// Key, when not "", is the key the stream must name.
 	Key string
@@ -427,7 +428,10 @@ func (c *checker) entry(hdr *tar.Header, rel string) error {
 			return errors.New("the data of the app holds a report that is not valid")
 		}
 		c.st.Skipped++
-		if !c.o.KeepSkipped {
+		// A report withdrawing the file before it (it changed while it
+		// was copied, filled up to its size) stays in every case: without
+		// it the filled-up copy would be restored (#147 re-check L-e).
+		if !c.o.KeepSkipped && !withdraws {
 			return nil
 		}
 		h := empty(name)
