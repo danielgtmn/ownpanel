@@ -75,6 +75,14 @@ type SchedRecipient struct {
 	// Counted: a new copy for this recipient was counted against the daily
 	// number of new copies already (a retry does not count again).
 	Counted bool `json:"counted,omitempty"`
+	// Announce: the change is announced to the recipient (a new
+	// invitation, a reschedule or a cancellation: an item in the
+	// scheduling inbox and a notification mail, G5b-1b); otherwise it
+	// reaches the copy silently.
+	Announce bool `json:"announce,omitempty"`
+	// Notified: the notification mail was handed over (a retry does not
+	// send it again).
+	Notified bool `json:"notified,omitempty"`
 }
 
 // ResultPending is the result of a recipient not handled yet.

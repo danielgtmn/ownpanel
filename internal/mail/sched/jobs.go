@@ -51,6 +51,9 @@ type Runner struct {
 	Log *slog.Logger
 	// BeforeWrite, when set, is called before a copy is written (tests).
 	BeforeWrite func(job storage.SchedJob, sid string)
+	// Notify delivers a notification mail (NotificationMail) to a mailbox
+	// here; nil sends none.
+	Notify func(ctx context.Context, to *config.Mailbox, msg []byte) error
 }
 
 func (r *Runner) now() time.Time {
@@ -291,13 +294,19 @@ func (r *Runner) deliver(ctx context.Context, job *storage.SchedJob) error {
 		case blocked:
 			res = StatusNotDelivered
 		default:
-			res, err = r.deliverTo(ctx, dir, org, job, body, rc)
+			var d delivered
+			d, err = r.deliverTo(ctx, dir, org, job, body, rc)
+			res = d.status
 			if err != nil && !permanent(err) {
 				return err
 			}
 			if err != nil {
 				r.log().Info("mail: calendar invitation not delivered", "storage_id", rc.SID, "err", err)
 				res = StatusNotDelivered
+			} else if res == StatusDelivered && rc.Announce {
+				if err := r.announce(ctx, dir, job, i, body, d); err != nil {
+					return err
+				}
 			}
 		}
 		rc.Result = res
@@ -308,13 +317,31 @@ func (r *Runner) deliver(ctx context.Context, job *storage.SchedJob) error {
 	return nil
 }
 
+// delivered is what deliverTo did for one recipient.
+type delivered struct {
+	status string
+	// to is the recipient's mailbox, copy the version of the event it got
+	// (a REQUEST); invited: a new copy, or one cancelled before.
+	to      *config.Mailbox
+	copy    *ical.Calendar
+	invited bool
+}
+
 // deliverTo brings the job's change into recipient rc's copies.
-func (r *Runner) deliverTo(ctx context.Context, dir *directory.Directory, org *config.Mailbox, jp *storage.SchedJob, body *ical.Calendar, rc *storage.SchedRecipient) (string, error) {
+func (r *Runner) deliverTo(ctx context.Context, dir *directory.Directory, org *config.Mailbox, jp *storage.SchedJob, body *ical.Calendar, rc *storage.SchedRecipient) (delivered, error) {
+	var d delivered
+	st, err := r.deliverCopy(ctx, dir, org, jp, body, rc, &d)
+	d.status = st
+	return d, err
+}
+
+func (r *Runner) deliverCopy(ctx context.Context, dir *directory.Directory, org *config.Mailbox, jp *storage.SchedJob, body *ical.Calendar, rc *storage.SchedRecipient, d *delivered) (string, error) {
 	job := *jp
 	m := Internal(dir, org, rc.Address)
 	if m == nil || m.StorageID != rc.SID {
 		return StatusInvalidUser, nil
 	}
+	d.to = m
 	objs, err := r.Store.DAVObjectsByUID(ctx, m.StorageID, job.UID)
 	if err != nil {
 		return "", err
@@ -346,10 +373,12 @@ func (r *Runner) deliverTo(ctx context.Context, dir *directory.Directory, org *c
 			return StatusNotDelivered, nil
 		}
 	}
+	d.copy = in
 	if len(copies) == 0 {
 		if job.Method != MethodRequest || !rc.Create || Cancelled(body) || attendeePartStat(body, rc.Address) == "DECLINED" {
 			return ResultSkipped, nil
 		}
+		d.invited = true
 		return r.create(ctx, jp, rc, org, m, in)
 	}
 	if in != nil {
@@ -380,6 +409,9 @@ func (r *Runner) deliverTo(ctx context.Context, dir *directory.Directory, org *c
 				return false, false, nil
 			}
 			applied = true
+			if job.Method == MethodRequest && Cancelled(stored) && !Cancelled(in) {
+				d.invited = true
+			}
 			var next *ical.Calendar
 			if job.Method == MethodCancel {
 				next = clone(stored)
@@ -412,6 +444,71 @@ func (r *Runner) deliverTo(ctx context.Context, dir *directory.Directory, org *c
 		}
 	}
 	return result, nil
+}
+
+// announce tells recipient i of a deliver job, whose copy the job changed
+// (d), about a new invitation, a reschedule or a cancellation (G5b-1b):
+// the iTIP message as an item of their scheduling inbox, named after the
+// job and recipient so that a retry never doubles it, and a notification
+// mail unless they turned it off. Mailboxes nobody signs in to get
+// neither; a full mailbox gets no item (the copy is what counts).
+func (r *Runner) announce(ctx context.Context, dir *directory.Directory, job *storage.SchedJob, i int, body *ical.Calendar, d delivered) error {
+	m := d.to
+	if m == nil || m.NoSignIn() {
+		return nil
+	}
+	rc := &job.Recipients[i]
+	kind := NoticeChanged
+	var msg *ical.Calendar
+	switch {
+	case job.Method == MethodCancel:
+		kind, msg = NoticeCancelled, clone(body)
+	case d.copy == nil:
+		return nil
+	case Cancelled(d.copy):
+		kind, msg = NoticeCancelled, clone(d.copy)
+		msg.Props.SetText(ical.PropMethod, MethodCancel)
+	default:
+		if d.invited {
+			kind = NoticeInvited
+		}
+		msg = clone(d.copy)
+		msg.Props.SetText(ical.PropMethod, MethodRequest)
+	}
+	data := Encode(msg)
+	if info, _, err := davobj.ParseCalendar(data, nil); err == nil {
+		err := r.Store.AddDAVInboxItem(ctx, m.StorageID, fmt.Sprintf("%s-%d.ics", job.ID, i), data, info)
+		if err != nil && !errors.Is(err, storage.ErrOverQuota) {
+			return err
+		}
+	}
+	if rc.Notified || r.Notify == nil {
+		return nil
+	}
+	on, err := r.Store.InvitationMail(ctx, m.StorageID)
+	if err != nil || !on {
+		return err
+	}
+	from, _ := Organizer(body)
+	org, ok := dir.MailboxByStorageID(job.OrganiserSID)
+	if from == "" || !ok {
+		return nil
+	}
+	// Handed over at most once: a retry after a crash sends none rather
+	// than a second one.
+	rc.Notified = true
+	if err := r.progress(ctx, job); err != nil {
+		return err
+	}
+	view := msg
+	if d.copy != nil {
+		view = d.copy
+	}
+	mail := NotificationMail(Notice{Kind: kind, FromName: org.DisplayName, From: from, To: rc.Address, Cal: view, Host: dir.Hostname()}, r.now())
+	if err := r.Notify(ctx, m, mail); err != nil {
+		r.log().Info("mail: calendar notification not delivered", "storage_id", m.StorageID, "err", err)
+	}
+	return nil
 }
 
 // create stores a new copy in the recipient's default calendar. The new
@@ -493,7 +590,8 @@ func copyName(uid, suffix string) string {
 }
 
 // defaultCalendar is where a new copy of a component goes in mailbox sid:
-// the calendar "calendar", else the first own calendar that takes the
+// the calendar the person chose (schedule-default-calendar-URL), else the
+// calendar "calendar", else the first own calendar that takes the
 // component; "calendar" is created when the mailbox has none of that name.
 func (r *Runner) defaultCalendar(ctx context.Context, sid, comp string) (storage.DAVCollection, error) {
 	colls, err := r.Store.DAVCollections(ctx, sid, davobj.Calendar)
@@ -502,6 +600,15 @@ func (r *Runner) defaultCalendar(ctx context.Context, sid, comp string) (storage
 	}
 	takes := func(c storage.DAVCollection) bool {
 		return len(c.Components) == 0 || slices.Contains(c.Components, comp)
+	}
+	chosen, err := r.Store.ScheduleDefault(ctx, sid)
+	if err != nil {
+		return storage.DAVCollection{}, err
+	}
+	for _, c := range colls {
+		if chosen != "" && c.ID == chosen && takes(c) {
+			return c, nil
+		}
 	}
 	haveDefault := false
 	for _, c := range colls {
@@ -576,7 +683,7 @@ func (r *Runner) applyReply(ctx context.Context, job storage.SchedJob) (string, 
 		return "", err
 	}
 	own := Addresses(dir, org)
-	found := false
+	found, refused := false, false
 	now := r.now()
 	for _, o := range objs {
 		err := r.rewrite(ctx, org.StorageID, job.UID, o, func(stored *ical.Calendar) (bool, bool, []storage.SchedJob) {
@@ -588,7 +695,9 @@ func (r *Runner) applyReply(ctx context.Context, job storage.SchedJob) (string, 
 					found = true
 				}
 			}
-			if !ApplyReply(stored, reply, from, now) {
+			changed, no := applyReply(stored, reply, from, now)
+			refused = refused || no
+			if !changed {
 				return false, false, nil
 			}
 			setSentBy(stored, reply, from)
@@ -601,8 +710,17 @@ func (r *Runner) applyReply(ctx context.Context, job storage.SchedJob) (string, 
 			return "", err
 		}
 	}
-	if !found {
+	if !found || refused {
 		return StatusNotDelivered, nil
+	}
+	// The organiser's scheduling inbox shows the answer (G5b-1b).
+	if !org.NoSignIn() {
+		if info, _, err := davobj.ParseCalendar(job.Body, nil); err == nil {
+			err := r.Store.AddDAVInboxItem(ctx, org.StorageID, job.ID+"-0.ics", job.Body, info)
+			if err != nil && !errors.Is(err, storage.ErrOverQuota) {
+				return "", err
+			}
+		}
 	}
 	return StatusSuccess, nil
 }
