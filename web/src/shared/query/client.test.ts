@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { request } from '../api/index.ts'
+import { completeSetup, signOutNow } from '../session/store.ts'
 import { queryClient } from './client.ts'
 
 const json = (body: unknown, status = 200) =>
@@ -31,6 +32,15 @@ describe('queryClient', () => {
     vi.stubGlobal('fetch', vi.fn(async () => json({})))
     await request('/redirects', { method: 'POST', body: {} })
     expect(queryClient.getQueryState(['stored'])?.isInvalidated).toBe(false)
+  })
+
+  it('forgets all data when the person signs out', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ id: 'u1', name: 'admin', role: 'admin' })))
+    await completeSetup('code', 'admin', 'password')
+    queryClient.setQueryData(['users'], [{ name: 'admin' }])
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })))
+    await signOutNow()
+    expect(queryClient.getQueryData(['users'])).toBeUndefined()
   })
 
   it('shows failures at once instead of retrying them', () => {

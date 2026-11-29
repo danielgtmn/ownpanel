@@ -97,6 +97,8 @@ function RestoreBody({ target, onStarted }: { target: Target; onStarted: () => v
   const backups = useQuery({
     queryKey: mailKeys.backups(target),
     queryFn: () => listMailboxBackups(target.domain, target.local_part),
+    // Looking at the backup storage is slow and a change in the panel doesn't alter what it holds.
+    meta: { refreshAfterChanges: false },
   })
   if (backups.status === 'pending') return <LoadingState label="Looking for backups…" />
   if (backups.status === 'error') {

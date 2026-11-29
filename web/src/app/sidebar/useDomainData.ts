@@ -17,8 +17,19 @@ const noStates: PointStates = {}
 export function useDomainData(): DomainData {
   const sourcesQuery = useQuery({ queryKey: domainSourcesKey, queryFn: loadSources, refetchOnWindowFocus: true })
   const sources = sourcesQuery.data
+  // The dots depend only on which domains are looked up, so the key holds just those.
+  const looked = useMemo(
+    () =>
+      sources
+        ? [
+            ...sources.sites.filter((site) => site.domains.length > 0).map((site) => `${site.name}:${site.domains.join(',')}`),
+            ...sources.redirects.map((redirect) => redirect.source),
+          ]
+        : [],
+    [sources],
+  )
   const statesQuery = useQuery({
-    queryKey: [...domainSourcesKey, 'point-states', sources],
+    queryKey: [...domainSourcesKey, 'point-states', looked],
     queryFn: () => loadPointStates(sources!),
     enabled: sources !== undefined,
     // Keep the dots of the last check while the next one runs.
