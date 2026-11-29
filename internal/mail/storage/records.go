@@ -289,6 +289,31 @@ type accountPrefRec struct {
 	FreeBusyHidden bool   `db:"free_busy_hidden"`
 }
 
+// schedJobRec is a scheduling job between mailboxes (G5b): written in the
+// same transaction as the calendar change that causes it, run by the DAV
+// handler's worker. Seq is the order (from the meta counter
+// sched_job_seq); jobs of one event (organiser_sid, uid) run in that
+// order. Body is the iTIP content, Recipients a JSON list of
+// SchedRecipient.
+type schedJobRec struct {
+	ID           string    `db:"id,id"`
+	Seq          int64     `db:"seq,unique"`
+	Kind         string    `db:"kind"`
+	OrganiserSID string    `db:"organiser_sid"`
+	UID          string    `db:"uid"`
+	ActorSID     string    `db:"actor_sid"`
+	SourceSID    string    `db:"source_sid"`
+	Method       string    `db:"method"`
+	Body         string    `db:"body"`
+	Recipients   string    `db:"recipients"`
+	State        string    `db:"state"`
+	LeaseUntil   time.Time `db:"lease_until"`
+	NotBefore    time.Time `db:"not_before"`
+	Attempts     int64     `db:"attempts"`
+	LastError    string    `db:"last_error"`
+	Created      time.Time `db:"created,index"`
+}
+
 // repos are the repositories of one store (the writer, the reader, or a
 // transaction of either).
 type repos struct {
@@ -321,6 +346,7 @@ type repos struct {
 	mcpGrants       *ablage.Repository[mcpGrantRec]
 	mcpTokens       *ablage.Repository[mcpTokenRec]
 	accountPrefs    *ablage.Repository[accountPrefRec]
+	schedJobs       *ablage.Repository[schedJobRec]
 }
 
 // newRepos declares every table of mail.db on st.
@@ -360,6 +386,8 @@ func newRepos(st ablage.Store) (*repos, error) {
 		mcpGrants:       mk[mcpGrantRec](st, &err, "mcp_grants"),
 		mcpTokens:       mk[mcpTokenRec](st, &err, "mcp_tokens"),
 		accountPrefs:    mk[accountPrefRec](st, &err, "account_prefs"),
+		schedJobs: mk[schedJobRec](st, &err, "sched_jobs", ablage.WithIndex("state", "not_before"),
+			ablage.WithIndex("organiser_sid", "uid", "seq")),
 	}
 	if err != nil {
 		return nil, err
@@ -411,6 +439,7 @@ func (r *repos) with(st ablage.Store) *repos {
 		mcpGrants:       r.mcpGrants.With(st),
 		mcpTokens:       r.mcpTokens.With(st),
 		accountPrefs:    r.accountPrefs.With(st),
+		schedJobs:       r.schedJobs.With(st),
 	}
 }
 

@@ -94,6 +94,9 @@ type changes struct {
 	// placed files were moved into the messages directory; removed on
 	// rollback.
 	placed []string
+	// jobs tells that scheduling jobs were added (G5b): the worker is woken
+	// after commit.
+	jobs bool
 }
 
 type rename struct{ from, to string }

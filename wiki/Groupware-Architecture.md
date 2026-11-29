@@ -1256,28 +1256,715 @@ support.
 
 ## G5b — Scheduling between mailboxes, rooms
 
-- **Internal schedule inbox** (RFC 6638): invitations between mailboxes of
-  the same organisation do not go by mail. The server writes the event into
-  the attendee's default calendar with `PARTSTAT=NEEDS-ACTION` and a copy into
-  their schedule inbox; changes and cancellations update it. The attendee
-  answers by changing their own `PARTSTAT` (any program), and the server
-  updates the organiser's copy (and the other attendees' copies of the
-  attendee list).
-- `SCHEDULE-AGENT` (`SERVER`, `CLIENT`, `NONE`), `SCHEDULE-STATUS`,
-  `schedule-tag` and `If-Schedule-Tag-Match` (RFC 6638 §3.2–3.3), replies per
-  occurrence (an override with only that attendee's change), `SEQUENCE` and
-  `DTSTAMP` ordering: an older request never overwrites a newer one.
-- **Rooms and resources:** a mailbox of kind `resource` (panel: like a
-  shared mailbox, no password; directory `CUTYPE=ROOM` or `RESOURCE`), with a
-  booking policy set by the domain owner: accept when free, decline on
-  conflict (checked across all occurrences within the index horizon), and
-  optionally only from listed mailboxes. Its calendar is readable by the
-  organisation; holders of Manage on it can change bookings.
-- **Design review first:** this phase is where most differences between
-  programs live (Apple Calendar, Thunderbird, DAVx5 with Etar/aCalendar,
-  Outlook with CalDav Synchronizer). It gets its own review with a client
-  test matrix before it is built; what cannot be tested with a real program
-  is listed as untested.
+Status: **G5b-1a built** (see "Built (G5b-1a)"), the rest **design**, reviewed twice against the code of G5a as merged
+(`internal/mail/sched/{plan,merge,reply,freebusy}.go`,
+`internal/mail/dav/{schedule,outbox,principals,methods}.go`,
+`internal/mail/storage/dav.go`, `internal/mail/submission/{pipeline,limits}.go`,
+`internal/mail/config/sharing.go`). Built in four PRs, in this order:
+- **G5b-1a:** jobs, delivery, merge, replies, refresh, SEQUENCE, Schedule-Tag.
+- **G5b-1b:** inbox items, default-calendar PROPPATCH, notification mail,
+  server-made overrides.
+- **A refactor PR for `NoSignIn()`.**
+- **G5b-2:** rooms and resources.
+
+### What changes from G5a
+
+G5a schedules by mail for everybody. An attendee inside the organisation gets
+the iMIP mail by local delivery, and the reply comes back by mail
+(`HandleReply`). G5b keeps mail for addresses **outside the organisation**
+and replaces it inside: the server keeps the attendee's copy in step with
+the organiser's event, and the attendee's answer updates the organiser's
+copy directly.
+
+**Internal attendee:**
+- An `ATTENDEE` whose address resolves, as `sched.mailboxOf` does (the
+  mailbox itself, or an alias that leads to it alone), to a mailbox of the
+  **organiser's organisation**.
+- The organiser mailbox is the calendar's owner: the shared mailbox for a
+  team calendar.
+- Personal, shared and (G5b-2) resource mailboxes all count.
+- **An attendee that resolves to the organiser's own mailbox is never
+  delivered to.** This covers the organiser's alias in the attendee list,
+  and a team calendar inviting its own shared mailbox. Such an attendee is
+  left alone, as G5a's `own()` does.
+
+**Everything else stays G5a:**
+- Other organisations on this server get iMIP by local delivery. Decision 2
+  holds: we never write across an organisation.
+- Distribution groups are not expanded (`CUTYPE=GROUP`), so the group gets
+  the mail.
+- Addresses outside get iMIP through the queue.
+
+**Two mechanisms per change:**
+- **iMIP:** `PlanOrganizer` runs as today but its messages go **only to
+  outside recipients**. Its rescheduling rule decides `SEQUENCE` and who
+  is mailed, as before.
+- **Sync:** internal copies are updated on **every** change of
+  organiser-owned data (any property or component the organiser writes,
+  not only the significant ones).
+  - A change that is no reschedule updates the copies **silently**: no
+    inbox item, no notification mail.
+  - A new invitation, a reschedule and a cancellation are announced.
+  - Internal attendees removed from the event get a cancellation.
+
+### G5b-1a — Delivery, replies and jobs
+
+**Scheduling jobs (`sched_jobs` in `mail.db`):** all internal work goes
+through a durable job table, written in the **same transaction** as the
+change that causes it. `PutDAVObject` and `DeleteDAVObject` gain a list of
+jobs to insert.
+
+The columns:
+
+| Column | Content |
+|---|---|
+| `id` | increasing; the order |
+| `kind` | `deliver` (REQUEST or CANCEL to internal attendees), `reply`, `refresh` or `book` (G5b-2) |
+| `organiser_sid` | storage id of the organiser mailbox |
+| `uid` | the event's UID |
+| `actor_sid` | the signed-in mailbox that made the change: for limits, booker checks and `SENT-BY` |
+| `method`, `body` | the iTIP content, at most 256 KiB |
+| `recipients` | JSON: each with address, storage id resolved at plan time, and `result` (`pending`, `1.2`, `2.0`, `3.7`, `3.8`, `5.1`, `skipped`) |
+| `state` | `pending`, `running`, `done` or `failed` |
+| `lease_until`, `not_before` | claiming and backoff |
+| `attempts`, `last_error` | retries |
+| `created` | age; `done` and `failed` jobs are deleted after one day |
+
+**Claiming:**
+- A job is claimed in a write transaction. The claim sets `state=running`
+  and `lease_until=now+30 s` when all of these hold:
+  - `state=pending`, or `running` with an expired lease;
+  - `not_before ≤ now`;
+  - **no earlier unfinished job exists for the same (`organiser_sid`,
+    `uid`)**.
+- The last rule makes jobs FIFO per event, so ordering never depends on
+  `DTSTAMP`.
+- A worker started from `dav.Handler.Run` claims jobs. It is woken right
+  after every commit and also polls every 10 s.
+- The request handler claims inline **only `book` jobs** (G5b-2), with a
+  2 s limit. When the limit hits, the handler records the results so far,
+  sets the job back to `pending` and answers. Everything else runs in the
+  worker after the PUT has answered.
+
+**Running a job, per recipient:**
+1. **Re-checks at run time:**
+   - The organiser mailbox and the recipient still exist, are in one
+     organisation, and the organiser is not blocked. Otherwise `3.7`
+     (recipient gone or moved to another organisation) or `5.1` (organiser
+     blocked).
+   - The recipient's kind is re-read.
+2. **Finding the copy:** the recipient's objects of the UID
+   (`DAVObjectsByUID`, inbox excluded, see G5b-1b). **A copy is updated
+   only when its `ORGANIZER` resolves to the same organiser mailbox and is
+   not one of the recipient's own addresses.**
+   - If any object of that UID fails this check (a different organiser's
+     event that happens to share the UID, or the recipient's own event),
+     **nothing is written** and the recipient gets `5.1`.
+   - The recipient's own data is never overwritten.
+3. **Writing:**
+   - The copy is read, merged and written with `If-Match` on the ETag it was
+     read with.
+   - On `ErrPrecondition` (an attendee PUT came in between) it is read again
+     and merged again, at most 3 times. After that the job goes back with
+     `not_before`.
+4. **Permanent errors are not retried:** `ErrOverQuota`,
+   `ErrTooManyObjects`, a copy over the size cap, a recipient that no longer
+   fits. They give `5.1` at once.
+5. **Transient errors:** backoff of 1, 5, 15 and 60 minutes, at most 10
+   attempts, then `5.1` and `failed`.
+6. **Results:** when the job ends, its results are written to the
+   organiser's copy as `SCHEDULE-STATUS`. That write uses `KeepScheduleTag`
+   and `If-Match` with a re-read retry, as `applyTo` does.
+
+**Where a new copy goes:**
+- A **personal mailbox:** the schedule-default calendar. That is the first
+  of these that exists:
+  - the setting from G5b-1b;
+  - `calendar`;
+  - the first own calendar whose component set has the component.
+  - If none exists, `calendar` is created, as on first use in G4a.
+- A **shared mailbox:** its default team calendar.
+- A **resource:** its calendar, after the booking check (G5b-2).
+- Tasks (VTODO) go like events. Rooms take only VEVENT.
+
+**What a copy contains:**
+- Only components that **list the attendee**.
+  - If the master lists them, the master is included. Overrides that do
+    not list them are left out, and their `RECURRENCE-ID` becomes an
+    `EXDATE` on the master.
+  - If only some overrides list them (invited to single occurrences), the
+    copy holds just those overrides.
+- The copy is cleaned as `sched.clean` does:
+  - no `SCHEDULE-AGENT` or `SCHEDULE-FORCE-SEND`;
+  - no `SCHEDULE-STATUS` on `ATTENDEE`s (copies carry it only on the
+    `ORGANIZER`);
+  - no `X-OWNPANEL-*` values and none of the organiser's VALARMs;
+  - no inline `ATTACH;VALUE=BINARY` (attachments by URI stay).
+- The copy is capped at **256 KiB**. A larger one is not delivered, and the
+  attendee gets `5.1`.
+
+**Merging an update into an existing copy:** the organiser's components
+(filtered and cleaned as above) replace the copy's. Per component, these
+are kept from the stored copy:
+- VALARMs, `TRANSP`, `CATEGORIES` and `X-` properties of the attendee;
+- **`EXDATE`s the attendee added** that are not in the organiser's version,
+  as long as they name existing occurrences (they stand for "declined");
+- overrides the attendee made only for their own `PARTSTAT`, as long as the
+  occurrence exists;
+- the attendee's own `PARTSTAT`. The organiser's value wins only on a
+  reschedule (`SEQUENCE` raised), because organiser programs reset it to
+  `NEEDS-ACTION` then.
+
+**SEQUENCE:**
+- **On an attendee's PUT, the `SEQUENCE` of each component is set back to
+  the stored copy's** before planning and storing. Attendee programs
+  sometimes raise it, which would make the organiser's next update look
+  older.
+- The copy's `SEQUENCE` is therefore always the organiser's. A `deliver`
+  job is skipped when its `SEQUENCE` is lower than the copy's. Equal is
+  applied (jobs are FIFO).
+- **A REQUEST from the same organiser to a copy that is `CANCELLED` always
+  applies.** G5a's CANCEL to a removed attendee carries the next
+  `SEQUENCE` in the message only, so re-inviting that attendee comes with a
+  lower number.
+
+**Missing copies:** an attendee may have deleted their copy, which replied
+`DECLINED`. A later update **re-creates the copy only on a new invitation
+or a reschedule**, and **never** while that attendee's `PARTSTAT` in the
+organiser's new version is `DECLINED`. Silent updates of a deleted copy are
+dropped, with the result `skipped`.
+
+**Attendee's side:**
+- **An answer:** a PUT that changes the attendee's own `PARTSTAT`, for the
+  whole event or an override (`PlanAttendee`), stores the copy and writes a
+  `reply` job.
+  - The job applies the reply to the organiser's copy with `ApplyReply`'s
+    rules.
+  - At run time it re-checks that both mailboxes still exist in one
+    organisation, and that the organiser's copy's `ORGANIZER` is one of the
+    organiser mailbox's addresses (`applyTo`'s check).
+  - It **sets `X-OWNPANEL-REPLY-STAMP`** with the reply's time, so
+    `Reconcile` keeps it against a stale organiser PUT, as it does for mail
+    replies.
+  - The attendee's `ORGANIZER` gets `SCHEDULE-STATUS=2.0` once applied, or
+    `5.1`. This status write keeps the Schedule-Tag.
+- **One occurrence:**
+  - An override in the attendee's PUT replies for that `RECURRENCE-ID`.
+  - An `EXDATE` the attendee added counts as `DECLINED` for that
+    occurrence.
+  - Until G5b-1b, an occurrence the organiser has no override for is
+    ignored, as in G5a.
+- **Deleting the copy:** DELETE replies `DECLINED` unless the event was
+  cancelled (G5a).
+  - **`Schedule-Reply: F`** (RFC 6638 §8.1) on the DELETE sends no reply.
+    G5a does not honour it yet; G5b-1a adds it for mail replies too.
+  - When another copy of the UID remains (a move), nothing is sent.
+- **Authority:**
+  - The attendee's own calendars always have it.
+  - On a team calendar of a shared mailbox, a holder with Write may answer
+    internally for the shared mailbox (decided). The reply carries
+    `SENT-BY=mailto:<holder>`, and `actor_sid` is the holder.
+  - Replies to organisers outside keep G5a's `mayAs` (send as or on
+    behalf).
+  - A G4b share holder's change of the owner's `PARTSTAT` is stored and
+    replies nothing (G5a).
+- **Other attendee changes** (outside RFC 6638 §3.2.2.1) are accepted and
+  ignored (decided). The next update from the organiser overwrites them.
+
+**Refreshing the other attendees:**
+- When a reply changes the organiser's copy, a `refresh` job updates the
+  other internal attendees' copies.
+- **It changes only those attendees' `PARTSTAT`.** No `SCHEDULE-STATUS` is
+  written on `ATTENDEE`s in copies, and nothing else changes.
+- Every refresh changes a copy's ETag, which in Thunderbird and DAVx5 can
+  turn a pending local edit into an `If-Match` conflict (see the matrix).
+  Refreshes are therefore kept rare:
+  - coalesced, with a 60 s delay;
+  - at most once per event per 15 minutes;
+  - not at all for events with more than 20 internal attendees. Those
+    copies get the list with the organiser's next change.
+- Outside attendees are never mailed for it.
+
+**Organiser PUT after replies: extending `Reconcile` (`merge.go`):**
+- Today `Reconcile` keeps the server's `X-OWNPANEL-*` parameters, and keeps
+  the `PARTSTAT` and `SCHEDULE-STATUS` of replies applied since the program
+  read the event (stamp differs), unless the change reschedules.
+- Internal replies set the same stamp, so they are covered unchanged.
+- G5b-1b extends it for server-made overrides (below).
+
+**Cancellation:**
+- Three cases cancel copies:
+  - the organiser DELETEs the event, or sets `STATUS:CANCELLED`: every
+    internal copy gets `STATUS:CANCELLED`;
+  - an internal attendee is removed: their copy gets `STATUS:CANCELLED`.
+- The copy is **kept**, as Apple and CalendarServer do. Deleting it then
+  sends nothing.
+- Cancelled single occurrences (an organiser `EXDATE`, a cancelled
+  override) arrive through the merge.
+
+**SCHEDULE-AGENT:**
+- `SERVER` or absent: as above.
+- `CLIENT` or `NONE` on an `ATTENDEE`: neither delivered nor mailed.
+- `CLIENT` or `NONE` on the `ORGANIZER`: nothing at all (G5a).
+- On the attendee's own `ATTENDEE` in their copy: no reply.
+- `SCHEDULE-FORCE-SEND=REQUEST` re-delivers, and
+  `SCHEDULE-FORCE-SEND=REPLY` on the attendee's `ORGANIZER` replies again.
+  Both are removed when stored.
+
+**SCHEDULE-STATUS codes:**
+
+| Where | Code | When |
+|---|---|---|
+| Organiser copy, ATTENDEE | `1.2` | stored for an internal attendee and the job is pending, or delivered to a mailbox here by iMIP |
+| | `1.1` | handed to the queue for outside |
+| | `2.0` | reply applied (internal or iMIP) |
+| | `3.7` | address of one of our domains with no mailbox; mailbox deleted or moved to another organisation since |
+| | `3.8` | resource refuses the booker (G5b-2) |
+| | `5.1` | not delivered: quota, size cap, limits, organiser blocked, a foreign object with the same UID, retries exhausted |
+| | `5.3` | a share holder changed the organiser's event (G5a) |
+| Attendee copy, ORGANIZER only | `2.0` / `5.1` | own reply applied / could not be |
+
+**Schedule-Tag (RFC 6638 §3.2.10):**
+- **The organiser's copy** gets a new tag with every PUT by a client. The tag
+  stays the same when the server:
+  - applies a reply (internal, iMIP, a resource's answer);
+  - writes `SCHEDULE-STATUS`;
+  - creates or restores a server-made override (G5b-1b).
+- **An attendee's copy** gets a new tag:
+  - with every PUT by the attendee's client, including one the server
+    changed (`SEQUENCE` set back, `Reconcile`);
+  - with every `deliver` job that changes anything but other attendees'
+    `PARTSTAT`.
+- **An attendee's copy keeps its tag** for `refresh` jobs and for the
+  `ORGANIZER`'s `SCHEDULE-STATUS`.
+- Effect: Apple's attendee PUT with an older `If-Schedule-Tag-Match`
+  passes after a refresh. `Reconcile`, applied to attendee copies too,
+  restores the other attendees' `PARTSTAT` from the stored copy. After a
+  real update the PUT gets `412`.
+- A PUT the server changed answers without ETag (G5a).
+
+**Limits:**
+- G5a's 100 attendees per object and its per-event change limit
+  (`mayChange`/`recordChange`) cover changes that deliver internally.
+- **Sending limits:** a change that creates `deliver` jobs counts as **one
+  message** against the hourly and daily limits of the **actor and the
+  owner**, as `pipeline.go:308` does for send as. Nothing counts against the
+  domain.
+  - A new `Limiter.ReserveInternal(ctx, dir, boxes…)` does this:
+    `Reserve` without the domain limit, and it refuses for a blocked
+    mailbox among the boxes.
+  - The organiser's PUT is stored either way. When the check refuses,
+    internal attendees get `5.1` and no job is written.
+- **New copies:** at most 50 new copies per (organiser, recipient) per day,
+  counted with `ReserveMarks`. Beyond that, `5.1`. Updates of existing
+  copies do not count.
+- `refresh` and `reply` jobs do not count against sending limits.
+- Copy size: 256 KiB.
+
+**Privacy:**
+- An attendee sees what iTIP gives every attendee: the components that list
+  them, all their attendees and their `PARTSTAT`.
+- They never see the organiser's alarms, `SCHEDULE-STATUS`, `X-OWNPANEL-*`
+  values, inline attachments, components that do not list them, or other
+  calendars.
+- `CLASS:PRIVATE` does not stop delivery.
+- Busy times already count `DECLINED` copies as free and `NEEDS-ACTION`
+  and `TENTATIVE` as tentative (G5a, `sched.attendance`), so server-written
+  copies show correctly.
+
+**Moving from G5a:**
+- Nothing is converted, and there is no backfill (decided). Invitation mails
+  already delivered stay.
+- Copies people accepted from those mails are found by UID on the next
+  change. They pass the organiser check above, because their `ORGANIZER` is
+  the same mailbox, and are updated in place.
+- `SCHEDULE-STATUS=1.2` and `X-OWNPANEL-REPLY-STAMP` in organisers' copies
+  stay valid.
+- A reply still arriving by mail for an internal event is applied by
+  `HandleReply` as before. It is idempotent with the internal path.
+
+**Deviations from RFC 6638:**
+- Attendee changes outside §3.2.2.1 are accepted and ignored (decided).
+- `unique-scheduling-object-resource` is not enforced, so G5a's move (PUT,
+  then DELETE) keeps working. The server keeps all copies of a UID from the
+  same organiser in step.
+- `COUNTER`, `DECLINECOUNTER` and `REFRESH` are not offered.
+
+**Built (G5b-1a):** how it turned out, and where it differs from the plan:
+
+- **Code:** `storage/schedjobs.go` (table `sched_jobs`, created by ablage;
+  `ClaimSchedJob`, `SaveSchedJob`, `AddSchedJobs`, `PruneSchedJobs`,
+  `SetSchedJobHook`); `PutDAVObject`/`DeleteDAVObject` take jobs as a
+  variadic last argument. `sched/internal.go` (`Internal`, `Own`,
+  `PlanInternal`, `CopyFor`, `MergeCopy`, `CancelCopy`, `RefreshCopy`,
+  `ReplyJob`, `RefreshJob`), `sched/jobs.go` (`Runner`: the job runs),
+  `sched/merge.go` (`ResetSequence`, `ReconcileAttendee`,
+  `DropForceReply`), `plan.go` (`Plan.Keep`, EXDATE as DECLINED,
+  `SCHEDULE-FORCE-SEND=REPLY`), `submission.Limiter.ReserveInternal` (and
+  `Pipeline.ReserveInternal`), `dav/schedule.go` (`scheduleDelete` plans
+  before the DELETE so its jobs share the transaction), the worker in
+  `dav.Handler.Run` (woken by the store's hook after a commit with jobs,
+  polls every 10 s).
+- **Extra columns:** `seq` (the order, from a meta counter, since ablage ids
+  are not strictly increasing) and `source_sid` (the attendee's mailbox for
+  a reply: where `2.0`/`5.1` goes on the `ORGANIZER`). Each recipient
+  carries `create` (may get a new copy). A job keeps its results per
+  recipient as it goes, so a job resumed after its lease ran out skips
+  those done.
+- **Deviation, FIFO:** refresh jobs never hold up other jobs of the event
+  (they read the current state when they run); otherwise a waiting refresh
+  would delay the organiser's next change by up to 15 minutes.
+- **Deviation, two jobs per change:** a change writes a `deliver` job with
+  `REQUEST` (the event as stored) for the attendees still in it, and one
+  with `CANCEL` for internal attendees removed (or all, on DELETE). A change
+  that leaves what copies show unchanged (only `DTSTAMP`, alarms, the
+  server's own parameters) writes none; a job whose merge gives the stored
+  copy back writes nothing.
+- **Attendee's `EXDATE`s:** an attendee's PUT marks the `EXDATE`s they
+  added (new ones, and ones marked before, also when a program drops the
+  mark) with `X-OWNPANEL-DECLINED=TRUE` (`MarkAttendeeExdates`); every
+  other `EXDATE` of a copy is the organiser's and is replaced by the
+  organiser's on each update, so an occurrence the organiser restores shows
+  again. A marked `EXDATE` is dropped when the organiser invites the
+  attendee to an override of that occurrence. `X-OWNPANEL-` parameters of
+  any property never leave in iMIP or copies.
+- **Deviation, "occurrence exists":** not computed by expansion. Marked
+  `EXDATE`s are kept while the series' `DTSTART`, `RRULE` and `RDATE` are
+  the copy's; the attendee's own overrides only when the change is no
+  reschedule as well.
+- **Bounded jobs (security review):** a reply job carries only `UID`,
+  `RECURRENCE-ID`, `SEQUENCE`, `DTSTAMP`, the `ORGANIZER`'s address and the
+  replying `ATTENDEE` with `PARTSTAT` (and `SENT-BY`), plus the time zones
+  the `RECURRENCE-ID`s name. A waiting reply of the same attendee mailbox
+  to the same event takes the new one in place (answers per occurrence
+  joined, the newer wins), and finished ones of that pair are deleted, so
+  an attendee changing their answer over and over keeps at most one
+  waiting, one running and one finished job. Each mailbox may have at most
+  500 unfinished jobs (refreshes aside, `source_sid`): more refuse the PUT
+  or DELETE with `429` and `Retry-After`; a job body over 256 KiB refuses
+  it with `413`. Claiming reads the ready jobs page by page against the
+  first unfinished job of every event, so jobs waiting behind another of
+  their event never hide runnable ones.
+- **New copies:** counted once per job and recipient (`counted` in the
+  recipient), however often the job is tried. A name taken by another
+  object gives way to `<uid>-<random>.ics`; the recipient's program
+  storing the UID meanwhile makes the job try again later. A copy is not
+  changed into a component its calendar does not take (`5.1`).
+- **`SENT-BY`:** a reply from a holder of a team calendar writes
+  `SENT-BY` onto the shared mailbox's `ATTENDEE` in the organiser's copy (an
+  answer without removes it).
+- **Statuses:** internal attendees get `1.2` when the job is written; the
+  job writes only `3.7` and `5.1` back (with `KeepScheduleTag`). Addresses
+  of our domains that lead to no mailbox stay G5a (iMIP by local delivery,
+  e.g. a catch-all); `3.7` is given when the mailbox is gone at run time.
+  The organiser's alias as attendee gets neither mail nor a job (also from
+  iMIP, unlike G5a).
+- **Limits:** `ReserveInternal` runs once per change that writes deliver
+  jobs (also for a DELETE); refused or blocked: `5.1`, no job. The 50 new
+  copies a day are counted with `ReserveMarks` under
+  `schedcopy:<organiser>:<recipient>` when a copy is created.
+- **Attendee side:** `SEQUENCE` reset and `ReconcileAttendee` apply only
+  when the organiser is inside the organisation and a stored copy exists.
+  `Schedule-Reply: F` works for mail replies too. The `5/minute` limit does
+  not apply to internal replies.
+- **Refresh** also follows replies that arrive by mail (`HandleReply`), so
+  copies show outside attendees' answers.
+- **Not tested:** real calendar programs (Apple Calendar, Thunderbird,
+  DAVx5, Outlook): all rows marked device in the matrix. Tested: Go tests
+  of every rule (`dav/internal_test.go`, `sched/internal_test.go`,
+  `storage/schedjobs_test.go`, `submission/internal_test.go`), and end to
+  end against a locally run mail service with curl over its web socket:
+  two mailboxes, PUT of an invitation, the copy in the attendee's
+  (new) calendar within a second, the attendee's accepting PUT with
+  `If-Schedule-Tag-Match`, the organiser's copy with `ACCEPTED`/`2.0` and an
+  unchanged Schedule-Tag, a reschedule and a DELETE arriving in the copy
+  (`STATUS:CANCELLED`, kept), no mail.
+
+### G5b-1b — Inbox items, default calendar, notifications, overrides
+
+**The schedule inbox becomes a collection:**
+- A `dav_collections` row of a new kind `schedule-inbox`, one per personal
+  mailbox, created by its own `EnsureDAVInbox`.
+- `CreateDAVCollection` keeps refusing every kind but calendar and address
+  book.
+- The new kind must stay out of everything that treats collections as
+  calendars:
+  - **`DAVObjectsByUID` excludes the inbox kind** (`storage/dav.go:569`).
+    It is used by the previous-version lookup (`dav/schedule.go:159`), move
+    detection in `afterDelete` (`dav/schedule.go:341`), `HandleReply`
+    (`sched/reply.go:212`) and the jobs.
+  - **`DAVCollections(…, "")` excludes the inbox kind.** It is used by
+    `account/collections.go:35` (the self-service list) and
+    `transfer/export.go:116` (export). `Busy` asks for calendars only and
+    is not affected. A separate `DAVInbox(id)` reads the inbox.
+  - `MaxDAVCollections` does not count it.
+  - G4b sharing refuses it (`SetDAVShares` gives `ErrNoCollection`), and
+    `authz.List` never yields it.
+  - DELETE of the inbox collection answers `403`.
+  - Backup copies it with the rest; a restore's new epoch covers it like
+    any collection.
+- **Over DAV** it stays `/dav/calendars/<address>/~inbox/`:
+  - it gets real sync tokens and ETags;
+  - its privileges are `read`, `unbind` and `schedule-deliver`;
+  - PUT answers `403`, DELETE of items is allowed.
+- **Items:**
+  - New invitations, reschedules and cancellations put the iTIP message
+    (`METHOD:REQUEST` or `CANCEL`) into the attendee's inbox. Applied
+    replies put `METHOD:REPLY` into the organiser's inbox. Silent updates
+    and refreshes put nothing.
+  - **Idempotent:** the item name is `<job id>-<recipient index>.ics`,
+    written with `If-None-Match: *`, so a retried job never doubles it.
+  - Items count against the quota (decided). They are skipped when it is
+    full, never the copy.
+  - They are kept 30 days, at most 200 per inbox, and the oldest go first.
+- **No inbox items for mailboxes nobody signs in to** (shared, resource).
+  Nobody would read or delete them.
+- Programs never have to process items: the copy is already written. A
+  program that PUTs the UID from an inbox REQUEST updates the existing copy,
+  or makes a second one in another calendar. That second copy passes the
+  organiser check and is kept in step.
+
+**Default calendar:** a PROPPATCH of `schedule-default-calendar-URL` on
+`~inbox/` (RFC 6638 §9.2) is accepted only for an **own** calendar of the
+mailbox whose component set has VEVENT. Received and team calendars give
+`403`. The setting is kept in `account_prefs`.
+
+**Notification mail (on by default, each person can turn it off):**
+- For new invitations, reschedules and cancellations, the attendee gets a
+  plain mail without a `text/calendar` part ("Anna Example invited you to
+  …; see your calendar").
+- It goes by local delivery, with `Auto-Submitted: auto-generated`, and is
+  not counted against limits.
+- Only personal mailboxes get it.
+- There is no calendar part because a `text/calendar` part would make mail
+  programs offer "Accept" and write second copies.
+- Setting: `notify_invitations` in `account_prefs` and Me,
+  `PUT /account/api/invitation-mail`, and a switch in "Calendars and
+  contacts".
+
+**Server-made overrides (per-occurrence replies):**
+- A reply for an occurrence the organiser's copy has no override for makes
+  the server **create** one: the master copied, `RECURRENCE-ID` and
+  `DTSTART` set, only that attendee's `PARTSTAT` changed.
+  - Only when the occurrence exists in the expansion up to the horizon.
+  - At most 100 such overrides per object. Beyond that the reply is not
+    applied, and the attendee's `ORGANIZER` gets `5.1`.
+- The override carries a marker property `X-OWNPANEL-REPLY-OVERRIDE:1`.
+  `sched.clean` removes it from every outgoing message and every copy.
+- **`Reconcile` is extended:**
+  - A marker a program sets on a component the stored version has not
+    marked is dropped.
+  - Marked overrides of the stored version that are **missing from the
+    program's body** are put back, unless the change is a reschedule or the
+    occurrence no longer exists (new `EXDATE`, changed rule). An organiser
+    program that never read the reply therefore does not delete it.
+  - A marked override that the program sends with a significant change
+    becomes the organiser's own, and the marker is dropped.
+- **`changedSignificantly` (`plan.go:139`) ignores marked components on
+  both sides.** Their appearance or loss does not count as an added or
+  removed occurrence. Without this, a stale organiser PUT would re-invite
+  everybody.
+
+### Refactor PR — `NoSignIn()`
+
+`Mailbox.NoSignIn()` (today: shared) replaces `Shared()` wherever the
+meaning is "nobody signs in":
+- `signin`, `imapd/shared.go`, `submission/pipeline.go`, `oauth`,
+  `account`, `client`, `deliver`;
+- `directory/{sharing,overlay}.go`, `dav/authz.go`;
+- `sched/freebusy.go`, and `config.Validate`/`DropInvalid`.
+
+`Shared()` keeps its narrow meaning. No behaviour changes; it lands before
+G5b-2 so that adding a kind is one line.
+
+### G5b-2 — Rooms and resources
+
+**Mailbox kind `resource`:**
+- `config.KindResource = "resource"` joins `validKind`. `NoSignIn()` is
+  true for it: no password, no app passwords. It receives mail, has a quota
+  and takes grants like a shared mailbox.
+- Team views (`dav/authz.go`) include resources: Read holders see the
+  calendar, and Write holders approve, decline and cancel.
+- `Mailbox.Booking *BookingPolicy` (`omitempty`, resources only):
+
+  | Field | Meaning | Default |
+  |---|---|---|
+  | `type` | `room` or `equipment` | — |
+  | `auto` | `accept` or `manual` | `accept` |
+  | `bookers` | storage ids of personal or shared mailboxes of the organisation, at most 100; empty = whole organisation | empty |
+  | `window_days` | 1–730 | 365 |
+  | `max_minutes` | longest occurrence | **480** |
+  | `max_booked_minutes` | per organiser, booked minutes inside the window | 2400 |
+  | `capacity` | informational | — |
+
+- `Validate` refuses a policy on another kind and bookers outside the
+  organisation. `DropInvalid` leaves out the bad bookers.
+- **Rollout:** a mail service without the kind leaves the mailbox out of
+  the configuration. The mail service therefore reports the kinds it
+  supports in its status report, which the panel already reads. **The panel
+  offers `resource` only once `resource` is listed there.**
+- Converting:
+  - personal → resource drops sign-in data;
+  - resource → shared drops the policy, and the calendar becomes a plain
+    team calendar;
+  - shared → resource is allowed.
+
+**Panel, API, MCP:**
+- `MailboxDialogs.tsx` gains the kind "Room or equipment" and a booking
+  section. Approvers are Write grant holders, through G3's grant UI.
+- `PUT /api/mail/mailboxes/{id}/kind` takes `resource`;
+  `PUT /api/mail/mailboxes/{id}/booking` takes the policy.
+- MCP: `set_mailbox_kind` accepts `resource`; a new `set_resource_booking`
+  follows AGENTS.md.
+- Activity actions: `mail.mailbox.kind`, `mail.mailbox.booking`.
+- The policy is stored as JSON on the mailbox row and pushed by
+  `mailsync.go`.
+
+**Directory and principals:**
+- `calendar-user-type` is `ROOM` or `RESOURCE` for resources. Today it is a
+  fixed `INDIVIDUAL` in `props.go` and `principals.go`; shared mailboxes
+  stay `INDIVIDUAL`.
+- `principal-property-search` and `principal-search-property-set` gain
+  `calendar-user-type`.
+- `calendarserver-principal-search`, which Apple's room picker probably
+  uses, is **not** built in this step. See the matrix.
+- The directory address book lists resources.
+
+**Booking:** a `book` job, run inline (2 s) under a **lock per resource**.
+The lock is in memory, which is enough because one mail service process
+owns `mail.db`. The worker takes the same lock.
+1. **Who:**
+   - Organiser outside the organisation: `3.7`.
+   - With non-empty `bookers`, the **organiser mailbox** must be listed.
+     When the organiser is a shared mailbox (a team calendar), the booking
+     also passes when the **acting holder** (`actor_sid`) is listed.
+   - Not allowed: `3.8`, and nothing is written.
+2. **Occurrences:**
+   - The request is expanded with the index's rules and clipped to
+     `[now, now + window_days]`.
+   - The request is declined when:
+     - more than 500 occurrences fall inside the window;
+     - any occurrence is longer than `max_minutes`;
+     - the first occurrence starts after the window;
+     - the organiser's booked minutes inside the window would pass
+       `max_booked_minutes`.
+   - Series that run past the window are accepted, with conflicts checked
+     inside the window only (decided).
+3. **Conflicts:**
+   - Candidates are the resource's objects whose index span overlaps the
+     request's span.
+   - **Only objects with the same UID and the same organiser are left
+     out**, so rescheduling does not conflict with itself. A colliding UID
+     from another organiser still conflicts.
+   - Busy periods come from `BusyIn` with the resource's addresses, so
+     overrides, `EXDATE`, `TRANSP` and cancellations count, `DECLINED` is
+     free, and pending (`NEEDS-ACTION`) is busy.
+   - Any overlap declines **the whole request**. The REPLY's `COMMENT`
+     names up to 3 dates.
+4. **Answer:**
+   - `accept` and free: the resource's copy is stored with
+     `PARTSTAT=ACCEPTED`, and the REPLY is applied to the organiser's copy.
+     Within 2 s, the organiser's next fetch already shows it.
+   - Declined: no copy is kept, and an earlier accepted copy is removed.
+   - `manual`: the copy is stored with `NEEDS-ACTION`, and each Write
+     holder gets a notification mail per pending request (decided).
+   - **A booking an approver declined is booked again only on a
+     reschedule** (rule "Missing copies").
+5. **The resource's copy** keeps the time data and recurrence, `SUMMARY`,
+   `LOCATION`, `ORGANIZER` and the attendees. It drops `DESCRIPTION`,
+   `ATTACH`, `URL`, `CONFERENCE` and VALARMs.
+
+**Holders editing bookings:**
+- On a resource calendar, a holder's PUT may change only the resource's
+  `PARTSTAT`, which replies with `SENT-BY`. **Organiser-owned data in the
+  PUT is replaced by the stored version**, with the same merge as attendee
+  copies, so a holder cannot move a booking.
+- DELETE replies `DECLINED`.
+
+**Visibility (decided):** busy times of resources answer the whole
+organisation, and `ResolveFreeBusy` accepts resources with no hide
+setting. Details are visible only to grant holders.
+
+**From outside:** iMIP to a resource address from outside, or from another
+organisation on this server, is delivered as mail into its INBOX and never
+booked or answered. Answering would send backscatter.
+
+### Client test matrix
+
+Confidence: **H** known from documentation or source we have read, **M**
+widely reported, **L** our belief only. **auto**: a scripted HTTP test
+replays the request shape the client is known to send (in
+`dav/schedule_test.go` style). **device**: needs the real program; until
+done it is listed as untested in "Built (G5b)".
+
+| Behaviour | Apple Calendar macOS / iOS | Thunderbird 115+ | DAVx5 + Etar / aCalendar+ | Outlook + CalDav Synchronizer | Evolution | Server must | Test |
+|---|---|---|---|---|---|---|---|
+| Detects server scheduling | `calendar-auto-schedule` + outbox; sends no mail (H) | `calendar-auto-schedule` → no iMIP (M) | DAVx5 never sends iTIP (M) | Outlook mails its own meeting requests; synchronizer option to set `SCHEDULE-AGENT=CLIENT` (L) | "Server handles meeting invitations", maybe auto-detected (L) | announce (G5a); honour `SCHEDULE-AGENT=CLIENT` | auto; device (no double mail) |
+| Attendee search | `principal-property-search` (H macOS, M iOS) | directory address book (M) | contacts only (H) | address book (M) | address books (M) | G5a search + `calendar-user-type` | auto |
+| Free/busy while inviting | outbox `POST` (H) | outbox `POST` (H) | none (H) | none over CalDAV (M) | outbox `POST` (M) | G5a | auto |
+| Invitation visible | copy `NEEDS-ACTION` shows accept/decline (H) | "Invitations" from `NEEDS-ACTION` items (M) | Etar shows status if the attendee equals the account address (M) | appointment appears; response UI unclear (L) | meeting with own status (M) | copy in the default calendar; job FIFO | auto (data); device (UI) |
+| Inbox items | reads `~inbox`, shows notice, DELETEs (M macOS, L iOS) | may poll and process items (L) | ignores (H) | ignores (M) | unknown (L) | items idempotent; never required | auto (protocol); device |
+| Accepting | PUT with `If-Schedule-Tag-Match` (H macOS, M iOS) | PUT `If-Match` (M) | PUT of re-serialised event, `If-Match`; may raise `SEQUENCE` (M) | PUT via sync; Outlook may also mail a reply (L) | PUT `If-Match` (M) | reply job; reset `SEQUENCE`; `Reconcile`; no ETag when changed | auto (shapes); device |
+| Conflict after a refresh | none: Schedule-Tag matches (H macOS) | a pending local edit hits `412` and may prompt "changed on the server" (M) | `412`; DAVx5 re-syncs and the local edit may lose (M) | unknown (L) | unknown (L) | refresh rarely (60 s, 15 min, ≤ 20 attendees); refresh keeps Schedule-Tag | auto (tag); device (prompts) |
+| One occurrence | override with `PARTSTAT`; delete → `EXDATE` (M) | override (M) | exception → full override (M) | exception (L) | override (L) | per-occurrence reply; `EXDATE` = `DECLINED`; server-made override (1b) | auto |
+| Delete without reply | `Schedule-Reply: F` for "don't notify" (M) | not sent (L) | not sent (M) | — | unknown (L) | honour `Schedule-Reply: F` on DELETE | auto |
+| Organiser sees answers | refetch after ctag change; `412` handled (H) | refetch (H) | sync (H) | sync (M) | sync (M) | replies keep the tag; `Reconcile` keeps them | auto |
+| Cancellation | shown cancelled, user deletes (M) | shown cancelled (M) | Etar shows it cancelled (L) | (L) | (M) | keep the copy `CANCELLED` | auto (data); device |
+| Room picker | location field probably uses `calendarserver-principal-search` (not built), `CUTYPE=ROOM` attendee (L) | room added by address (M) | by address only (M) | by address only (M) | resource attendee type (M) | book by kind, not `CUTYPE`; inline answer | auto (booking); device (picker) |
+| Schedule-Tag | uses it (H macOS) | does not (M) | does not (M) | does not (L) | unknown (L) | correct either way | auto |
+
+The G5a rows (outbox, search) are still untested on devices and go into the
+same pass.
+
+### Steps and code
+
+- **G5b-1a:**
+  - `storage`: `sched_jobs`, jobs inserted inside
+    `PutDAVObject`/`DeleteDAVObject`'s transaction, claim, lease and
+    results.
+  - `sched`: new `internal.go` (resolve internal recipients, the organiser
+    check of copies, filter, clean, merge, cancel, refresh) and `plan.go`
+    (iMIP to outside only).
+  - `merge.go`: `Reconcile` for attendee copies and the `SEQUENCE` reset.
+  - `reply.go`: internal apply with stamp, `SENT-BY`, `EXDATE` as
+    `DECLINED`.
+  - `submission/limits.go`: `ReserveInternal`.
+  - `dav/schedule.go` and `methods.go` (jobs, `Schedule-Reply`), the
+    worker in `dav.Handler.Run`.
+- **G5b-1b:**
+  - `storage`: inbox kind, `EnsureDAVInbox`, `DAVInbox`, exclusions in
+    `DAVObjectsByUID` and `DAVCollections`, the collection count and shares.
+  - `dav/outbox.go` and `props.go`: inbox and default-calendar PROPPATCH.
+  - `account` and `web/src/account/CalendarsSection.tsx`: notification
+    switch; the notification mail.
+  - `sched/{reply,merge,plan}.go`: marked overrides.
+  - Check `account/collections.go` and `transfer/export.go`.
+- **Refactor:** `NoSignIn()` at the call sites listed.
+- **G5b-2:**
+  - `config/{sharing,config}.go` (kind, policy), `directory`, the kinds in
+    the status report.
+  - `dav/{authz,principals,props,directory}.go`.
+  - `sched/booking.go` (new) and `sched/freebusy.go`.
+  - Panel: `internal/panel/{sharing,mailboxes,mailsync}.go`,
+    `internal/store/{mail,sharing}.go`, `internal/api/mail.go`,
+    `internal/mcp/sharing.go`, `web/src/modules/mail/MailboxDialogs.tsx`.
+  - Docs: `wiki/API.md`, `wiki/MCP.md`, `wiki/E-Mail.md`.
+- **Device pass** after G5b-2: the rows marked device.
+
+### Decisions taken (2026-11-29)
+
+- Notification mail for internal invitations: on by default, each person can
+  turn it off.
+- Room and equipment bookings: details only for grant holders; free/busy for
+  the whole organisation.
+- Room series beyond the booking window: accepted, conflicts checked inside
+  the window only.
+- Rooms with approval: approvers get a notification mail per pending request.
+- Taken as proposed: attendee PUTs outside RFC 6638 §3.2.2.1 accepted and
+  ignored; Write on a team calendar is enough to answer internally for a
+  shared mailbox; inbox items count against the quota; internal deliveries
+  count against the organiser's hourly and daily sending limits; no backfill
+  of G5a events.
 
 ## G7 — MCP access per mailbox
 

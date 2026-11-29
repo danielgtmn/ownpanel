@@ -238,7 +238,11 @@ func (h *Handler) put(w http.ResponseWriter, r *http.Request, rq *request, res *
 			}
 		}
 	}
-	obj, created, err := rq.st.PutDAVObject(rq.ctx, *res.coll, res.name, stored, info, cond)
+	var jobs []storage.SchedJob
+	if sc != nil {
+		jobs = sc.jobs
+	}
+	obj, created, err := rq.st.PutDAVObject(rq.ctx, *res.coll, res.name, stored, info, cond, jobs...)
 	if !h.storeError(w, res, err) {
 		return
 	}
@@ -272,6 +276,11 @@ func (h *Handler) storeError(w http.ResponseWriter, res *resource, err error) bo
 		writeError(w, http.StatusInsufficientStorage, preQuotaExceeded, "")
 	case errors.Is(err, storage.ErrTooManyObjects), errors.Is(err, storage.ErrTooManyCollections):
 		http.Error(w, "There are too many objects here.", http.StatusInsufficientStorage)
+	case errors.Is(err, storage.ErrSchedBody):
+		http.Error(w, "This change is too large to be passed on to the other people's calendars.", http.StatusRequestEntityTooLarge)
+	case errors.Is(err, storage.ErrTooManySchedJobs):
+		w.Header().Set("Retry-After", "60")
+		http.Error(w, "Too many calendar changes are still waiting to reach the other people's calendars. Try again in a minute.", http.StatusTooManyRequests)
 	case errors.Is(err, storage.ErrNoObject), errors.Is(err, storage.ErrNoCollection):
 		http.Error(w, "Not found.", http.StatusNotFound)
 	case errors.Is(err, storage.ErrInvalidDAVName):
@@ -291,18 +300,28 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request, rq *request, re
 	}
 	switch {
 	case res.typ == resObject && res.dir == nil && res.privs.Has(PrivUnbind|PrivWriteContent):
-		var old *ical.Calendar
+		var sc *scheduling
 		if res.kind == davobj.Calendar {
 			if data, err := rq.st.ReadDAVObject(*res.obj); err == nil {
-				old, _ = davobj.DecodeCalendar(data)
+				if old, err := davobj.DecodeCalendar(data); err == nil {
+					// Schedule-Reply: F (RFC 6638 section 8.1): an attendee
+					// deletes without answering.
+					noReply := strings.EqualFold(strings.TrimSpace(r.Header.Get("Schedule-Reply")), "F")
+					if sc, err = h.scheduleDelete(rq, res, old, noReply); err != nil {
+						h.fail(w, err)
+						return
+					}
+				}
 			}
 		}
-		if !h.storeError(w, res, rq.st.DeleteDAVObject(rq.ctx, *res.coll, res.name, conditions(r))) {
+		var jobs []storage.SchedJob
+		if sc != nil {
+			jobs = sc.jobs
+		}
+		if !h.storeError(w, res, rq.st.DeleteDAVObject(rq.ctx, *res.coll, res.name, conditions(r), jobs...)) {
 			return
 		}
-		if old != nil {
-			h.afterDelete(rq, res, old)
-		}
+		h.afterDelete(rq, res, sc)
 	case res.typ == resCollection && res.view != nil && res.view.Share != nil:
 		// The receiver removes the share from its list, read-only or not;
 		// the owner's collection stays.

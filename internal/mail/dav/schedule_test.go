@@ -160,9 +160,12 @@ func TestOrganizerInvites(t *testing.T) {
 	}
 	mustContain(t, q[0].data, "DKIM-Signature: ", "From: \"Alice Example\" <alice@example.org>\r\n", "Subject: Invitation: Planning\r\n",
 		"Content-Type: text/calendar; charset=utf-8; method=REQUEST\r\n", "Received: from [192.0.2.10] (authenticated)")
-	if in := e.inbox('b'); len(in) != 1 || !strings.Contains(in[0], "method=REQUEST") {
+	// Bob is inside the organisation: his copy, no mail (G5b).
+	if in := e.inbox('b'); len(in) != 0 {
 		t.Fatalf("bob's inbox %d", len(in))
 	}
+	e.runJobs()
+	expect(t, e.bob("GET", bobCal+"plan-1.ics", nil, ""), http.StatusOK, "SUMMARY:Planning")
 	got := e.as("GET", path, nil, "")
 	stored := unfold(got.body)
 	mustContain(t, stored, "SCHEDULE-STATUS=1.1:mailto:friend@remote.test", "SCHEDULE-STATUS=1.2:mailto:bob@example.org")
@@ -186,9 +189,8 @@ func TestOrganizerInvites(t *testing.T) {
 		t.Fatalf("queued %d", len(q))
 	}
 	mustContain(t, e.as("GET", path, nil, "").body, "SEQUENCE:1")
-	if len(e.inbox('b')) != 2 {
-		t.Fatal("bob not told of the change")
-	}
+	e.runJobs()
+	expect(t, e.bob("GET", bobCal+"plan-1.ics", nil, ""), http.StatusOK, "DTSTART:20261210T080000Z", "SEQUENCE:1")
 
 	// The event deleted: CANCEL to both.
 	expect(t, e.as("DELETE", path, nil, ""), http.StatusNoContent)
@@ -197,7 +199,9 @@ func TestOrganizerInvites(t *testing.T) {
 		t.Fatalf("queued %d", len(q))
 	}
 	mustContain(t, q[2].data, "method=CANCEL", "Subject: Cancelled: Planning")
-	if in := e.inbox('b'); len(in) != 3 || !strings.Contains(in[2], "method=CANCEL") {
+	e.runJobs()
+	expect(t, e.bob("GET", bobCal+"plan-1.ics", nil, ""), http.StatusOK, "STATUS:CANCELLED")
+	if in := e.inbox('b'); len(in) != 0 {
 		t.Fatalf("bob's inbox %d", len(in))
 	}
 }
@@ -491,12 +495,12 @@ func TestIncomingReply(t *testing.T) {
 	if n := len(e.inbox('a')); n != 4 {
 		t.Errorf("alice got %d messages, want all 4 delivered", n)
 	}
-	// Bob replies through his own mailbox here (local, so aligned).
-	bobBox, _ := e.srv.Directory().Mailbox(bob)
-	_ = bobBox
-	r := e.bob("PUT", bobCalHome+"calendar/inv.ics", putHdr,
-		strings.Replace(strings.Replace(invite("plan-2", "Planning", withBob+withFriend), "CN=Bob;PARTSTAT=NEEDS-ACTION", "CN=Bob;PARTSTAT=TENTATIVE", 1), "SUMMARY:Planning", "SUMMARY:Planning", 1))
-	expect(t, r, http.StatusCreated)
+	// Bob answers in his copy: straight into alice's (G5b).
+	e.runJobs()
+	copy := e.bob("GET", bobCal+"plan-2.ics", nil, "").body
+	r := e.bob("PUT", bobCal+"plan-2.ics", putHdr, strings.Replace(copy, "CN=Bob;PARTSTAT=NEEDS-ACTION", "CN=Bob;PARTSTAT=TENTATIVE", 1))
+	expect(t, r, http.StatusNoContent)
+	e.runJobs()
 	s := unfold(e.as("GET", path, nil, "").body)
 	if !strings.Contains(s, "PARTSTAT=TENTATIVE") {
 		t.Fatalf("bob's reply not applied:\n%s", s)

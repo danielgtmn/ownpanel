@@ -425,12 +425,26 @@ the event, tells them too; people you remove get a cancellation. Their
 answers arrive as mail, and the server marks in your event who accepted or
 declined — but only when the answer really comes from that person's address
 (its domain vouches for it, or it comes from a mailbox on this server).
-People of your organisation get the invitation as mail as well.
 
-When someone invites **you** (from outside or inside), the invitation stays
-a mail; your program offers to accept it, and when you accept, decline or
-delete the event in your calendar, the server sends your answer to the
-organiser.
+**Inside your organisation, invitations go straight into calendars**, no
+mail: within a few seconds the event appears in each person's calendar
+("Calendar", or their first calendar that takes events), waiting for an
+answer. When they accept, decline or delete it, your event shows their
+answer right away, and the other people invited see it too (after a minute
+or so). Every later change you make reaches their copy; their own alarms,
+"free/busy" setting, categories and answer stay. When you cancel or delete
+the event, or remove someone, their copy stays in their calendar marked as
+cancelled, so they see what happened; they can then delete it. Someone who
+deleted the event gets it back only when you invite them again or move it,
+never while they have declined it. A team calendar of a shared mailbox
+gets invitations to the shared mailbox; everyone who may change it can
+answer for it. People of other organisations on this server and outside
+get the invitation as mail.
+
+When someone **outside** invites **you**, the invitation stays a mail;
+your program offers to accept it, and when you accept, decline or delete
+the event in your calendar, the server sends your answer to the
+organiser. Deleting it with "don't notify the organiser" sends nothing.
 
 Things to know:
 
@@ -444,7 +458,12 @@ Things to know:
   send as or on behalf of it send its invitations.
 - At most 100 people per event; an event that changes more than 5 times in a
   minute, or a change past your sending limit, is saved but its invitations
-  are not sent (the event shows them as not delivered).
+  are not sent (the event shows them as not delivered). A change for people
+  of your organisation counts as one message against your limits. A person
+  gets at most 50 new events from you a day; a person whose storage is full,
+  or an event over 256 KB, is shown as not delivered.
+- If someone already has an entry of their own with the same identity as
+  your event, it is never overwritten; they are shown as not delivered.
 - Programs that still send invitations themselves (an option some offer)
   are left alone.
 

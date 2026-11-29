@@ -141,6 +141,49 @@ func (l *Limiter) Reserve(ctx context.Context, dir *directory.Directory, boxes .
 	return nil
 }
 
+// ErrBlocked: the mailbox is blocked from sending.
+var ErrBlocked error = errBlocked
+
+// ReserveInternal counts one change that delivers into calendars of the
+// organisation (G5b) against the hourly and daily limits of every box (the
+// mailbox that made the change and the calendar's owner), as Reserve does
+// for a message, but not against the domain: nothing leaves the server. It
+// refuses when any of the boxes is blocked from sending.
+func (l *Limiter) ReserveInternal(ctx context.Context, dir *directory.Directory, boxes ...config.Mailbox) error {
+	now := l.now()
+	var all []storage.SendLimit
+	type origin struct {
+		box   config.Mailbox
+		which int
+	}
+	var from []origin
+	for _, box := range boxes {
+		b, err := l.store.Blocked(ctx, box.StorageID)
+		if err != nil {
+			l.log.Error("submission: block state", "err", err)
+			return errLocal
+		}
+		if b.Blocked {
+			return errBlocked
+		}
+		limits, _ := l.limits(dir, box, now)
+		for _, i := range []int{limitHour, limitDay} {
+			all = append(all, limits[i])
+			from = append(from, origin{box, i})
+		}
+	}
+	i, err := l.store.ReserveSend(ctx, all, now)
+	if err != nil {
+		l.log.Error("submission: count sends", "err", err)
+		return errLocal
+	}
+	if i >= 0 {
+		l.refused(ctx, from[i].box, "", from[i].which, all[i].Max, now)
+		return errRateLimited
+	}
+	return nil
+}
+
 func (l *Limiter) refused(ctx context.Context, box config.Mailbox, dom string, which, max int, now time.Time) {
 	var detail string
 	switch which {

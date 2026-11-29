@@ -68,6 +68,91 @@ func Reconcile(stored, cur *ical.Calendar) bool {
 	return changed
 }
 
+// ResetSequence sets the SEQUENCE of every component of an attendee's copy
+// a program stores (cur) back to the stored copy's (G5b): attendee
+// programs sometimes raise it, which would make the organiser's next
+// update look older. A component the stored copy has not takes the
+// stored master's. It tells whether cur changed.
+func ResetSequence(stored, cur *ical.Calendar) bool {
+	if stored == nil {
+		return false
+	}
+	byKey := map[string]*ical.Component{}
+	for _, c := range events(stored) {
+		byKey[davobj.RecurrenceKey(stored, c)] = c
+	}
+	base := 0
+	if m := master(stored); m != nil {
+		base = seqOf(m)
+	}
+	changed := false
+	for _, c := range events(cur) {
+		want := base
+		if sc := byKey[davobj.RecurrenceKey(cur, c)]; sc != nil {
+			want = seqOf(sc)
+		}
+		if c.Props.Get(ical.PropSequence) == nil && want == 0 || c.Props.Get(ical.PropSequence) != nil && seqOf(c) == want {
+			continue
+		}
+		setSeq(c, want)
+		changed = true
+	}
+	return changed
+}
+
+// ReconcileAttendee keeps in an attendee's copy a program stores (cur)
+// the other attendees' PARTSTAT of the stored copy (stored), which the
+// server keeps in step with the organiser's (G5b): an attendee's program
+// cannot change them, and one writing an older copy does not undo them.
+// own tells the attendee's own addresses. It tells whether cur changed.
+func ReconcileAttendee(stored, cur *ical.Calendar, own func(string) bool) bool {
+	if stored == nil {
+		return false
+	}
+	byKey := map[string]*ical.Component{}
+	for _, c := range events(stored) {
+		byKey[davobj.RecurrenceKey(stored, c)] = c
+	}
+	changed := false
+	for _, c := range events(cur) {
+		sc := byKey[davobj.RecurrenceKey(cur, c)]
+		if sc == nil {
+			continue
+		}
+		list := c.Props[ical.PropAttendee]
+		for i := range list {
+			a := Address(list[i].Value)
+			if a == "" || own(a) {
+				continue
+			}
+			sa := attendeeIn(sc, a)
+			if sa == nil || partStat(sa) == partStat(&list[i]) {
+				continue
+			}
+			list[i].Params.Set(ParamPartStat, partStat(sa))
+			changed = true
+		}
+	}
+	return changed
+}
+
+// DropForceReply removes SCHEDULE-FORCE-SEND from the ORGANIZER of an
+// attendee's copy (RFC 6638 section 7.2: it is never stored); it tells
+// whether there was one.
+func DropForceReply(cal *ical.Calendar) bool {
+	changed := false
+	for _, c := range events(cal) {
+		list := c.Props[ical.PropOrganizer]
+		for i := range list {
+			if list[i].Params.Get(ParamForceSend) != "" {
+				list[i].Params.Del(ParamForceSend)
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
 func paramsKey(p ical.Params) string {
 	keys := make([]string, 0, len(p))
 	for k := range p {

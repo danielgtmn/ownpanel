@@ -568,3 +568,23 @@ func (tx *transaction) sign(domain string, body func() (io.Reader, error)) strin
 	}
 	return sig
 }
+
+// ReserveInternal counts a change that delivers into calendars of the
+// organisation against the sending limits of boxes
+// (Limiter.ReserveInternal); without limits it only refuses blocked
+// mailboxes.
+func (p *Pipeline) ReserveInternal(ctx context.Context, dir *directory.Directory, boxes ...config.Mailbox) error {
+	if p.o.Limits != nil {
+		return p.o.Limits.ReserveInternal(ctx, dir, boxes...)
+	}
+	for _, box := range boxes {
+		b, err := p.o.Store.Blocked(ctx, box.StorageID)
+		if err != nil {
+			return errLocal
+		}
+		if b.Blocked {
+			return errBlocked
+		}
+	}
+	return nil
+}
