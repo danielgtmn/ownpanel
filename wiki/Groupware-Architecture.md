@@ -1121,6 +1121,98 @@ support.
 - **Sending** uses the submission pipeline factored out in G7b; whichever
   of G5a and G7b is built first does the factoring.
 
+**Built (G5a):** how it turned out, and where it differs from the plan:
+
+- **Packages:** `internal/mail/sched` (what a change sends: `PlanOrganizer`,
+  `PlanAttendee`; the iMIP message, `Message`; replies, `ApplyReply`,
+  `FindReply`, `HandleReply`; busy times, `Busy`, `BusyIn`,
+  `FreeBusyCalendar`, `ResolveFreeBusy`), `internal/mail/dav/schedule.go`
+  (PUT and DELETE), `outbox.go` (inbox, outbox, `POST`,
+  `free-busy-query`), `principals.go` (search), `davobj/freebusy.go`
+  (expansion of busy times, `EncodeCalendar`). `dav.Backend` gained
+  `Sender() *submission.Pipeline` (`server.Server` has it since G7b).
+- **Announced:** the DAV header has `calendar-auto-schedule`; principals
+  have `schedule-inbox-URL` and `schedule-outbox-URL`. **Deviation in
+  naming:** the boxes are `/dav/calendars/<address>/~inbox/` and `~outbox/`
+  (MKCALENDAR refuses a leading `~`, so no calendar can collide); they are
+  listed in the calendar home. The inbox is empty (sync-collection answers
+  a fixed token, `schedule-default-calendar-URL` names the default
+  calendar); the outbox reports `schedule-send` and takes only free/busy
+  questions (other iTIP bodies: `403 valid-scheduling-message`).
+- **Schedule-Tag:** a column `dav_objects.sched_seq` (added by ablage) keeps
+  the sequence number of the last change by a client of an object with an
+  ORGANIZER; the tag is derived from it like the ETag. Changes the server
+  makes on its own (a reply applied, a `5.1` written after a failed send)
+  keep it. `Schedule-Tag` on GET and PUT, `schedule-tag` in PROPFIND;
+  `If-Schedule-Tag-Match` on PUT and DELETE answers `412` when it does not
+  match (also for objects without a tag), checked again in the write
+  transaction. A PUT whose data the server changed answers without ETag.
+- **Organiser side:** compared with the object at the URL, else the
+  owner's object of the same UID in another calendar (a move sends nothing:
+  PUT in the new calendar, then DELETE in the old one; a program that
+  deletes first and creates later sends a cancellation and a new
+  invitation). Rescheduling counts DTSTART, DTEND, DURATION, DUE, RRULE,
+  RDATE, EXDATE, LOCATION, SUMMARY and STATUS of every occurrence, and
+  occurrences added or removed. `SEQUENCE` is raised only when the
+  invitation goes to everybody (so replies of attendees that did not get a
+  message are not refused as old); a CANCEL to removed attendees carries
+  the next sequence in the message only. `SCHEDULE-FORCE-SEND=REQUEST` is
+  honoured and removed. Attendees with `SCHEDULE-AGENT=CLIENT`/`NONE` and
+  events whose ORGANIZER has it are left alone. **Order:** the object is
+  stored first (with `SCHEDULE-STATUS` `1.2` for attendees here, `1.1` for
+  the outside, `5.3` when a share holder changed it), then the messages are
+  sent; one that the pipeline refuses (sending limit, blocked mailbox) makes
+  a second write with `5.1`. So nothing is ever sent for a change that was
+  not stored. The messages are `multipart/alternative` (a short
+  quoted-printable text, the calendar base64), without VALARMs, the
+  scheduling parameters and the server's own; the Received field says
+  `with HTTPS (calendar)`.
+- **Attendee side:** a new object with the attendee's PARTSTAT other than
+  NEEDS-ACTION also replies (that is how programs store an accepted
+  invitation). Replies cover only the components whose PARTSTAT changed.
+  The attendee's copy is not changed (no SCHEDULE-STATUS on it).
+- **Limits:** more than 100 attendees refuses the PUT with `403
+  max-attendees-per-instance` (announced as a calendar property). The 5
+  changes per event per minute count only changes that send, per owner and
+  UID in memory (a restart forgets them); further ones are stored with
+  `5.1` and send nothing (attendee replies are then dropped and logged).
+- **Incoming replies** are applied in `deliver` once the message is stored
+  (`Pending.Finish`), for every recipient mailbox. `FromAligned` is set by
+  `smtpd` (exactly one From domain, SPF of exactly that domain, not HELO,
+  or a DKIM pass of exactly it; loopback clients count as aligned, as for
+  restricted groups) and by the submission pipeline. **Deviation:** the
+  DTSTAMP of the last reply applied is kept per attendee in a parameter
+  `X-OWNPANEL-REPLY-STAMP` of the ATTENDEE (visible to programs, never
+  sent). A reply for an occurrence changes only an override that exists; no
+  override is created. Messages over 4 MB are not looked at.
+- **Free/busy:** a recipient is a personal mailbox of the asker's
+  organisation, by its address or an alias that leads to it alone;
+  everything else answers `3.7`, a person who turned it off `3.8`. All of
+  the person's own calendars count (not those shared with them). VEVENTs
+  only; rules not expanded (sub-daily with BY-parts) and floating times
+  read as UTC; tentative events give `BUSY-TENTATIVE`. **Deviation:** a
+  longer range is cut to one year instead of refused; more than 100
+  recipients answers `403` with `recipient-limit`. `free-busy-query` works
+  on every calendar the mailbox may read (own, shared, team); the person's
+  setting does not apply there, as such readers see the events anyway.
+- **Setting:** `PUT /account/api/free-busy` `{"shown"}`, `free_busy_shown` in
+  Me, kept in a table `account_prefs` (deleted with the mailbox); the web
+  app shows a switch in "Calendars and contacts".
+- **Search:** `principal-property-search` on `/dav/principals/` (now a
+  resource) or a principal: `displayname`, `calendar-user-address-set` and
+  `CS:email-address-set`, `anyof`/`allof`, `starts-with` (also per word),
+  `equals` or contains, at most 50 results, mailboxes (personal and shared)
+  of the organisation not hidden from the directory. Results carry only
+  name, addresses, user type and principal URL. **Deviation:** those
+  principal URLs still answer `404` to others.
+- **Not tested:** real calendar programs (Apple Calendar, Thunderbird,
+  DAVx5), delivery of the invitations to real outside servers and replies
+  checked by real SPF/DKIM. Tested end to end against a local mail service
+  with curl: PUT with an outside and an inside attendee, the queued message
+  (`text/calendar; method=REQUEST`, DKIM-Signature, From with name), the
+  inside one delivered, a REPLY over SMTP (loopback, so aligned) setting
+  PARTSTAT; the switch in a browser.
+
 ## G5b — Scheduling between mailboxes, rooms
 
 - **Internal schedule inbox** (RFC 6638): invitations between mailboxes of

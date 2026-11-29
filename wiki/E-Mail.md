@@ -190,6 +190,8 @@ signed in with the full address and the mailbox password. There they can
 - **share a calendar or address book** with colleagues and remove one
   shared with them from their list (see
   [Sharing calendars and address books](#sharing-calendars-and-address-books));
+- decide whether **others in their organisation can see when they're busy**
+  (see [Invitations and busy times](#invitations-and-busy-times));
 - **share their mailbox** with colleagues and see which mailboxes they have
   access to (see [Sharing your own mailbox](#sharing-your-own-mailbox));
 - find the address and example settings for **AI programs** (see
@@ -412,6 +414,47 @@ shared mailbox's storage.
 
 Limits: a calendar or address book can be shared with 100 people, and a
 mailbox can receive 200 shared calendars and address books.
+
+#### Invitations and busy times
+
+Calendar programs connected to the server leave sending invitations to it:
+when you add people to an event, the server mails them the invitation from
+your address (signed like your other mail, counted against your sending
+limits). Changing the date, time, place or title, or cancelling or deleting
+the event, tells them too; people you remove get a cancellation. Their
+answers arrive as mail, and the server marks in your event who accepted or
+declined — but only when the answer really comes from that person's address
+(its domain vouches for it, or it comes from a mailbox on this server).
+People of your organisation get the invitation as mail as well.
+
+When someone invites **you** (from outside or inside), the invitation stays
+a mail; your program offers to accept it, and when you accept, decline or
+delete the event in your calendar, the server sends your answer to the
+organiser.
+
+Things to know:
+
+- Moving an event to another of your calendars sends nothing. Deleting a
+  whole calendar, importing a file or a restore never send anything.
+- Someone you shared a calendar with can change your events, but no
+  invitations go out in your name; the people concerned are marked as "not
+  sent" in the event. In a team calendar of a shared mailbox, people who may
+  send as or on behalf of it send its invitations.
+- At most 100 people per event; an event that changes more than 5 times in a
+  minute, or a change past your sending limit, is saved but its invitations
+  are not sent (the event shows them as not delivered).
+- Programs that still send invitations themselves (an option some offer)
+  are left alone.
+
+**Busy times:** when you invite people of your organisation, your program
+can show when they are busy — only the times, never what they are doing.
+On the mailbox's own page, **Others in my organisation can see when I'm
+busy** (on by default) turns this off for you. People outside your
+organisation never see your busy times. Events marked as free or cancelled
+don't count.
+
+**Finding people:** programs that search the directory when you type a name
+(Apple Calendar, for example) find the mailboxes of your organisation.
 
 ### Organisations
 
