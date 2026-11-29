@@ -166,7 +166,7 @@ export function CalendarsSection({
         On an iPhone, iPad or Mac, the setup for Apple devices above adds calendars and contacts as well. Most other
         programs only need your e-mail address and password and find the rest by themselves.
       </p>
-      <Field className="account-choice">
+      <Field className="account-choice account-busy-times">
         <Switch
           checked={freeBusyShown}
           disabled={busyTimes.isPending}

@@ -218,6 +218,10 @@ func (h *Handler) send(rq *request, res *resource, msgs []sched.Outgoing, from, 
 	var failed []string
 	p := h.opts.Backend.Sender()
 	name := res.owner.DisplayName
+	client := "unknown"
+	if rq.ip != "" {
+		client = "[" + rq.ip + "]"
+	}
 	for _, o := range msgs {
 		msg := sched.Message(o, sched.Sending{FromName: name, From: from, Sender: sender, Host: rq.dir.Hostname()}, h.opts.Now())
 		var err error
@@ -225,7 +229,7 @@ func (h *Handler) send(rq *request, res *resource, msgs []sched.Outgoing, from, 
 			err = errors.New("sending is not available")
 		} else {
 			err = p.Send(rq.ctx, *rq.user, submission.Envelope{From: from, To: o.To}, bytes.NewReader(msg),
-				submission.Via{From: "[" + rq.ip + "]", With: "HTTPS (calendar)"})
+				submission.Via{From: client, With: "HTTPS (calendar)"})
 		}
 		if err != nil {
 			h.log.Info("mail: calendar message not sent", "storage_id", rq.user.StorageID, "method", o.Method, "err", err)
