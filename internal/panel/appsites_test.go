@@ -657,3 +657,51 @@ func TestReconcileDuringHandOver(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// M2: no path that stops versions stops what serves the site, what is
+// being made live or what drains.
+func TestStopPathsSpareTheLiveVersion(t *testing.T) {
+	svc, runner, _ := appSiteService(t)
+	ctx := context.Background()
+	appDrain = time.Hour
+	v1, _ := buildApp(t, svc, true)
+	v2, _ := buildApp(t, svc, true) // v1 drains now
+	v3, _ := buildApp(t, svc, false)
+	for _, v := range []string{v2, v1} {
+		if svc.letGo(ctx, runner, "acme", v) || !runner.running("acme", v) {
+			t.Errorf("letGo stopped %s (live or draining)", v)
+		}
+	}
+	runner.Run(ctx, "acme", v3, apps.Spec{})
+	svc.appSites.mu.Lock()
+	svc.appSites.switching["acme"] = v3
+	svc.appSites.mu.Unlock()
+	if svc.letGo(ctx, runner, "acme", v3) || !runner.running("acme", v3) {
+		t.Error("letGo stopped the version being made live")
+	}
+	svc.appSites.mu.Lock()
+	delete(svc.appSites.switching, "acme")
+	svc.appSites.mu.Unlock()
+
+	// A preview opened before its version went live, started after: the
+	// failing health wait must not stop the live version.
+	runner.behave[v2] = "unhealthy"
+	svc.appSites.mu.Lock()
+	svc.appSites.previews["acme/"+v2] = &appPreview{starting: true, lastSeen: time.Now()}
+	svc.appSites.mu.Unlock()
+	svc.startPreview("acme", v2)
+	if !runner.running("acme", v2) || svc.deploys.Current("acme") != v2 {
+		t.Fatal("starting a preview of the live version stopped it")
+	}
+	// The reconcile loop and the preview limit leave the live one too.
+	svc.appSites.mu.Lock()
+	svc.appSites.started = time.Now().Add(-time.Hour)
+	svc.appSites.mu.Unlock()
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	svc.limitPreviews(ctx, runner, "acme", "other")
+	if !runner.running("acme", v2) {
+		t.Fatal("the live version was stopped")
+	}
+}

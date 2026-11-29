@@ -452,11 +452,14 @@ func (s *Service) makeAppLive(ctx context.Context, a Actor, site store.Site, ver
 	s.appSites.init()
 	s.appSites.switching[site.Name] = version
 	s.appSites.mu.Unlock()
-	defer func() {
+	endSwitch := func() {
 		s.appSites.mu.Lock()
-		delete(s.appSites.switching, site.Name)
+		if s.appSites.switching[site.Name] == version {
+			delete(s.appSites.switching, site.Name)
+		}
 		s.appSites.mu.Unlock()
-	}()
+	}
+	defer endSwitch()
 	if _, err := s.store.UpdateAppVersion(ctx, site.Name, version, func(v *store.AppVersion) {
 		v.State, v.Message = store.AppVersionSwitching, ""
 	}); err != nil {
@@ -466,6 +469,7 @@ func (s *Service) makeAppLive(ctx context.Context, a Actor, site store.Site, ver
 
 	in, err := s.startHealthy(ctx, r, site.Name, v, set)
 	if err != nil {
+		endSwitch()
 		if version != old {
 			s.letGo(ctx, r, site.Name, version)
 		}
@@ -476,6 +480,7 @@ func (s *Service) makeAppLive(ctx context.Context, a Actor, site store.Site, ver
 	}
 	s.markApp(ctx, site.Name, version, store.AppVersionReady, "", in.Upstream)
 	if _, err := s.deploys.Rollback(site.Name, version); err != nil {
+		endSwitch()
 		s.letGo(ctx, r, site.Name, version)
 		s.markApp(ctx, site.Name, version, store.AppVersionFailed, "it could not be made live", "")
 		return newError(Internal, err)
@@ -486,6 +491,7 @@ func (s *Service) makeAppLive(ctx context.Context, a Actor, site store.Site, ver
 		if old != "" {
 			_, _ = s.deploys.Rollback(site.Name, old)
 		}
+		endSwitch()
 		s.letGo(ctx, r, site.Name, version)
 		s.markApp(ctx, site.Name, version, store.AppVersionFailed, "the web server could not be switched to it", "")
 		s.record(ctx, a, "site.make-live-failed", site.Name, version)
@@ -559,7 +565,20 @@ func (s *Service) markApp(ctx context.Context, site, version, state, msg, upstre
 
 // letGo stops a version and forgets it in the app service, keeping its
 // image. The caller holds the site's lock and made sure it is not live.
-func (s *Service) letGo(ctx context.Context, r AppRunner, site, version string) {
+func (s *Service) letGo(ctx context.Context, r AppRunner, site, version string) bool {
+	// The one place of the rule: what serves the site, what is being
+	// made live and what drains is never stopped, whoever asks.
+	if s.deploys.Current(site) == version {
+		return false
+	}
+	s.appSites.mu.Lock()
+	s.appSites.init()
+	switching := s.appSites.switching[site] == version
+	until, draining := s.appSites.draining[appKey(site, version)]
+	s.appSites.mu.Unlock()
+	if switching || (draining && time.Now().Before(until)) {
+		return false
+	}
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
 	defer cancel()
 	if err := r.Forget(cctx, site, version); err != nil {
@@ -570,6 +589,7 @@ func (s *Service) letGo(ctx context.Context, r AppRunner, site, version string) 
 		p.upstream, p.inConfig = "", false
 	}
 	s.appSites.mu.Unlock()
+	return true
 }
 
 // drain lets the old version go after appDrain, unless it became live (or
@@ -577,10 +597,11 @@ func (s *Service) letGo(ctx context.Context, r AppRunner, site, version string) 
 func (s *Service) drain(site, old string) {
 	s.appSites.mu.Lock()
 	s.appSites.init()
-	s.appSites.draining[appKey(site, old)] = time.Now().Add(appDrain)
+	wait := appDrain
+	s.appSites.draining[appKey(site, old)] = time.Now().Add(wait)
 	s.appSites.mu.Unlock()
 	go func() {
-		time.Sleep(appDrain)
+		time.Sleep(wait)
 		r := s.appRunner()
 		unlock := s.appLock(site)
 		defer unlock()
@@ -833,6 +854,18 @@ func (s *Service) startPreview(site, version string) {
 		return
 	}
 	unlock := s.appLock(site)
+	s.appSites.mu.Lock()
+	switching := s.appSites.switching[site] == version
+	s.appSites.mu.Unlock()
+	if switching || s.deploys.Current(site) == version {
+		// It went live (or is going live) since the preview was opened:
+		// the live version serves its preview; nothing to start here.
+		unlock()
+		s.appSites.mu.Lock()
+		delete(s.appSites.previews, appKey(site, version))
+		s.appSites.mu.Unlock()
+		return
+	}
 	v, err := s.store.AppVersion(ctx, site, version)
 	if err != nil || v.ImageGone {
 		unlock()
