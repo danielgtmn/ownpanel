@@ -6,9 +6,10 @@ import { Radio, RadioGroup, RadioIndicator } from '@ui-sdk/react/radio'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime } from '../../shared/format/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { FormDialog, LoadingState } from '../../shared/ui/index.ts'
 import { listMailboxBackups, startRestore } from './api.ts'
+import { mailKeys } from './queries.ts'
 import { defaultRestoreFolder, RESTORE_FOLDER_MAX, validateRestoreFolder } from './restore.ts'
 import type { MailboxBackup, MailboxBackups, Mailbox } from './types.ts'
 
@@ -93,8 +94,11 @@ function RestoreForm({ target, backups, onStarted }: { target: Target; backups: 
 }
 
 function RestoreBody({ target, onStarted }: { target: Target; onStarted: () => void }) {
-  const backups = useResource(() => listMailboxBackups(target.domain, target.local_part), `backups:${target.address}`)
-  if (backups.status === 'loading') return <LoadingState label="Looking for backups…" />
+  const backups = useQuery({
+    queryKey: mailKeys.backups(target),
+    queryFn: () => listMailboxBackups(target.domain, target.local_part),
+  })
+  if (backups.status === 'pending') return <LoadingState label="Looking for backups…" />
   if (backups.status === 'error') {
     return (
       <>

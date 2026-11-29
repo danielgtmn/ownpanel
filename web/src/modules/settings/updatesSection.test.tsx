@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { InstalledVersion } from './UpdatesSection.tsx'
-import type { UpdateInfo } from './updatesApi.ts'
+import { createTestQueryClient, withQuery } from '../../shared/query/testing.tsx'
+import { InstalledVersion, UpdatesSection } from './UpdatesSection.tsx'
+import { updatesKey, type UpdateInfo } from './updatesApi.ts'
 
 const info: UpdateInfo = {
   installed: { version: 'v1.2.0', channel: 'stable' },
@@ -35,5 +36,15 @@ describe('installed version', () => {
   it('leaves out the time before the panel ever looked', () => {
     const html = renderToStaticMarkup(<InstalledVersion info={{ ...info, checked_at: '' }} busy={false} now={now} onCheck={check} />)
     expect(html).not.toContain('Last checked')
+  })
+})
+
+describe('updates section', () => {
+  it('shows the loaded versions', () => {
+    const client = createTestQueryClient()
+    client.setQueryData(updatesKey, info)
+    const html = renderToStaticMarkup(withQuery(<UpdatesSection />, client))
+    expect(html).toContain('v1.2.0')
+    expect(html).not.toContain('Looking for new versions')
   })
 })

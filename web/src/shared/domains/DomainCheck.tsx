@@ -1,20 +1,21 @@
 import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
 import { errorMessage, getDomainStatus, pointAnyDomain } from '../api/index.ts'
-import { useResource } from '../hooks/index.ts'
+import { useQuery } from '../query/index.ts'
 import { StatusBadge } from '../ui/index.ts'
 import { PointHelp } from './PointHelp.tsx'
+import { domainCheckKey } from './queries.ts'
 import { foundText, pointedMessage, statusAction, statusText, statusTone } from './status.ts'
 
 export function DomainCheck({ domain }: { domain: string }) {
-  const status = useResource(() => getDomainStatus(domain), `domain-check:${domain}`)
+  const status = useQuery({ queryKey: domainCheckKey(domain), queryFn: () => getDomainStatus(domain) })
 
-  if (status.status === 'loading') return <p className="muted domain-check">Checking where {domain} points…</p>
+  if (status.status === 'pending') return <p className="muted domain-check">Checking where {domain} points…</p>
   if (status.status === 'error') {
     return (
       <p className="muted domain-check">
         Couldn't check where {domain} points. {errorMessage(status.error)}{' '}
-        <Button onClick={status.retry}>
+        <Button onClick={() => status.refetch()}>
           Try again<span className="visually-hidden"> for {domain}</span>
         </Button>
       </p>
@@ -31,7 +32,7 @@ export function DomainCheck({ domain }: { domain: string }) {
     } catch (error) {
       toast.error(errorMessage(error))
     }
-    await status.reload()
+    await status.refetch()
   }
 
   return (

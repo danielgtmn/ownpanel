@@ -7,12 +7,12 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { pointedMessage } from '../../shared/domains/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import {
   announceSaved,
   DnsRecords,
-  getPanelChecks,
   normalizeDomain,
+  panelChecksQuery,
   saveSettings,
   type PanelSettings,
   type PreviewDnsCheck,
@@ -112,10 +112,9 @@ function dnsBadge(check: PreviewDnsCheck): { text: string; tone: 'positive' | 'n
 }
 
 function PreviewDns({ settings }: { settings: PanelSettings }) {
-  const [round, setRound] = useState(0)
-  const checks = useResource(getPanelChecks, `preview-dns:${settings.preview_domain}:${settings.server_ips.join(',')}:${round}`)
+  const checks = useQuery(panelChecksQuery('preview', settings.preview_domain, settings.server_ips.join(',')))
 
-  if (checks.status === 'loading') return <p className="muted">Checking where the preview addresses point…</p>
+  if (checks.status === 'pending') return <p className="muted">Checking where the preview addresses point…</p>
   if (checks.status === 'error') return <p className="muted">Couldn't check where the preview addresses point: {errorMessage(checks.error)}</p>
   const check = checks.data.preview_dns
   if (!check || !check.name) return null
@@ -128,7 +127,8 @@ function PreviewDns({ settings }: { settings: PanelSettings }) {
     } catch (error) {
       toast.error(errorMessage(error))
     }
-    setRound((n) => n + 1)
+    // Keep the button busy until the new state shows.
+    await checks.refetch()
   }
 
   return (

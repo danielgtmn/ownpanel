@@ -3,10 +3,11 @@ import { DialogClose } from '@ui-sdk/react/dialog'
 import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { ApiError, errorMessage, isNotFound } from '../../shared/api/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { hrefFor } from '../../shared/routing/index.ts'
 import { copyText, ErrorState, FormDialog, LoadingState, Section, StatusBadge } from '../../shared/ui/index.ts'
 import { applyMailRecords, getMailRecords } from './api.ts'
+import { mailKeys } from './queries.ts'
 import {
   changeLabel,
   changeSentence,
@@ -140,7 +141,7 @@ function ConfirmChanges({
 }
 
 export function RecordsSection({ domain, onApplied }: { domain: string; onApplied: () => void }) {
-  const records = useResource(() => getMailRecords(domain), `mail-records:${domain}`)
+  const records = useQuery({ queryKey: mailKeys.records(domain), queryFn: () => getMailRecords(domain) })
   const [pending, setPending] = useState<RecordChange[] | null>(null)
 
   if (records.status === 'error' && isNotFound(records.error)) return null
@@ -148,7 +149,7 @@ export function RecordsSection({ domain, onApplied }: { domain: string; onApplie
   async function finish() {
     toast.success(`The mail records of ${domain} are set up.`)
     setPending(null)
-    await records.reload()
+    await records.refetch()
     onApplied()
   }
 
@@ -159,7 +160,7 @@ export function RecordsSection({ domain, onApplied }: { domain: string; onApplie
       else if (changesToConfirm(result.changes).length > 0) setPending(result.changes)
       else {
         toast.info('Nothing needed to change.')
-        await records.reload()
+        await records.refetch()
       }
     } catch (error) {
       toast.error(errorMessage(error))
@@ -172,7 +173,7 @@ export function RecordsSection({ domain, onApplied }: { domain: string; onApplie
     await finish()
   }
 
-  const data = records.status === 'ready' ? records.data : null
+  const data = records.status === 'success' ? records.data : null
   const open = data ? recordsNeedWork(data.records) : 0
   const recommended = data ? recommendedOpen(data.records) : 0
 
@@ -188,9 +189,9 @@ export function RecordsSection({ domain, onApplied }: { domain: string; onApplie
         ) : null
       }
     >
-      {records.status === 'loading' ? <LoadingState label="Checking the records…" /> : null}
+      {records.status === 'pending' ? <LoadingState label="Checking the records…" /> : null}
       {records.status === 'error' ? (
-        <ErrorState title="Couldn't check the records" message={errorMessage(records.error)} onRetry={records.retry} />
+        <ErrorState title="Couldn't check the records" message={errorMessage(records.error)} onRetry={() => records.refetch()} />
       ) : null}
       {data ? (
         <div className="mail-records">

@@ -3,6 +3,7 @@ import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { errorMessage, isNotFound } from '../../shared/api/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { Section, StatusBadge } from '../../shared/ui/index.ts'
 import {
   appStateText,
@@ -36,38 +37,27 @@ function useSiteApp(site: string): {
   app: SiteApp | null
   reload: () => Promise<void>
 } {
-  const [app, setApp] = useState<SiteApp | null>(null)
-  const latest = useRef(0)
-
-  async function load() {
-    const id = ++latest.current
-    try {
-      const next = await getSiteApp(site)
-      if (id === latest.current) setApp(next)
-    } catch (error) {
-      // Not an app (or no longer): nothing to show. Other errors keep what is shown.
-      if (id === latest.current && isNotFound(error)) setApp(null)
-    }
-  }
-
-  const loadRef = useRef(load)
-  useEffect(() => {
-    loadRef.current = load
+  const query = useQuery({
+    queryKey: ['sites', site, 'app'],
+    queryFn: async ({ signal }) => {
+      try {
+        return await getSiteApp(site, signal)
+      } catch (error) {
+        // Not an app (or no longer): nothing to show.
+        if (isNotFound(error)) return null
+        throw error
+      }
+    },
+    // Read again while the page is visible. Other errors keep what is shown.
+    refetchInterval: REFRESH_MS,
   })
 
-  useEffect(() => {
-    const counter = latest
-    void loadRef.current()
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void loadRef.current()
-    }, REFRESH_MS)
-    return () => {
-      window.clearInterval(timer)
-      counter.current++
-    }
-  }, [site])
-
-  return { app, reload: () => loadRef.current() }
+  return {
+    app: query.data ?? null,
+    reload: async () => {
+      await query.refetch()
+    },
+  }
 }
 
 export function UsageMeters({ version }: { version: AppVersion }) {

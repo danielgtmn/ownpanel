@@ -1,0 +1,31 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { request } from '../api/index.ts'
+import { queryClient } from './client.ts'
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  queryClient.clear()
+})
+
+describe('queryClient', () => {
+  it('marks all data as outdated after a change, not after a read', async () => {
+    queryClient.setQueryData(['redirects'], [])
+    queryClient.setQueryData(['sites', 'a'], { name: 'a' })
+    const outdated = () => [['redirects'], ['sites', 'a']].map((key) => queryClient.getQueryState(key)?.isInvalidated)
+
+    vi.stubGlobal('fetch', vi.fn(async () => json([])))
+    await request('/sites')
+    expect(outdated()).toEqual([false, false])
+
+    vi.stubGlobal('fetch', vi.fn(async () => json({})))
+    await request('/redirects', { method: 'POST', body: {} })
+    expect(outdated()).toEqual([true, true])
+  })
+
+  it('shows failures at once instead of retrying them', () => {
+    expect(queryClient.getDefaultOptions().queries?.retry).toBe(false)
+  })
+})

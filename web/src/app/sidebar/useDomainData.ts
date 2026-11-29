@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
-import { onDataChange } from '../../shared/api/index.ts'
+import { useMemo } from 'react'
 import { buildFamilies, type DomainSources, type Family, type PointStates } from '../../shared/families/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { loadPointStates, loadSources } from './data.ts'
 
 export type DomainData =
@@ -9,43 +8,25 @@ export type DomainData =
   | { status: 'error'; retry: () => void }
   | { status: 'ready'; sources: DomainSources; families: Family[]; states: PointStates }
 
+export const domainSourcesKey = ['domain-sources'] as const
+
+const noStates: PointStates = {}
+
+// The sidebar's data. It loads again after every change (see shared/query) and when the tab is shown
+// again, since something may have changed elsewhere in the meantime.
 export function useDomainData(): DomainData {
-  const resource = useResource(loadSources, 'domain-sources')
-  const { reload } = resource
-  const sources = resource.status === 'ready' ? resource.data : null
-  const [states, setStates] = useState<PointStates>({})
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const soon = () => {
-      clearTimeout(timer)
-      timer = setTimeout(() => void reload(), 400)
-    }
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') soon()
-    }
-    const stop = onDataChange(soon)
-    document.addEventListener('visibilitychange', onVisible)
-    return () => {
-      clearTimeout(timer)
-      stop()
-      document.removeEventListener('visibilitychange', onVisible)
-    }
-  }, [reload])
-
-  useEffect(() => {
-    if (!sources) return
-    let current = true
-    void loadPointStates(sources).then((next) => {
-      if (current) setStates(next)
-    })
-    return () => {
-      current = false
-    }
-  }, [sources])
+  const sourcesQuery = useQuery({ queryKey: domainSourcesKey, queryFn: loadSources, refetchOnWindowFocus: true })
+  const sources = sourcesQuery.data
+  const statesQuery = useQuery({
+    queryKey: [...domainSourcesKey, 'point-states', sources],
+    queryFn: () => loadPointStates(sources!),
+    enabled: sources !== undefined,
+    // Keep the dots of the last check while the next one runs.
+    placeholderData: (previous) => previous,
+  })
 
   const families = useMemo(() => (sources ? buildFamilies(sources) : []), [sources])
-  if (sources) return { status: 'ready', sources, families, states }
-  if (resource.status === 'error') return { status: 'error', retry: resource.retry }
+  if (sources) return { status: 'ready', sources, families, states: statesQuery.data ?? noStates }
+  if (sourcesQuery.isError) return { status: 'error', retry: () => void sourcesQuery.refetch() }
   return { status: 'loading' }
 }

@@ -1,6 +1,6 @@
 import { DialogClose } from '@ui-sdk/react/dialog'
 import { errorMessage } from '../../shared/api/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { hrefFor } from '../../shared/routing/index.ts'
 import { ErrorState, ExternalIcon, FormDialog, LoadingState } from '../../shared/ui/index.ts'
 import {
@@ -77,10 +77,13 @@ export function RepositoryList({
 }
 
 function Repositories({ installation }: { installation: GitHubInstallation }) {
-  const list = useResource(() => listInstallationRepositories(installation.id), `github-repositories:${installation.id}`)
-  if (list.status === 'loading') return <LoadingState label="Loading the repositories…" />
+  const list = useQuery({
+    queryKey: ['settings', 'github', 'repositories', installation.id],
+    queryFn: () => listInstallationRepositories(installation.id),
+  })
+  if (list.status === 'pending') return <LoadingState label="Loading the repositories…" />
   if (list.status === 'error') {
-    return <ErrorState title="Couldn't load the repositories" message={errorMessage(list.error)} onRetry={list.retry} />
+    return <ErrorState title="Couldn't load the repositories" message={errorMessage(list.error)} onRetry={() => list.refetch()} />
   }
   return <RepositoryList data={list.data} installation={installation} />
 }

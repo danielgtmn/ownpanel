@@ -5,7 +5,8 @@ import { Field, FieldDescription, FieldError, FieldLabel } from '@ui-sdk/react/f
 import { Input } from '@ui-sdk/react/input'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
-import { usePageTitle, useResource } from '../../shared/hooks/index.ts'
+import { usePageTitle } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { markSetupComplete } from '../../shared/session/index.ts'
 import {
   AddressPicker,
@@ -13,7 +14,7 @@ import {
   CERTIFICATE_EMAIL_LABEL,
   finishWizard,
   getPanelChecks,
-  getSettings,
+  settingsQuery,
   initialAddressSelection,
   LockedField,
   PanelAddressDetails,
@@ -353,10 +354,12 @@ function Wizard({ initial }: { initial: PanelSettings }) {
 }
 
 export function SetupWizard() {
-  const settings = useResource(getSettings, 'settings')
+  const settings = useQuery(settingsQuery)
   usePageTitle('Set up')
 
-  if (settings.status === 'loading') {
+  // The wizard keeps its own copy once it started: a refresh after a step that fails must not throw away the progress.
+  if (settings.data) return <Wizard initial={settings.data} />
+  if (settings.status === 'pending') {
     return (
       <div className="gate">
         <LoadingState label="Loading…" />
@@ -366,9 +369,9 @@ export function SetupWizard() {
   if (settings.status === 'error') {
     return (
       <div className="gate">
-        <ErrorState title="Couldn't load the setup" message={errorMessage(settings.error)} onRetry={settings.retry} />
+        <ErrorState title="Couldn't load the setup" message={errorMessage(settings.error)} onRetry={() => settings.refetch()} />
       </div>
     )
   }
-  return <Wizard initial={settings.data} />
+  return null
 }

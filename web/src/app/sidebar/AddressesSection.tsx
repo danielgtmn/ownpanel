@@ -19,7 +19,7 @@ import {
   type Family,
   type SourceSite,
 } from '../../shared/families/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { RedirectDialog } from '../../shared/redirects/index.ts'
 import { hrefFor, hrefWithQuery, newSiteHref } from '../../shared/routing/index.ts'
 import { Section, StatusBadge } from '../../shared/ui/index.ts'
@@ -98,8 +98,8 @@ function AddressRow({ address, domain, usable, checked, onUse }: RowProps) {
 
 export function AddressesSection({ family, sources }: { family: Family; sources: DomainSources }) {
   const zoneKey = family.zones.map((zone) => `${zone.connectionId}/${zone.name}`).join(',')
-  const records = useResource(() => loadZoneRecords(family.zones), `zone-records:${zoneKey}`)
-  const zones = records.status === 'ready' ? records.data.zones : undefined
+  const records = useQuery({ queryKey: ['zone-records', zoneKey], queryFn: () => loadZoneRecords(family.zones) })
+  const zones = records.status === 'success' ? records.data.zones : undefined
   const addresses = useMemo(() => collectAddresses(family.domain, sources, zones), [family.domain, sources, zones])
   const [redirectHost, setRedirectHost] = useState<string | null>(null)
   const [siteHost, setSiteHost] = useState<string | null>(null)
@@ -154,13 +154,13 @@ export function AddressesSection({ family, sources }: { family: Family; sources:
           />
         ))}
       </ul>
-      {records.status === 'loading' && family.zones.length > 0 ? (
+      {records.status === 'pending' && family.zones.length > 0 ? (
         <p className="muted">Looking for more addresses in your DNS records…</p>
       ) : null}
-      {records.status === 'ready' && records.data.failed.length > 0 ? (
+      {records.status === 'success' && records.data.failed.length > 0 ? (
         <p className="muted">
           Couldn't read the DNS records of {records.data.failed.join(', ')}, so addresses that exist only there are
-          missing. <Button onClick={records.retry}>Try again</Button>
+          missing. <Button onClick={() => records.refetch()}>Try again</Button>
         </p>
       ) : null}
       <UseAddressDialog

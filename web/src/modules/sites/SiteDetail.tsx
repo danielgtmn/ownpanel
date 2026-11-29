@@ -9,7 +9,8 @@ import {
   listRedirects,
   listSiteRedirects,
 } from '../../shared/api/index.ts'
-import { usePageTitle, useResource } from '../../shared/hooks/index.ts'
+import { usePageTitle } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { hrefFor, navigate } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import {
@@ -50,12 +51,11 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
   const { isAdmin } = useSession()
   const live = hasContent(site)
   const app = isApp(site)
-  const domainKey = site.domains.join(',')
-  const redirects = useResource(listRedirects, `redirects:${site.name}:${domainKey}`)
-  const pathRedirects = useResource(() => listSiteRedirects(site.name), `site-redirects:${site.name}:${domainKey}`)
+  const redirects = useQuery({ queryKey: ['redirects'], queryFn: listRedirects })
+  const pathRedirects = useQuery({ queryKey: ['sites', site.name, 'redirects'], queryFn: () => listSiteRedirects(site.name) })
 
   async function redirectsChanged() {
-    await Promise.all([redirects.reload(), pathRedirects.reload()])
+    await Promise.all([redirects.refetch(), pathRedirects.refetch()])
   }
 
   async function mainAddressChanged() {
@@ -146,7 +146,7 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
       <MainAddressSection
         site={site}
         redirects={redirects}
-        pathRedirects={pathRedirects.status === 'ready' ? pathRedirects.data : []}
+        pathRedirects={pathRedirects.status === 'success' ? pathRedirects.data : []}
         onChanged={mainAddressChanged}
       />
       <PathRedirectsSection site={site} redirects={pathRedirects} onChanged={redirectsChanged} />
@@ -173,10 +173,10 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
 }
 
 export function SiteDetail({ name }: { name: string }) {
-  const site = useResource(() => getSite(name), `site:${name}`)
-  usePageTitle(site.status === 'ready' ? site.data.name : null)
+  const site = useQuery({ queryKey: ['sites', name], queryFn: () => getSite(name) })
+  usePageTitle(site.status === 'success' ? site.data.name : null)
 
-  if (site.status === 'loading') return <LoadingState label="Loading site…" />
+  if (site.status === 'pending') return <LoadingState label="Loading site…" />
   if (site.status === 'error') {
     if (isNotFound(site.error)) {
       return (
@@ -190,9 +190,12 @@ export function SiteDetail({ name }: { name: string }) {
     return (
       <>
         {backLink}
-        <ErrorState title="Couldn't load this site" message={errorMessage(site.error)} onRetry={site.retry} />
+        <ErrorState title="Couldn't load this site" message={errorMessage(site.error)} onRetry={() => site.refetch()} />
       </>
     )
   }
-  return <Loaded site={site.data} reload={site.reload} />
+  async function reload() {
+    await site.refetch()
+  }
+  return <Loaded site={site.data} reload={reload} />
 }

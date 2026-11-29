@@ -3,12 +3,13 @@ import { Button } from '@ui-sdk/react/button'
 import { DialogClose } from '@ui-sdk/react/dialog'
 import { Meter, MeterIndicator, MeterTrack } from '@ui-sdk/react/meter'
 import { toast } from '@ui-sdk/react/toast'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime } from '../../shared/format/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { FormDialog, PasswordField, StatusBadge } from '../../shared/ui/index.ts'
 import { cancelImport, continueImport, getImport, listImports } from './api.ts'
+import { mailKeys } from './queries.ts'
 import { isActive, isFinished, jobCounts, jobShare, jobSource, jobState, needsPassword } from './transfer.ts'
 import type { MailImport, Mailbox } from './types.ts'
 
@@ -63,8 +64,11 @@ function ContinueForm({ job, onSubmit }: { job: MailImport; onSubmit: (password:
 }
 
 function Failures({ target, job }: { target: Target; job: MailImport }) {
-  const detail = useResource(() => getImport(target.domain, target.local_part, job.id), `import:${target.address}:${job.id}`)
-  if (detail.status === 'loading') return <p className="muted">Loading…</p>
+  const detail = useQuery({
+    queryKey: mailKeys.import(target, job.id),
+    queryFn: () => getImport(target.domain, target.local_part, job.id),
+  })
+  if (detail.status === 'pending') return <p className="muted">Loading…</p>
   if (detail.status === 'error') return <p className="form-error">{errorMessage(detail.error)}</p>
   const failures = detail.data.failures ?? []
   if (failures.length === 0) return <p className="muted">No messages were left out.</p>
@@ -144,27 +148,22 @@ function ImportRow({
 // MailboxImports lists a mailbox's imports and asks again while one runs.
 export function MailboxImports({
   target,
-  refreshKey,
   onChoose,
   onSettled,
 }: {
   target: Target
-  refreshKey: number
   onChoose: (job: MailImport) => void
   // Called when the last running import ended (the mailbox holds more now).
   onSettled: () => void
 }) {
-  const imports = useResource(() => listImports(target.domain, target.local_part), `imports:${target.address}:${refreshKey}`)
+  const imports = useQuery({
+    queryKey: mailKeys.imports(target),
+    queryFn: () => listImports(target.domain, target.local_part),
+    refetchInterval: (query) => ((query.state.data ?? []).some(isActive) ? POLL_MS : false),
+  })
   const [continuing, setContinuing] = useState<MailImport | null>(null)
-  const list = imports.status === 'ready' ? imports.data : []
+  const list = imports.status === 'success' ? imports.data : []
   const active = list.some(isActive)
-  const reload = imports.reload
-
-  useEffect(() => {
-    if (!active) return
-    const timer = setInterval(() => void reload(), POLL_MS)
-    return () => clearInterval(timer)
-  }, [active, reload])
 
   const [wasActive, setWasActive] = useState(active)
   if (active !== wasActive) {
@@ -188,7 +187,7 @@ export function MailboxImports({
     } catch (error) {
       toast.error(errorMessage(error))
     }
-    await reload()
+    await imports.refetch()
   }
 
   async function resume(password: string) {
@@ -196,7 +195,7 @@ export function MailboxImports({
     await continueImport(target.domain, target.local_part, continuing.id, password)
     toast.success('The import goes on where it stopped.')
     setContinuing(null)
-    await reload()
+    await imports.refetch()
   }
 
   if (list.length === 0) return null

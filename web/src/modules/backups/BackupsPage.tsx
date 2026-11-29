@@ -4,7 +4,8 @@ import { toast } from '@ui-sdk/react/toast'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, errorMessage } from '../../shared/api/index.ts'
 import { fetchRecoveryKey, showRecoveryKey, usePendingRecoveryKey } from '../../shared/backups/index.ts'
-import { usePageTitle, useResource } from '../../shared/hooks/index.ts'
+import { usePageTitle } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { EmptyState, ErrorState, LoadingState, PageHeader } from '../../shared/ui/index.ts'
 import {
   addTarget,
@@ -47,19 +48,27 @@ export function Notices({ status }: { status: BackupStatus }) {
 }
 
 export function BackupsPage() {
-  const backups = useResource(getBackups, 'backups')
+  const backups = useQuery({
+    queryKey: ['backups'],
+    queryFn: getBackups,
+    // While a backup waits or runs, look again every few seconds.
+    refetchInterval: (query) => (query.state.data?.targets.some(isBusy) ? POLL_BUSY : false),
+    refetchIntervalInBackground: true,
+  })
   const [dialog, setDialog] = useState<Dialog>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [scheduleFor, setScheduleFor] = useState<BackupTarget | null>(null)
-  // The last list that loaded: a failed look again keeps it on screen (and polling going) with a notice.
-  const [shown, setShown] = useState<BackupStatus | null>(null)
-  if (backups.status === 'ready' && backups.data !== shown) setShown(backups.data)
   usePageTitle(TITLE)
 
-  const status = shown
+  // The last list that loaded: a failed look again keeps it on screen (and polling going) with a notice.
+  const status = backups.data ?? null
+  // When it loaded: each load counts as a state of its own, even if nothing in it changed.
+  const loadedAt = backups.dataUpdatedAt
   const reloadFailed = backups.status === 'error' && status !== null
-  const anyBusy = status?.targets.some(isBusy) ?? false
-  const { reload } = backups
+  const { refetch } = backups
+  async function reload() {
+    await refetch()
+  }
 
   // A recovery key nobody confirmed as kept safe yet (the page was reloaded,
   // the answer that carried it got lost, another admin set backups up) is
@@ -67,7 +76,7 @@ export function BackupsPage() {
   // state from looking again doesn't cancel a fetch under way: it would
   // start over with every look and might never finish.
   const pendingKey = usePendingRecoveryKey()
-  const fetchedFor = useRef<BackupStatus | null>(null)
+  const fetchedFor = useRef<number | null>(null)
   const fetchingKey = useRef(false)
   const mounted = useRef(false)
   const [keyProblem, setKeyProblem] = useState<string | null>(null)
@@ -78,8 +87,8 @@ export function BackupsPage() {
     }
   }, [])
   useEffect(() => {
-    if (!status?.recovery_key_unconfirmed || fetchedFor.current === status || fetchingKey.current) return
-    fetchedFor.current = status
+    if (!status?.recovery_key_unconfirmed || fetchedFor.current === loadedAt || fetchingKey.current) return
+    fetchedFor.current = loadedAt
     // The key on screen already is the one this state speaks of.
     if (pendingKey !== null) return
     fetchingKey.current = true
@@ -102,7 +111,7 @@ export function BackupsPage() {
       .finally(() => {
         fetchingKey.current = false
       })
-  }, [status, pendingKey])
+  }, [status, loadedAt, pendingKey])
 
   // Once the key was confirmed, the page shows the state that follows.
   const hadKey = useRef(false)
@@ -110,16 +119,9 @@ export function BackupsPage() {
     if (pendingKey !== null) hadKey.current = true
     else if (hadKey.current) {
       hadKey.current = false
-      void reload()
+      void refetch()
     }
-  }, [pendingKey, reload])
-
-  // While a backup waits or runs, look again every few seconds.
-  useEffect(() => {
-    if (!anyBusy) return
-    const timer = setInterval(() => void reload(), POLL_BUSY)
-    return () => clearInterval(timer)
-  }, [anyBusy, reload])
+  }, [pendingKey, refetch])
 
   function openDialog(next: Exclude<Dialog, null>) {
     setDialog(next)
@@ -214,9 +216,9 @@ export function BackupsPage() {
           ) : null
         }
       />
-      {backups.status === 'loading' && !status ? <LoadingState label="Loading backups…" /> : null}
+      {backups.status === 'pending' ? <LoadingState label="Loading backups…" /> : null}
       {backups.status === 'error' && !status ? (
-        <ErrorState title="Couldn't load the backups" message={errorMessage(backups.error)} onRetry={backups.retry} />
+        <ErrorState title="Couldn't load the backups" message={errorMessage(backups.error)} onRetry={() => backups.refetch()} />
       ) : null}
       {status ? (
         <>

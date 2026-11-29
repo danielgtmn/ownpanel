@@ -5,7 +5,7 @@ import { Input } from '@ui-sdk/react/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ui-sdk/react/select'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
-import { useResource } from '../../shared/hooks/index.ts'
+import { useQuery } from '../../shared/query/index.ts'
 import { hrefFor, newMailHref } from '../../shared/routing/index.ts'
 import { ErrorState, FormDialog, LoadingState, StatusBadge } from '../../shared/ui/index.ts'
 import { applyTemplate, listTemplates } from './api.ts'
@@ -245,13 +245,13 @@ function TemplateFlow({
   zone: string
   onApplied: (title: string, result: TemplateResult) => Promise<void>
 }) {
-  const templates = useResource(listTemplates, 'dns-templates')
+  const templates = useQuery({ queryKey: ['dns', 'templates'], queryFn: listTemplates })
   const [chosen, setChosen] = useState<{ id: string; values: Record<string, string> }>({ id: '', values: {} })
   const [preview, setPreview] = useState<{ template: RecordTemplate; params: Record<string, string>; result: TemplateResult } | null>(null)
 
-  if (templates.status === 'loading') return <LoadingState label="Loading…" />
+  if (templates.status === 'pending') return <LoadingState label="Loading…" />
   if (templates.status === 'error') {
-    return <ErrorState title="Couldn't load the choices" message={errorMessage(templates.error)} onRetry={templates.retry} />
+    return <ErrorState title="Couldn't load the choices" message={errorMessage(templates.error)} onRetry={() => templates.refetch()} />
   }
 
   if (preview) {
