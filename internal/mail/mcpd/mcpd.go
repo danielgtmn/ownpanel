@@ -34,12 +34,14 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/danielgtmn/ownpanel/internal/mail/client"
 	"github.com/danielgtmn/ownpanel/internal/mail/directory"
+	"github.com/danielgtmn/ownpanel/internal/mail/oauth"
 	"github.com/danielgtmn/ownpanel/internal/mail/signin"
 	"github.com/danielgtmn/ownpanel/internal/mail/web"
 )
@@ -85,6 +87,9 @@ type callKey struct{}
 type call struct {
 	c   *client.Client
 	dir *directory.Directory
+	// rights are those of the credential: AllRights for an app password,
+	// the grant's for an OAuth token.
+	rights oauth.Rights
 	// slot takes one of the mailbox's slots for running a tool (released by
 	// the returned function); false when all are taken.
 	slot func() (func(), bool)
@@ -103,11 +108,15 @@ func Handler(o Options) http.Handler {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	srv := sdk.NewServer(&sdk.Implementation{Name: "ownpanel-mail", Version: o.Version}, &sdk.ServerOptions{Instructions: instructions})
-	t := &tools{log: o.Logger}
-	t.register(srv)
+	servers := newServers(o)
 	sdkHandler := sdk.NewStreamableHTTPHandler(
-		func(*http.Request) *sdk.Server { return srv },
+		func(r *http.Request) *sdk.Server {
+			rights := oauth.Rights(0)
+			if c, ok := callFrom(r.Context()); ok {
+				rights = c.rights
+			}
+			return servers.get(rights)
+		},
 		&sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true, MaxRequestBodyBytes: MaxRequestBytes,
 			// Only Caddy reaches the web socket (a Unix socket), with the
 			// mail host as Host.
@@ -115,6 +124,31 @@ func Handler(o Options) http.Handler {
 	)
 	lim := newLimiter(o.Now)
 	return http.NewCrossOriginProtection().Handler(authenticate(o, lim, sdkHandler))
+}
+
+// servers holds one MCP server per combination of rights, so a program
+// lists only the tools it may use. There are few combinations (rights are
+// normalized), each built on first use.
+type servers struct {
+	o  Options
+	mu sync.Mutex
+	m  map[oauth.Rights]*sdk.Server
+}
+
+func newServers(o Options) *servers { return &servers{o: o, m: map[oauth.Rights]*sdk.Server{}} }
+
+func (s *servers) get(r oauth.Rights) *sdk.Server {
+	r = r.Normalize()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if srv := s.m[r]; srv != nil {
+		return srv
+	}
+	srv := sdk.NewServer(&sdk.Implementation{Name: "ownpanel-mail", Version: s.o.Version}, &sdk.ServerOptions{Instructions: instructions})
+	t := &tools{log: s.o.Logger, rights: r}
+	t.register(srv)
+	s.m[r] = srv
+	return srv
 }
 
 // authenticate checks the bearer token, the domain owner's switch and the
@@ -176,7 +210,7 @@ func authenticate(o Options, lim *limiter, next http.Handler) http.Handler {
 			}
 			return nil
 		}
-		c := call{c: client.New(o.Backend, g, copts), dir: dir, slot: func() (func(), bool) { return lim.toolSlot(g.StorageID) }}
+		c := call{c: client.New(o.Backend, g, copts), dir: dir, rights: oauth.AllRights, slot: func() (func(), bool) { return lim.toolSlot(g.StorageID) }}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callKey{}, c)))
 	})
 }
