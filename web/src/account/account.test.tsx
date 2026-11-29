@@ -22,6 +22,7 @@ const me: Me = {
   ],
   app_passwords_only: false,
   free_busy_shown: true,
+  notify_invitations: true,
   app_passwords_available: true,
   uses_known_days: 30,
   client: { server: 'mail.example.com', imap_port: 993, smtp_port: 465, smtp_starttls_port: 587, user_name_is_address: true },

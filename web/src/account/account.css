@@ -238,7 +238,8 @@
   margin: 1rem 0 0;
 }
 
-.account-busy-times[data-slot='field'] {
+.account-busy-times[data-slot='field'],
+.account-invitation-mail[data-slot='field'] {
   margin-top: 1.25rem;
 }
 

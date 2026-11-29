@@ -37,15 +37,37 @@ import (
 //
 // A reply without a DTSTAMP that can be read, or one more than a day in
 // the future (now), changes nothing either.
+//
+// An answer to one occurrence the stored event has no override for makes
+// the server create one (G5b-1b): a slim copy of the master for that
+// occurrence (what identifies it, its time, summary, place, status and
+// the attendees; no description, attachments or alarms), marked as the
+// server's (propReplyOverride), with only the attendee's answer changed;
+// only when the occurrence exists, the answer differs from the attendee's
+// answer to the whole series, the event has fewer than MaxReplyOverrides
+// such overrides, and the event with it stays within MaxCopyBytes.
 func ApplyReply(stored, reply *ical.Calendar, from string, now time.Time) bool {
+	applied, _ := applyReply(stored, reply, from, now)
+	return len(applied) > 0
+}
+
+// applyReply is ApplyReply; applied are the components of stored the
+// reply changed; refused tells that an answer to an occurrence was not
+// applied because the event has MaxReplyOverrides overrides the server
+// made already or would grow past MaxCopyBytes.
+func applyReply(stored, reply *ical.Calendar, from string, now time.Time) (applied []*ical.Component, refused bool) {
 	if !strings.EqualFold(propText(reply.Component, ical.PropMethod), MethodReply) || UID(reply) == "" || UID(reply) != UID(stored) {
-		return false
+		return nil, false
 	}
+	size := -1
 	byKey := map[string]*ical.Component{}
+	made := 0
 	for _, c := range events(stored) {
 		byKey[davobj.RecurrenceKey(stored, c)] = c
+		if marked(c) {
+			made++
+		}
 	}
-	changed := false
 	for _, rc := range events(reply) {
 		if propText(rc, ical.PropUID) != UID(stored) {
 			continue
@@ -54,15 +76,24 @@ func ApplyReply(stored, reply *ical.Calendar, from string, now time.Time) bool {
 		if len(ats) != 1 || Address(ats[0].Value) != from {
 			continue
 		}
-		target := byKey[davobj.RecurrenceKey(reply, rc)]
-		if target == nil {
-			continue
+		key := davobj.RecurrenceKey(reply, rc)
+		target := byKey[key]
+		base := target
+		if base == nil {
+			// An occurrence without an override: answered against the
+			// series.
+			if key == "" {
+				continue
+			}
+			if base = master(stored); base == nil || base.Props.Get(ical.PropRecurrenceID) != nil {
+				continue
+			}
 		}
 		if org, _ := Organizer(stored); org == "" {
 			continue
 		}
-		at := attendeeIn(target, from)
-		if at == nil || seqOf(rc) < seqOf(target) {
+		at := attendeeIn(base, from)
+		if at == nil || seqOf(rc) < seqOf(base) {
 			continue
 		}
 		ps := partStat(&ats[0])
@@ -81,14 +112,72 @@ func ApplyReply(stored, reply *ical.Calendar, from string, now time.Time) bool {
 		if last := at.Params.Get(paramReplyStamp); last != "" && stamp < last {
 			continue
 		}
+		if target == nil {
+			if partStat(at) == ps {
+				// The same answer as for the series: nothing to keep apart.
+				continue
+			}
+			if made >= MaxReplyOverrides {
+				refused = true
+				continue
+			}
+			start, dur, ok := davobj.Occurrence(stored, base, key)
+			if !ok {
+				continue
+			}
+			ov := replyOverride(base, start, dur)
+			if size < 0 {
+				size = len(Encode(stored))
+			}
+			grow := len(davobj.EncodeCalendar(&ical.Calendar{Component: ov}))
+			if size+grow > MaxCopyBytes {
+				// The event could no longer be passed on to the attendees.
+				refused = true
+				continue
+			}
+			size += grow
+			target = ov
+			stored.Children = append(stored.Children, target)
+			byKey[key] = target
+			made++
+			at = attendeeIn(target, from)
+		}
 		if partStat(at) != ps || at.Params.Get(ParamScheduleStatus) != StatusSuccess || at.Params.Get(paramReplyStamp) != stamp {
 			at.Params.Set(ParamPartStat, ps)
 			at.Params.Set(ParamScheduleStatus, StatusSuccess)
 			at.Params.Set(paramReplyStamp, stamp)
-			changed = true
+			applied = append(applied, target)
 		}
 	}
-	return changed
+	return applied, refused
+}
+
+// overrideProps are what a server-made override takes from the master:
+// what identifies the event, what shows for the occurrence and who takes
+// part.
+var overrideProps = []string{ical.PropUID, ical.PropDateTimeStamp, ical.PropSequence, ical.PropSummary, ical.PropLocation, ical.PropStatus,
+	ical.PropClass, ical.PropTransparency, ical.PropOrganizer, ical.PropAttendee}
+
+// replyOverride is the override the server makes of master m for the
+// occurrence starting at start (written as m's DTSTART) lasting dur.
+func replyOverride(m *ical.Component, start ical.Prop, dur time.Duration) *ical.Component {
+	n := ical.NewComponent(m.Name)
+	for _, name := range overrideProps {
+		if list := m.Props[name]; len(list) > 0 {
+			n.Props[name] = cloneProps(list)
+		}
+	}
+	n.Props.Set(&start)
+	rid := ical.Prop{Name: ical.PropRecurrenceID, Params: ical.Params{}, Value: start.Value}
+	for k, v := range start.Params {
+		rid.Params[k] = append([]string(nil), v...)
+	}
+	n.Props.Set(&rid)
+	if dur > 0 {
+		n.Props.Set(&ical.Prop{Name: ical.PropDuration, Params: ical.Params{}, Value: davobj.FormatDuration(dur)})
+	}
+	n.Props.Set(&ical.Prop{Name: propReplyOverride, Params: ical.Params{}, Value: "1"})
+	return n
 }
 
 // Incoming replies.
