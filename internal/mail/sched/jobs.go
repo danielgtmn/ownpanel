@@ -684,6 +684,7 @@ func (r *Runner) applyReply(ctx context.Context, job storage.SchedJob) (string, 
 	}
 	own := Addresses(dir, org)
 	found, refused := false, false
+	var notice *ical.Calendar
 	now := r.now()
 	for _, o := range objs {
 		err := r.rewrite(ctx, org.StorageID, job.UID, o, func(stored *ical.Calendar) (bool, bool, []storage.SchedJob) {
@@ -697,6 +698,9 @@ func (r *Runner) applyReply(ctx context.Context, job storage.SchedJob) (string, 
 			}
 			changed, no := applyReply(stored, reply, from, now)
 			refused = refused || no
+			if notice == nil {
+				notice = replyNotice(stored, reply, from, now)
+			}
 			if !changed {
 				return false, false, nil
 			}
@@ -714,15 +718,43 @@ func (r *Runner) applyReply(ctx context.Context, job storage.SchedJob) (string, 
 		return StatusNotDelivered, nil
 	}
 	// The organiser's scheduling inbox shows the answer (G5b-1b).
-	if !org.NoSignIn() {
-		if info, _, err := davobj.ParseCalendar(job.Body, nil); err == nil {
-			err := r.Store.AddDAVInboxItem(ctx, org.StorageID, job.ID+"-0.ics", job.Body, info)
+	if !org.NoSignIn() && notice != nil {
+		data := Encode(notice)
+		if info, _, err := davobj.ParseCalendar(data, nil); err == nil {
+			err := r.Store.AddDAVInboxItem(ctx, org.StorageID, job.ID+"-0.ics", data, info)
 			if err != nil && !errors.Is(err, storage.ErrOverQuota) {
 				return "", err
 			}
 		}
 	}
 	return StatusSuccess, nil
+}
+
+// replyNotice is the REPLY of attendee from as the organiser's inbox
+// shows it: per answered component of the organiser's event (stored, the
+// reply applied), its time and summary with only that attendee and their
+// answer. nil when no component of stored was answered.
+func replyNotice(stored, reply *ical.Calendar, from string, now time.Time) *ical.Calendar {
+	byKey := map[string]*ical.Component{}
+	for _, c := range events(stored) {
+		byKey[davobj.RecurrenceKey(stored, c)] = c
+	}
+	var comps []*ical.Component
+	for _, rc := range events(reply) {
+		c := byKey[davobj.RecurrenceKey(reply, rc)]
+		if c == nil || attendeeIn(c, from) == nil {
+			continue
+		}
+		ats := rc.Props.Values(ical.PropAttendee)
+		if len(ats) != 1 {
+			continue
+		}
+		comps = append(comps, replyComp(c, from, partStat(&ats[0])))
+	}
+	if len(comps) == 0 {
+		return nil
+	}
+	return newMessage(MethodReply, stored, comps, now)
 }
 
 // ---- refresh ----
