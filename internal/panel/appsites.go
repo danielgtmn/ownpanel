@@ -136,6 +136,10 @@ type appSites struct {
 	// and recorded; the app service may keep the image before the
 	// version's release and row exist.
 	inFlight map[string]bool
+	// labels maps the preview labels of app versions to "site/version",
+	// built at labelsAt (findAppPreview).
+	labels   map[string]string
+	labelsAt time.Time
 	// started is when this panel started: previews it finds running are
 	// let go after appPreviewIdle from then.
 	started time.Time
@@ -407,6 +411,10 @@ func (s *Service) appVersionAdded(ctx context.Context, site, version, tag string
 		_ = s.store.DeleteAppVersion(ctx, site, version)
 		return newError(Internal, err)
 	}
+	// Its preview link works at once.
+	s.appSites.mu.Lock()
+	s.appSites.labelsAt = time.Time{}
+	s.appSites.mu.Unlock()
 	return nil
 }
 
@@ -834,25 +842,62 @@ func (s *Service) AppPreview(ctx context.Context, label, key, upstream string) (
 	return AppPreviewAnswer{Status: 503, Page: appPage("This version is starting. The page reloads by itself.", true)}, nil
 }
 
+// appLabelsFresh is how long the map of preview labels is used before a
+// label it does not know makes it be built again: the preview check is
+// reached without signing in, so unknown labels must not cost a scan of
+// every app site each.
+var appLabelsFresh = 5 * time.Second
+
 func (s *Service) findAppPreview(ctx context.Context, label string) (string, string, bool) {
 	if len(label) != previewLabelLen || !s.previewsServed() {
 		return "", "", false
 	}
-	sites, err := s.store.Sites(ctx)
-	if err != nil {
+	s.appSites.mu.Lock()
+	s.appSites.init()
+	key, ok := s.appSites.labels[label]
+	stale := time.Since(s.appSites.labelsAt) >= appLabelsFresh
+	s.appSites.mu.Unlock()
+	if !ok && stale {
+		labels, err := s.appPreviewLabels(ctx)
+		if err != nil {
+			return "", "", false
+		}
+		s.appSites.mu.Lock()
+		s.appSites.labels, s.appSites.labelsAt = labels, time.Now()
+		key, ok = labels[label]
+		s.appSites.mu.Unlock()
+	}
+	if !ok {
 		return "", "", false
 	}
+	site, version, _ := strings.Cut(key, "/")
+	// The map may be a few seconds old: the version must still be kept.
+	if !s.deploys.HasRelease(site, version) {
+		return "", "", false
+	}
+	if st, err := s.store.Site(ctx, site); err != nil || st.Kind != store.SiteKindApp {
+		return "", "", false
+	}
+	return site, version, true
+}
+
+// appPreviewLabels maps the preview label of every version of every app
+// site to "site/version".
+func (s *Service) appPreviewLabels(ctx context.Context) (map[string]string, error) {
+	sites, err := s.store.Sites(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
 	for _, site := range sites {
 		if site.Kind != store.SiteKindApp {
 			continue
 		}
 		for _, r := range s.deploys.Releases(site.Name) {
-			if subtle.ConstantTimeCompare([]byte(s.previewLabel(site.Name, r)), []byte(label)) == 1 {
-				return site.Name, r, true
-			}
+			out[s.previewLabel(site.Name, r)] = appKey(site.Name, r)
 		}
 	}
-	return "", "", false
+	return out, nil
 }
 
 // appPage is a small page for people opening a preview.

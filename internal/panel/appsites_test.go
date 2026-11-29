@@ -898,3 +898,39 @@ func TestPreviewLimitSyncs(t *testing.T) {
 	waitFor(t, func() bool { return !runner.running("acme", vs[0]) })
 	waitFor(t, func() bool { return !strings.Contains(appConfig(web), first.Upstream) })
 }
+
+// L3: unknown preview labels do not make the panel look through every app
+// site each time; a new version's preview is found at once.
+func TestUnknownPreviewLabelsAreCheap(t *testing.T) {
+	svc, _, _ := appSiteService(t)
+	ctx := context.Background()
+	svc.opts.PanelUpstream = "127.0.0.1:8600"
+	svc.settingsMu.Lock()
+	svc.settings.previewDomain = "preview.example.net"
+	svc.settingsMu.Unlock()
+	unknown := strings.Repeat("a", previewLabelLen)
+	if _, _, ok := svc.findAppPreview(ctx, unknown); ok {
+		t.Fatal("found an unknown label")
+	}
+	svc.appSites.mu.Lock()
+	built := svc.appSites.labelsAt
+	svc.appSites.mu.Unlock()
+	for i := range 50 {
+		svc.findAppPreview(ctx, strings.Repeat(string(rune('b'+i%20)), previewLabelLen))
+	}
+	svc.appSites.mu.Lock()
+	again := svc.appSites.labelsAt
+	svc.appSites.mu.Unlock()
+	if !again.Equal(built) || built.IsZero() {
+		t.Fatal("unknown labels rebuilt the map")
+	}
+	v, _ := buildApp(t, svc, false)
+	if site, ver, ok := svc.findAppPreview(ctx, svc.previewLabel("acme", v)); !ok || site != "acme" || ver != v {
+		t.Fatal("a new version's preview is not found at once")
+	}
+	// A version no longer kept is not found from the old map.
+	svc.deploys.RemoveRelease("acme", v)
+	if _, _, ok := svc.findAppPreview(ctx, svc.previewLabel("acme", v)); ok {
+		t.Fatal("found a removed version")
+	}
+}
