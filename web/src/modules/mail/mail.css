@@ -477,3 +477,33 @@
   font-weight: 500;
   overflow-wrap: anywhere;
 }
+
+/* Connecting a device: one step per kind of device. */
+.mail-connect-step {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.mail-connect-step h3 {
+  margin: 0;
+  font-size: 0.9375rem;
+}
+
+.mail-connect-step p,
+.mail-connect > p {
+  margin: 0;
+}
+
+.mail-enable-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+@media (min-width: 601px) {
+  .mail-connect .mail-client > div {
+    grid-template-columns: 9.5rem minmax(0, 1fr);
+    gap: 0.5rem;
+  }
+}

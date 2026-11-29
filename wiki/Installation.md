@@ -22,9 +22,9 @@ curl -fsSL https://raw.githubusercontent.com/danielgtmn/ownpanel/main/install.sh
 When it is done, the installer prints:
 
 - the address to open, `https://<public address of the server>/`. The panel has no domain yet, so it uses a self-signed certificate: accept the browser's warning once.
-- the one-time **setup code**. Enter it in the panel, create the first administrator, then follow the setup steps: they ask for the panel's domain, the server's public addresses and the e-mail address for certificates.
+- the one-time **setup code**. Enter it in the panel, create the first administrator, then follow the setup steps: they ask for the panel's domain, the server's public addresses, the e-mail address for certificates and the mail server's name, and show whether building sites and running apps are set up.
 
-The setup code is only valid until the first administrator exists. Show it again with `sudo cat /var/lib/ownpanel/setup-code`.
+The setup code is only valid until the first administrator exists. It is in the file `setup-code` in the panel's data folder; show it again with `sudo cat /var/lib/ownpanel/setup-code`.
 
 On an upgrade or a second run, once an administrator exists, the installer just tells you to open the panel at its usual address: the domain set in the panel (or with `--panel-domain`, which it then names), and `https://<server address>/`, which leads there.
 
@@ -84,9 +84,13 @@ To build an archive yourself: `make package VERSION=v1.2.3` (or `scripts/package
 ## First run
 
 1. Open `https://<server address>/`. Until the panel has a domain, Caddy serves it there with a certificate from its own internal authority, so the browser warns once; accept it. Plain `http://` redirects to `https://`.
-2. Enter the setup code and create the first administrator.
-3. The setup steps ask for the panel's domain, the server's public addresses (the machine's own addresses are suggested) and an optional e-mail address for certificates. They are saved in the panel and take effect at once. The step shows whether the domain already points at the server and whether a trusted certificate is served for it.
-4. Finish the setup. With a domain set, `https://<server address>/` (and `http://`) from then on redirect to `https://<panel domain>/`. Without a domain the panel stays reachable by address, with the self-signed certificate.
+2. Enter the setup code and create the first administrator (the user name is what you sign in with).
+3. The setup steps ask for the server's public addresses (the machine's own addresses are suggested), the panel's domain and an optional e-mail address for certificates. They are saved in the panel and take effect at once. The step shows whether the domain already points at the server and whether a trusted certificate is served for it.
+4. **E-mail** (can be skipped): the mail server's name, suggested as `mail.<your domain>` from the panel's domain, and the postmaster address that receives reports about mail problems, suggested from the certificate e-mail. When you leave the name field, the step checks what only the hosting provider can fix: whether the server's addresses carry the mail server's name as their reverse name (PTR) and whether outgoing mail (port 25) gets through. These checks never stop the setup. Without the mail service the step says so and shows the installer command that adds it.
+5. **What this server can do**: whether building sites and running apps are set up. The panel runs without root and can't turn them on itself; when they are missing for a reason the installer fixes, the step shows the command to run on the server, for example `curl -fsSL https://raw.githubusercontent.com/danielgtmn/ownpanel/main/install.sh | sudo bash -s -- --builds --apps`.
+6. Check your choices and finish the setup. With a domain set, `https://<server address>/` (and `http://`) from then on redirect to `https://<panel domain>/`; the last screen links to the panel there and to turning on e-mail for the panel's domain (no automatic redirect). Without a domain the panel stays reachable by address, with the self-signed certificate.
+
+The panel then opens on its start page: counts of what is in it, the domains that need attention, and a getting-started list (connect a DNS account, add a domain, create the first site, turn on e-mail) that ticks itself off and disappears once everything is done.
 
 Values given as installer options (`--panel-domain`, `--server-ip`, `--acme-email`) become flags and win: the panel shows them as locked. Admins can change all other values later in the panel settings.
 

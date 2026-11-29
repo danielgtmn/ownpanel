@@ -67,12 +67,17 @@ outgoing encryption policies (MTA-STS, DANE). See [[Roadmap|Roadmap]].
    address (an address of yours that receives reports about mail problems).
    The server's certificate is requested automatically once the name points
    at the server. Until the mail server has a name, a domain's e-mail page
-   only says so and shows neither records nor settings for mail programs.
+   only says so, with **Name the mail server** leading straight to the
+   name's dialog in Settings, and shows neither records nor settings for
+   mail programs. If the name is in a zone of your DNS connection, **Add the
+   records** under Mail health points it at the server.
 2. **Turn on e-mail for a domain:** from the domain in the sidebar, or from
-   the add menu. You can do this for a domain of one of your sites or
-   redirects, or one in a zone of your DNS connection. Administrators can do
-   it for any domain.
-3. **DNS records:** the domain's e-mail page lists the records mail needs.
+   the add menu. The dialog offers the domains you can use: those of your
+   sites and redirects and the zones of your DNS connections.
+   With a DNS connection you can also enter a name below one of its domains,
+   like `lists.example.org`; administrators can enter any domain.
+3. **DNS records:** the domain's e-mail page lists the records mail needs;
+   while the domain waits for them, they come right after its status.
    If the domain's DNS is in one of your DNS connections, **Set up records**
    creates them; if the domain currently receives mail somewhere else, you
    confirm first that it should come here from now on. Otherwise create them
@@ -98,12 +103,18 @@ outgoing encryption policies (MTA-STS, DANE). See [[Roadmap|Roadmap]].
 
 4. **Wait for the domain to become active.** The domain receives mail once
    its MX record points at the mail server name; the panel checks every few
-   minutes, or at once with **Check now**. Until then its mailboxes can
+   minutes, or at once with **Check now** (shown once the mail server has
+   a name). Until then its mailboxes can
    neither receive nor send. This protects other people's mail: nobody can
    claim a domain on this server that does not really point here.
    Administrators can make a domain receive at once (**Receive mail here
    now**), for setups where mail reaches the server another way.
-5. **Create mailboxes** and forwarding on the domain's e-mail page.
+5. **Create mailboxes** and forwarding on the domain's e-mail page. After
+   creating a mailbox, the panel shows how to connect a device to it; it is
+   there later too, as **Connect a device** on the mailbox. The other
+   actions of a mailbox (display name, limits, app passwords, out-of-office
+   and forwarding, import, restore, download, shared or personal, delete)
+   are in its **More** menu.
 
 ## Mail programs
 
@@ -121,8 +132,8 @@ ask `autoconfig.<domain>` (or `<domain>/.well-known/autoconfig/…` when the
 domain is a site of this panel), Outlook asks `autodiscover.<domain>`, and
 some use the SRV records. These answers exist only for active mail domains
 and are the same for every address, so they never tell whether a mailbox
-exists. For iPhone, iPad and Mac, **Download setup for Apple devices** on a
-mailbox gives a profile to install; it contains no password and asks for it
+exists. For iPhone, iPad and Mac, **Connect a device → Download setup** on
+a mailbox gives a profile to install; it contains no password and asks for it
 during installation (it is not signed, so the device shows it as
 unverified).
 A mailbox can send as its own address and as forwarding addresses that
@@ -340,7 +351,7 @@ completing addresses while writing.
 | Password | the mailbox password, or an app password (with **Only allow mail programs with app passwords**, only an app password) |
 
 - **iPhone, iPad, Mac:** download the **setup for Apple devices** on the
-  mailbox's own page (or in the panel) and install it: it adds the mail
+  mailbox's own page (or in the panel under **Connect a device**) and install it: it adds the mail
   account, the calendars and the contacts, and asks for the password once
   for each. By hand: Settings → Calendar → Accounts → Add Account → Other →
   Add CalDAV Account (and Add CardDAV Account in Contacts) with the mail
@@ -805,7 +816,8 @@ password first if it may have been stolen.
 **Settings → E-mail → Mail health** checks:
 
 - the mail service runs with the current settings,
-- the mail server name points at this server,
+- the mail server name points at this server. If its zone is in your DNS
+  account, **Add the records** writes its address records,
 - the mail server name has an SPF record that allows this server
   (`v=spf1 a -all`, or `a` added to an existing one): bounces and mail
   forwarded to other servers are sent under that name. If its zone is in
@@ -816,6 +828,9 @@ password first if it may have been stolen.
 - every port is listening (another mail program may hold one),
 - postmaster mail has somewhere to go,
 - no blocklist refused to answer this server in the last 7 days.
+
+On a server without the mail service, it says **E-mail isn't installed on
+this server** instead.
 
 ## Spam checks
 

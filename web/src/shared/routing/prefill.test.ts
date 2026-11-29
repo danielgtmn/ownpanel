@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { newRedirectHref, newSiteHref, prefilledDomain } from './prefill.ts'
+import { mailSettingsHref, newRedirectHref, newSiteHref, prefilledDomain } from './prefill.ts'
 import { parseRoute } from './routing.ts'
 
 describe('prefilled dialog addresses', () => {
@@ -7,6 +7,8 @@ describe('prefilled dialog addresses', () => {
     expect(newSiteHref()).toBe('#/sites?new=1')
     expect(newSiteHref('shop.example.com')).toBe('#/sites?new=1&domain=shop.example.com')
     expect(newRedirectHref('go.example.com')).toBe('#/redirects?new=1&domain=go.example.com')
+    expect(mailSettingsHref()).toBe('#/settings?mail=1')
+    expect(mailSettingsHref({ name: true })).toBe('#/settings?mail=name')
   })
 
   it('reads the domain back from the address', () => {

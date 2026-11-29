@@ -190,3 +190,12 @@ func TestMailHostSPFRoute(t *testing.T) {
 	_, read := e.createToken("read", "null")
 	wantStatus(t, e.do(req{method: "POST", path: "/api/mail/host-spf", token: read}), 403, "")
 }
+
+func TestMailHostAddressRoute(t *testing.T) {
+	e, _ := newMailEnv(t)
+	wantStatus(t, e.as("POST", "/api/mail/host-address", ""), 409, "")
+	wantStatus(t, e.as("PUT", "/api/settings", `{"mail_host":"mail.example.net"}`), 200, "")
+	_, read := e.createToken("read", "null")
+	wantStatus(t, e.do(req{method: "POST", path: "/api/mail/host-address", token: read}), 403, "")
+	wantStatus(t, e.do(req{method: "POST", path: "/api/mail/host-address"}), 401, "")
+}

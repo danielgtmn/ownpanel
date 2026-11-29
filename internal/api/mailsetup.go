@@ -295,3 +295,8 @@ func (s *Server) setUpMailHostSPF(w http.ResponseWriter, r *http.Request) {
 	v, err := s.Panel.SetUpMailHostSPF(r.Context(), actorOf(r))
 	answer(w, http.StatusOK, v, err)
 }
+
+func (s *Server) pointMailHost(w http.ResponseWriter, r *http.Request) {
+	v, err := s.Panel.PointMailHost(r.Context(), actorOf(r))
+	answer(w, http.StatusOK, v, err)
+}

@@ -4,6 +4,7 @@ type MailboxRef = { address: string }
 
 export const mailKeys = {
   domains: ['mail', 'domains'] as const,
+  domainSources: ['mail', 'domain-sources'] as const,
   domain: (domain: string) => ['mail', 'domains', domain] as const,
   mailboxes: (domain: string) => ['mail', 'domains', domain, 'mailboxes'] as const,
   aliases: (domain: string) => ['mail', 'domains', domain, 'aliases'] as const,

@@ -456,6 +456,11 @@ The mail host itself needs one record, checked by mail health
 |---|---|---|---|
 | TXT (SPF) | `<mail_host>` | `v=spf1 a -all` | `a` inserted after `v=spf1`, same rules as the domain SPF |
 
+Its address records (A, AAAA with the server's addresses, `mail_host_dns`)
+are written the same way (`POST /api/mail/host-address`), with the rules of
+pointing a site's domain here: a CNAME at the name is refused, an address
+record of a kind the server has no address for is removed.
+
 Bounces and DSNs have the null sender, so receivers check SPF against the
 HELO name (`mail_host`), and mail forwarded with SRS for addresses without
 SPF pass uses `SRS0=…@<alias domain>`; postmaster@`mail_host` forwarding

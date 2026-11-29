@@ -43,7 +43,7 @@ search `node_modules/@ui-sdk/react/docs/core.md` by heading, and read
   in the first download: keep it light and never import a page there
   statically, or the page lands back in the main bundle. Other parts that
   only some people see use `lazyPage()` inside `PageFrame` the same way
-  (the domain overview, the first-run wizard).
+  (the domain overview, the start page at `#/`, the first-run wizard).
 - `vite.config.ts` puts React and the parts of ui-sdk the first screen needs
   into their own files so they stay cached across updates.
 
@@ -72,7 +72,8 @@ comment there); `#/d/<family>` opens its overview. The sidebar reloads after
 every request that changed something, like all data on screen (see Data).
 Pages can be opened with a query that starts an action: `#/sites?new=1`,
 `#/redirects?new=1`, `#/dns?add=1` (with `&domain=` to fill it in),
-`#/settings?connect=1`, `#/sites/<name>/settings?link=1` (link a source);
+`#/settings?connect=1`, `#/settings?mail=1` (scroll to E-mail; `mail=name`
+also opens the mail server's name), `#/sites/<name>/settings?link=1` (link a source);
 `#/redirects?family=example.com` filters the list. A page with tabs keeps
 the tab in the address as a segment (`#/sites/<name>/domains`); the first
 tab is the plain address. Read them with `useSearchParams()` and call `clearQuery()` once

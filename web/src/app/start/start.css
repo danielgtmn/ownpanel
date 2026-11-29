@@ -1,0 +1,91 @@
+.start-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.75rem;
+  margin: 0 0 1.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.start-count {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--ui-border);
+  border-radius: calc(var(--ui-radius) * 1.5);
+  background: var(--ui-background);
+  color: inherit;
+  text-decoration: none;
+}
+
+.start-count:hover {
+  border-color: var(--ui-input);
+}
+
+.start-count:focus-visible {
+  outline: 2px solid var(--ui-ring);
+  outline-offset: 2px;
+}
+
+.start-count-label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--ui-muted-foreground);
+  font-size: 0.875rem;
+}
+
+.start-count-label svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.start-count-value {
+  font-size: 1.5rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checklist-item {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.checklist-item[data-done] {
+  color: var(--ui-muted-foreground);
+  text-decoration: line-through;
+}
+
+.checklist-mark {
+  display: inline-grid;
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  place-items: center;
+  border: 1.5px solid var(--ui-input);
+  border-radius: 50%;
+}
+
+.checklist-mark[data-done] {
+  border-color: var(--ui-primary);
+  background: var(--ui-primary);
+  color: var(--ui-primary-foreground);
+}
+
+.start-problem {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  padding-block: 0.75rem;
+}

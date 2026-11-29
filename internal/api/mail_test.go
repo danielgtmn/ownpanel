@@ -311,4 +311,14 @@ func TestMailRecordsAndHealthRoutes(t *testing.T) {
 	_, limited := e.createToken("write", `["s"]`)
 	wantStatus(t, e.do(req{method: "GET", path: "/api/mail/domains/example.com/records", token: limited}), 403, "limited")
 	wantStatus(t, e.do(req{method: "GET", path: "/api/mail/health", token: limited}), 403, "Only admins")
+
+	// The checks for a name that isn't saved yet, as the first-run setup shows them.
+	rec = e.as("GET", "/api/mail/readiness?host=mail.other.example", "")
+	wantStatus(t, rec, 200, "")
+	ready := decode[panel.MailHealth](t, rec)
+	if ready.MailHost != "mail.other.example" || len(ready.Checks) != 2 || ready.Checks[0].ID != "ptr" || ready.Checks[1].ID != "outbound_port" {
+		t.Fatalf("readiness %s", rec.Body)
+	}
+	wantStatus(t, e.as("GET", "/api/mail/readiness?host=203.0.113.5", ""), 400, "not an IP address")
+	wantStatus(t, e.do(req{method: "GET", path: "/api/mail/readiness", token: limited}), 403, "Only admins")
 }

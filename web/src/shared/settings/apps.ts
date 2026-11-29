@@ -1,4 +1,4 @@
-import { request } from '../../shared/api/index.ts'
+import { request } from '../api/index.ts'
 import { formatSize, type BuildSummary } from './builds.ts'
 
 // Whether this server can run apps (GET /api/apps/status, administrators only).

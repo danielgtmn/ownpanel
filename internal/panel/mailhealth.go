@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -63,9 +64,9 @@ type MailHealthCheck struct {
 	Found    []string `json:"found"`
 	Expected []string `json:"expected"`
 	Detail   string   `json:"detail"`
-	// CanApply: SetUpMailHostSPF can write what is expected (only for
-	// mail_host_spf, when the mail host's zone is in one of the actor's
-	// own DNS connections).
+	// CanApply: the panel can write what is expected (mail_host_dns:
+	// PointMailHost, mail_host_spf: SetUpMailHostSPF), because the mail
+	// host's zone is in one of the actor's own DNS connections.
 	CanApply bool `json:"can_apply"`
 }
 
@@ -153,7 +154,7 @@ func (s *Service) MailHealth(ctx context.Context, a Actor) (MailHealth, error) {
 		}()
 	}
 	run(0, func() MailHealthCheck { return s.healthService(ctx, st, stErr) })
-	run(1, func() MailHealthCheck { return s.healthMailHostDNS(ctx, host) })
+	run(1, func() MailHealthCheck { return s.healthMailHostDNS(ctx, a, host) })
 	run(2, func() MailHealthCheck { return s.healthMailHostSPF(ctx, a, host) })
 	run(3, func() MailHealthCheck { return s.healthPTR(ctx, host) })
 	run(4, func() MailHealthCheck { return s.healthOutbound(ctx) })
@@ -162,6 +163,55 @@ func (s *Service) MailHealth(ctx context.Context, a Actor) (MailHealth, error) {
 	run(7, func() MailHealthCheck { return s.healthPostmaster(ctx) })
 	run(8, func() MailHealthCheck { return s.healthBlocklists(s.store.Settings(ctx)) })
 	run(9, func() MailHealthCheck { return s.healthSelfService(host, st) })
+	wg.Wait()
+	return out, nil
+}
+
+// MailReadiness runs only the checks that need the hosting provider
+// (reverse name and outgoing port 25) for a mail server name that may not
+// be saved yet, so the first-run setup can show them while the name is
+// being chosen. An empty host means the saved one. Admins only, like
+// MailHealth; the name is not stored.
+func (s *Service) MailReadiness(ctx context.Context, a Actor, host string) (MailHealth, error) {
+	if err := needAuth(a); err != nil {
+		return MailHealth{}, err
+	}
+	if !a.Admin || a.Sites != nil {
+		return MailHealth{}, errorf(Forbidden, "only admins can see the mail server's health")
+	}
+	if strings.TrimSpace(host) == "" {
+		host = s.MailHost()
+	} else {
+		if _, err := netip.ParseAddr(strings.Trim(strings.TrimSpace(host), "[]")); err == nil {
+			return MailHealth{}, errorf(Invalid, "the mail server needs a name like mail.example.com, not an IP address")
+		}
+		d, err := store.NormalizeDomain(host)
+		if err != nil || !strings.Contains(d, ".") {
+			return MailHealth{}, errorf(Invalid, "%q is not a valid name; enter one like mail.example.com", strings.TrimSpace(host))
+		}
+		host = d
+	}
+	ctx, cancel := context.WithTimeout(ctx, healthTimeout)
+	defer cancel()
+	out := MailHealth{MailHost: host, Checks: make([]MailHealthCheck, 2)}
+	var wg sync.WaitGroup
+	for i, fn := range []func() MailHealthCheck{
+		func() MailHealthCheck { c := s.healthPTR(ctx, host); c.ID = HealthPTR; return c },
+		func() MailHealthCheck { c := s.healthOutbound(ctx); c.ID = HealthOutboundPort; return c },
+	} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c := fn()
+			if c.Found == nil {
+				c.Found = []string{}
+			}
+			if c.Expected == nil {
+				c.Expected = []string{}
+			}
+			out.Checks[i] = c
+		}()
+	}
 	wg.Wait()
 	return out, nil
 }
@@ -220,7 +270,7 @@ func (s *Service) healthService(ctx context.Context, st *config.Status, stErr er
 	return check("", HealthOK, "The mail service runs with the current settings.")
 }
 
-func (s *Service) healthMailHostDNS(ctx context.Context, host string) MailHealthCheck {
+func (s *Service) healthMailHostDNS(ctx context.Context, a Actor, host string) MailHealthCheck {
 	if host == "" {
 		return check("", HealthError, "The name of the mail server is not set yet; set it in the settings.")
 	}
@@ -245,7 +295,47 @@ func (s *Service) healthMailHostDNS(ctx context.Context, host string) MailHealth
 	default:
 		c.Detail = "The address of " + host + " could not be looked up; try again in a moment."
 	}
+	if c.State == HealthError && s.canWriteMailHostZone(lctx, a, host) {
+		// PointMailHost refuses a name with a CNAME record; say so instead of offering it.
+		if s.mailHostHasCNAME(lctx, a, host) {
+			c.Detail += " " + host + " has a CNAME record, so its address records can't be added here; remove the CNAME at your DNS provider first."
+		} else {
+			c.CanApply = true
+		}
+	}
 	return c
+}
+
+// mailHostHasCNAME: the zone of the mail host (in the actor's own DNS
+// connection) has a CNAME record at its name. A zone that can't be read
+// counts as having none; PointMailHost reports the problem.
+func (s *Service) mailHostHasCNAME(ctx context.Context, a Actor, host string) bool {
+	m, _, err := s.mailZone(ctx, a, host)
+	if err != nil || m.conn.ID == "" {
+		return false
+	}
+	p, _, err := s.provider(m.conn)
+	if err != nil {
+		return false
+	}
+	sets, err := p.RecordSets(ctx, m.zone.Name)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(sets, func(rs dns.RecordSet) bool {
+		return strings.EqualFold(rs.Name, m.name) && strings.EqualFold(rs.Type, "CNAME")
+	})
+}
+
+// canWriteMailHostZone: one of the admin's own DNS connections holds the
+// mail host's zone with write access, so PointMailHost and
+// SetUpMailHostSPF can write its records.
+func (s *Service) canWriteMailHostZone(ctx context.Context, a Actor, host string) bool {
+	if needAdmin(a) != nil || needDNS(a) != nil {
+		return false
+	}
+	_, note, err := s.mailZone(ctx, a, host)
+	return err == nil && note == ""
 }
 
 // healthMailHostSPF checks the SPF record of the mail host: bounces (whose
@@ -277,11 +367,7 @@ func (s *Service) healthMailHostSPF(ctx context.Context, a Actor, host string) M
 	c.Expected = []string{j.want}
 	c.State = HealthWarning
 	c.Detail = fmt.Sprintf("Bounces and forwarded mail are sent under the name %s; without an SPF record there that allows this server (%s), receivers may treat them as spam.", host, j.want)
-	if needAdmin(a) == nil && needDNS(a) == nil {
-		if _, note, err := s.mailZone(lctx, a, host); err == nil && note == "" {
-			c.CanApply = true
-		}
-	}
+	c.CanApply = s.canWriteMailHostZone(lctx, a, host)
 	return c
 }
 
