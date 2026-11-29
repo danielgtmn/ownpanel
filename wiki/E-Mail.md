@@ -20,6 +20,8 @@ its reverse name and your DNS records. Read [Before you start](#before-you-start
 - **Shared mailboxes** such as info@ or support@ that several people read
   and send from with their own sign-in, and personal mailboxes shared with
   an assistant (see [Shared mailboxes](#shared-mailboxes)).
+- **Rooms and equipment** that people book by inviting them to an event
+  (see [Rooms and equipment](#rooms-and-equipment)).
 - **Forwarding:** extra addresses that deliver to mailboxes or to outside
   addresses, and an address that catches everything else on a domain.
   A forwarding address can be a **distribution group** that accepts mail
@@ -609,6 +611,71 @@ can remove them (for people who left), but not add them.
   is turned off.
 
 **Import mail** works for shared mailboxes as for any other.
+
+## Rooms and equipment
+
+A room or equipment (for example `room2@example.com` or a projector) is a
+mailbox nobody signs in to, like a shared mailbox. People of the
+organisation book it by **inviting it to an event** in their calendar
+program; its calendar answers at once, before the program hears back from
+the server.
+
+The kind is offered only once the mail server knows it (after an update
+of both); until then **Create mailbox** shows personal and shared only.
+
+### Create one
+
+**Create mailbox**, choose **Room or equipment**, an address and a display
+name ("Meeting room 2"). It has no password. Existing mailboxes can be
+turned into one with **Make a room or equipment** (a personal mailbox
+loses its password and app passwords, as when making it shared). **Make
+shared** turns it back into a shared mailbox and removes its booking
+rules; **Make personal** needs a password.
+
+### Booking rules
+
+**Booking rules** on the room or equipment:
+
+| Rule | Default | Effect |
+|---|---|---|
+| What it is | room | Calendar programs show a room or equipment |
+| When someone books it | at once | **Wait for approval**: free times are held until someone with write access accepts or declines |
+| Who may book it | everyone of the organisation | A list of personal or shared mailboxes of the organisation. A shared mailbox listed lets everyone with write access to it book from its team calendar |
+| Days ahead | 365 (1 to 730) | How far ahead it can be booked. A series that runs longer is accepted when its dates within this time are free |
+| Longest booking | 480 minutes | Longer dates are declined |
+| Minutes per organiser | 2400 | What one organiser may have booked within the days ahead, all bookings together |
+| People it holds | not given | For information only |
+
+An invitation is **declined as a whole** when any of its dates collides
+with another booking or a blocked time, breaks a rule, has more than 500
+dates within the days ahead, or lies entirely in the past or beyond the
+days ahead. The organiser's event then shows the room as declined;
+rescheduling the event to free dates books it again. Someone not allowed
+to book gets no answer from the room (the organiser's program shows that
+the room refused the organiser).
+
+### Looking after bookings
+
+Give people access under **People with access**, as for a shared mailbox:
+
+- **Read**: they see the room's calendar with every booking (title,
+  times, location, organiser and attendees; no descriptions, attachments,
+  links or alarms).
+- **Write**: they also accept, decline and cancel bookings there (they
+  cannot move them: the times stay the organiser's), and with **Wait for
+  approval** they get a mail for each request waiting. They can also block
+  a time with an event of their own (repairs, cleaning).
+
+Everyone of the organisation sees when a room or equipment is busy, in
+the free/busy view of their calendar program; nobody can hide this.
+
+Invitations from outside the organisation (and from other organisations
+on this server) arrive as ordinary mail in the room's inbox and are never
+answered.
+
+**Not tested with real programs yet:** the room pickers of calendar
+programs (Apple Calendar's location search in particular). Rooms work
+everywhere when added as an attendee by address.
 
 ## Out-of-office and filters
 
