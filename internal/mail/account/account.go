@@ -150,6 +150,7 @@ func New(opts Options) *Handler {
 	mux.HandleFunc("DELETE /account/api/app-passwords/{id}", h.authed(h.revokeAppPassword))
 	mux.HandleFunc("GET /account/api/apple-setup", h.authed(h.appleSetup))
 	mux.HandleFunc("PUT /account/api/delegations", h.authed(h.setDelegations))
+	mux.HandleFunc("PUT /account/api/free-busy", h.authed(h.setFreeBusy))
 	mux.HandleFunc("GET /account/api/collections", h.authed(h.collections))
 	mux.HandleFunc("GET /account/api/collections/{kind}/{name}/export", h.authed(h.exportCollection))
 	mux.HandleFunc("POST /account/api/collections/{kind}/{name}/import", h.authed(h.importCollection))
@@ -467,6 +468,10 @@ type meView struct {
 	// AIPrograms is how programs set up by hand reach the mailbox (its MCP
 	// endpoint, G7).
 	AIPrograms aiProgramsView `json:"ai_programs"`
+	// FreeBusyShown: others in the organisation can see when the person
+	// is busy (G5a; user data, not administered by the panel). Shared
+	// mailboxes have no such setting.
+	FreeBusyShown bool `json:"free_busy_shown"`
 }
 
 // aiProgramsView: Allowed is false when the domain owner kept the mailbox
@@ -513,6 +518,11 @@ func (h *Handler) view(ctx context.Context, m *config.Mailbox) (meView, error) {
 		Client:                mailsetup.Settings(dir.Hostname()).WithDAV(),
 		AIPrograms:            aiProgramsView{Allowed: dir.MayUseAI(m), URL: "https://" + dir.Hostname() + "/mcp"},
 	}
+	hidden, err := st.FreeBusyHidden(ctx, m.StorageID)
+	if err != nil {
+		return meView{}, err
+	}
+	v.FreeBusyShown = !hidden
 	v.SharedWith, v.Access = []delegateView{}, []accessView{}
 	for _, g := range dir.Grantees(m.StorageID) {
 		v.SharedWith = append(v.SharedWith, delegateView{Address: g.Mailbox.Address, DisplayName: g.Mailbox.DisplayName, Rights: g.Rights.Names()})
@@ -778,6 +788,27 @@ func (h *Handler) setAppPasswordsOnly(w http.ResponseWriter, r *http.Request, s 
 	}
 	on := *in.AppPasswordsOnly
 	if on != s.mailbox.AppPasswordsOnly && !h.apply(w, r, s, config.AccountChange{AppPasswordsOnly: &on}) {
+		return
+	}
+	h.refreshed(w, r, s)
+}
+
+// setFreeBusy turns showing others in the organisation when the person is
+// busy on or off (G5a). It is user data in mail.db: nothing goes to the
+// panel.
+func (h *Handler) setFreeBusy(w http.ResponseWriter, r *http.Request, s *session) {
+	var in struct {
+		Shown *bool `json:"shown"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Shown == nil {
+		writeError(w, http.StatusBadRequest, "Say whether others may see when you're busy.")
+		return
+	}
+	if err := h.opts.Backend.Store().SetFreeBusyHidden(r.Context(), s.mailbox.StorageID, !*in.Shown); err != nil {
+		h.fail(w, err)
 		return
 	}
 	h.refreshed(w, r, s)
