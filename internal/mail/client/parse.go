@@ -101,7 +101,7 @@ func parse(r io.Reader, o parseOptions) *parsed {
 	w.walk(e, 0)
 	switch {
 	case w.plainSet:
-		p.text, p.textCut = w.plain, w.plainCut
+		p.text, p.textCut = strings.ReplaceAll(w.plain, "\r\n", "\n"), w.plainCut
 	case w.htmlSet:
 		p.text, p.fromHTML = htmlToText(w.html), true
 		p.textCut = w.htmlCut

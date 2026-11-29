@@ -139,6 +139,9 @@ func New(b Backend, g signin.Grant, opts Options) *Client {
 
 const writeRight = config.Write
 
+// Address is the signed-in mailbox's address.
+func (c *Client) Address() string { return c.g.Address }
+
 // own is the signed-in mailbox's storage id.
 func (c *Client) own() string { return c.g.StorageID }
 

@@ -232,7 +232,11 @@ func (t *tools) register(s *sdk.Server) {
 		if err != nil {
 			return foldersOut{}, err
 		}
-		out := foldersOut{Mailbox: in.Mailbox, Folders: []folderOut{}}
+		addr := strings.ToLower(strings.TrimSpace(in.Mailbox))
+		if addr == "" {
+			addr = c.c.Address()
+		}
+		out := foldersOut{Mailbox: addr, Folders: []folderOut{}}
 		for _, f := range list {
 			out.Folders = append(out.Folders, folderOut{ID: f.ID, Name: f.Name, Role: f.Role, Total: f.Total, Unread: f.Unread})
 		}
