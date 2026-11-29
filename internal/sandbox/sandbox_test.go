@@ -2,8 +2,8 @@ package sandbox
 
 import (
 	"bytes"
+	"context"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -89,17 +89,27 @@ func TestWriteConfigForImageBuilds(t *testing.T) {
 	}
 	// Builds and apps: the network is their own option, nothing pinned.
 	q := &Podman{Home: dir, RunDir: dir + "/x", Storage: dir + "/s", TmpDir: dir + "/t"}
-	// A TMPDIR of its own for Podman's processes; images are still
-	// unpacked in TmpDir.
-	r := &Podman{Home: dir, RunDir: dir, Storage: dir + "/s", TmpDir: dir + "/t", ProcessTmpDir: "/tmp"}
-	if env := strings.Join(r.Env(), "\n"); !strings.Contains(env, "TMPDIR=/tmp\n") && !strings.HasSuffix(env, "TMPDIR=/tmp") {
-		t.Errorf("env %s", env)
+	// "podman run" gets RunTmpDir as TMPDIR; every other command keeps
+	// TmpDir, where loading an image unpacks (on the quota disk).
+	r := &Podman{Home: dir, RunDir: dir, Storage: dir + "/s", TmpDir: dir + "/t", RunTmpDir: "/tmp"}
+	tmpOf := func(env []string) string {
+		for _, e := range env {
+			if v, ok := strings.CutPrefix(e, "TMPDIR="); ok {
+				return v
+			}
+		}
+		return ""
 	}
-	if err := r.WriteConfig(); err != nil {
-		t.Fatal(err)
+	if got := tmpOf(r.Command(context.Background(), "run", "--rm", "x").Env); got != "/tmp" {
+		t.Errorf("run: TMPDIR=%s", got)
 	}
-	if conf, _ := os.ReadFile(filepath.Join(r.ConfDir(), "containers.conf")); !strings.Contains(string(conf), `image_copy_tmp_dir = "`+dir+`/t"`) {
-		t.Errorf("containers.conf %s", conf)
+	for _, cmd := range [][]string{{"load", "--input", "x"}, {"image", "inspect", "x"}, {"rm", "x"}, {}} {
+		if got := tmpOf(r.Command(context.Background(), cmd...).Env); got != dir+"/t" {
+			t.Errorf("%v: TMPDIR=%s", cmd, got)
+		}
+	}
+	if got := tmpOf(r.Env()); got != dir+"/t" {
+		t.Errorf("Env: TMPDIR=%s", got)
 	}
 	q.WriteConfig()
 	if conf, _ := os.ReadFile(dir + "/x/conf/containers.conf"); strings.Contains(string(conf), "[network]") {

@@ -75,14 +75,15 @@ Marked `draft` because the epic is still in progress.[^issue-32]
 * Containers run under a separate `ownpanel-apps-runtime.service` that holds
   the delegated cgroup, so restarting or updating the app service does not stop
   running apps; on start the service adopts matching containers.[^deploy-dir] [^wiki-security]
-* Podman's processes in the runtime get the unit's private `/tmp` as
-  `TMPDIR` (`sandbox.Podman.ProcessTmpDir`), not the 0700 `images/tmp`:
-  since Podman 5.2, a container whose user ids leave out the service's own
-  user gets its files through a mount point Podman makes in `TMPDIR`, which
-  the container's runtime opens from inside the app's user namespace.
-  With `images/tmp` every app failed to start ("intermediate-mountpoint …:
-  Permission denied"). Images are still unpacked in `images/tmp`
-  (`image_copy_tmp_dir`), so they count against the images area.
+* `podman run` in the runtime gets the unit's private `/tmp` as `TMPDIR`
+  (`sandbox.Podman.RunTmpDir`): since Podman 5.2, a container whose user
+  ids leave out the service's own user gets its files through a mount
+  point Podman makes in `TMPDIR`, which the container's runtime opens from
+  inside the app's user namespace. With the 0700 `images/tmp` every app
+  failed to start ("intermediate-mountpoint …: Permission denied"). Every
+  other command keeps `images/tmp`: Podman puts the large temporary files
+  of `podman load` in `TMPDIR` whenever it is set (`image_copy_tmp_dir`
+  counts only without it), and `images/tmp` is on the quota'd app disk.
 * Crashed apps restart with back-off from 1 s to 5 min (crash loop reported).
   If the packet filter disappears, all apps pause until it returns. Desired
   state is kept on the app disk, so apps come back after a reboot without the

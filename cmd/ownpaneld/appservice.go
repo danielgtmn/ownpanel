@@ -141,11 +141,11 @@ func runAppRuntime(ctx context.Context, socket, work, runDir, seccomp string) er
 		Home: home, RunDir: runDir,
 		Storage: filepath.Join(work, "images", "storage"),
 		TmpDir:  filepath.Join(work, "images", "tmp"),
-		// The unit's private /tmp (PrivateTmp=true, mode 1777): the apps'
-		// user ids must reach the mount point Podman makes there. What
-		// Podman unpacks still goes to TmpDir (image_copy_tmp_dir).
-		ProcessTmpDir: "/tmp",
-		Service:       "app runtime", LogDriver: "k8s-file",
+		// For "podman run" only: the unit's private /tmp (PrivateTmp=true,
+		// mode 1777), so the apps' user ids reach the mount point Podman
+		// makes there. Loading images still unpacks in TmpDir.
+		RunTmpDir: "/tmp",
+		Service:   "app runtime", LogDriver: "k8s-file",
 	}}
 	// First, before Podman starts a process of its own (its namespace
 	// keeper), which would land in the unit's control group.

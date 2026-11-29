@@ -23,14 +23,18 @@ type Podman struct {
 	// Storage is where images and containers are kept, TmpDir where
 	// images are unpacked first; both on the service's quota disk.
 	Storage, TmpDir string
-	// ProcessTmpDir is the TMPDIR of Podman's processes; "" is TmpDir.
-	// Podman 5.2 and later put a mount point of a container's files there
-	// when the service's user is not mapped into the container (every app
-	// has user ids of its own), and the container's runtime opens it from
-	// inside the container's user namespace: it must be a folder every
-	// user can enter, such as the service's private /tmp. TmpDir is the
-	// service's own (0700), which the container's ids cannot enter.
-	ProcessTmpDir string
+	// RunTmpDir, when set, is the TMPDIR of "podman run" (and of what it
+	// starts); every other command keeps TmpDir. Podman 5.2 and later put
+	// a mount point of a container's files there when the service's user
+	// is not mapped into the container (every app has user ids of its
+	// own), and the container's runtime opens it from inside the
+	// container's user namespace: it must be a folder every user can
+	// enter, such as the service's private /tmp, unlike TmpDir (0700).
+	// Only "run" makes that mount point. Other commands must keep TmpDir:
+	// Podman puts the large temporary files of loading an image in
+	// TMPDIR whenever it is set (image_copy_tmp_dir counts only without
+	// it), and TmpDir is on the service's quota disk.
+	RunTmpDir string
 	// Service names the service in the configuration files' comments.
 	Service string
 	// LogDriver is the default log driver of containers.
@@ -88,15 +92,18 @@ func (p *Podman) Env() []string {
 		"CONTAINERS_CONF=" + filepath.Join(p.ConfDir(), "containers.conf"),
 		"CONTAINERS_STORAGE_CONF=" + filepath.Join(p.ConfDir(), "storage.conf"),
 		"CONTAINERS_REGISTRIES_CONF=" + filepath.Join(p.ConfDir(), "registries.conf"),
-		"TMPDIR=" + p.processTmpDir(),
+		"TMPDIR=" + p.TmpDir,
 	}
 }
 
-func (p *Podman) processTmpDir() string {
-	if p.ProcessTmpDir != "" {
-		return p.ProcessTmpDir
+// CommandEnv is the environment of one podman command (Env, with
+// RunTmpDir for "run").
+func (p *Podman) CommandEnv(args ...string) []string {
+	env := p.Env()
+	if p.RunTmpDir != "" && len(args) > 0 && args[0] == "run" {
+		env[len(env)-1] = "TMPDIR=" + p.RunTmpDir
 	}
-	return p.TmpDir
+	return env
 }
 
 // Global are the options before every podman command.
@@ -115,7 +122,7 @@ func (p *Podman) Global() []string {
 // set; the caller runs it.
 func (p *Podman) Command(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, p.bin(), append(p.Global(), args...)...)
-	cmd.Env = p.Env()
+	cmd.Env = p.CommandEnv(args...)
 	cmd.Dir = p.RunDir
 	return cmd
 }
@@ -185,6 +192,7 @@ default_sysctls = []
 [engine]
 cgroup_manager = "cgroupfs"
 events_logger = "none"
+# Podman takes TMPDIR instead whenever it is set; Env sets it to the same folder.
 image_copy_tmp_dir = "` + p.TmpDir + `"
 # A VOLUME of an image is memory in the container, never a volume on disk.
 image_volume_mode = "tmpfs"
