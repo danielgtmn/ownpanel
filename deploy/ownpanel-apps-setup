@@ -22,9 +22,17 @@
 #    a quota of its own (the numbers below match internal/apps/worker):
 #      project 2         images        OWNPANEL_APPS_IMAGES_SIZE
 #      project 3         state         64 MB
-#      project 1000+N    app N         OWNPANEL_APP_SIZE
-#    The images, the state and every app's quota together fit on the disk,
-#    so no app can take space another needs. The app user may give its own
+#      project 1000+N    app N         OWNPANEL_APP_SIZE (its logs)
+#      project 2000+N    data of app N its limit, all of them together at
+#                                      most OWNPANEL_APPS_DATA_SIZE
+#    The images, the state, every app's quota and the room for data
+#    together fit on the disk, so no app can take space another needs.
+#    The limit of each app's data is asked for by the app service (the
+#    panel's administrators set it): "data-quotas" (run by
+#    ownpanel-apps-data.path when the service changes its file) has
+#    ownpaneld apps-data-quotas read and check that file without following
+#    links, and sets the quotas; limits that add up to more than the room
+#    are refused as a whole. The app user may give its own
 #    folders a project; only root sets the quotas, and nothing inside a
 #    container can change a file's project. The file and the mount point
 #    belong to root, in a folder of root's.
@@ -52,7 +60,7 @@
 #    seconds and stops every app while it is missing, and nftables.service
 #    puts it back after a restart (install.sh adds that to it).
 #
-#   ownpanel-apps-setup start|firewall|teardown|status
+#   ownpanel-apps-setup start|firewall|data-quotas|teardown|status
 set -euo pipefail
 
 APPS_USER=${OWNPANEL_APPS_USER:-ownpanel-apps}
@@ -62,6 +70,10 @@ CONF=${OWNPANEL_APPS_CONF:-/etc/ownpanel/apps.env}
 BASE=${OWNPANEL_APPS_BASE:-/var/lib/ownpanel-apps}
 IMAGE=$BASE/disk.img
 WORK=$BASE/work
+# The same disk once more, with noexec: the apps' data folders are mounted
+# into containers from here, so they carry nosuid,nodev,noexec whatever the
+# container runtime does with its own mount options.
+DATA_MNT=$BASE/data
 TABLE=ownpanel_apps
 # Root's own runtime directory (the unit's RuntimeDirectory).
 RUN=${OWNPANEL_APPS_SETUP_RUN:-/run/ownpanel-apps-setup}
@@ -101,7 +113,7 @@ size_kb() {
 read_conf() {
   [ -f "$CONF" ] && [ ! -L "$CONF" ] || die "$CONF is missing"
   local key value
-  disk_size="" max_apps="" app_size="" images_size="" ports=""
+  disk_size="" max_apps="" app_size="" images_size="" ports="" data_size=""
   while IFS='=' read -r key value; do
     case $key in
       OWNPANEL_APPS_DISK_SIZE) disk_size=$value ;;
@@ -109,11 +121,13 @@ read_conf() {
       OWNPANEL_APP_SIZE) app_size=$value ;;
       OWNPANEL_APPS_IMAGES_SIZE) images_size=$value ;;
       OWNPANEL_APPS_PORTS) ports=$value ;;
+      OWNPANEL_APPS_DATA_SIZE) data_size=$value ;;
     esac
   done < <(grep -E '^OWNPANEL_APPS?_[A-Z_]+=' "$CONF")
   disk_kb=$(size_kb "$disk_size") || die "OWNPANEL_APPS_DISK_SIZE in $CONF is not a size"
   app_kb=$(size_kb "$app_size") || die "OWNPANEL_APP_SIZE in $CONF is not a size"
   images_kb=$(size_kb "$images_size") || die "OWNPANEL_APPS_IMAGES_SIZE in $CONF is not a size"
+  data_kb=$(size_kb "$data_size") || die "OWNPANEL_APPS_DATA_SIZE in $CONF is not a size (run install.sh again)"
   [[ $max_apps =~ ^[0-9]{1,3}$ ]] && [ "$max_apps" -ge 1 ] && [ "$max_apps" -le "$MAX_APPS" ] ||
     die "OWNPANEL_APPS_MAX in $CONF must be between 1 and $MAX_APPS"
   [ "$app_kb" -ge $((16 * 1024)) ] || die "OWNPANEL_APP_SIZE must be at least 16M"
@@ -123,10 +137,10 @@ read_conf() {
   last_port=${BASH_REMATCH[2]}
   [ "$first_port" -ge 1024 ] && [ "$last_port" -le 65535 ] && [ "$first_port" -le "$last_port" ] ||
     die "OWNPANEL_APPS_PORTS in $CONF must be a range within 1024-65535"
-  # The images, the state and every app's quota must fit at once.
-  local need=$((max_apps * app_kb + images_kb + STATE_KB))
+  # The images, the state, every app's quota and the data must fit at once.
+  local need=$((max_apps * app_kb + images_kb + STATE_KB + data_kb))
   [ "$disk_kb" -ge "$need" ] ||
-    die "OWNPANEL_APPS_DISK_SIZE ($disk_size) is smaller than the images, the state and $max_apps apps need together ($((need / 1024)) MB)"
+    die "OWNPANEL_APPS_DISK_SIZE ($disk_size) is smaller than the images, the state, the data and $max_apps apps need together ($((need / 1024)) MB)"
 }
 
 app_ids() {
@@ -222,6 +236,7 @@ mount_disk() {
         log "the app disk keeps its size while apps run; it grows to $((want_bytes / 1024 / 1024)) MB when they are stopped (systemctl stop ownpanel-apps-runtime, then systemctl restart ownpanel-apps-setup) or at the next start of the server"
       else
         log "unmounting the app disk to grow it (no app runs)"
+        if mountpoint -q -- "$DATA_MNT"; then umount -- "$DATA_MNT"; fi
         umount -- "$WORK"
       fi
     fi
@@ -243,11 +258,29 @@ mount_disk() {
     mount -o loop,nosuid,nodev,noatime,prjquota -- "$IMAGE" "$WORK" || die "the app disk could not be mounted (are loop devices available?)"
   fi
   no_discard
+  mount_data
   # The root of the mounted file system is the app user's; nothing below
   # it is touched by root. Podman makes it traversable (0711) for the apps'
   # id ranges; while apps run that is left as it is.
   chown --no-dereference "$uid:$gid" -- "$WORK"
   apps_running || chmod 0700 -- "$WORK"
+}
+
+# mount_data: the app disk's device a second time at $DATA_MNT (root's
+# mount point in root's folder), nosuid,nodev,noexec. Nothing below it is
+# resolved by root: the device is taken from the mount at $WORK.
+mount_data() {
+  local dev
+  dev=$(findmnt -n -o SOURCE --target "$WORK")
+  [[ $dev == /dev/loop* ]] || die "the app disk is not mounted from a loop device"
+  if [ -L "$DATA_MNT" ] || { [ -e "$DATA_MNT" ] && [ ! -d "$DATA_MNT" ]; }; then die "$DATA_MNT is not a directory"; fi
+  if mountpoint -q -- "$DATA_MNT"; then
+    [ "$(findmnt -n -o SOURCE --target "$DATA_MNT")" = "$dev" ] || die "$DATA_MNT is mounted from something else than the app disk"
+    mount -o remount,nosuid,nodev,noexec,noatime -- "$DATA_MNT" || die "the apps' data could not be mounted without programs"
+    return 0
+  fi
+  install -d -m 0755 -o root -g root "$DATA_MNT"
+  mount -o nosuid,nodev,noexec,noatime,prjquota -- "$dev" "$DATA_MNT" || die "the apps' data could not be mounted"
 }
 
 set_quotas() {
@@ -259,6 +292,19 @@ set_quotas() {
     lines+="$((1000 + n)) 0 $app_kb 0 200000"$'\n'
   done
   printf '%s' "$lines" | setquota -P -b -- "$WORK" || die "the quotas of the app disk could not be set"
+  data_quotas || log "warning: the limits of the apps' data were not changed"
+}
+
+# data_quotas: the limits of the apps' data, as the app service asks for
+# them, checked by ownpaneld (it opens the file without following links,
+# refuses anything but "<slot> <bytes>" lines and limits that add up to more
+# than OWNPANEL_APPS_DATA_SIZE). Only numbers reach setquota.
+data_quotas() {
+  local lines
+  mountpoint -q -- "$WORK" || { log "the app disk is not mounted"; return 1; }
+  lines=$(/usr/local/bin/ownpaneld apps-data-quotas -work "$WORK" -max-apps "$max_apps" -data-size "$data_size") || return 1
+  [[ $lines =~ ^([0-9]+\ 0\ [0-9]+\ 0\ [0-9]+$'\n'?)+$ ]] || { log "the limits of the apps' data are not valid"; return 1; }
+  printf '%s\n' "$lines" | setquota -P -b -- "$WORK"
 }
 
 # ---------------------------------------------------------------------------
@@ -434,7 +480,11 @@ start() {
   set_quotas
   seccomp
   firewall
-  log "the app disk is in place: $((disk_kb / 1024)) MB, images $((images_kb / 1024)) MB, $max_apps apps of $((app_kb / 1024)) MB"
+  # The watch of the limits file must see the mounted disk.
+  if systemctl is-enabled --quiet ownpanel-apps-data.path 2>/dev/null; then
+    systemctl restart --no-block ownpanel-apps-data.path || true
+  fi
+  log "the app disk is in place: $((disk_kb / 1024)) MB, images $((images_kb / 1024)) MB, data $((data_kb / 1024)) MB, $max_apps apps of $((app_kb / 1024)) MB"
 }
 
 # app_pids: the processes (not those that already ended) whose real or
@@ -475,6 +525,9 @@ teardown() {
   fi
   if command -v nft >/dev/null; then nft delete table inet "$TABLE" 2>/dev/null || true; fi
   rm -f "$RUN/resolvers" "$RUN/resolv.conf"
+  if mountpoint -q -- "$DATA_MNT" 2>/dev/null; then
+    umount -- "$DATA_MNT" || die "the apps' data is still in use and stays mounted"
+  fi
   if mountpoint -q -- "$WORK" 2>/dev/null; then
     umount -- "$WORK" || die "the app disk is still in use and stays mounted"
   fi
@@ -484,6 +537,7 @@ status() {
   if nft list table inet "$TABLE" >/dev/null 2>&1; then echo "network limits: active"; else echo "network limits: MISSING"; fi
   if mountpoint -q -- "$WORK"; then
     echo "app disk: mounted ($(findmnt -n -o OPTIONS --target "$WORK"))"
+    if mountpoint -q -- "$DATA_MNT"; then echo "apps' data: mounted ($(findmnt -n -o OPTIONS --target "$DATA_MNT"))"; else echo "apps' data: not mounted"; fi
     repquota -P -s -- "$WORK" 2>/dev/null | sed -n '1,40p' || true
   else
     echo "app disk: not mounted"
@@ -494,7 +548,11 @@ status() {
 case ${1:-} in
   start) start ;;
   firewall) firewall ;;
+  data-quotas)
+    read_conf
+    data_quotas || die "the limits of the apps' data were not changed"
+    ;;
   teardown) teardown ;;
   status) status ;;
-  *) die "usage: ownpanel-apps-setup start|firewall|teardown|status" ;;
+  *) die "usage: ownpanel-apps-setup start|firewall|data-quotas|teardown|status" ;;
 esac

@@ -239,6 +239,16 @@ type Spec struct {
 	// Health is how the service checks that the app answers; nil for no
 	// check. Changing only the check changes no container.
 	Health *HealthCheck `json:"health,omitempty"`
+	// DataKey says whose data the app's data folder is (#147): the
+	// service keeps the key of the data and refuses to run a version
+	// with another key while that data is there, so a new app with the
+	// name of a deleted one never gets the deleted one's data ("" is a
+	// key too). Every version of an app has its data at DataPath.
+	DataKey string `json:"data_key,omitempty"`
+	// DataSince is when the app the key stands for came to be (Unix
+	// seconds, 0 for unknown): data without a key that is older is an
+	// earlier app's and never taken over.
+	DataSince int64 `json:"data_since,omitempty"`
 }
 
 // HealthCheck is an HTTP check of a running version: the service asks
@@ -359,6 +369,9 @@ func (s Spec) Validate() error {
 	if s.Port < 1 || s.Port > 65535 {
 		return errors.New("the port must be between 1 and 65535")
 	}
+	if !ValidDataKey(s.DataKey) {
+		return errors.New("the data key is not valid")
+	}
 	if len(s.Env)+len(s.Secrets) > MaxEnvVars {
 		return fmt.Errorf("more than %d environment variables", MaxEnvVars)
 	}
@@ -468,8 +481,12 @@ type Status struct {
 	// AppBytes is the disk space of one app (its logs, later its data),
 	// ImagesBytes that of all images, DiskBytes the app disk as a whole and
 	// FreeBytes what is free on it.
-	AppBytes    int64 `json:"app_bytes"`
-	ImagesBytes int64 `json:"images_bytes"`
+	AppBytes int64 `json:"app_bytes"`
+	// DataBytes is the room for the data of every app together (#147),
+	// DataAssignedBytes how much of it the limits of the apps take.
+	DataBytes         int64 `json:"data_bytes"`
+	DataAssignedBytes int64 `json:"data_assigned_bytes"`
+	ImagesBytes       int64 `json:"images_bytes"`
 	// AppImagesBytes is the share of the images area the images of one
 	// app's versions may take together (kept or running).
 	AppImagesBytes int64 `json:"app_images_bytes,omitempty"`

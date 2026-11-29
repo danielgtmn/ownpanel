@@ -133,6 +133,9 @@ type targetResponse struct {
 	// SiteVersionsTruncated: there were more versions than were listed.
 	SiteVersionsUnread    int  `json:"site_versions_unread,omitempty"`
 	SiteVersionsTruncated bool `json:"site_versions_truncated,omitempty"`
+	// AppData: the backups "app-data-backups" found that hold an app's
+	// data (unread ones are counted in SiteVersionsUnread).
+	AppData []appDataRow `json:"app_data,omitempty"`
 }
 
 type siteVersionRow struct {
@@ -657,6 +660,16 @@ func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writ
 		resp.SiteVersions, resp.SiteVersionsUnread, resp.SiteVersionsTruncated = scan.Rows, scan.Unread, scan.Truncated
 	case "restore-site-version":
 		if err := restoreSiteVersion(ctx, r, req); err != nil {
+			return resp, err
+		}
+	case "app-data-backups":
+		rows, unread, err := appDataBackups(ctx, r, req.Site, req.Snapshot)
+		if err != nil {
+			return resp, err
+		}
+		resp.AppData, resp.SiteVersionsUnread = rows, unread
+	case "restore-app-data":
+		if err := restoreAppData(ctx, r, req); err != nil {
 			return resp, err
 		}
 	case "check":

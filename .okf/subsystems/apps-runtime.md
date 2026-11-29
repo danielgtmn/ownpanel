@@ -35,6 +35,12 @@ sources:
   - id: wiki-sites
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Sites-and-Publishing.md
     title: wiki/Sites-and-Publishing.md
+  - id: issue-147
+    resource: https://github.com/danielgtmn/ownpanel/issues/147
+    title: "Issue #147: persistent data for apps (design comment on the issue)"
+  - id: worker-data-go
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/apps/worker/data.go
+    title: internal/apps/worker/data.go
   - id: deploy-dir
     resource: https://github.com/danielgtmn/ownpanel/tree/main/deploy
     title: deploy/ (systemd units, incl. ownpanel-apps-runtime.service)
@@ -45,8 +51,8 @@ sources:
 
 Epic #32, milestone v0.5.0. The runtime (#141), source folders (#146),
 images (#142), logs and status (#145) and sites that run as an app with
-zero-downtime switching (#143) and the port and variables of a running
-app (#144) are in; persistent data (#147) follows.
+zero-downtime switching (#143), the port and variables of a running app
+(#144) and persistent data (#147) are in.
 Marked `draft` because the epic is still in progress.[^issue-32]
 
 # Design
@@ -138,6 +144,45 @@ Marked `draft` because the epic is still in progress.[^issue-32]
   `GCONV_PATH`, `LD_*`, `OWNPANEL_*`); at most 50 variables, 32 KB each,
   128 KB together, one line each, secret values ≥ 4 bytes. Activity
   entries and errors name variables, never values.[^appsettings-go]
+
+# Data of apps (#147)
+
+* One folder per app, `data/<app>/files` on the app disk, mounted at `/data`
+  (`rw,nosuid,nodev,noexec`, from root's second mount of the app disk at
+  `/var/lib/ownpanel-apps/data`) in every version, settings copies
+  (`<version>-s<n>`) included; it belongs to the app, not a version, and keeps the app's slot (project and id range) until the panel
+  removes it with the site.[^issue-147] [^worker-data-go]
+* Size: project quota 2000 + slot, set only by root
+  (`ownpanel-apps-data.path` → `ownpanel-apps-setup data-quotas` →
+  `ownpaneld apps-data-quotas`, which reads `state/data-quotas` without
+  following links and caps the sum at `OWNPANEL_APPS_DATA_SIZE`). A version
+  starts only once statfs shows its limit. New apps get room ÷ max apps, at
+  most 1 GB; admins change it per app.[^wiki-security] [^wiki-config]
+* `data/<app>` and `files/` belong to the app's root id; pack / unpack /
+  swap run as `ownpaneld app-data` inside `podman unshare`, started by the
+  runtime agent, never as root, opening everything without following
+  links.[^worker-data-go] [^wiki-security]
+* Specs carry `DataKey` = the id of the site's `site_apps` row (and
+  `DataSince`, the site's creation time), so a new site with an old name
+  never gets old data; the reconcile loop removes data of gone sites,
+  stale keys and keyless data older than the site. Backups name the key
+  (`key-<key>` in format 1) and the panel lists and restores only backups
+  with the site's key made after it was created.[^issue-147]
+* Pack never fails on what the app placed: sparse files, further names of
+  hard links, crowded folders, entries and bytes beyond the budget (limit
+  + a quarter) are left out and reported; every name read counts against
+  the entry budget (and 256 MB of names), so its memory is bounded too. A
+  copy that breaks off is marked (owners reported as left out) and the
+  backup goes on with the other apps. Streams are strictly in tree order
+  (Check refuses anything else), which lets Unpack hold only the chain of
+  open folders. A restore swaps folders and removes the replaced `old-*`
+  folder in the background (`app-data drop`, never `restore/`, so a
+  second restore can start at once).[^worker-data-go]
+* Adoption (`Verify`) expects exactly that one mount, also in the kernel's
+  mountinfo (path on the app disk, its device, options).[^wiki-security]
+
+[^issue-147]: Issue #147: persistent data for apps (design comment on the issue)
+[^worker-data-go]: internal/apps/worker/data.go
 
 [^issue-32]: Issue #32: apps in containers, with sub-issues #141–#148
 [^issue-143]: Issue #143: sites that run as an app (design comment on the issue)

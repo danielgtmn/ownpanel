@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -104,8 +105,11 @@ func runRestore(args []string) error {
 		layout.CaddyUser = layout.DataUser
 	}
 	req.Op, req.Snapshot = "restore", *snapshot
+	// The apps' data goes back app by app once the apps run again (from
+	// the panel, or ownpaneld restore-app-data).
+	req.Exclude = []string{backup.AppDataDir}
 	if *noMail {
-		req.Exclude = []string{backup.MailDir}
+		req.Exclude = append(req.Exclude, backup.MailDir)
 	}
 	start := time.Now()
 	last := start
@@ -121,6 +125,7 @@ func runRestore(args []string) error {
 		},
 	}
 	var rep backup.TargetRestoreReport
+	var parts []string
 	_, err = runTargetChildStream(ctx, req, nil, func(r io.Reader) error {
 		var head restoreHead
 		hr := &frameReader{r: r}
@@ -135,6 +140,7 @@ func runRestore(args []string) error {
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "Restoring backup %s\n", clean(head.ID))
+		parts = head.Parts
 		content := &frameReader{r: r}
 		var err error
 		rep, err = backup.RestoreTarget(ctx, backup.RestoreSource{
@@ -156,6 +162,9 @@ func runRestore(args []string) error {
 	}
 	if len(rep.Skipped) > 0 {
 		fmt.Fprintf(os.Stderr, "Not restored: %s\n", clean(strings.Join(rep.Skipped, ", ")))
+	}
+	if slices.Contains(parts, backup.AppDataDir) {
+		fmt.Fprintln(os.Stderr, "The data of the apps is restored app by app once the apps run again: on each app's page (Stored data → Restore from a backup).")
 	}
 	fmt.Fprintf(os.Stderr, "Restored %s: %d files, %d folders, %d links, %s in %s.\n",
 		strings.Join(rep.Parts, ", "), rep.Files, rep.Dirs, rep.Links, size(rep.Bytes), time.Since(start).Round(time.Second))

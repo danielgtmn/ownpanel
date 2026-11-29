@@ -20,7 +20,7 @@ import (
 // The worker package repeats the names of the parts of a snapshot.
 func TestRepoPartNames(t *testing.T) {
 	if worker.RepoDB != backup.DBFile || worker.RepoKey != panzerschrank.KeyFile || worker.RepoCaddy != backup.CaddyDir ||
-		worker.RepoMail != backup.MailDir || worker.RepoSites != backup.SitesDir || worker.RepoMailTLS != backup.MailTLSDir {
+		worker.RepoMail != backup.MailDir || worker.RepoSites != backup.SitesDir || worker.RepoMailTLS != backup.MailTLSDir || worker.RepoAppData != backup.AppDataDir {
 		t.Fatal("the names of the parts differ")
 	}
 }

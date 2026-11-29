@@ -43,6 +43,8 @@ func runAppService(args []string) error {
 	appSize := fs.String("app-size", "256M", "disk space of one app (the quota ownpanel-apps-setup sets)")
 	imagesSize := fs.String("images-size", "4G", "disk space of the images (the quota ownpanel-apps-setup sets)")
 	appImagesSize := fs.String("app-images-size", os.Getenv("OWNPANEL_APP_IMAGES_SIZE"), "how much of it the images of one app's versions may take (default: a quarter)")
+	dataMount := fs.String("data-mount", "", "the app disk mounted once more without programs (by ownpanel-apps-setup); the apps' data is mounted from there")
+	dataSize := fs.String("data-size", "", "room for the data of all apps together (OWNPANEL_APPS_DATA_SIZE; the quotas ownpanel-apps-setup sets)")
 	ports := fs.String("ports", "20000-20999", "ports on the server's loopback apps are published on (the range of ownpanel-apps-setup's packet filter)")
 	runtimeMode := fs.Bool("runtime", false, "run the runtime agent")
 	seccomp := fs.String("seccomp", "/run/ownpanel-apps-setup/seccomp.json", "with -runtime: the system call filter of containers (written by ownpanel-apps-setup, root's)")
@@ -58,7 +60,7 @@ func runAppService(args []string) error {
 		return runAppRuntime(ctx, *agent, *work, *runDir, *seccomp)
 	}
 
-	rt := &worker.Podman{Agent: *agent, Work: *work, Log: slog.Default()}
+	rt := &worker.Podman{Agent: *agent, Work: *work, DataMount: *dataMount, Log: slog.Default()}
 	if *load != "" {
 		abs, err := filepath.Abs(*load)
 		if err != nil {
@@ -85,6 +87,13 @@ func runAppService(args []string) error {
 			return fmt.Errorf("-app-images-size: %w", err)
 		}
 	}
+	if *dataSize == "" {
+		return errors.New("-data-size is missing: OWNPANEL_APPS_DATA_SIZE is not in /etc/ownpanel/apps.env (run install.sh again)")
+	}
+	ds, err := parseSize(*dataSize)
+	if err != nil {
+		return fmt.Errorf("-data-size: %w", err)
+	}
 	first, last, err := parsePorts(*ports)
 	if err != nil {
 		return fmt.Errorf("-ports: %w", err)
@@ -96,6 +105,8 @@ func runAppService(args []string) error {
 		AppBytes:       as,
 		ImagesBytes:    is,
 		AppImagesBytes: ais,
+		DataBytes:      ds,
+		DataMount:      *dataMount,
 		FirstPort:      first,
 		LastPort:       last,
 		Runtime:        rt,
@@ -126,7 +137,7 @@ func runAppRuntime(ctx context.Context, socket, work, runDir, seccomp string) er
 	if !filepath.IsAbs(runDir) || !filepath.IsAbs(work) {
 		return errors.New("-run-dir and -work must be absolute paths")
 	}
-	a := &worker.Agent{Log: slog.Default(), Seccomp: seccomp, Podman: &sandbox.Podman{
+	a := &worker.Agent{Log: slog.Default(), Seccomp: seccomp, Work: work, Podman: &sandbox.Podman{
 		Home: home, RunDir: runDir,
 		Storage: filepath.Join(work, "images", "storage"),
 		TmpDir:  filepath.Join(work, "images", "tmp"),

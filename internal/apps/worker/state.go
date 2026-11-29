@@ -38,6 +38,8 @@ type savedState struct {
 	// Slots is the slot of every app: its disk project and id range.
 	Slots    map[string]int `json:"slots"`
 	Versions []savedVersion `json:"versions"`
+	// Data is the data of every app that has some (#147).
+	Data map[string]savedData `json:"data,omitempty"`
 }
 
 func (w *Worker) statePath() string { return w.path(dirState, stateFile) }
@@ -72,6 +74,7 @@ func (w *Worker) load() error {
 		usedSlot[slot] = true
 		w.slots[app] = slot
 	}
+	w.loadDataLocked(st.Data)
 	usedPort := map[int]bool{}
 	for _, sv := range st.Versions {
 		_, hasSlot := w.slots[sv.App]
@@ -107,9 +110,12 @@ func (w *Worker) load() error {
 // saveLocked writes the state: a new file, synced, renamed over the old
 // one, so a crash leaves the old or the new state, never half of one.
 func (w *Worker) saveLocked() error {
-	st := savedState{Slots: map[string]int{}, Versions: []savedVersion{}}
+	st := savedState{Slots: map[string]int{}, Versions: []savedVersion{}, Data: map[string]savedData{}}
 	for app, slot := range w.slots {
 		st.Slots[app] = slot
+	}
+	for app, d := range w.data {
+		st.Data[app] = savedData{Key: d.key, Limit: d.limit, Created: d.created}
 	}
 	for _, v := range w.versions {
 		if v.gone {
@@ -129,7 +135,10 @@ func (w *Worker) saveLocked() error {
 		os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, w.statePath())
+	if err := os.Rename(tmp, w.statePath()); err != nil {
+		return err
+	}
+	return w.writeDataQuotasLocked()
 }
 
 func writeSynced(path string, data []byte) error {

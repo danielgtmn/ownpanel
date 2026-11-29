@@ -682,6 +682,26 @@
   outline-offset: 2px;
 }
 
+.app-data-part {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--ui-border);
+}
+
+.app-data-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.app-data-row p {
+  margin: 0;
+}
+
 .app-facts {
   display: grid;
   gap: 0.5rem;
