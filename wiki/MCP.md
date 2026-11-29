@@ -155,6 +155,8 @@ Administrators only, except the two tools for site versions (whoever may publish
 | `get_mailbox_out_of_office` | `id` | Whether the mailbox has an out-of-office reply, whether it is being sent now, its dates and who set it (not the person's own text). Read-only. |
 | `set_mailbox_out_of_office` | `id`, `text`, `subject`, `start`, `end`, `zone`, `days`, `replace` (all but `id` and `text` optional) | Sets an out-of-office reply for a mailbox of your domains (for someone who left). The activity log records it and the person sees who set it. Fails while the person's filters were written in a mail program unless `replace` is set. |
 | `clear_mailbox_out_of_office` | `id` | Turns the out-of-office reply off. |
+| `set_mailbox_ai_access` | `id`, `allowed` | Allows (`true`, the default) or forbids using the mailbox from AI programs with an app password; it also needs the domain's switch. Activity entry `mail.mailbox.may-use-ai`. Returns the mailbox with `may_use_ai`. |
+| `set_mail_domain_ai_access` | `domain`, `allowed` | The same for every mailbox of a mail domain at once: with `false` no mailbox of the domain can be used from AI programs, whatever its own switch. Activity entry `mail.domain.may-use-ai`. Returns the mail domain with `may_use_ai`. |
 
 ### Organisations
 
