@@ -4,6 +4,7 @@
 // where install.sh set apps up (Debian 12+, Ubuntu 24.04+):
 //
 //	CGO_ENABLED=0 GOOS=linux go test -c -tags podman -o apps-isolation.test ./internal/apps
+//	sudo systemctl stop ownpaneld   # its reconcile loop removes apps without a site
 //	sudo ./apps-isolation.test -test.v
 //
 // The test binary is also the app: it packs itself into a one-layer image
@@ -77,6 +78,9 @@ func runMode(mode string) {
 		serve()
 	case "hostile":
 		hostile()
+		serve()
+	case "datahostile":
+		dataHostile()
 		serve()
 	case "linger":
 		signal.Ignore(syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
@@ -227,6 +231,9 @@ func serve() {
 		}
 		fmt.Fprint(w, "ok")
 	})
+	// The app's data (#147): /data/put?name=&text=, /data/get?name=,
+	// /data/fill?mb= (writes until the limit stops it).
+	mux.HandleFunc("/data/", dataHandler)
 	mux.HandleFunc("/sick", func(w http.ResponseWriter, r *http.Request) {
 		os.WriteFile("/tmp/sick", nil, 0o644)
 	})
@@ -384,13 +391,16 @@ func hostile() {
 	// The image's VOLUME: writable, but memory.
 	if data, err := os.ReadFile("/proc/self/mounts"); err == nil {
 		for _, line := range strings.Split(string(data), "\n") {
-			if f := strings.Fields(line); len(f) > 2 && f[1] == "/data" {
+			if f := strings.Fields(line); len(f) > 2 && f[1] == "/cache" {
 				probe("volume", f[2])
+			}
+			if f := strings.Fields(line); len(f) > 2 && f[1] == "/data" {
+				probe("data", f[2])
 			}
 		}
 	}
-	if err := os.WriteFile("/data/fill", make([]byte, 32<<20), 0o644); err != nil {
-		probe("write:/data", "refused "+err.Error())
+	if err := os.WriteFile("/cache/fill", make([]byte, 32<<20), 0o644); err != nil {
+		probe("write:/cache", "refused "+err.Error())
 	}
 	for _, p := range []string{"/var/fill", "/etc/fill", "/home/fill"} {
 		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
@@ -592,7 +602,7 @@ func makeImage() (string, error) {
 		"os":           "linux",
 		"created":      "1970-01-01T00:00:00Z",
 		// A VOLUME, which must become memory, never a volume on the disk.
-		"config": map[string]any{"Entrypoint": []string{"/probe"}, "Env": []string{"PATH=/"}, "Volumes": map[string]any{"/data": map[string]any{}}},
+		"config": map[string]any{"Entrypoint": []string{"/probe"}, "Env": []string{"PATH=/"}, "Volumes": map[string]any{"/cache": map[string]any{}}},
 		"rootfs": map[string]any{"type": "layers", "diff_ids": []string{"sha256:" + hex.EncodeToString(diff[:])}},
 	})
 	id := sha256.Sum256(config)
@@ -634,7 +644,11 @@ func start(t *testing.T, c *apps.Client, app, mode string, env map[string]string
 		t.Fatalf("run %s: %v", mode, err)
 	}
 	v.in = in
-	t.Cleanup(func() { c.Remove(context.Background(), app, v.ver) })
+	t.Cleanup(func() {
+		c.Remove(context.Background(), app, v.ver)
+		// The app's data goes once its last version is gone (#147).
+		c.RemoveData(context.Background(), app)
+	})
 	if in.State != apps.StateRunning {
 		t.Fatalf("%s did not start: %+v", mode, in)
 	}
@@ -1068,7 +1082,7 @@ func TestHostileApp(t *testing.T) {
 		"status:CapInh": "0000000000000000", "status:CapPrm": "0000000000000000", "status:CapEff": "0000000000000000",
 		"status:CapBnd": "0000000000000000", "status:CapAmb": "0000000000000000", "status:NoNewPrivs": "1", "status:Seccomp": "2",
 		"mknod": "refused", "mount": "refused", "bindmount": "refused", "chroot": "refused", "rootfs": "read-only",
-		"hostname": "app", "pid": "1", "volume": "tmpfs", "nofile": "65536",
+		"hostname": "app", "pid": "1", "volume": "tmpfs", "data": "ext4", "nofile": "65536",
 		"unshare-user": "refused", "unshare-net": "refused", "clone-newuser": "refused", "clone3": "function not implemented",
 		"io_uring": "function not implemented", "keyctl": "operation not permitted",
 		"write:/var/fill": "refused", "write:/etc/fill": "refused", "write:/home/fill": "refused",
@@ -1758,9 +1772,12 @@ func TestPortSquatting(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Remove(context.Background(), "iso-squat-b", "1")
-	if in.State == apps.StateRunning && in.Upstream == port {
-		t.Logf("the app got %s anyway: %+v", port, in)
-	} else if in.Upstream != "" {
+	// Ports are handed out in turn (#196), so it usually gets another
+	// one; if it got the squatter's, it must run on it.
+	switch {
+	case in.State == apps.StateRunning:
+		t.Logf("the app runs on %s (the squatter has %s)", in.Upstream, port)
+	case in.Upstream != "":
 		t.Errorf("a version that does not run has an address: %+v", in)
 	}
 	// The web server asks there; the squatter must never be reached.
