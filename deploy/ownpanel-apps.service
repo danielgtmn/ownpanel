@@ -28,7 +28,7 @@ User=ownpanel-apps
 Group=ownpanel-apps
 EnvironmentFile=/etc/ownpanel/apps.env
 Environment=HOME=/var/lib/ownpanel-apps/home
-ExecStart=/usr/local/bin/ownpaneld app-service -socket /run/ownpanel-apps/apps.sock -agent /run/ownpanel-apps-runtime/agent.sock -work /var/lib/ownpanel-apps/work -resolvers /run/ownpanel-apps-setup/resolvers -max-apps ${OWNPANEL_APPS_MAX} -app-size ${OWNPANEL_APP_SIZE} -images-size ${OWNPANEL_APPS_IMAGES_SIZE} -ports ${OWNPANEL_APPS_PORTS} -data-size ${OWNPANEL_APPS_DATA_SIZE}
+ExecStart=/usr/local/bin/ownpaneld app-service -socket /run/ownpanel-apps/apps.sock -agent /run/ownpanel-apps-runtime/agent.sock -work /var/lib/ownpanel-apps/work -resolvers /run/ownpanel-apps-setup/resolvers -max-apps ${OWNPANEL_APPS_MAX} -app-size ${OWNPANEL_APP_SIZE} -images-size ${OWNPANEL_APPS_IMAGES_SIZE} -ports ${OWNPANEL_APPS_PORTS} -data-size ${OWNPANEL_APPS_DATA_SIZE} -data-mount /var/lib/ownpanel-apps/data
 # The packet filter lets this unit's control group (and only it, as the
 # app user) reach the apps' ports for health checks; the group is new at
 # every start, so the filter is set again.

@@ -122,7 +122,7 @@ Values given as installer options (`--panel-domain`, `--server-ip`, `--acme-emai
 | `/etc/ownpanel/build.env` | the build settings ([[Configuration\|Configuration#builds]]) |
 | `/etc/ownpanel/builds` | whether builds were set up, and why not; the panel reads it |
 | User `ownpanel-apps` | system user with its own group and 200 × 65536 subordinate user and group ids (a range of 65536 per app, none shared with the build user), home `/var/lib/ownpanel-apps/home`; `ownpanel` is in its group. Only when apps are set up |
-| `/var/lib/ownpanel-apps` | root (0755): `home` (the app user's, 0700), `disk.img` (the app disk, root 0600) and `work` (its mount point) |
+| `/var/lib/ownpanel-apps` | root (0755): `home` (the app user's, 0700), `disk.img` (the app disk, root 0600), `work` (its mount point) and `data` (the same disk once more, mounted `nosuid,nodev,noexec`; the apps' data is mounted into them from there) |
 | `/etc/systemd/system/ownpanel-apps-setup.service`, `ownpanel-apps-runtime.service`, `ownpanel-apps.service` | the root unit that mounts the app disk and sets the packet filter and the system call filter for apps, the runtime every app runs below, and the app service (both run as `ownpanel-apps`), see [Running apps](#running-apps) |
 | `/etc/systemd/system/ownpanel-apps-resolvers.{path,service}` | sets the packet filter and the name servers for apps again when the server's name servers change |
 | `/etc/systemd/system/ownpanel-apps-data.{path,service}` | sets the size limits of the apps' data (as root) when the app service asks for new ones |

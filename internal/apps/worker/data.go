@@ -71,7 +71,17 @@ type savedData struct {
 
 func (w *Worker) dataDir(app string) string   { return w.path(dirData, app) }
 func (w *Worker) dataFiles(app string) string { return w.path(dirData, app, "files") }
-func idBaseOf(slot int) int64                 { return 1 + int64(slot)*IDsPerApp }
+
+// dataMountFiles is files/ of an app's data as the container gets it:
+// below the mount without programs (Config.DataMount).
+func (w *Worker) dataMountFiles(app string) string {
+	if w.cfg.DataMount == "" {
+		return w.dataFiles(app)
+	}
+	return filepath.Join(w.cfg.DataMount, dirData, app, "files")
+}
+
+func idBaseOf(slot int) int64 { return 1 + int64(slot)*IDsPerApp }
 
 // dataAssignedLocked is how much of the room the limits take, without
 // skip's.

@@ -43,6 +43,7 @@ func runAppService(args []string) error {
 	appSize := fs.String("app-size", "256M", "disk space of one app (the quota ownpanel-apps-setup sets)")
 	imagesSize := fs.String("images-size", "4G", "disk space of the images (the quota ownpanel-apps-setup sets)")
 	appImagesSize := fs.String("app-images-size", os.Getenv("OWNPANEL_APP_IMAGES_SIZE"), "how much of it the images of one app's versions may take (default: a quarter)")
+	dataMount := fs.String("data-mount", "", "the app disk mounted once more without programs (by ownpanel-apps-setup); the apps' data is mounted from there")
 	dataSize := fs.String("data-size", "", "room for the data of all apps together (OWNPANEL_APPS_DATA_SIZE; the quotas ownpanel-apps-setup sets)")
 	ports := fs.String("ports", "20000-20999", "ports on the server's loopback apps are published on (the range of ownpanel-apps-setup's packet filter)")
 	runtimeMode := fs.Bool("runtime", false, "run the runtime agent")
@@ -59,7 +60,7 @@ func runAppService(args []string) error {
 		return runAppRuntime(ctx, *agent, *work, *runDir, *seccomp)
 	}
 
-	rt := &worker.Podman{Agent: *agent, Work: *work, Log: slog.Default()}
+	rt := &worker.Podman{Agent: *agent, Work: *work, DataMount: *dataMount, Log: slog.Default()}
 	if *load != "" {
 		abs, err := filepath.Abs(*load)
 		if err != nil {
@@ -105,6 +106,7 @@ func runAppService(args []string) error {
 		ImagesBytes:    is,
 		AppImagesBytes: ais,
 		DataBytes:      ds,
+		DataMount:      *dataMount,
 		FirstPort:      first,
 		LastPort:       last,
 		Runtime:        rt,

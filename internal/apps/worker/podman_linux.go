@@ -36,7 +36,10 @@ type Podman struct {
 	Agent string
 	// Work is the app disk; images live in its images area.
 	Work string
-	Log  *slog.Logger
+	// DataMount is the app disk mounted without programs (the source of
+	// the data mounts); "" means Work.
+	DataMount string
+	Log       *slog.Logger
 
 	client  *agentClient
 	parent  string // the control group below which containers run
@@ -599,11 +602,15 @@ func dataMountOK(mounts []inspectedMount, binds []string, dataDir string) bool {
 // disk, on the app disk's device), writable, with nosuid, nodev and
 // noexec, and nothing may be mounted below it.
 func (p *Podman) checkDataMount(pid int, s Start) error {
+	mnt := p.DataMount
+	if mnt == "" {
+		mnt = p.Work
+	}
 	var st syscall.Stat_t
 	if err := syscall.Stat(p.Work, &st); err != nil {
 		return err
 	}
-	rel, err := filepath.Rel(p.Work, s.DataDir)
+	rel, err := filepath.Rel(mnt, s.DataDir)
 	if err != nil || !filepath.IsLocal(rel) {
 		return errors.New("the data folder is not on the app disk")
 	}

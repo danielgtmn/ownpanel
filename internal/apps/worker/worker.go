@@ -89,6 +89,10 @@ type Config struct {
 	// DataBytes is the room for the data of all apps together: their
 	// limits never add up to more (root checks that too).
 	DataBytes int64
+	// DataMount is the app disk mounted once more by root with
+	// nosuid,nodev,noexec; the apps' data folders are mounted into
+	// containers from there. "" uses Work (tests).
+	DataMount string
 	// FirstPort and LastPort are the ports on the server's loopback apps
 	// are published on; the packet filter lets only the web server reach
 	// them.
@@ -122,6 +126,8 @@ func (c Config) Validate() error {
 		return errors.New("the disk space of an app must be at least 16 MB")
 	case c.ImagesBytes < 256<<20:
 		return errors.New("the disk space for images must be at least 256 MB")
+	case c.DataMount != "" && (!filepath.IsAbs(c.DataMount) || filepath.Clean(c.DataMount) != c.DataMount || strings.ContainsAny(c.DataMount, ":,\n")):
+		return errors.New("the mount of the apps' data must be a plain absolute path")
 	case c.DataBytes < 0:
 		return errors.New("the room for the data of apps cannot be negative")
 	case c.FirstPort < 1024 || c.LastPort > 65535 || c.LastPort < c.FirstPort:
@@ -432,7 +438,7 @@ func (w *Worker) startLocked(v *version) Start {
 		Image: v.spec.Image, Port: v.spec.Port, HostPort: v.hostPort,
 		IDBase: 1 + int64(slot)*IDsPerApp, Limits: v.spec.Limits, Resolvers: append([]netip.Addr(nil), w.resolv...),
 		LogPath: w.rawLogPath(v.app, v.version), EnvFile: w.envPath(v.app, v.version),
-		DataDir: w.dataFiles(v.app),
+		DataDir: w.dataMountFiles(v.app),
 		Spec:    w.wantedHashLocked(v),
 	}
 }
@@ -530,6 +536,11 @@ func (w *Worker) prepareDisk(ctx context.Context) error {
 	for _, dir := range []string{w.path(dirApps), w.path(dirState, "env")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return unavailable(apps.UnavailableDisk, "%v", err)
+		}
+	}
+	if w.cfg.DataMount != "" {
+		if err := checkDataMountPoint(w.cfg.Work, w.cfg.DataMount); err != nil {
+			return unavailable(apps.UnavailableDisk, "the apps' data: %v", err)
 		}
 	}
 	// The quota of the images must be the one the configuration names:

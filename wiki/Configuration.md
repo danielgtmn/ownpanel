@@ -194,6 +194,7 @@ Run by `ownpanel-apps.service` (the app service) and, with `-runtime`, by `ownpa
 | `-runtime` | | Run the runtime instead of the app service. |
 | `-run-dir` | `/run/ownpanel-apps-runtime/podman` | With `-runtime`: Podman's private runtime directory. |
 | `-seccomp` | `/run/ownpanel-apps-setup/seccomp.json` | With `-runtime`: the system call filter of the containers; it must belong to root. |
+| `-data-mount` | none | The app disk mounted once more without programs (`/var/lib/ownpanel-apps/data`, by `ownpanel-apps-setup`); the apps' data is mounted into them from there. The service runs no app while it is missing. |
 | `-max-apps`, `-app-size`, `-images-size`, `-app-images-size`, `-data-size`, `-ports` | | As in `apps.env`; they must match the quotas and the packet filter `ownpanel-apps-setup` set, or apps are reported unavailable. |
 | `-load-image FILE` | | Only loads an image archive (as `podman save` writes it) into the service's store and exits, without the checks images built on the server go through ([[Security\|Security#app-images]]), and keeps it for no version. For tests and administrators; run it as the app user: `sudo runuser -u ownpanel-apps -- env HOME=/var/lib/ownpanel-apps/home ownpaneld app-service -load-image /var/lib/ownpanel-apps/home/image.tar` (the file must be readable by `ownpanel-apps`). |
 

@@ -1675,6 +1675,7 @@ remove_apps() {
     rmdir "$NFT_DROPIN_DIR" 2>/dev/null || true
   fi
   if command -v nft >/dev/null; then nft delete table inet ownpanel_apps 2>/dev/null || true; fi
+  if mountpoint -q "$APPS_BASE/data" 2>/dev/null; then umount "$APPS_BASE/data" || umount -l "$APPS_BASE/data" || true; fi
   if mountpoint -q "$APPS_BASE/work" 2>/dev/null; then umount "$APPS_BASE/work" || umount -l "$APPS_BASE/work" || true; fi
   # The setup's folder in /run outlives the unit (RuntimeDirectoryPreserve).
   rm -rf -- /run/ownpanel-apps-setup

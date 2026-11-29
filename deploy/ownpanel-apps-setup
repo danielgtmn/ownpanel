@@ -70,6 +70,10 @@ CONF=${OWNPANEL_APPS_CONF:-/etc/ownpanel/apps.env}
 BASE=${OWNPANEL_APPS_BASE:-/var/lib/ownpanel-apps}
 IMAGE=$BASE/disk.img
 WORK=$BASE/work
+# The same disk once more, with noexec: the apps' data folders are mounted
+# into containers from here, so they carry nosuid,nodev,noexec whatever the
+# container runtime does with its own mount options.
+DATA_MNT=$BASE/data
 TABLE=ownpanel_apps
 # Root's own runtime directory (the unit's RuntimeDirectory).
 RUN=${OWNPANEL_APPS_SETUP_RUN:-/run/ownpanel-apps-setup}
@@ -232,6 +236,7 @@ mount_disk() {
         log "the app disk keeps its size while apps run; it grows to $((want_bytes / 1024 / 1024)) MB when they are stopped (systemctl stop ownpanel-apps-runtime, then systemctl restart ownpanel-apps-setup) or at the next start of the server"
       else
         log "unmounting the app disk to grow it (no app runs)"
+        if mountpoint -q -- "$DATA_MNT"; then umount -- "$DATA_MNT"; fi
         umount -- "$WORK"
       fi
     fi
@@ -253,11 +258,29 @@ mount_disk() {
     mount -o loop,nosuid,nodev,noatime,prjquota -- "$IMAGE" "$WORK" || die "the app disk could not be mounted (are loop devices available?)"
   fi
   no_discard
+  mount_data
   # The root of the mounted file system is the app user's; nothing below
   # it is touched by root. Podman makes it traversable (0711) for the apps'
   # id ranges; while apps run that is left as it is.
   chown --no-dereference "$uid:$gid" -- "$WORK"
   apps_running || chmod 0700 -- "$WORK"
+}
+
+# mount_data: the app disk's device a second time at $DATA_MNT (root's
+# mount point in root's folder), nosuid,nodev,noexec. Nothing below it is
+# resolved by root: the device is taken from the mount at $WORK.
+mount_data() {
+  local dev
+  dev=$(findmnt -n -o SOURCE --target "$WORK")
+  [[ $dev == /dev/loop* ]] || die "the app disk is not mounted from a loop device"
+  if [ -L "$DATA_MNT" ] || { [ -e "$DATA_MNT" ] && [ ! -d "$DATA_MNT" ]; }; then die "$DATA_MNT is not a directory"; fi
+  if mountpoint -q -- "$DATA_MNT"; then
+    [ "$(findmnt -n -o SOURCE --target "$DATA_MNT")" = "$dev" ] || die "$DATA_MNT is mounted from something else than the app disk"
+    mount -o remount,nosuid,nodev,noexec,noatime -- "$DATA_MNT" || die "the apps' data could not be mounted without programs"
+    return 0
+  fi
+  install -d -m 0755 -o root -g root "$DATA_MNT"
+  mount -o nosuid,nodev,noexec,noatime,prjquota -- "$dev" "$DATA_MNT" || die "the apps' data could not be mounted"
 }
 
 set_quotas() {
@@ -502,6 +525,9 @@ teardown() {
   fi
   if command -v nft >/dev/null; then nft delete table inet "$TABLE" 2>/dev/null || true; fi
   rm -f "$RUN/resolvers" "$RUN/resolv.conf"
+  if mountpoint -q -- "$DATA_MNT" 2>/dev/null; then
+    umount -- "$DATA_MNT" || die "the apps' data is still in use and stays mounted"
+  fi
   if mountpoint -q -- "$WORK" 2>/dev/null; then
     umount -- "$WORK" || die "the app disk is still in use and stays mounted"
   fi
@@ -511,6 +537,7 @@ status() {
   if nft list table inet "$TABLE" >/dev/null 2>&1; then echo "network limits: active"; else echo "network limits: MISSING"; fi
   if mountpoint -q -- "$WORK"; then
     echo "app disk: mounted ($(findmnt -n -o OPTIONS --target "$WORK"))"
+    if mountpoint -q -- "$DATA_MNT"; then echo "apps' data: mounted ($(findmnt -n -o OPTIONS --target "$DATA_MNT"))"; else echo "apps' data: not mounted"; fi
     repquota -P -s -- "$WORK" 2>/dev/null | sed -n '1,40p' || true
   else
     echo "app disk: not mounted"

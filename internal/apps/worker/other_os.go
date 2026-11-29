@@ -19,7 +19,7 @@ import (
 
 // Podman is only implemented on Linux.
 type Podman struct {
-	Agent, Work string
+	Agent, Work, DataMount string
 	Log         *slog.Logger
 }
 
@@ -97,3 +97,5 @@ func (p *Podman) SwapData(context.Context, string) error { return errNotLinux }
 
 // RepairData implements Runtime.
 func (p *Podman) RepairData(context.Context, string, int64) error { return errNotLinux }
+
+func checkDataMountPoint(string, string) error { return errNotLinux }
