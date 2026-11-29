@@ -42,6 +42,9 @@ sources:
   - id: purpose-repo
     resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/backup/repo/repo.go
     title: internal/backup/repo/repo.go
+  - id: purpose-appsettings
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/appsettings.go
+    title: internal/panel/appsettings.go
   - id: purpose-target
     resource: https://github.com/danielgtmn/ownpanel/blob/main/cmd/ownpaneld/backuptarget.go
     title: cmd/ownpaneld/backuptarget.go
@@ -68,6 +71,7 @@ authenticated data: **changing it makes existing values unreadable**.[^agents]
 | `gitDeployKeyPurpose` | `ownpanel git deploy key` |
 | `gitNotifyPurpose` | `ownpanel git notification secret` |
 | `buildVariablesPurpose` | `ownpanel site build variables` |
+| `appVariablesPurpose` | `ownpanel app variables` |
 | `backupCredentialsPurpose` | `ownpanel/backup/target-credentials` |
 | `backupKeyPurpose` | `ownpanel/backup/recovery-key` |
 | `githubKeyPurpose` | `ownpanel github app private key` |
@@ -77,7 +81,7 @@ authenticated data: **changing it makes existing values unreadable**.[^agents]
 | `recoveryKeyPurpose` (`cmd/ownpaneld/backuptarget.go`) | `ownpanel/backup-target/recovery-key` |
 | `configPurpose` (`internal/backup/repo`, followed by the repository id) | `ownpanel-backup/v1/config/<id>` |
 
-[^purpose-dns] [^purpose-mail] [^purpose-previews] [^purpose-mailfilter] [^purpose-mailaccounts] [^purpose-buildsettings] [^purpose-gitsource] [^purpose-github] [^purpose-backups] [^purpose-worker] [^purpose-repo] [^purpose-target]
+[^purpose-dns] [^purpose-mail] [^purpose-previews] [^purpose-mailfilter] [^purpose-mailaccounts] [^purpose-buildsettings] [^purpose-gitsource] [^purpose-github] [^purpose-backups] [^purpose-appsettings] [^purpose-worker] [^purpose-repo] [^purpose-target]
 A new kind of secret gets a **new** purpose string.
 
 [^agents]: AGENTS.md, secrets rule
@@ -90,6 +94,7 @@ A new kind of secret gets a **new** purpose string.
 [^purpose-gitsource]: Purpose constant in internal/panel/gitsource.go
 [^purpose-github]: Purpose constant in internal/panel/github.go
 [^purpose-backups]: Purpose constant in internal/panel/backups.go
+[^purpose-appsettings]: Purpose constant in internal/panel/appsettings.go
 [^purpose-worker]: Purpose constant in internal/backup/worker/worker.go
 [^purpose-repo]: Purpose constant in internal/backup/repo/repo.go
 [^purpose-target]: Purpose constant in cmd/ownpaneld/backuptarget.go

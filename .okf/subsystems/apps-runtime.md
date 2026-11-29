@@ -26,6 +26,12 @@ sources:
   - id: appsites-go
     resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/appsites.go
     title: internal/panel/appsites.go
+  - id: appsettings-go
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/appsettings.go
+    title: internal/panel/appsettings.go
+  - id: issue-144
+    resource: https://github.com/danielgtmn/ownpanel/issues/144
+    title: "Issue #144: settings and secrets of a running app"
   - id: wiki-sites
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Sites-and-Publishing.md
     title: wiki/Sites-and-Publishing.md
@@ -39,8 +45,8 @@ sources:
 
 Epic #32, milestone v0.5.0. The runtime (#141), source folders (#146),
 images (#142), logs and status (#145) and sites that run as an app with
-zero-downtime switching (#143) are in; runtime settings and secrets (#144)
-and persistent data (#147) follow.
+zero-downtime switching (#143) and the port and variables of a running
+app (#144) are in; persistent data (#147) follows.
 Marked `draft` because the epic is still in progress.[^issue-32]
 
 # Design
@@ -99,9 +105,37 @@ Marked `draft` because the epic is still in progress.[^issue-32]
   sites, and keeps the stored upstream when the service does not
   answer.[^appsites-go]
 
+# Port and variables of a running app (#144)
+
+* Row `app_envs` (id = site, cascade): `Port` (0 = the image's), the
+  variables sealed as a whole with purpose `ownpanel app variables`,
+  `Instance` and `Runs`. `appSpec(set, version, env)` passes plain ones as
+  `Spec.Env` (plus `PORT` when a port is set) and secret ones as
+  `Spec.Secrets`, which the app service blanks out of the app's log.[^appsettings-go] [^issue-144]
+* Changing the port or the variables re-runs the live version's image under
+  a new name in the app service, `<version>-s<n>` (`Runs` counts, so a name
+  never repeats), with the new settings, then switches like `makeAppLive`
+  (health check → Caddy → old one drains). The new settings, the
+  instance name and the new upstream are stored in one transaction only once
+  it is healthy; a failed start or a refused Caddy load leaves the old
+  settings and the old instance serving. Only health path / timeout / preset
+  changes restart nothing.[^appsettings-go]
+* "What serves the site" is the live release's stored `Instance` when it
+  belongs to that release, else the release id (`appLiveInstance`): `letGo`,
+  drain, reconcile and the status views use it. Making any version live runs
+  it under its own name and clears `Instance`. A `-s<n>` instance that is not
+  live is let go at once by the reconcile loop (never treated as a preview),
+  so one left by a panel restart mid-change goes at the next round.[^appsettings-go]
+* Names the server sets are refused (`PORT`, `HOSTNAME`, `HOME`, `PATH`,
+  `GCONV_PATH`, `LD_*`, `OWNPANEL_*`); at most 50 variables, 32 KB each,
+  128 KB together, one line each, secret values ≥ 4 bytes. Activity
+  entries and errors name variables, never values.[^appsettings-go]
+
 [^issue-32]: Issue #32: apps in containers, with sub-issues #141–#148
 [^issue-143]: Issue #143: sites that run as an app (design comment on the issue)
 [^appsites-go]: internal/panel/appsites.go
+[^appsettings-go]: internal/panel/appsettings.go
+[^issue-144]: Issue #144: settings and secrets of a running app
 [^wiki-sites]: wiki/Sites-and-Publishing.md
 [^wiki-security]: wiki/Security.md
 [^deploy-dir]: deploy/ (systemd units, incl. ownpanel-apps-runtime.service)
