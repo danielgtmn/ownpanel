@@ -66,6 +66,7 @@ type Server struct {
 	opts Options
 	log  *slog.Logger
 	smtp *smtpd.Server
+	pipe *Pipeline
 }
 
 // New returns a server; call Serve to run it.
@@ -91,7 +92,10 @@ func New(opts Options) *Server {
 	tc := opts.TLSConfig.Clone()
 	tc.MinVersion = tls.VersionTLS12
 	opts.TLSConfig = tc
-	s := &Server{opts: opts, log: opts.Logger}
+	s := &Server{opts: opts, log: opts.Logger, pipe: NewPipeline(PipelineOptions{
+		Store: opts.Store, Directory: opts.Directory, Limits: opts.Limits, Queue: opts.Queue, Signer: opts.Signer,
+		Deliver: opts.Deliver, FreeBytes: opts.FreeBytes, MinFreeBytes: opts.MinFreeBytes, Now: opts.Now, Logger: opts.Logger,
+	})}
 	s.smtp = smtpd.New(smtpd.Options{
 		Store:       opts.Store,
 		Directory:   opts.Directory,
