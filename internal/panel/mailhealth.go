@@ -63,9 +63,9 @@ type MailHealthCheck struct {
 	Found    []string `json:"found"`
 	Expected []string `json:"expected"`
 	Detail   string   `json:"detail"`
-	// CanApply: SetUpMailHostSPF can write what is expected (only for
-	// mail_host_spf, when the mail host's zone is in one of the actor's
-	// own DNS connections).
+	// CanApply: the panel can write what is expected (mail_host_dns:
+	// PointMailHost, mail_host_spf: SetUpMailHostSPF), because the mail
+	// host's zone is in one of the actor's own DNS connections.
 	CanApply bool `json:"can_apply"`
 }
 
@@ -153,7 +153,7 @@ func (s *Service) MailHealth(ctx context.Context, a Actor) (MailHealth, error) {
 		}()
 	}
 	run(0, func() MailHealthCheck { return s.healthService(ctx, st, stErr) })
-	run(1, func() MailHealthCheck { return s.healthMailHostDNS(ctx, host) })
+	run(1, func() MailHealthCheck { return s.healthMailHostDNS(ctx, a, host) })
 	run(2, func() MailHealthCheck { return s.healthMailHostSPF(ctx, a, host) })
 	run(3, func() MailHealthCheck { return s.healthPTR(ctx, host) })
 	run(4, func() MailHealthCheck { return s.healthOutbound(ctx) })
@@ -220,7 +220,7 @@ func (s *Service) healthService(ctx context.Context, st *config.Status, stErr er
 	return check("", HealthOK, "The mail service runs with the current settings.")
 }
 
-func (s *Service) healthMailHostDNS(ctx context.Context, host string) MailHealthCheck {
+func (s *Service) healthMailHostDNS(ctx context.Context, a Actor, host string) MailHealthCheck {
 	if host == "" {
 		return check("", HealthError, "The name of the mail server is not set yet; set it in the settings.")
 	}
@@ -245,7 +245,21 @@ func (s *Service) healthMailHostDNS(ctx context.Context, host string) MailHealth
 	default:
 		c.Detail = "The address of " + host + " could not be looked up; try again in a moment."
 	}
+	if c.State == HealthError {
+		c.CanApply = s.canWriteMailHostZone(lctx, a, host)
+	}
 	return c
+}
+
+// canWriteMailHostZone: one of the admin's own DNS connections holds the
+// mail host's zone with write access, so PointMailHost and
+// SetUpMailHostSPF can write its records.
+func (s *Service) canWriteMailHostZone(ctx context.Context, a Actor, host string) bool {
+	if needAdmin(a) != nil || needDNS(a) != nil {
+		return false
+	}
+	_, note, err := s.mailZone(ctx, a, host)
+	return err == nil && note == ""
 }
 
 // healthMailHostSPF checks the SPF record of the mail host: bounces (whose
@@ -277,11 +291,7 @@ func (s *Service) healthMailHostSPF(ctx context.Context, a Actor, host string) M
 	c.Expected = []string{j.want}
 	c.State = HealthWarning
 	c.Detail = fmt.Sprintf("Bounces and forwarded mail are sent under the name %s; without an SPF record there that allows this server (%s), receivers may treat them as spam.", host, j.want)
-	if needAdmin(a) == nil && needDNS(a) == nil {
-		if _, note, err := s.mailZone(lctx, a, host); err == nil && note == "" {
-			c.CanApply = true
-		}
-	}
+	c.CanApply = s.canWriteMailHostZone(lctx, a, host)
 	return c
 }
 

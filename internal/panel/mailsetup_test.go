@@ -95,6 +95,65 @@ func TestMailHostSPF(t *testing.T) {
 	}
 }
 
+// TestPointMailHost: a mail host that doesn't point here can be fixed by
+// admins whose DNS connection holds its zone; mail health says so.
+func TestPointMailHost(t *testing.T) {
+	w := newRecordsWorld(t)
+	ctx := context.Background()
+	svc := w.svc
+	_, err := svc.PointMailHost(ctx, admin)
+	wantKind(t, err, Conflict)
+	if _, err := svc.UpdateSettings(ctx, admin, SettingsUpdate{MailHost: strp("mail.root.org")}); err != nil {
+		t.Fatal(err)
+	}
+	w.rootDNS.put("root.org", "mail", "A", "192.0.2.9")
+
+	h, err := svc.MailHealth(ctx, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := healthCheck(t, h, HealthMailHostDNS); c.State != HealthError || !c.CanApply {
+		t.Fatalf("before %+v", c)
+	}
+	if h, err := svc.MailHealth(ctx, rootRead); err != nil || healthCheck(t, h, HealthMailHostDNS).CanApply {
+		t.Fatalf("read token %+v %v", h, err)
+	}
+
+	for _, a := range []Actor{bob, rootRead, bobLimited, System} {
+		_, err := svc.PointMailHost(ctx, a)
+		wantKind(t, err, Forbidden)
+	}
+	_, err = svc.PointMailHost(ctx, nobody)
+	wantKind(t, err, Unauthenticated)
+
+	res, err := svc.PointMailHost(ctx, admin)
+	if err != nil || len(res.Changed) != 1 || res.Changed[0].Name != "mail" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if v := w.rootDNS.get("root.org", "mail", "A"); !slices.Equal(v, []string{serverV4.String()}) {
+		t.Fatalf("A %v", v)
+	}
+	h, _ = svc.MailHealth(ctx, admin)
+	if c := healthCheck(t, h, HealthMailHostDNS); c.State != HealthOK || c.CanApply {
+		t.Fatalf("after %+v", c)
+	}
+	acts, _ := svc.store.Activities(ctx, 5)
+	if !slices.ContainsFunc(acts, func(a store.Activity) bool { return a.Action == "dns.point" && a.Target == "mail.root.org" }) {
+		t.Fatalf("activity %+v", acts)
+	}
+
+	// A mail host outside the admin's zones: nothing to offer.
+	if _, err := svc.UpdateSettings(ctx, admin, SettingsUpdate{MailHost: strp("mail.elsewhere.net")}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.PointMailHost(ctx, admin)
+	wantKind(t, err, Conflict)
+	h, _ = svc.MailHealth(ctx, admin)
+	if c := healthCheck(t, h, HealthMailHostDNS); c.CanApply {
+		t.Fatalf("elsewhere %+v", c)
+	}
+}
+
 func TestMailSetupRecords(t *testing.T) {
 	w := newRecordsWorld(t)
 	ctx := context.Background()

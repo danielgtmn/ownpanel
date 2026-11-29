@@ -953,6 +953,27 @@ func (s *Service) SetUpMailHostSPF(ctx context.Context, a Actor) (MailRecordChan
 	return res, err
 }
 
+// PointMailHost makes the mail server's name point at this server: A and
+// AAAA records with the server's addresses in its zone in the admin's own
+// DNS connection, written like PointDomain. Only admins: the mail host is a
+// setting of the whole server.
+func (s *Service) PointMailHost(ctx context.Context, a Actor) (PointResult, error) {
+	if err := needAdmin(a); err != nil {
+		return PointResult{}, err
+	}
+	if err := needDNS(a); err != nil {
+		return PointResult{}, err
+	}
+	host, err := s.mailHostOrConflict()
+	if err != nil {
+		return PointResult{}, err
+	}
+	if err := s.needServerIPs(); err != nil {
+		return PointResult{}, err
+	}
+	return s.pointDomain(ctx, a, host)
+}
+
 // writeMailRecords plans the records of specs for domain (relative to the
 // zone of m) and writes them through the actor's DNS connection: the same
 // checks as every other DNS change (write access, the zone still in the
