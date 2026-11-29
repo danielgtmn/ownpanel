@@ -354,7 +354,7 @@ func (tx *transaction) data(ctx context.Context, f *os.File, via Via) error {
 	// out-of-office replies) like mail from outside; it comes from a
 	// signed-in mailbox, so it passed every check.
 	dm := &deliver.Message{Dir: tx.dir, Open: message, Size: spooledSize(f, prefix, sig), EnvelopeFrom: tx.from,
-		SenderVerified: true, SenderAuthenticated: true}
+		SenderVerified: true, SenderAuthenticated: true, FromAligned: true}
 	// Every mailbox stores first; forwards and replies of filters follow
 	// only once the message is accepted.
 	var pending []*deliver.Pending

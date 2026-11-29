@@ -389,6 +389,8 @@ type verdict struct {
 	score filter.Score
 	junk  bool
 	why   string // why it is junk, for events
+	// fromDomains are the domains of the header From addresses.
+	fromDomains []string
 }
 
 func (ss *session) Data(r io.Reader) error {
@@ -596,6 +598,7 @@ func (ss *session) check(ctx context.Context, f *os.File, fields []field) (verdi
 	v.dkim = ver.DKIM(ctx, f)
 	hdr := mimeHeader(fields)
 	sc, fromDomains, unreadable := filter.CheckHeader(hdr, ss.rcptDomains, ss.ours)
+	v.fromDomains = fromDomains
 	v.score.Merge(sc)
 	// A From that cannot be read gives no domain, so DMARC and the refusal
 	// of forged own domains would not see it, while mail clients often
@@ -735,6 +738,31 @@ func (ss *session) exactSender(v verdict) bool {
 	return false
 }
 
+// fromAligned tells whether SPF or a DKIM signature passed for exactly the
+// domain of the message's one From address (G5a: only such a message may
+// change an organiser's event as a reply). As for restricted groups
+// (exactSender), a sibling domain under the same registrable domain does
+// not count, nor does a domain without a DMARC record on its own, and
+// loopback clients are exempt.
+func (ss *session) fromAligned(v verdict) bool {
+	if len(v.fromDomains) != 1 {
+		return false
+	}
+	if ss.ip.IsLoopback() {
+		return true
+	}
+	d := strings.ToLower(strings.TrimSuffix(v.fromDomains[0], "."))
+	if r := v.spf; r.Result == auth.Pass && !r.Helo && strings.EqualFold(strings.TrimSuffix(r.Domain, "."), d) {
+		return true
+	}
+	for _, r := range v.dkim {
+		if r.Result == auth.Pass && strings.EqualFold(strings.TrimSuffix(r.Domain, "."), d) {
+			return true
+		}
+	}
+	return false
+}
+
 // sameOrg tells whether a and b share their organizational domain.
 func sameOrg(a, b string) bool {
 	a, b = strings.ToLower(strings.TrimSuffix(a, ".")), strings.ToLower(strings.TrimSuffix(b, "."))
@@ -772,6 +800,7 @@ func (ss *session) deliverMessage(v verdict, size int64, open func() (io.Reader,
 			}
 		}
 	}
+	dm.FromAligned = ss.fromAligned(v)
 	dm.SpamTest, dm.SpamPercent = deliver.SpamValues(v.score.Points, ss.dir.Config().Filter.WithDefaults().JunkScore, v.junk)
 	return dm
 }
