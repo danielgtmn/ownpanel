@@ -68,7 +68,7 @@ func (s *Service) buildMailConfig(ctx context.Context) (*config.Config, error) {
 			// "dom-" and a domain of up to 253 characters would not fit an
 			// organisation id and fail the push for everyone.
 			cd := config.Domain{Name: d.Domain, DKIM: []config.DKIMKey{}, SendPerHour: config.DefaultDomainSendPerHour,
-				Organisation: d.OrganisationID}
+				Organisation: d.OrganisationID, NoMCP: d.NoMCP}
 			keys, err := s.store.DKIMKeys(ctx, d.Domain)
 			if err != nil {
 				return nil, err
@@ -114,7 +114,7 @@ func (s *Service) buildMailConfig(ctx context.Context) (*config.Config, error) {
 				DisplayName: m.DisplayName, AppPasswords: byMailbox[m.ID], AppPasswordsOnly: m.AppPasswordsOnly,
 				Revision: m.Revision, PasswordSetAt: unixOrZero(m.AdminPasswordAt),
 				DisplayNameSetAt: unixOrZero(m.AdminDisplayNameAt), AppPasswordsOnlySetAt: unixOrZero(m.AdminAppPasswordsOnlyAt),
-				Grants: grantsOf[m.ID], GrantsSetAt: unixOrZero(m.AdminGrantsAt),
+				Grants: grantsOf[m.ID], GrantsSetAt: unixOrZero(m.AdminGrantsAt), NoMCP: m.NoMCP,
 			}
 			// Personal is pushed as "", so configurations without shared
 			// mailboxes stay as they were.
