@@ -161,11 +161,14 @@ export function checkVariables(rows: VariableRow[]): string | null {
   return null
 }
 
-/** The rows as saved: a stored variable whose value was left empty keeps its value. */
+/**
+ * The rows as saved: a stored secret whose value was left empty keeps its value (it is never shown, so the field
+ * starts empty). A plain value that was cleared is saved empty.
+ */
 export function variablesInput(rows: VariableRow[]): BuildVariableInput[] {
   return rows.map((row) => {
     const out: BuildVariableInput = { name: row.name.trim(), secret: row.secret }
-    if (!(row.stored && row.value === '')) out.value = row.value
+    if (!(row.stored && row.secret && row.value === '')) out.value = row.value
     return out
   })
 }
