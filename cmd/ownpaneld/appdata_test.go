@@ -110,3 +110,20 @@ func TestBackupWithoutAppService(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestKeyWarning(t *testing.T) {
+	for _, c := range []struct {
+		from, to, archive, app string
+		warn                   bool
+	}{
+		{"shop", "shop", "k1", "k1", false},
+		{"shop", "shop", "k1", "k2", true},
+		{"shop", "shop", "", "k2", false},
+		{"shop", "shop", "k1", "", false},
+		{"old", "shop", "k1", "k2", false},
+	} {
+		if got := keyWarning(c.from, c.to, c.archive, c.app) != ""; got != c.warn {
+			t.Errorf("%+v: warned %v", c, got)
+		}
+	}
+}

@@ -137,13 +137,30 @@ func runRestoreAppData(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	start := time.Now()
-	st, d, err := restoreAppDataFrom(ctx, apps.NewClient(*socket), gz, *from, *app)
+	c := apps.NewClient(*socket)
+	// The key of the app's data before (a root tool: it restores data of
+	// any site, but says when it is an earlier one's).
+	before, _ := c.Data(ctx, *app)
+	st, d, err := restoreAppDataFrom(ctx, c, gz, *from, *app)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "Restored the data of %s: %d files, %s (%s of %s used) in %s.\n",
 		*app, st.Files, size(st.Bytes), size(d.UsedBytes), size(d.LimitBytes), time.Since(start).Round(time.Second))
+	if w := keyWarning(*from, *app, st.Key, before.Key); w != "" {
+		fmt.Fprintln(os.Stderr, w)
+	}
 	return nil
+}
+
+// keyWarning says when restored data names another key than the app's
+// data had: it belongs to an earlier site of the name (or, with -from, to
+// another app, which is what was asked for).
+func keyWarning(from, to, archiveKey, appKey string) string {
+	if from != to || archiveKey == "" || appKey == "" || archiveKey == appKey {
+		return ""
+	}
+	return fmt.Sprintf("Warning: the data in the archive belongs to an earlier site named %s, not to the site that has the name now.", to)
 }
 
 // restoreAppDataFrom finds the data of from in the tar stream r (an

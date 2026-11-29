@@ -83,7 +83,7 @@ See [[Backup and Restore|Backup-and-Restore]].
 
 ## `ownpaneld restore-app-data`
 
-Puts the data of one app back from an archive of `ownpaneld backup`; run it as root while the app service runs. The app's versions stop for a moment while the data is swapped.
+Puts the data of one app back from an archive of `ownpaneld backup`; run it as root while the app service runs. The app's versions stop for a moment while the data is swapped. Unlike a restore from the panel it does not check whose data it is: when the data belongs to an earlier site with the same name, it is restored and a warning says so.
 
 | Flag | Default | Meaning |
 |---|---|---|
