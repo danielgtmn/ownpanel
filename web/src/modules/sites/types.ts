@@ -6,6 +6,11 @@ export type AppSettings = {
   health_timeout_seconds: number
   /** How a source without its own recipe is built: "", "astro" or "nextjs". */
   preset: string
+  /**
+   * The Dockerfile the app is built from, as a path in the repository (built with the repository's top as its
+   * context). Empty: the one in the site's folder, else the one at the top, else the preset. Older panels don't send it.
+   */
+  dockerfile?: string
   /** The port the app listens on; 0 or missing: the one the app declares. */
   port?: number
   /** What the running app gets as its environment. Only in answers; secret values are never sent. */

@@ -235,7 +235,7 @@ func TestCreateAppSite(t *testing.T) {
 	if _, err := svc.AppsOffered(ctx, Actor{}); KindOf(err) != Unauthenticated {
 		t.Fatalf("anonymous: %v", err)
 	}
-	for _, bad := range []AppSettings{{HealthPath: "health"}, {HealthTimeoutSeconds: 1}, {HealthTimeoutSeconds: 601}, {Preset: "rails"}} {
+	for _, bad := range []AppSettings{{HealthPath: "health"}, {HealthTimeoutSeconds: 1}, {HealthTimeoutSeconds: 601}, {Preset: "rails"}, {Dockerfile: "../Dockerfile"}, {Dockerfile: "apps/web/package.json"}} {
 		if _, err := svc.CreateAppSite(ctx, bob, "shop", nil, bad); KindOf(err) != Invalid {
 			t.Errorf("%+v: %v", bad, err)
 		}
@@ -276,9 +276,12 @@ func TestCreateAppSite(t *testing.T) {
 	if _, err := svc.SetSiteAppSettings(ctx, bob, "blog", AppSettingsInput{}); KindOf(err) != NotFound {
 		t.Errorf("static: %v", err)
 	}
-	got, err := svc.SetSiteAppSettings(ctx, bob, "shop", AppSettingsInput{HealthPath: "/health", HealthTimeoutSeconds: 30, Preset: "astro"})
-	if err != nil || got.App.HealthPath != "/health" || got.App.Preset != "astro" {
+	got, err := svc.SetSiteAppSettings(ctx, bob, "shop", AppSettingsInput{HealthPath: "/health", HealthTimeoutSeconds: 30, Preset: "astro", Dockerfile: "./apps/web/Dockerfile"})
+	if err != nil || got.App.HealthPath != "/health" || got.App.Preset != "astro" || got.App.Dockerfile != "apps/web/Dockerfile" {
 		t.Fatalf("settings: %+v %v", got.App, err)
+	}
+	if _, err := svc.SetSiteAppSettings(ctx, bob, "shop", AppSettingsInput{Dockerfile: "/etc/Dockerfile"}); KindOf(err) != Invalid {
+		t.Errorf("bad Dockerfile: %v", err)
 	}
 	// Existing static sites stay static.
 	b, _ := svc.Site(ctx, bob, "blog")
@@ -1024,5 +1027,61 @@ func TestImageRoomSparesBusyVersions(t *testing.T) {
 	}
 	if runner.keeps("acme", v4) {
 		t.Error("the oldest idle version kept its image")
+	}
+}
+
+// TestAppBuildFolderAndDockerfile: a build of an app site from its linked
+// repository tells the build service the site's folder and the Dockerfile
+// chosen for it; an uploaded source has no folder.
+func TestAppBuildFolderAndDockerfile(t *testing.T) {
+	svc, _, _ := appSiteService(t)
+	ctx := context.Background()
+	fake := buildtest.Start(t)
+	svc.builds = fake.Client()
+	archive, id := appimagetest.Archive(appimagetest.Image{})
+	var mu sync.Mutex
+	var specs []build.Spec
+	fake.Result = func(spec build.Spec) buildtest.Result {
+		mu.Lock()
+		specs = append(specs, spec)
+		mu.Unlock()
+		return buildtest.Result{Image: archive, ImageID: id, Recipe: build.RecipeDockerfile}
+	}
+	last := func() build.Spec {
+		mu.Lock()
+		defer mu.Unlock()
+		return specs[len(specs)-1]
+	}
+	var got SourceRef
+	svc.build.sources = fakeSources{&got}
+	if _, err := svc.store.PutSiteSource(ctx, store.SiteSource{Site: "acme", Kind: store.SourceGitHub, RepositoryID: 7,
+		Repository: "acme/mono", Branch: "main", Folder: "apps/web"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.BuildCommit(ctx, admin, SourceRef{Site: "acme", Commit: "abc"}, BuildSettings{Image: "node-24"}, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if s := last(); s.Kind != build.KindImage || s.Folder != "apps/web" || s.Dockerfile != "" {
+		t.Fatalf("folder: %+v", s)
+	}
+	if _, err := svc.SetSiteAppSettings(ctx, admin, "acme", AppSettingsInput{HealthTimeoutSeconds: 5, Dockerfile: "deploy/web.Dockerfile"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.BuildCommit(ctx, admin, SourceRef{Site: "acme", Commit: "def"}, BuildSettings{Image: "node-24"}, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if s := last(); s.Folder != "apps/web" || s.Dockerfile != "deploy/web.Dockerfile" {
+		t.Fatalf("chosen: %+v", s)
+	}
+	// An uploaded source tree is not the repository: no folder.
+	if _, err := svc.BuildSite(ctx, admin, BuildRequest{Site: "acme", Tree: source(), Settings: settings}); err != nil {
+		t.Fatal(err)
+	}
+	if s := last(); s.Folder != "" || s.Dockerfile != "deploy/web.Dockerfile" {
+		t.Fatalf("upload: %+v", s)
+	}
+	acts, _ := svc.store.Activities(ctx, 50)
+	if !strings.Contains(asJSON(t, acts), "Dockerfile deploy/web.Dockerfile") {
+		t.Error("the activity log does not name the chosen Dockerfile")
 	}
 }

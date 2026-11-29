@@ -552,6 +552,9 @@ func appSettingsDetail(set store.SiteApp, env appEnv) string {
 		port = strconv.Itoa(env.Port)
 	}
 	d := fmt.Sprintf("health check %s, wait %d s, kind %s, port %s", set.HealthPath, set.HealthTimeoutSeconds, orAuto(set.Preset), port)
+	if set.Dockerfile != "" {
+		d += ", Dockerfile " + set.Dockerfile
+	}
 	var plain, secret []string
 	for _, v := range env.Vars {
 		if v.Secret {

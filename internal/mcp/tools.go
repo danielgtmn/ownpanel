@@ -36,6 +36,7 @@ type appSettingsInfo struct {
 	HealthPath           string `json:"health_path" jsonschema:"path asked for to see whether a new version answers (any answer from 200 to 399 counts), e.g. / or /health"`
 	HealthTimeoutSeconds int    `json:"health_timeout_seconds" jsonschema:"how long a new version may take to answer before going live is given up and the live version stays (5 to 600)"`
 	Preset               string `json:"preset" jsonschema:"how a source without a Dockerfile is built: astro, nextjs, or empty to recognise it"`
+	Dockerfile           string `json:"dockerfile,omitempty" jsonschema:"path in the repository of the Dockerfile the app is built from, one of the dockerfiles propose_site_build_settings lists (e.g. apps/web/Dockerfile); the build still runs from the root of the repository. Empty: the Dockerfile in the site's folder, else the one at the root, else a preset"`
 	Port                 int    `json:"port,omitempty" jsonschema:"port the app listens on; it is also given to the app as PORT. Omit (0) to take the one the app's image declares, else 8080"`
 }
 
@@ -70,7 +71,7 @@ func siteView(s panel.Site) siteInfo {
 		BackupExcluded: s.BackupExcluded, BackupExclusionOffered: s.BackupExclusionOffered, Kind: s.Kind}
 	if s.App != nil {
 		out.App = &appSettingsView{appSettingsInfo: appSettingsInfo{HealthPath: s.App.HealthPath,
-			HealthTimeoutSeconds: s.App.HealthTimeoutSeconds, Preset: s.App.Preset, Port: s.App.Port},
+			HealthTimeoutSeconds: s.App.HealthTimeoutSeconds, Preset: s.App.Preset, Dockerfile: s.App.Dockerfile, Port: s.App.Port},
 			Variables: appVariablesOut(s.App.Variables)}
 	}
 	if out.Domains == nil {
@@ -194,6 +195,7 @@ type appSettingsInput struct {
 	HealthPath           string `json:"health_path" jsonschema:"path asked for to see whether a new version answers (any answer from 200 to 399 counts), e.g. / or /health"`
 	HealthTimeoutSeconds int    `json:"health_timeout_seconds" jsonschema:"how long a new version may take to answer before going live is given up and the live version stays (5 to 600)"`
 	Preset               string `json:"preset" jsonschema:"how a source without a Dockerfile is built: astro, nextjs, or empty to recognise it"`
+	Dockerfile           string `json:"dockerfile,omitempty" jsonschema:"path in the repository of the Dockerfile the app is built from, one of the dockerfiles propose_site_build_settings lists (e.g. apps/web/Dockerfile); the build still runs from the root of the repository. Empty: the Dockerfile in the site's folder, else the one at the root, else a preset"`
 	Port                 *int   `json:"port,omitempty" jsonschema:"port the app listens on; it is also given to the app as PORT. Omit to keep the port it has; 0 for the one the app's image declares, else 8080"`
 }
 
@@ -336,7 +338,7 @@ func newServer(p *panel.Service, version string) *sdk.Server {
 		case "app":
 			var set panel.AppSettings
 			if in.App != nil {
-				set = panel.AppSettings{HealthPath: in.App.HealthPath, HealthTimeoutSeconds: in.App.HealthTimeoutSeconds, Preset: in.App.Preset, Port: in.App.Port}
+				set = panel.AppSettings{HealthPath: in.App.HealthPath, HealthTimeoutSeconds: in.App.HealthTimeoutSeconds, Preset: in.App.Preset, Dockerfile: in.App.Dockerfile, Port: in.App.Port}
 			}
 			site, err := p.CreateAppSite(ctx, c.actor, in.Name, in.Domains, set)
 			return siteOutput{siteView(site)}, err
@@ -351,7 +353,8 @@ func newServer(p *panel.Service, version string) *sdk.Server {
 		Name:  "set_site_app_settings",
 		Title: "Change the settings of an app site",
 		Description: "Set how a site that runs as an app is checked when a new version goes live (health_path, " +
-			"health_timeout_seconds), how a source without a Dockerfile is built (preset) and the port it listens on " +
+			"health_timeout_seconds), which Dockerfile of the repository it is built from (dockerfile, one that " +
+			"propose_site_build_settings lists), how a source without a Dockerfile is built (preset) and the port it listens on " +
 			"(port). Every field is replaced; empty ones get their defaults. A new check reaches the running version " +
 			"without a restart. A new port restarts the live version without downtime: it starts again next to the " +
 			"running one and visitors move once it answers; if it does not, nothing is changed and the error says why. " +
@@ -359,7 +362,7 @@ func newServer(p *panel.Service, version string) *sdk.Server {
 		Annotations: annotations("Change the settings of an app site", false, true, true),
 	}, func(ctx context.Context, c call, in appSettingsInput) (siteOutput, error) {
 		site, err := p.SetSiteAppSettings(ctx, c.actor, in.Site, panel.AppSettingsInput{HealthPath: in.HealthPath,
-			HealthTimeoutSeconds: in.HealthTimeoutSeconds, Preset: in.Preset, Port: in.Port})
+			HealthTimeoutSeconds: in.HealthTimeoutSeconds, Preset: in.Preset, Dockerfile: in.Dockerfile, Port: in.Port})
 		return siteOutput{siteView(site)}, err
 	})
 

@@ -53,6 +53,8 @@ export type BuildProposal = {
   workspace?: string
   package?: string
   turbo?: boolean
+  /** Dockerfiles in the repository, the ones in the site's folder first. Older panels don't send it. */
+  dockerfiles?: string[]
 }
 
 /** A part of a run's log. text is what the build printed: show it as text only. */
@@ -76,6 +78,9 @@ export const saveBuildSettings = (site: string, input: BuildSettingsInput) =>
 
 export const proposeBuildSettings = (site: string) =>
   request<BuildProposal>(`${sitePath(site)}/build-settings/proposal`)
+
+/** Key of what the repository suggests, loaded by proposeBuildSettings. */
+export const buildProposalKey = (site: string) => ['sites', site, 'build-settings', 'proposal'] as const
 
 export const startBuild = (site: string) => request<Run>(`${sitePath(site)}/runs`, { method: 'POST' })
 

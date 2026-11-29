@@ -27,6 +27,9 @@ type AppBuild struct {
 	// Preset is used when the source has no Dockerfile (build.Presets, ""
 	// to recognise the framework).
 	Preset string
+	// Dockerfile is the path of the Dockerfile chosen for the app
+	// (build.Spec.Dockerfile, "" to look for one).
+	Dockerfile string
 	// record: the build is a new version of an app site (#143), recorded
 	// as one after the hand-over and, with BuildRequest.Live, made live.
 	record bool

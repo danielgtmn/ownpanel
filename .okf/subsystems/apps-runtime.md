@@ -5,7 +5,7 @@ description: Sites that run as a server process; each app version runs isolated 
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/apps
 tags: [apps, podman, isolation]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T18:00:00Z }
 stale_after: 2027-01-31
 sources:
   - id: issue-32
@@ -83,7 +83,8 @@ Marked `draft` because the epic is still in progress.[^issue-32]
 # Sites that run as an app (#143)
 
 * `store.Site.Kind` is `""` (files) or `"app"`, fixed at creation; app
-  settings (`site_apps`: health path, time to wait, preset) and one
+  settings (`site_apps`: health path, time to wait, preset, the chosen
+  Dockerfile's path) and one
   `app_versions` row per version (image, port, upstream, state ready /
   switching / failed, image gone). Each version is also a release of
   `internal/deploy` holding only a marker, so live, pending, tags, retention,
@@ -124,7 +125,7 @@ Marked `draft` because the epic is still in progress.[^issue-32]
   (health check → Caddy → old one drains). The new settings, the
   instance name and the new upstream are stored in one transaction only once
   it is healthy; a failed start or a refused Caddy load leaves the old
-  settings and the old instance serving. Only health path / timeout / preset
+  settings and the old instance serving. Only health path / timeout / preset / Dockerfile
   changes restart nothing.[^appsettings-go]
 * "What serves the site" is the live release's stored `Instance` when it
   belongs to that release, else the release id (`appLiveInstance`): `letGo`,

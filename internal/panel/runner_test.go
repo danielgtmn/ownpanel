@@ -3,6 +3,7 @@ package panel
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -453,11 +454,18 @@ func TestDetectBuildSettings(t *testing.T) {
 	b := newBuildWorld(t)
 	ctx := context.Background()
 	b.gh.SetTree(b.site, "main", map[string]githubtest.File{
-		"package.json":         {Body: `{"scripts":{"build":"vite build"},"devDependencies":{"vite":"^6.0.0"}}`},
-		"package-lock.json":    {Body: "{}"},
-		"vite.config.js":       {Body: "export default { build: { outDir: 'public-out' } }"},
-		".nvmrc":               {Link: "/etc/passwd"},
-		"sub/astro.config.mjs": {Body: "x"},
+		"package.json":              {Body: `{"scripts":{"build":"vite build"},"devDependencies":{"vite":"^6.0.0"}}`},
+		"package-lock.json":         {Body: "{}"},
+		"vite.config.js":            {Body: "export default { build: { outDir: 'public-out' } }"},
+		".nvmrc":                    {Link: "/etc/passwd"},
+		"sub/astro.config.mjs":      {Body: "x"},
+		"apps/web/Dockerfile":       {Body: "FROM node:22-alpine\n"},
+		"deploy/web.Dockerfile":     {Body: "FROM node:22-alpine\n"},
+		"Containerfile":             {Body: "FROM node:22-alpine\n"},
+		"node_modules/x/Dockerfile": {Body: "FROM x\n"},
+		".github/Dockerfile":        {Body: "FROM x\n"},
+		"docs/Dockerfile.md":        {Body: "notes"},
+		"apps/api/Dockerfile":       {Link: "../web/Dockerfile"},
 	})
 	p, err := b.svc.DetectBuildSettings(ctx, bobSess, "bobsite")
 	if err != nil {
@@ -467,11 +475,31 @@ func TestDetectBuildSettings(t *testing.T) {
 		p.Branch != "main" || len(p.Commit) != 40 || !p.Buildable {
 		t.Fatalf("%+v", p)
 	}
+	if got := strings.Join(p.Dockerfiles, " "); got != "Containerfile apps/web/Dockerfile deploy/web.Dockerfile" {
+		t.Errorf("dockerfiles %q", got)
+	}
 	if _, err := b.svc.DetectBuildSettings(ctx, bobRead, "bobsite"); KindOf(err) != Forbidden {
 		t.Errorf("read token: %v", err)
 	}
 	if _, err := b.svc.DetectBuildSettings(ctx, bobSess, "bobother"); KindOf(err) != Conflict {
 		t.Errorf("not linked: %v", err)
+	}
+}
+
+func TestSortDockerfiles(t *testing.T) {
+	got := sortDockerfiles([]string{"Dockerfile", "apps/web/b/Dockerfile", "apps/docs/Dockerfile", "apps/web/Dockerfile"}, "apps/web")
+	if strings.Join(got, " ") != "apps/web/Dockerfile apps/web/b/Dockerfile Dockerfile apps/docs/Dockerfile" {
+		t.Errorf("%q", got)
+	}
+	many := make([]string, 0, 2*maxProposedDockerfiles)
+	for i := range 2 * maxProposedDockerfiles {
+		many = append(many, fmt.Sprintf("a%03d/Dockerfile", i))
+	}
+	if got := sortDockerfiles(many, ""); len(got) != maxProposedDockerfiles || got[0] != "a000/Dockerfile" {
+		t.Errorf("%d %q", len(got), got[0])
+	}
+	if got := sortDockerfiles(nil, ""); got == nil || len(got) != 0 {
+		t.Errorf("none: %#v", got)
 	}
 }
 

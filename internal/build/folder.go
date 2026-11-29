@@ -105,3 +105,51 @@ func OutputIn(folder, output string) (string, error) {
 	}
 	return path.Join(f, out), nil
 }
+
+// IsDockerfileName tells whether a file name looks like a Dockerfile:
+// Dockerfile or Containerfile, also with a suffix (Dockerfile.prod) or a
+// prefix (web.Dockerfile), in any case; not files next to one such as
+// Dockerfile.dockerignore or Dockerfile.md.
+func IsDockerfileName(name string) bool {
+	low := strings.ToLower(name)
+	for _, n := range []string{"dockerfile", "containerfile"} {
+		if low == n || strings.HasSuffix(low, "."+n) {
+			return true
+		}
+		if suffix, ok := strings.CutPrefix(low, n+"."); ok && suffix != "" && !notDockerfile[path.Ext("."+suffix)] {
+			return true
+		}
+	}
+	return false
+}
+
+// notDockerfile are the endings of files named like a Dockerfile that are
+// something else.
+var notDockerfile = map[string]bool{
+	".dockerignore": true, ".containerignore": true, ".md": true, ".txt": true, ".rst": true, ".json": true,
+	".yml": true, ".yaml": true, ".toml": true, ".sh": true, ".ps1": true, ".bak": true, ".orig": true, ".swp": true,
+}
+
+// CleanDockerfile checks the path of a Dockerfile in a repository (the
+// one an app site is built from, chosen among those a proposal found) and
+// returns it in its plain form: "" for none (recognise it), else a folder
+// as CleanFolder allows it and a name IsDockerfileName accepts, such as
+// "apps/web/Dockerfile".
+func CleanDockerfile(p string) (string, error) {
+	f := strings.TrimSpace(p)
+	if f == "" {
+		return "", nil
+	}
+	if !IsDockerfileName(path.Base(f)) || strings.HasSuffix(f, "/") {
+		return "", folderError("the file must be a Dockerfile (Dockerfile, Containerfile or a name such as Dockerfile.prod)")
+	}
+	// A path to a file follows the rules of a folder (CleanFolder).
+	clean, err := CleanFolder(f)
+	if err != nil {
+		return "", err
+	}
+	if clean == "" || !IsDockerfileName(path.Base(clean)) {
+		return "", folderError("the Dockerfile's path is not valid")
+	}
+	return clean, nil
+}
