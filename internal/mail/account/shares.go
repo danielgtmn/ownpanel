@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/danielgtmn/ownpanel/internal/mail/dav"
 	"github.com/danielgtmn/ownpanel/internal/mail/davobj"
@@ -192,6 +193,27 @@ func (h *Handler) removeReceived(w http.ResponseWriter, r *http.Request, s *sess
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// sharePeople lists the mailboxes a calendar or address book may be
+// shared with, for suggestions: the personal mailboxes of the person's
+// organisation (what the directory address book shows anyway).
+func (h *Handler) sharePeople(w http.ResponseWriter, r *http.Request, s *session) {
+	dir := h.opts.Backend.Directory()
+	type person struct {
+		Address     string `json:"address"`
+		DisplayName string `json:"display_name"`
+	}
+	out := struct {
+		People []person `json:"people"`
+	}{People: []person{}}
+	for _, m := range dir.Config().Mailboxes {
+		if dir.MayShareCollection(s.mailbox.StorageID, m.StorageID) {
+			out.People = append(out.People, person{Address: m.Address, DisplayName: m.DisplayName})
+		}
+	}
+	slices.SortFunc(out.People, func(a, b person) int { return strings.Compare(a.Address, b.Address) })
+	writeJSON(w, http.StatusOK, out)
 }
 
 // sharesByCollection groups a mailbox's shares by collection id.

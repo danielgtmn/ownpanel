@@ -152,6 +152,7 @@ func New(opts Options) *Handler {
 	mux.HandleFunc("GET /account/api/collections/{kind}/{name}/shares", h.authed(h.collectionShares))
 	mux.HandleFunc("PUT /account/api/collections/{kind}/{name}/shares", h.authed(h.setCollectionShares))
 	mux.HandleFunc("GET /account/api/collections/received", h.authed(h.receivedCollections))
+	mux.HandleFunc("GET /account/api/collections/people", h.authed(h.sharePeople))
 	mux.HandleFunc("DELETE /account/api/collections/received/{id}", h.authed(h.removeReceived))
 	h.filterRoutes(mux)
 	mux.HandleFunc("/account/api/", func(w http.ResponseWriter, r *http.Request) {

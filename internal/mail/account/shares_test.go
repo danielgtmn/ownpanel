@@ -26,6 +26,8 @@ func TestCollectionShares(t *testing.T) {
 	// The default calendar is made by the listing.
 	want(t, e.do(req{method: "GET", path: "/account/api/collections", cookie: cookie}), 200, `"shares":[]`)
 	want(t, e.do(req{method: "GET", path: path, cookie: cookie}), 200, `{"shares":[]}`)
+	// Suggestions: the personal mailboxes of the organisation but one's own.
+	want(t, e.do(req{method: "GET", path: "/account/api/collections/people", cookie: cookie}), 200, `{"people":[{"address":"bob@example.org","display_name":""}]}`)
 
 	for body, msg := range map[string]string{
 		`{"shares":[{"address":"alice@example.org","access":"read"}]}`:                                                   "yourself",
