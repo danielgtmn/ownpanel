@@ -1256,7 +1256,7 @@ support.
 
 ## G5b — Scheduling between mailboxes, rooms
 
-Status: **design**, reviewed twice against the code of G5a as merged
+Status: **G5b-1a built** (see "Built (G5b-1a)"), the rest **design**, reviewed twice against the code of G5a as merged
 (`internal/mail/sched/{plan,merge,reply,freebusy}.go`,
 `internal/mail/dav/{schedule,outbox,principals,methods}.go`,
 `internal/mail/storage/dav.go`, `internal/mail/submission/{pipeline,limits}.go`,
@@ -1589,6 +1589,67 @@ dropped, with the result `skipped`.
   then DELETE) keeps working. The server keeps all copies of a UID from the
   same organiser in step.
 - `COUNTER`, `DECLINECOUNTER` and `REFRESH` are not offered.
+
+**Built (G5b-1a):** how it turned out, and where it differs from the plan:
+
+- **Code:** `storage/schedjobs.go` (table `sched_jobs`, created by ablage;
+  `ClaimSchedJob`, `SaveSchedJob`, `AddSchedJobs`, `PruneSchedJobs`,
+  `SetSchedJobHook`); `PutDAVObject`/`DeleteDAVObject` take jobs as a
+  variadic last argument. `sched/internal.go` (`Internal`, `Own`,
+  `PlanInternal`, `CopyFor`, `MergeCopy`, `CancelCopy`, `RefreshCopy`,
+  `ReplyJob`, `RefreshJob`), `sched/jobs.go` (`Runner`: the job runs),
+  `sched/merge.go` (`ResetSequence`, `ReconcileAttendee`,
+  `DropForceReply`), `plan.go` (`Plan.Keep`, EXDATE as DECLINED,
+  `SCHEDULE-FORCE-SEND=REPLY`), `submission.Limiter.ReserveInternal` (and
+  `Pipeline.ReserveInternal`), `dav/schedule.go` (`scheduleDelete` plans
+  before the DELETE so its jobs share the transaction), the worker in
+  `dav.Handler.Run` (woken by the store's hook after a commit with jobs,
+  polls every 10 s).
+- **Extra columns:** `seq` (the order, from a meta counter, since ablage ids
+  are not strictly increasing) and `source_sid` (the attendee's mailbox for
+  a reply: where `2.0`/`5.1` goes on the `ORGANIZER`). Each recipient
+  carries `create` (may get a new copy). A job keeps its results per
+  recipient as it goes, so a job resumed after its lease ran out skips
+  those done.
+- **Deviation, FIFO:** refresh jobs never hold up other jobs of the event
+  (they read the current state when they run); otherwise a waiting refresh
+  would delay the organiser's next change by up to 15 minutes.
+- **Deviation, two jobs per change:** a change writes a `deliver` job with
+  `REQUEST` (the event as stored) for the attendees still in it, and one
+  with `CANCEL` for internal attendees removed (or all, on DELETE). A change
+  that leaves what copies show unchanged (only `DTSTAMP`, alarms, the
+  server's own parameters) writes none; a job whose merge gives the stored
+  copy back writes nothing.
+- **Deviation, "occurrence exists":** not computed by expansion. The
+  attendee's `EXDATE`s are kept while the series' `DTSTART`, `RRULE` and
+  `RDATE` are the copy's; the attendee's own overrides only when the
+  change is no reschedule as well.
+- **Statuses:** internal attendees get `1.2` when the job is written; the
+  job writes only `3.7` and `5.1` back (with `KeepScheduleTag`). Addresses
+  of our domains that lead to no mailbox stay G5a (iMIP by local delivery,
+  e.g. a catch-all); `3.7` is given when the mailbox is gone at run time.
+  The organiser's alias as attendee gets neither mail nor a job (also from
+  iMIP, unlike G5a).
+- **Limits:** `ReserveInternal` runs once per change that writes deliver
+  jobs (also for a DELETE); refused or blocked: `5.1`, no job. The 50 new
+  copies a day are counted with `ReserveMarks` under
+  `schedcopy:<organiser>:<recipient>` when a copy is created.
+- **Attendee side:** `SEQUENCE` reset and `ReconcileAttendee` apply only
+  when the organiser is inside the organisation and a stored copy exists.
+  `Schedule-Reply: F` works for mail replies too. The `5/minute` limit does
+  not apply to internal replies.
+- **Refresh** also follows replies that arrive by mail (`HandleReply`), so
+  copies show outside attendees' answers.
+- **Not tested:** real calendar programs (Apple Calendar, Thunderbird,
+  DAVx5, Outlook): all rows marked device in the matrix. Tested: Go tests
+  of every rule (`dav/internal_test.go`, `sched/internal_test.go`,
+  `storage/schedjobs_test.go`, `submission/internal_test.go`), and end to
+  end against a locally run mail service with curl over its web socket:
+  two mailboxes, PUT of an invitation, the copy in the attendee's
+  (new) calendar within a second, the attendee's accepting PUT with
+  `If-Schedule-Tag-Match`, the organiser's copy with `ACCEPTED`/`2.0` and an
+  unchanged Schedule-Tag, a reschedule and a DELETE arriving in the copy
+  (`STATUS:CANCELLED`, kept), no mail.
 
 ### G5b-1b — Inbox items, default calendar, notifications, overrides
 
