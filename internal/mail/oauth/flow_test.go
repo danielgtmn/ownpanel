@@ -420,7 +420,7 @@ func TestFlow(t *testing.T) {
 		t.Fatalf("notices: %d %v", u.Messages, err)
 	}
 	evs := e.events(oauth.EventGranted)
-	if len(evs) != 3 || !strings.Contains(evs[2].Detail, `"Everything" (name given by the program) from app.example.com may now read, organise, send-inside, send-outside`) {
+	if len(evs) != 3 || !strings.Contains(evs[2].Detail, `"Everything" (name given by the program) from app.example.com may now read and organise mail and send mail to anyone`) {
 		t.Fatalf("events: %+v", evs)
 	}
 	for _, ev := range e.events(oauth.EventGranted) {

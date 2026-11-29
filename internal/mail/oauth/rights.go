@@ -60,8 +60,26 @@ func (r Rights) Names() []string {
 	return out
 }
 
-// String is the names joined by ", " (events, logs).
+// String is the names joined by ", " (logs).
 func (r Rights) String() string { return strings.Join(r.Names(), ", ") }
+
+// Describe says in words what the rights allow (events and the activity
+// log): "read and organise mail and send mail to anyone".
+func (r Rights) Describe() string {
+	r = r.Normalize()
+	s := "read"
+	if r.Has(RightOrganise) {
+		s += " and organise"
+	}
+	s += " mail"
+	switch {
+	case r.Has(RightSendOutside):
+		s += " and send mail to anyone"
+	case r.Has(RightSendInside):
+		s += " and send mail within the organisation"
+	}
+	return s
+}
 
 // ParseRights reads names as Names writes them; ok is false for an
 // unknown name. The result is normalized.

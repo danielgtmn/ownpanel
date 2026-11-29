@@ -223,6 +223,9 @@ export function describeDetail({ action, detail }: Pick<Activity, 'action' | 'de
     case 'mail.mailbox.app-password-created':
     case 'mail.mailbox.app-password-revoked':
       return describeMailboxReport(detail, (main) => main)
+    case 'mail.mailbox.mcp-granted':
+    case 'mail.mailbox.mcp-revoked':
+      return capitalize(detail)
     default:
       return detail
   }
@@ -413,6 +416,10 @@ export function describeActivity({ actor, action, target }: Entry): string {
     case 'mail.mailbox.display-name-changed':
       if (bySelf(actor, target)) return `${target} changed its display name`
       return about(target, (t) => `The display name of ${t} was changed`, 'The display name of a mailbox was changed')
+    case 'mail.mailbox.mcp-granted':
+      return about(target, (t) => `An AI program was connected to ${t}`, 'An AI program was connected to a mailbox')
+    case 'mail.mailbox.mcp-revoked':
+      return about(target, (t) => `An AI program was disconnected from ${t}`, 'An AI program was disconnected from a mailbox')
     case 'mail.mailbox.app-password-created':
       if (bySelf(actor, target)) return `${target} created an app password`
       return about(target, (t) => `An app password was created for ${t}`, 'An app password was created')

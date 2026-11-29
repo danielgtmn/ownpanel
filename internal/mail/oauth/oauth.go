@@ -365,7 +365,7 @@ func describe(g storage.MCPGrant) string {
 
 func (s *Server) grantedEvent(m *config.Mailbox, g storage.MCPGrant) {
 	s.o.Backend.RecordEvent(config.Event{Kind: EventGranted, StorageID: g.StorageID, Address: m.Address,
-		Detail: describe(g) + " may now " + Rights(g.Rights).Normalize().String()})
+		Detail: describe(g) + " may now " + Rights(g.Rights).Describe()})
 }
 
 // revokedEvent: address may be "" (looked up then); why says who or what

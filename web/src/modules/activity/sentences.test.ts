@@ -219,6 +219,12 @@ describe('organisations, display names and app passwords', () => {
     expect(self('mail.mailbox.display-name-changed')).toBe('info@example.com changed its display name')
     expect(self('mail.mailbox.app-passwords-only')).toBe('info@example.com changed how mail programs sign in to it')
     expect(self('mail.mailbox.app-password-created')).toBe('info@example.com created an app password')
+    expect(describeActivity({ actor: 'mail', action: 'mail.mailbox.mcp-granted', target: 'info@example.com' })).toBe(
+      'An AI program was connected to info@example.com',
+    )
+    expect(describeActivity({ actor: 'mail', action: 'mail.mailbox.mcp-revoked', target: '' })).toBe(
+      'An AI program was disconnected from a mailbox',
+    )
     expect(self('mail.mailbox.app-password-revoked')).toBe('info@example.com revoked an app password')
     expect(describeActivity({ actor: 'mail', action: 'mail.mailbox.app-password-revoked', target: '' })).toBe(
       'An app password was revoked',
@@ -257,6 +263,12 @@ describe('organisations, display names and app passwords', () => {
     ['mail.mailbox.app-password-create', 'Phone', 'Phone'],
     ['mail.mailbox.app-password-revoke', 'Laptop', 'Laptop'],
     ['mail.mailbox.app-password-created', 'Phone', 'Phone'],
+    [
+      'mail.mailbox.mcp-granted',
+      '"Claude" (name given by the program) from claude.ai may now read mail',
+      '"Claude" (name given by the program) from claude.ai may now read mail',
+    ],
+    ['mail.mailbox.mcp-revoked', 'x from y was disconnected: removed', 'X from y was disconnected: removed'],
     [
       'mail.mailbox.app-password-revoked',
       'Phone (not taken: changed in the panel at the same time)',
