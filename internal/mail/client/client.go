@@ -26,8 +26,8 @@
 // (see ParseID): a folder that was deleted and created again, or renamed,
 // makes old ids answer ErrNotFound rather than name another message.
 //
-// Composing and sending (G7b) will add methods next to SaveDraft, on the
-// same Draft and Build.
+// Composing and sending (G7b, send.go) use the same Draft and build as
+// SaveDraft; messages go out through the submission pipeline.
 package client
 
 import (
@@ -242,7 +242,7 @@ type Mailbox struct {
 	Rights []string
 	// SendAs are the addresses the caller may send as from this mailbox
 	// (its address and aliases), SendOnBehalf the address it may send on
-	// behalf of. Sending itself comes with G7b.
+	// behalf of (Send).
 	SendAs       []string
 	SendOnBehalf []string
 }
