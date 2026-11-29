@@ -4,7 +4,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage, isNotFound } from '../../shared/api/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { hrefFor, navigate } from '../../shared/routing/index.ts'
 import { ArrowLeftIcon, EmptyState, ErrorState, LoadingState, PageHeader, Section } from '../../shared/ui/index.ts'
 import { dnsAvailableZonesKey, staysBecause, zonesNamed, providerLabel } from '../../shared/dns/index.ts'
@@ -25,7 +25,7 @@ import {
   type ConfirmedChanges,
 } from './records.ts'
 import { summarize } from './templates.ts'
-import type { RecordSet, TemplateResult, Zone } from './types.ts'
+import type { RecordBody, RecordSet, TemplateResult, Zone } from './types.ts'
 import { findZone } from './zones.ts'
 
 const backLink = (
@@ -104,6 +104,13 @@ function Loaded({ connectionId, zoneInfo, records, reload }: LoadedProps) {
   const [templating, setTemplating] = useState(false)
   const [changes, setChanges] = useState<ConfirmedChanges>(new Map())
   const editable = !zoneInfo.read_only
+  const stopManagingZone = useMutation({ mutationFn: () => releaseZone(connectionId, zone) })
+  const deleteDomain = useMutation({ mutationFn: (confirmName: string) => deleteZone(connectionId, zone, confirmName) })
+  const saveRecordSet = useMutation({
+    mutationFn: ({ name, type, body }: { name: string; type: string; body: RecordBody }) =>
+      saveRecord(connectionId, zone, name, type, body),
+  })
+  const deleteRecordSet = useMutation({ mutationFn: (set: RecordSet) => deleteRecord(connectionId, zone, set.name, set.type) })
   usePageTitle(zone)
 
   // Once a reload brings a new list, forget the changes it shows by now.
@@ -126,7 +133,7 @@ function Loaded({ connectionId, zoneInfo, records, reload }: LoadedProps) {
     })
     if (!yes) return
     try {
-      await releaseZone(connectionId, zone)
+      await stopManagingZone.mutateAsync()
       toast.success(`${zone} is no longer managed here.`)
       navigate('dns')
     } catch (error) {
@@ -135,14 +142,14 @@ function Loaded({ connectionId, zoneInfo, records, reload }: LoadedProps) {
   }
 
   async function removeDomain(confirmName: string) {
-    await deleteZone(connectionId, zone, confirmName)
+    await deleteDomain.mutateAsync(confirmName)
     setDeleting(false)
     toast.success(`${zone} was deleted.`)
     navigate('dns')
   }
 
   const save: RecordSubmit = async (name, type, body) => {
-    const saved = await saveRecord(connectionId, zone, name, type, body)
+    const saved = await saveRecordSet.mutateAsync({ name, type, body })
     confirmed(setKey(saved), saved)
     toast.success(`Saved the ${type} record for ${fullName(name, zone)}. DNS changes can take a few minutes to be visible.`)
     setDialog((current) => ({ ...current, open: false }))
@@ -170,7 +177,7 @@ function Loaded({ connectionId, zoneInfo, records, reload }: LoadedProps) {
     })
     if (!yes) return
     try {
-      await deleteRecord(connectionId, zone, set.name, set.type)
+      await deleteRecordSet.mutateAsync(set)
       confirmed(setKey(set), null)
       toast.success(`Deleted the ${set.type} record for ${target}.`)
     } catch (error) {
@@ -276,6 +283,7 @@ function Loaded({ connectionId, zoneInfo, records, reload }: LoadedProps) {
 // A domain that isn't managed here: offered when one of the person's accounts has it.
 function NotManaged({ connectionId, zone, onAdopted }: { connectionId: string | null; zone: string; onAdopted: () => Promise<void> }) {
   usePageTitle(zone)
+  const manageHere = useMutation({ mutationFn: (match: Zone) => adoptZone(match.connection_id, match.name) })
   const available = useQuery({
     queryKey: dnsAvailableZonesKey,
     queryFn: listAvailableZones,
@@ -295,7 +303,7 @@ function NotManaged({ connectionId, zone, onAdopted }: { connectionId: string | 
             pendingAnnouncement="Adding"
             onClick={async () => {
               try {
-                await adoptZone(match.connection_id, match.name)
+                await manageHere.mutateAsync(match)
                 toast.success(`${match.name} is now managed here.`)
                 await onAdopted()
               } catch (error) {

@@ -7,10 +7,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { toast } from '@ui-sdk/react/toast'
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
+import { useMutation } from '../../shared/query/index.ts'
 import { FormDialog, Section } from '../../shared/ui/index.ts'
 import { saveAppSettings, saveAppVariables } from './api.ts'
 import { appVariableRows, checkAppVariables, portText, presetText, validatePort } from './appSettings.ts'
-import { variablesInput, type VariableRow } from './builds.ts'
+import { variablesInput, type BuildVariableInput, type VariableRow } from './builds.ts'
 import { appPresets, DEFAULT_APP_SETTINGS, hasContent, validateAppSettings } from './releases.ts'
 import type { AppSettings, Site } from './types.ts'
 
@@ -43,6 +44,9 @@ function SettingsForm({ site, onSaved }: { site: Site; onSaved: () => Promise<vo
   const [port, setPort] = useState(current.port ? String(current.port) : '')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const saveSettings = useMutation({
+    mutationFn: (settings: Omit<AppSettings, 'variables'>) => saveAppSettings(site.name, settings),
+  })
   const portChanged = (Number(port) || 0) !== (current.port ?? 0)
   const note = portChanged ? restartNote(site) : null
 
@@ -57,7 +61,7 @@ function SettingsForm({ site, onSaved }: { site: Site; onSaved: () => Promise<vo
     setError(null)
     setBusy(true)
     try {
-      await saveAppSettings(site.name, {
+      await saveSettings.mutateAsync({
         health_path: path,
         health_timeout_seconds: wait,
         preset,
@@ -196,6 +200,9 @@ function VariablesForm({ site, onSaved }: { site: Site; onSaved: () => Promise<v
   const nextKey = useRef(rows.length)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const saveVariables = useMutation({
+    mutationFn: (variables: BuildVariableInput[]) => saveAppVariables(site.name, variables),
+  })
   const note = restartNote(site)
 
   function change(key: number, patch: Partial<VariableRow>) {
@@ -213,7 +220,7 @@ function VariablesForm({ site, onSaved }: { site: Site; onSaved: () => Promise<v
     setBusy(true)
     setError(null)
     try {
-      await saveAppVariables(site.name, variablesInput(rows))
+      await saveVariables.mutateAsync(variablesInput(rows))
       await onSaved()
     } catch (e) {
       setError(errorMessage(e))

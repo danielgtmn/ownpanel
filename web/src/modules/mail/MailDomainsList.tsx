@@ -3,7 +3,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { clearQuery, hrefFor, navigate, prefilledDomain, useSearchParams } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { EmptyState, ErrorState, LoadingState, PageHeader, Section, StatusBadge } from '../../shared/ui/index.ts'
@@ -16,6 +16,7 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
 
 export function MailDomainsList() {
   const domains = useQuery({ queryKey: mailKeys.domains, queryFn: listMailDomains })
+  const enableMail = useMutation({ mutationFn: enableMailDomain })
   const { isAdmin } = useSession()
   const [open, setOpen] = useState(false)
   const query = useSearchParams()
@@ -25,7 +26,7 @@ export function MailDomainsList() {
 
   async function enable(domain: string) {
     try {
-      await enableMailDomain(domain)
+      await enableMail.mutateAsync(domain)
       toast.success(`E-mail is on for ${domain}.`)
     } catch (error) {
       if (!isSavedButNotApplied(error)) throw error

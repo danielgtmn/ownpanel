@@ -48,6 +48,9 @@ export type RequestOptions = {
   rawBody?: Blob
   signal?: AbortSignal
   silentUnauthorized?: boolean
+  // For a change that alters no data shown on the pages (signing out): the listeners of onDataChange
+  // aren't told, so nothing loads again just before the session is gone.
+  changesNoData?: boolean
 }
 
 const OFFLINE_MESSAGE = "Can't reach the panel. Check your connection and try again."
@@ -114,7 +117,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   const outdated = build.notice(response.headers.get(BUILD_HEADER))
   if (outdated && !response.ok && build.reloadIfDue()) return new Promise<T>(() => {})
 
-  if (method !== 'GET' && (response.ok || response.status === 502)) changeListeners.forEach((listener) => listener())
+  if (method !== 'GET' && !options.changesNoData && (response.ok || response.status === 502)) changeListeners.forEach((listener) => listener())
   if (!response.ok) {
     const error = await readError(response)
     if (error.status === 401 && !options.silentUnauthorized) unauthorizedHandler?.()

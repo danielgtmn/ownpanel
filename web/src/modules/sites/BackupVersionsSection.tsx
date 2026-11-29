@@ -4,6 +4,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
 import { formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
+import { useMutation } from '../../shared/query/index.ts'
 import { LoadingState, Section } from '../../shared/ui/index.ts'
 import { getBackupVersions, restoreBackupVersion } from './api.ts'
 import { backupVersionLabel, backupVersionPhrase, capitalized, versionContents } from './releases.ts'
@@ -31,6 +32,7 @@ type State =
  */
 export function BackupVersionsSection({ site, excluded, onRestored }: BackupVersionsSectionProps) {
   const [state, setState] = useState<State>({ kind: 'idle' })
+  const restoreVersion = useMutation({ mutationFn: (version: BackupVersion) => restoreBackupVersion(site, version) })
 
   async function look() {
     setState({ kind: 'loading' })
@@ -51,7 +53,7 @@ export function BackupVersionsSection({ site, excluded, onRestored }: BackupVers
     })
     if (!yes) return
     try {
-      await restoreBackupVersion(site, version)
+      await restoreVersion.mutateAsync(version)
       toast.success(`${capitalized(phrase)} is back. It is not live yet.`)
     } catch (error) {
       if (isSavedButNotApplied(error)) toast.warning(errorMessage(error))

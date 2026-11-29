@@ -4,6 +4,7 @@ import { Field, FieldDescription, FieldError, FieldLabel } from '@ui-sdk/react/f
 import { Input } from '@ui-sdk/react/input'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../api/index.ts'
+import { useMutation } from '../query/index.ts'
 import type { PanelSettings } from './api.ts'
 import { LockedField } from './LockedField.tsx'
 import { validateEmail } from './rules.ts'
@@ -22,6 +23,7 @@ type Props = {
 export function CertificateEmailForm({ settings, onSaved, onDone }: Props) {
   const [draft, setDraft] = useState(settings.acme_email)
   const [error, setError] = useState<string | null>(null)
+  const saveEmail = useMutation({ mutationFn: saveSettings })
 
   if (settings.acme_email_locked) return <LockedField label={LABEL} value={settings.acme_email} />
 
@@ -37,7 +39,7 @@ export function CertificateEmailForm({ settings, onSaved, onDone }: Props) {
       return
     }
     try {
-      const result = await saveSettings({ acme_email: email })
+      const result = await saveEmail.mutateAsync({ acme_email: email })
       setDraft(result.settings.acme_email)
       onSaved(result.settings)
       announceSaved(result, email ? 'Saved the e-mail for certificate notices.' : 'Removed the e-mail for certificate notices.')

@@ -10,7 +10,7 @@ import {
   listSiteRedirects,
 } from '../../shared/api/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { hrefFor, navigate } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import {
@@ -55,6 +55,8 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
   const app = isApp(site)
   const redirects = useQuery({ queryKey: ['redirects'], queryFn: listRedirects })
   const pathRedirects = useQuery({ queryKey: ['sites', site.name, 'redirects'], queryFn: () => listSiteRedirects(site.name) })
+  const saveSiteDomains = useMutation({ mutationFn: (domains: string[]) => saveSite(site.name, domains) })
+  const removeSite = useMutation({ mutationFn: () => deleteSite(site.name) })
 
   async function redirectsChanged() {
     await Promise.all([redirects.refetch(), pathRedirects.refetch()])
@@ -66,7 +68,7 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
 
   async function saveDomains(_name: string, domains: string[]) {
     try {
-      await saveSite(site.name, domains)
+      await saveSiteDomains.mutateAsync(domains)
       toast.success('Domains saved.')
     } catch (error) {
       if (!isSavedButNotApplied(error)) throw error
@@ -89,7 +91,7 @@ function Loaded({ site, reload }: { site: Site; reload: () => Promise<void> }) {
     })
     if (!yes) return
     try {
-      await deleteSite(site.name)
+      await removeSite.mutateAsync()
       toast.success(`${site.name} was deleted.`)
     } catch (error) {
       if (isSavedButNotApplied(error)) {

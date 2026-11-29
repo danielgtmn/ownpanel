@@ -6,7 +6,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
 import { formatDateTime } from '../../shared/format/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { ErrorState, LoadingState } from '../../shared/ui/index.ts'
 import { listAppPasswords, revokeAppPassword, updateMailbox } from './api.ts'
 import { mailKeys } from './queries.ts'
@@ -41,6 +41,12 @@ export function MailboxAppPasswords({
 }) {
   const apps = useQuery({ queryKey: mailKeys.appPasswords(mailbox.id), queryFn: () => listAppPasswords(mailbox.id) })
   const [switching, setSwitching] = useState(false)
+  const revokeApp = useMutation({
+    mutationFn: ({ id, appId }: { id: string; appId: string }) => revokeAppPassword(id, appId),
+  })
+  const onlyAppPasswords = useMutation({
+    mutationFn: ({ id, only }: { id: string; only: boolean }) => updateMailbox(id, { app_passwords_only: only }),
+  })
   const list = apps.status === 'success' ? apps.data : []
 
   async function revoke(app: AppPassword) {
@@ -54,7 +60,7 @@ export function MailboxAppPasswords({
       cancelLabel: 'Keep it',
     })
     if (!yes) return
-    await saved(() => revokeAppPassword(mailbox.id, app.id), `The app password “${app.name}” was revoked.`)
+    await saved(() => revokeApp.mutateAsync({ id: mailbox.id, appId: app.id }), `The app password “${app.name}” was revoked.`)
     await apps.refetch()
   }
 
@@ -73,7 +79,7 @@ export function MailboxAppPasswords({
     }
     setSwitching(true)
     await saved(
-      () => updateMailbox(mailbox.id, { app_passwords_only: next }),
+      () => onlyAppPasswords.mutateAsync({ id: mailbox.id, only: next }),
       next
         ? `Mail programs now sign in to ${mailbox.address} with app passwords only.`
         : `Mail programs can sign in to ${mailbox.address} with the mailbox password again.`,

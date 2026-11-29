@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@ui-sdk/react/textarea'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
+import { useMutation } from '../../shared/query/index.ts'
 import { FormDialog, LoadingState } from '../../shared/ui/index.ts'
 import {
   checkVariables,
@@ -19,6 +20,7 @@ import {
   variablesInput,
   type BuildProposal,
   type BuildSettings,
+  type BuildSettingsInput,
   type VariableRow,
 } from './builds.ts'
 
@@ -88,6 +90,7 @@ function SettingsForm({ site, settings, onSaved }: Omit<Props, 'open' | 'onOpenC
   const [proposal, setProposal] = useState<Proposal>({ status: 'idle' })
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const saveSettings = useMutation({ mutationFn: (input: BuildSettingsInput) => saveBuildSettings(site, input) })
 
   function applyProposal(p: BuildProposal) {
     setCommand(p.settings.command)
@@ -135,7 +138,7 @@ function SettingsForm({ site, settings, onSaved }: Omit<Props, 'open' | 'onOpenC
     setBusy(true)
     setError(null)
     try {
-      const saved = await saveBuildSettings(site, {
+      const saved = await saveSettings.mutateAsync({
         command,
         output: output.trim(),
         image: command.trim() ? image : '',

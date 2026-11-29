@@ -1,7 +1,7 @@
 import { Button } from '@ui-sdk/react/button'
 import { toast } from '@ui-sdk/react/toast'
 import { useRef, useState } from 'react'
-import { useQuery } from '../shared/query/index.ts'
+import { useMutation, useQuery } from '../shared/query/index.ts'
 import { copyText, Section } from '../shared/ui/index.ts'
 import {
   accountErrorMessage,
@@ -34,6 +34,11 @@ export function CalendarsSection({
   const [busy, setBusy] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const target = useRef<Collection | null>(null)
+  const addFile = useMutation({
+    mutationFn: ({ collection, file }: { collection: Collection; file: File }) => importFile(collection, file),
+    // The variables hold the file: not kept once it is sent.
+    gcTime: 0,
+  })
 
   const rows = calendarRows(client, address, appPasswordsOnly)
   if (rows.length === 0) return null
@@ -57,7 +62,7 @@ export function CalendarsSection({
     }
     setBusy(collection.kind + '/' + collection.name)
     try {
-      const result = await importFile(collection, file)
+      const result = await addFile.mutateAsync({ collection, file })
       toast.success(`${collection.display_name}: ${importedText(result, collection.kind)}`)
     } catch (err) {
       if (!isSessionEnded(err)) toast.error(accountErrorMessage(err))

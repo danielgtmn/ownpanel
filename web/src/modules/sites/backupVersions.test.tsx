@@ -1,5 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { withQuery } from '../../shared/query/testing.tsx'
+import { setSiteBackupExcluded } from './api.ts'
 import { BackupExclusionSection } from './BackupExclusionSection.tsx'
 import { changeSiteBackup, showsSiteBackupSwitch } from './backupExclusion.ts'
 import { BackupVersionList } from './BackupVersionsSection.tsx'
@@ -108,17 +110,18 @@ describe('leaving a site out of backups', () => {
   })
 
   it('says what leaving out means, and shows the state', () => {
-    let html = renderToStaticMarkup(<BackupExclusionSection site={{ ...site, backup_excluded: false }} onChanged={done} />)
+    let html = renderToStaticMarkup(withQuery(<BackupExclusionSection site={{ ...site, backup_excluded: false }} onChanged={done} />))
     expect(html).toContain('Leave out of backups')
     expect(html).toContain('can’t be brought back from there')
     expect(html).toContain('aria-checked="false"')
-    html = renderToStaticMarkup(<BackupExclusionSection site={{ ...site, backup_excluded: true }} onChanged={done} />)
+    html = renderToStaticMarkup(withQuery(<BackupExclusionSection site={{ ...site, backup_excluded: true }} onChanged={done} />))
     expect(html).toContain('aria-checked="true"')
   })
 })
 
 describe('switching a site out of backups and back', () => {
   const reload = vi.fn(async () => undefined)
+  const save = (excluded: boolean) => setSiteBackupExcluded('blog', excluded)
   beforeEach(() => {
     vi.clearAllMocks()
     ui.confirm.mockResolvedValue(true)
@@ -126,7 +129,7 @@ describe('switching a site out of backups and back', () => {
   })
 
   it('asks before leaving it out, then saves and reloads', async () => {
-    expect(await changeSiteBackup('blog', true, reload)).toBe(true)
+    expect(await changeSiteBackup('blog', true, save, reload)).toBe(true)
     const asked = ui.confirm.mock.calls[0][0]
     expect(asked.title).toBe('Leave blog out of backups?')
     expect(asked.description).toContain("Its versions won't be in backups made from now on")
@@ -139,13 +142,13 @@ describe('switching a site out of backups and back', () => {
 
   it('changes nothing when the person cancels', async () => {
     ui.confirm.mockResolvedValue(false)
-    expect(await changeSiteBackup('blog', true, reload)).toBe(false)
+    expect(await changeSiteBackup('blog', true, save, reload)).toBe(false)
     expect(ui.request).not.toHaveBeenCalled()
     expect(reload).not.toHaveBeenCalled()
   })
 
   it('takes it in again at once, without asking', async () => {
-    await changeSiteBackup('blog', false, reload)
+    await changeSiteBackup('blog', false, save, reload)
     expect(ui.confirm).not.toHaveBeenCalled()
     expect(ui.request).toHaveBeenCalledWith('/sites/blog/backup', { method: 'PUT', body: { excluded: false } })
     expect(reload).toHaveBeenCalledOnce()

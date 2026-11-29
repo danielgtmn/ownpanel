@@ -5,6 +5,7 @@ import { Input } from '@ui-sdk/react/input'
 import { Radio, RadioGroup, RadioIndicator } from '@ui-sdk/react/radio'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
+import { useMutation } from '../../shared/query/index.ts'
 import { FormDialog } from '../../shared/ui/index.ts'
 import { startConnecting, validateOrganization } from './github.ts'
 
@@ -15,6 +16,7 @@ function ConnectForm({ hasPersonal }: { hasPersonal: boolean }) {
   const [organization, setOrganization] = useState('')
   const [errors, setErrors] = useState<{ organization?: string; form?: string }>({})
   const [busy, setBusy] = useState(false)
+  const connect = useMutation({ mutationFn: startConnecting })
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -29,7 +31,7 @@ function ConnectForm({ hasPersonal }: { hasPersonal: boolean }) {
     setErrors({})
     setBusy(true)
     try {
-      const { url } = await startConnecting(name)
+      const { url } = await connect.mutateAsync(name)
       window.location.assign(url)
     } catch (error) {
       setErrors({ form: errorMessage(error) })

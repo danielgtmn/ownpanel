@@ -3,7 +3,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { dnsConnectionsKey, dnsZonesKey, ownConnections, type Connection, type Zone } from '../../shared/dns/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { clearQuery, hrefFor, navigate, prefilledDomain, useSearchParams } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { PageHeader } from '../../shared/ui/index.ts'
@@ -20,6 +20,11 @@ function Overview() {
   const zones = useQuery({ queryKey: dnsZonesKey, queryFn: listZones })
   const query = useSearchParams()
   const [adding, setAdding] = useState(false)
+  const adoptDomain = useMutation({ mutationFn: (zone: Zone) => adoptZone(zone.connection_id, zone.name) })
+  const createDomain = useMutation({
+    mutationFn: ({ connection, name }: { connection: Connection; name: string }) => createZone(connection.id, name),
+  })
+  const addElsewhere = useMutation({ mutationFn: addDomain })
   usePageTitle('DNS')
 
   const accounts = connections.status === 'success' ? ownConnections(connections.data, user) : null
@@ -31,20 +36,20 @@ function Overview() {
   }
 
   async function adopt(zone: Zone) {
-    const adopted = await adoptZone(zone.connection_id, zone.name)
+    const adopted = await adoptDomain.mutateAsync(zone)
     close()
     toast.success(`${adopted.name} is now managed here.`)
     navigate('dns', adopted.connection_id, adopted.name)
   }
 
   async function create(connection: Connection, name: string): Promise<Zone> {
-    const zone = await createZone(connection.id, name)
+    const zone = await createDomain.mutateAsync({ connection, name })
     toast.success(`${zone.name} was added to ${connection.name}.`)
     return zone
   }
 
   async function useElsewhere(name: string) {
-    const added = await addDomain(name)
+    const added = await addElsewhere.mutateAsync(name)
     close()
     toast.success(`${added.name} was added. Its DNS records stay where you manage them now.`)
     navigate('d', added.name)

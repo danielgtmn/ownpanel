@@ -1,7 +1,9 @@
 import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
 import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
 import { useState } from 'react'
+import { useMutation } from '../../shared/query/index.ts'
 import { Section } from '../../shared/ui/index.ts'
+import { setSiteBackupExcluded } from './api.ts'
 import { changeSiteBackup } from './backupExclusion.ts'
 import type { Site } from './types.ts'
 
@@ -14,11 +16,12 @@ import type { Site } from './types.ts'
 export function BackupExclusionSection({ site, onChanged }: { site: Site; onChanged: () => Promise<void> }) {
   const [busy, setBusy] = useState(false)
   const excluded = site.backup_excluded === true
+  const saveExcluded = useMutation({ mutationFn: (next: boolean) => setSiteBackupExcluded(site.name, next) })
 
   async function change(next: boolean) {
     setBusy(true)
     try {
-      await changeSiteBackup(site.name, next, onChanged)
+      await changeSiteBackup(site.name, next, saveExcluded.mutateAsync, onChanged)
     } finally {
       setBusy(false)
     }

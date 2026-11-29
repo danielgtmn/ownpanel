@@ -4,6 +4,7 @@ import { Input } from '@ui-sdk/react/input'
 import { useState, type FormEvent } from 'react'
 import { ApiError, errorMessage } from '../shared/api/index.ts'
 import { usePageTitle } from '../shared/hooks/index.ts'
+import { useMutation } from '../shared/query/index.ts'
 import {
   completeSetup,
   loadSession,
@@ -24,6 +25,10 @@ export function SetupScreen() {
   const [repeat, setRepeat] = useState('')
   const [errors, setErrors] = useState<Errors>({})
   const [busy, setBusy] = useState(false)
+  const createAdmin = useMutation({
+    mutationFn: (input: { code: string; name: string; password: string }) =>
+      completeSetup(input.code, input.name, input.password),
+  })
   usePageTitle('Set up')
 
   function clear(field: keyof Errors) {
@@ -44,7 +49,7 @@ export function SetupScreen() {
     setErrors({})
     setBusy(true)
     try {
-      await completeSetup(code.trim(), name.trim(), password)
+      await createAdmin.mutateAsync({ code: code.trim(), name: name.trim(), password })
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 409) {
         await loadSession('This panel is already set up. Sign in to continue.')

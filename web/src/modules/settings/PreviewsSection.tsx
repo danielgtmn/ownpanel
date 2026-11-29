@@ -7,7 +7,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { pointedMessage } from '../../shared/domains/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import {
   announceSaved,
   DnsRecords,
@@ -29,6 +29,7 @@ function PreviewDomainForm({ settings, onSaved, onDone }: FormProps & { onDone: 
   const [draft, setDraft] = useState(settings.preview_domain)
   const [error, setError] = useState<string | null>(null)
   const suggestion = suggestedPreviewDomain(settings)
+  const savePreviewDomain = useMutation({ mutationFn: saveSettings })
 
   async function save() {
     const domain = normalizeDomain(draft)
@@ -53,7 +54,7 @@ function PreviewDomainForm({ settings, onSaved, onDone }: FormProps & { onDone: 
       if (!yes) return
     }
     try {
-      const result = await saveSettings({ preview_domain: domain })
+      const result = await savePreviewDomain.mutateAsync({ preview_domain: domain })
       onSaved(result.settings)
       announceSaved(result, domain ? `Versions now open below ${domain}.` : 'Versions have no preview addresses anymore.')
       onDone()
@@ -113,6 +114,7 @@ function dnsBadge(check: PreviewDnsCheck): { text: string; tone: 'positive' | 'n
 
 function PreviewDns({ settings }: { settings: PanelSettings }) {
   const checks = useQuery(panelChecksQuery('preview', settings.preview_domain, settings.server_ips.join(',')))
+  const pointDomain = useMutation({ mutationFn: pointPreviewDomain })
 
   if (checks.status === 'pending') return <p className="muted">Checking where the preview addresses point…</p>
   if (checks.status === 'error') return <p className="muted">Couldn't check where the preview addresses point: {errorMessage(checks.error)}</p>
@@ -122,7 +124,7 @@ function PreviewDns({ settings }: { settings: PanelSettings }) {
 
   async function point() {
     try {
-      const changed = await pointPreviewDomain()
+      const changed = await pointDomain.mutateAsync()
       toast.success(pointedMessage(check!.name, changed, check!.zone?.zone))
     } catch (error) {
       toast.error(errorMessage(error))

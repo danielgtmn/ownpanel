@@ -1,14 +1,18 @@
 import { confirm } from '@ui-sdk/react/alert-dialog'
 import { toast } from '@ui-sdk/react/toast'
 import { errorMessage } from '../../shared/api/index.ts'
-import { setSiteBackupExcluded } from './api.ts'
 import type { Site } from './types.ts'
 
 /**
  * Leaves a site out of backups (after asking) or takes it in again (at
- * once), then reloads. False when the person said no.
+ * once) with save, then reloads. False when the person said no.
  */
-export async function changeSiteBackup(name: string, excluded: boolean, onChanged: () => Promise<void>): Promise<boolean> {
+export async function changeSiteBackup(
+  name: string,
+  excluded: boolean,
+  save: (excluded: boolean) => Promise<unknown>,
+  onChanged: () => Promise<void>,
+): Promise<boolean> {
   if (excluded) {
     const yes = await confirm({
       title: `Leave ${name} out of backups?`,
@@ -20,7 +24,7 @@ export async function changeSiteBackup(name: string, excluded: boolean, onChange
     if (!yes) return false
   }
   try {
-    await setSiteBackupExcluded(name, excluded)
+    await save(excluded)
     toast.success(excluded ? `${name} is left out of backups from now on.` : `${name} is backed up again from the next backup on.`)
   } catch (error) {
     toast.error(errorMessage(error))

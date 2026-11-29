@@ -15,7 +15,7 @@ import {
 import { DomainCheck } from '../../shared/domains/index.ts'
 import { registrableDomain } from '../../shared/families/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { domainRedirects, RedirectDialog, RedirectSummary, sortRedirects } from '../../shared/redirects/index.ts'
 import { clearQuery, hrefFor, prefilledDomain, useSearchParams } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
@@ -57,12 +57,16 @@ export function RedirectsPage() {
   const wantsNew = query.has('new')
   const prefilled = wantsNew ? prefilledDomain(query) : undefined
   usePageTitle(family ? `Redirects of ${family}` : 'Redirects')
+  const saveRedirect = useMutation({
+    mutationFn: ({ id, input }: { id: string | null; input: RedirectInput }) =>
+      id ? updateRedirect(id, input) : createRedirect(input),
+  })
+  const removeRedirect = useMutation({ mutationFn: deleteRedirect })
 
   async function save(input: RedirectInput) {
     const existing = dialog.existing
     try {
-      if (existing) await updateRedirect(existing.id, input)
-      else await createRedirect(input)
+      await saveRedirect.mutateAsync({ id: existing ? existing.id : null, input })
       toast.success(`${input.source_domain} now redirects to ${input.target}.`)
     } catch (error) {
       if (!isSavedButNotApplied(error)) throw error
@@ -82,7 +86,7 @@ export function RedirectsPage() {
     })
     if (!yes) return
     try {
-      await deleteRedirect(redirect.id)
+      await removeRedirect.mutateAsync(redirect.id)
       toast.success(`${redirect.source_domain} no longer redirects.`)
     } catch (error) {
       if (isSavedButNotApplied(error)) toast.warning(errorMessage(error))

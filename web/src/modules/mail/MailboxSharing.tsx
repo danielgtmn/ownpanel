@@ -7,6 +7,7 @@ import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
 import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
+import { useMutation } from '../../shared/query/index.ts'
 import {
   normaliseRights,
   RightsChoice,
@@ -18,6 +19,9 @@ import { FormDialog, StatusBadge } from '../../shared/ui/index.ts'
 import { removeMailboxGrant, setKeepSentCopy, setMailboxGrant } from './api.ts'
 import { NOT_IN_EFFECT } from './rules.ts'
 import type { Mailbox, MailboxAccessor } from './types.ts'
+
+type Grant = { id: string; address: string; rights: string[] }
+type GrantRemoval = { id: string; granteeId: string }
 
 // A change that is saved but not yet passed on to the mail server is not a failure for the person.
 async function saved(run: () => Promise<unknown>, success: string) {
@@ -195,12 +199,17 @@ export function SharedAccessPanel({
     existing: null,
   })
   const [switching, setSwitching] = useState(false)
+  const saveGrant = useMutation({ mutationFn: ({ id, address, rights }: Grant) => setMailboxGrant(id, address, rights) })
+  const removeGrant = useMutation({ mutationFn: ({ id, granteeId }: GrantRemoval) => removeMailboxGrant(id, granteeId) })
+  const keepSentCopy = useMutation({
+    mutationFn: ({ id, keep }: { id: string; keep: boolean }) => setKeepSentCopy(id, keep),
+  })
 
   async function grant(address: string, rights: string[]) {
     const existing = dialog.existing
     // Errors stay in the form; a change saved but not yet passed on is no failure.
     try {
-      await setMailboxGrant(mailbox.id, address, rights)
+      await saveGrant.mutateAsync({ id: mailbox.id, address, rights })
       toast.success(
         existing ? `The access of ${address} was changed.` : `${address} now has access to ${mailbox.address}.`,
       )
@@ -220,14 +229,17 @@ export function SharedAccessPanel({
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    await saved(() => removeMailboxGrant(mailbox.id, person.mailbox_id), `${person.address} no longer has access.`)
+    await saved(
+      () => removeGrant.mutateAsync({ id: mailbox.id, granteeId: person.mailbox_id }),
+      `${person.address} no longer has access.`,
+    )
     await onMailboxChanged()
   }
 
   async function setKeep(next: boolean) {
     setSwitching(true)
     await saved(
-      () => setKeepSentCopy(mailbox.id, next),
+      () => keepSentCopy.mutateAsync({ id: mailbox.id, keep: next }),
       next
         ? `Mail sent for ${mailbox.address} is now kept in its Sent folder.`
         : `Mail sent for ${mailbox.address} is no longer kept in its Sent folder.`,
@@ -298,6 +310,8 @@ export function PersonalAccessPanel({
   mailbox: Mailbox
   onMailboxChanged: () => Promise<void>
 }) {
+  const removeGrant = useMutation({ mutationFn: ({ id, granteeId }: GrantRemoval) => removeMailboxGrant(id, granteeId) })
+
   async function remove(person: MailboxAccessor) {
     const yes = await confirm({
       title: `Take away the access of ${person.address}?`,
@@ -306,7 +320,10 @@ export function PersonalAccessPanel({
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    await saved(() => removeMailboxGrant(mailbox.id, person.mailbox_id), `${person.address} no longer has access.`)
+    await saved(
+      () => removeGrant.mutateAsync({ id: mailbox.id, granteeId: person.mailbox_id }),
+      `${person.address} no longer has access.`,
+    )
     await onMailboxChanged()
   }
 

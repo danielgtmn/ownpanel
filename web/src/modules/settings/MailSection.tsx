@@ -16,7 +16,7 @@ import { Textarea } from '@ui-sdk/react/textarea'
 import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { errorMessage, isNotFound } from '../../shared/api/index.ts'
-import { useQuery } from '../../shared/query/index.ts'
+import { useMutation, useQuery } from '../../shared/query/index.ts'
 import {
   announceSaved,
   LOCKED_NOTE,
@@ -48,6 +48,7 @@ const HOST_LABEL = 'Name of the mail server'
 function MailHostForm({ settings, onSaved, onDone }: DialogFormProps) {
   const [draft, setDraft] = useState(settings.mail_host)
   const [error, setError] = useState<string | null>(null)
+  const saveMailHost = useMutation({ mutationFn: saveSettings })
 
   async function save() {
     const host = normalizeDomain(draft)
@@ -72,7 +73,7 @@ function MailHostForm({ settings, onSaved, onDone }: DialogFormProps) {
       if (!yes) return
     }
     try {
-      const result = await saveSettings({ mail_host: host })
+      const result = await saveMailHost.mutateAsync({ mail_host: host })
       setDraft(result.settings.mail_host)
       onSaved(result.settings)
       announceSaved(result, host ? `The mail server is now called ${host}.` : 'Removed the name of the mail server.')
@@ -114,6 +115,7 @@ function MailHostForm({ settings, onSaved, onDone }: DialogFormProps) {
 function PostmasterForm({ settings, onSaved, onDone }: DialogFormProps) {
   const [draft, setDraft] = useState(settings.postmaster_address)
   const [error, setError] = useState<string | null>(null)
+  const savePostmaster = useMutation({ mutationFn: saveSettings })
 
   async function save() {
     const address = draft.trim().toLowerCase()
@@ -127,7 +129,7 @@ function PostmasterForm({ settings, onSaved, onDone }: DialogFormProps) {
       return
     }
     try {
-      const result = await saveSettings({ postmaster_address: address })
+      const result = await savePostmaster.mutateAsync({ postmaster_address: address })
       setDraft(result.settings.postmaster_address)
       onSaved(result.settings)
       announceSaved(result, address ? `Reports about mail problems go to ${address}.` : 'Removed the postmaster address.')
@@ -169,6 +171,7 @@ function SpamChecksForm({ settings, onSaved, onDone }: DialogFormProps) {
   const [draft, setDraft] = useState<SpamDraft>(() => spamDraft(settings))
   const [errors, setErrors] = useState<SpamErrors>({})
   const [formError, setFormError] = useState<string | null>(null)
+  const saveSpamChecks = useMutation({ mutationFn: saveSettings })
   const change = spamChange(draft, settings)
   const unchanged = Object.keys(change).length === 0
 
@@ -189,7 +192,7 @@ function SpamChecksForm({ settings, onSaved, onDone }: DialogFormProps) {
       return
     }
     try {
-      const result = await saveSettings(change)
+      const result = await saveSpamChecks.mutateAsync(change)
       onSaved(result.settings)
       announceSaved(result, 'Saved the spam checks.')
       onDone()
@@ -305,6 +308,7 @@ function SpamChecksForm({ settings, onSaved, onDone }: DialogFormProps) {
 
 function MailHealthList({ version }: { version: string }) {
   const health = useQuery({ queryKey: ['settings', 'mail-health', version], queryFn: getMailHealth })
+  const addSPF = useMutation({ mutationFn: setUpMailHostSPF })
   if (health.status === 'pending') return <p className="muted">Checking the mail server…</p>
   if (health.status === 'error') {
     if (isNotFound(health.error)) return null
@@ -314,7 +318,7 @@ function MailHealthList({ version }: { version: string }) {
 
   async function addHostRecord() {
     try {
-      await setUpMailHostSPF()
+      await addSPF.mutateAsync()
       toast.success(`The record for ${host} was added. It can take a while until other servers see it.`)
     } catch (error) {
       toast.error(errorMessage(error))

@@ -7,7 +7,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState } from 'react'
 import { errorMessage, type Redirect } from '../../shared/api/index.ts'
 import { DomainCheck } from '../../shared/domains/index.ts'
-import type { UseQueryResult } from '../../shared/query/index.ts'
+import { useMutation, type UseQueryResult } from '../../shared/query/index.ts'
 import { ErrorState, FormDialog, LoadingState, Section } from '../../shared/ui/index.ts'
 import {
   addressPairs,
@@ -22,6 +22,7 @@ import {
   type CurrentSetup,
   type MainChoice,
   type PlanResult,
+  type Step,
 } from './mainAddress.ts'
 import type { Site } from './types.ts'
 
@@ -73,6 +74,7 @@ function PairChooser({ site, pair, redirects, pathRedirects, result, onResult, o
   const lost = pathRedirectsLost(steps, pathRedirects)
   const keep = mainWithoutRedirect(state)
   const keepOther = keep === pair.bare ? pair.www : pair.bare
+  const applyPlan = useMutation({ mutationFn: (planned: Step[]) => runPlan(site.name, planned) })
 
   async function apply() {
     if (steps.length === 0) {
@@ -88,7 +90,7 @@ function PairChooser({ site, pair, redirects, pathRedirects, result, onResult, o
       })
       if (!yes) return
     }
-    const outcome = await runPlan(site.name, steps)
+    const outcome = await applyPlan.mutateAsync(steps)
     for (const warning of outcome.warnings) toast.warning(warning)
     if (outcome.failed) {
       onResult(outcome)
