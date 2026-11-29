@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -37,6 +38,18 @@ type specRunner struct {
 }
 
 func (r *specRunner) Run(ctx context.Context, app, version string, spec apps.Spec) (apps.Instance, error) {
+	// The app service knows at most apps.MaxVersionsPerApp of an app.
+	r.mu.Lock()
+	n, known := 0, r.instances[app+"/"+version] != nil
+	for _, in := range r.instances {
+		if in.App == app {
+			n++
+		}
+	}
+	r.mu.Unlock()
+	if !known && n >= apps.MaxVersionsPerApp {
+		return apps.Instance{}, &apps.Error{Status: 429, Message: "the app " + app + " has 4 versions already; remove one first"}
+	}
 	r.smu.Lock()
 	r.specs[app+"/"+version] = spec
 	r.smu.Unlock()
@@ -720,5 +733,58 @@ func TestRestartReadsSettingsFirst(t *testing.T) {
 	}
 	if !runner.running("acme", now) || runner.spec("acme", now).Secrets["API_KEY"] != acmeSecret || svc.deploys.Current("acme") != v1 {
 		t.Fatal("not running with its settings after a restart")
+	}
+}
+
+// A change of settings makes room for its copy: previews go first, then
+// copies that still drain after an earlier change; the live one stays.
+func TestAppSettingsMakeRoomForTheirCopy(t *testing.T) {
+	svc, runner, _, v1 := appSettingsService(t)
+	ctx := context.Background()
+	appDrain = time.Hour
+	v2, _ := buildApp(t, svc, false)
+	v3, _ := buildApp(t, svc, false)
+	for _, v := range []string{v2, v3} {
+		svc.appSites.mu.Lock()
+		svc.appSites.previews["acme/"+v] = &appPreview{starting: true, lastSeen: time.Now()}
+		svc.appSites.mu.Unlock()
+		svc.startPreview("acme", v)
+	}
+	// Live, two previews and a copy that drains after the first change.
+	if _, err := svc.SetSiteAppVariables(ctx, admin, "acme", []AppVariableInput{{Name: "A", Value: ptr("1")}}); err != nil {
+		t.Fatal(err)
+	}
+	if !runner.running("acme", v1) || !runner.running("acme", v2) || !runner.running("acme", v3) {
+		t.Fatal("setup: a copy is missing")
+	}
+	// Two quick changes more: each needs room.
+	for i := 2; i <= 3; i++ {
+		if _, err := svc.SetSiteAppVariables(ctx, admin, "acme", []AppVariableInput{{Name: "A", Value: ptr(strings.Repeat("x", i))}}); err != nil {
+			t.Fatalf("change %d: %v", i, err)
+		}
+		live, _ := svc.appLiveInstance(ctx, "acme")
+		if live != appInstanceName(v1, i) || !runner.running("acme", live) {
+			t.Fatalf("change %d: live %s", i, live)
+		}
+	}
+	list, _ := runner.List(ctx)
+	if len(list) > apps.MaxVersionsPerApp {
+		t.Fatalf("%d copies", len(list))
+	}
+	// When nothing can go, the answer says so plainly and nothing changes.
+	runner.mu.Lock()
+	for i := range 3 {
+		k := "acme/busy" + strconv.Itoa(i)
+		runner.instances[k] = &apps.Instance{App: "acme", Version: "busy" + strconv.Itoa(i), State: apps.StateRunning, Desired: apps.DesiredRunning}
+	}
+	runner.mu.Unlock()
+	svc.appSites.mu.Lock()
+	for i := range 3 {
+		svc.appSites.inFlight["acme/busy"+strconv.Itoa(i)] = true
+	}
+	svc.appSites.mu.Unlock()
+	_, err := svc.SetSiteAppVariables(ctx, admin, "acme", []AppVariableInput{{Name: "A", Value: ptr("y")}})
+	if KindOf(err) != Conflict || !strings.Contains(err.Error(), "copies right now") {
+		t.Fatalf("no room: %v", err)
 	}
 }

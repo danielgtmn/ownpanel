@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
@@ -475,6 +477,9 @@ func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, se
 
 	// Start the live version again with the new settings next to the old
 	// one, then switch, as when a version goes live.
+	if err := s.roomForCopy(ctx, r, site, inst); err != nil {
+		return err
+	}
 	n, err := s.store.NextAppRun(ctx, site)
 	if err != nil {
 		return storeError(err)
@@ -619,4 +624,73 @@ func (s *Service) restartLive(ctx context.Context, a Actor, site string, v AppVe
 		s.record(ctx, a, "app.stop", site, v.Version)
 	}
 	return s.appRunner().Run(ctx, site, v.Version, spec)
+}
+
+// roomForCopy makes sure the app service can take one more copy of a
+// site's app (it knows at most apps.MaxVersionsPerApp): previews are let
+// go first (the one used longest ago), then copies that still drain after
+// an earlier change, oldest first. The live copy live and what is being
+// made live are never touched. The caller holds the site's lock.
+func (s *Service) roomForCopy(ctx context.Context, r AppRunner, site, live string) error {
+	known := func() ([]apps.Instance, error) {
+		qctx, cancel := context.WithTimeout(ctx, buildStatusTimeout)
+		defer cancel()
+		list, err := r.List(qctx)
+		if err != nil {
+			return nil, appError(err)
+		}
+		var out []apps.Instance
+		for _, in := range list {
+			if in.App == site {
+				out = append(out, in)
+			}
+		}
+		return out, nil
+	}
+	list, err := known()
+	if err != nil {
+		return err
+	}
+	if len(list) < apps.MaxVersionsPerApp {
+		return nil
+	}
+	synced := s.limitPreviews(ctx, r, site, "")
+	if list, err = known(); err != nil {
+		return err
+	}
+	// Copies that still drain, oldest first: their requests had a few
+	// seconds already.
+	type draining struct {
+		version string
+		until   time.Time
+	}
+	var old []draining
+	s.appSites.mu.Lock()
+	for _, in := range list {
+		if until, ok := s.appSites.draining[appKey(site, in.Version)]; ok && in.Version != live {
+			old = append(old, draining{in.Version, until})
+		}
+	}
+	s.appSites.mu.Unlock()
+	slices.SortFunc(old, func(a, b draining) int { return a.until.Compare(b.until) })
+	for i := 0; len(list)-i >= apps.MaxVersionsPerApp && i < len(old); i++ {
+		s.appSites.mu.Lock()
+		delete(s.appSites.draining, appKey(site, old[i].version))
+		s.appSites.mu.Unlock()
+		if s.letGo(ctx, r, site, old[i].version) {
+			synced = true
+		}
+	}
+	if synced {
+		if err := s.syncSaved(ctx); err != nil {
+			slog.Warn("taking stopped copies out of the web server's config", "site", site, "err", err)
+		}
+	}
+	if list, err = known(); err != nil {
+		return err
+	}
+	if len(list) >= apps.MaxVersionsPerApp {
+		return errorf(Conflict, "the app runs %d copies right now (the live one, previews and copies that are being replaced), the most it may; nothing was changed, try again in a few seconds", len(list))
+	}
+	return nil
 }
