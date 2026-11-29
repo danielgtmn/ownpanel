@@ -36,6 +36,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/mail/config"
@@ -72,6 +73,8 @@ var (
 	ErrDiskFull  = errors.New("the server is short of storage, try again later")
 	ErrTooLarge  = errors.New("the message is too large")
 	ErrExists    = errors.New("a folder of that name exists already")
+	// ErrBusy: Options.Touch refused another mailbox (its request limit).
+	ErrBusy = errors.New("too many requests for this mailbox; wait a few minutes")
 	// ErrHandWritten: the mailbox's filters were written in a mail program;
 	// the simple settings cannot change them without replacing them.
 	ErrHandWritten = errors.New("this mailbox's filters were written in a mail program; change the out-of-office reply there or in the account page")
@@ -111,15 +114,27 @@ type Options struct {
 	// of the same names (tests lower them).
 	SearchBytes int64
 	SearchTime  time.Duration
+	// Touch, when set, is called once per Client for every other mailbox
+	// (shared or delegated) a call reaches, before it is used: the MCP
+	// endpoint counts it against that mailbox's request limit. An error
+	// (ErrBusy) refuses the call.
+	Touch func(storageID string) error
 	// Now is the clock (tests); nil means time.Now.
 	Now func() time.Time
 }
 
-// Client acts for one signed-in mailbox.
+// Client acts for one signed-in mailbox, for one request (it remembers
+// which mailboxes it touched).
 type Client struct {
 	b    Backend
 	g    signin.Grant
 	opts Options
+
+	mu      sync.Mutex
+	touched map[string]error
+
+	// expungeFn is expunge (tests replace it).
+	expungeFn func(ctx context.Context, g *group) ([]uint32, error)
 }
 
 // New returns a Client for the mailbox of g. The caller has checked g
@@ -134,7 +149,24 @@ func New(b Backend, g signin.Grant, opts Options) *Client {
 	if opts.MinFreeBytes == 0 {
 		opts.MinFreeBytes = 1 << 30
 	}
-	return &Client{b: b, g: g, opts: opts}
+	c := &Client{b: b, g: g, opts: opts, touched: map[string]error{}}
+	c.expungeFn = c.expunge
+	return c
+}
+
+// touch runs Options.Touch once for another mailbox.
+func (c *Client) touch(sid string) error {
+	if c.opts.Touch == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	err, done := c.touched[sid]
+	if !done {
+		err = c.opts.Touch(sid)
+		c.touched[sid] = err
+	}
+	return err
 }
 
 const writeRight = config.Write
@@ -186,6 +218,9 @@ func (c *Client) resolve(addr string) (target, *directory.Directory, error) {
 	r := dir.Rights(m.StorageID, c.own())
 	if !r.Has(config.Read) || (c.opts.Reachable != nil && !c.opts.Reachable(m)) {
 		return target{}, dir, ErrNotFound
+	}
+	if err := c.touch(m.StorageID); err != nil {
+		return target{}, dir, err
 	}
 	t := target{box: m, rights: r}
 	if m.Shared() {

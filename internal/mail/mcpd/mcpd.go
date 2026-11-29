@@ -25,7 +25,9 @@
 package mcpd
 
 import (
+	"bufio"
 	"context"
+	"io"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -83,6 +85,9 @@ type callKey struct{}
 type call struct {
 	c   *client.Client
 	dir *directory.Directory
+	// slot takes one of the mailbox's slots for running a tool (released by
+	// the returned function); false when all are taken.
+	slot func() (func(), bool)
 }
 
 func callFrom(ctx context.Context) (call, bool) {
@@ -116,6 +121,12 @@ func Handler(o Options) http.Handler {
 // limits, and puts the client for the mailbox into the request context.
 func authenticate(o Options, lim *limiter, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// JSON-RPC batches (older protocol versions) would run many calls
+		// at once under one request's limits: refused.
+		if batch, err := isBatch(r); err != nil || batch {
+			writeJSONError(w, http.StatusBadRequest, "send one request per HTTP request; batches are not accepted")
+			return
+		}
 		scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 		token = strings.TrimSpace(token)
 		if !strings.EqualFold(scheme, "Bearer") || token == "" {
@@ -157,9 +168,46 @@ func authenticate(o Options, lim *limiter, next http.Handler) http.Handler {
 		defer release()
 		copts := o.Client
 		copts.Reachable = dir.MayUseAI
-		c := call{c: client.New(o.Backend, g, copts), dir: dir}
+		// Another mailbox (shared or delegated) a call reaches counts against
+		// that mailbox's limit too, once per request.
+		copts.Touch = func(sid string) error {
+			if !lim.count(sid) {
+				return client.ErrBusy
+			}
+			return nil
+		}
+		c := call{c: client.New(o.Backend, g, copts), dir: dir, slot: func() (func(), bool) { return lim.toolSlot(g.StorageID) }}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callKey{}, c)))
 	})
+}
+
+// isBatch tells whether the body is a JSON array (its first byte that is
+// not white space is "["), and puts what it read back in front of the body.
+func isBatch(r *http.Request) (bool, error) {
+	if r.Body == nil || r.Method != http.MethodPost {
+		return false, nil
+	}
+	br := bufio.NewReader(r.Body)
+	r.Body = readCloser{br, r.Body}
+	for {
+		b, err := br.Peek(1)
+		if err == io.EOF {
+			return false, nil
+		} else if err != nil {
+			return false, err
+		}
+		switch b[0] {
+		case ' ', '\t', '\r', '\n':
+			br.ReadByte()
+			continue
+		}
+		return b[0] == '[', nil
+	}
+}
+
+type readCloser struct {
+	io.Reader
+	io.Closer
 }
 
 func unauthorized(w http.ResponseWriter, challenge, msg string) {

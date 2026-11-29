@@ -31,12 +31,13 @@ type limiter struct {
 
 	mu       sync.Mutex
 	counts   map[string]*window // "c:" credential, "m:" mailbox
-	inFlight map[string]int     // by mailbox
+	inFlight map[string]int     // requests by mailbox
+	tools    map[string]int     // tool calls running, by mailbox
 	swept    time.Time
 }
 
 func newLimiter(now func() time.Time) *limiter {
-	return &limiter{now: now, max: maxEntries, counts: map[string]*window{}, inFlight: map[string]int{}}
+	return &limiter{now: now, max: maxEntries, counts: map[string]*window{}, inFlight: map[string]int{}, tools: map[string]int{}}
 }
 
 // acquire counts a request of credential for mailbox and takes one of the
@@ -84,6 +85,51 @@ func (l *limiter) acquire(credential, mailbox string) (release func(), retry tim
 			delete(l.inFlight, mailbox)
 		}
 	}, 0, true
+}
+
+// count counts one request against another mailbox a call reaches (a
+// shared or delegated one); false: that mailbox is over MailboxLimit.
+func (l *limiter) count(mailbox string) bool {
+	now := l.now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.sweepLocked(now)
+	k := "m:" + mailbox
+	w := l.counts[k]
+	switch {
+	case w != nil && now.Sub(w.start) < Window && w.n >= MailboxLimit:
+		return false
+	case w == nil && len(l.counts) >= l.max:
+		return false
+	case w == nil || now.Sub(w.start) >= Window:
+		w = &window{start: now}
+		l.counts[k] = w
+	}
+	w.n++
+	return true
+}
+
+// toolSlot takes one of Concurrent slots of the mailbox for running one
+// tool call, whatever the transport delivered it in.
+func (l *limiter) toolSlot(mailbox string) (func(), bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.tools[mailbox] >= Concurrent {
+		return nil, false
+	}
+	l.tools[mailbox]++
+	done := false
+	return func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if done {
+			return
+		}
+		done = true
+		if l.tools[mailbox]--; l.tools[mailbox] <= 0 {
+			delete(l.tools, mailbox)
+		}
+	}, true
 }
 
 // sweepLocked drops expired windows, at most once a minute.

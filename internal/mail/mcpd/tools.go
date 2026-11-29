@@ -34,6 +34,11 @@ func add[In, Out any](t *tools, s *sdk.Server, tool *sdk.Tool, fn func(ctx conte
 		if !ok {
 			return nil, zero, errors.New("Please sign in.")
 		}
+		release, ok := c.slot()
+		if !ok {
+			return nil, zero, errBusy
+		}
+		defer release()
 		out, err := fn(ctx, c, in)
 		if err != nil {
 			return nil, zero, t.readable(tool.Name, err)
@@ -41,6 +46,9 @@ func add[In, Out any](t *tools, s *sdk.Server, tool *sdk.Tool, fn func(ctx conte
 		return nil, out, nil
 	})
 }
+
+// errBusy: the mailbox runs as many tool calls as it may at once.
+var errBusy = errors.New("Too many requests for this mailbox at once; wait a moment and try again.")
 
 // plainError is a mistake in the arguments found here.
 type plainError string
@@ -60,7 +68,7 @@ func (t *tools) readable(tool string, err error) error {
 		return errors.New("Not found: the mailbox, folder or message does not exist, is gone, or you may not use it.")
 	case errors.Is(err, client.ErrForbidden), errors.Is(err, client.ErrNotManage), errors.Is(err, client.ErrOverQuota),
 		errors.Is(err, client.ErrDiskFull), errors.Is(err, client.ErrTooLarge), errors.Is(err, client.ErrExists),
-		errors.Is(err, client.ErrHandWritten):
+		errors.Is(err, client.ErrHandWritten), errors.Is(err, client.ErrBusy):
 		return errors.New(sentence(err.Error()))
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return errors.New("The request was cancelled.")
@@ -357,6 +365,11 @@ func (t *tools) register(s *sdk.Server) {
 		if !ok {
 			return nil, getAttachmentOut{}, errors.New("Please sign in.")
 		}
+		release, ok := c.slot()
+		if !ok {
+			return nil, getAttachmentOut{}, errBusy
+		}
+		defer release()
 		a, err := c.c.Attachment(ctx, in.ID, in.Index)
 		if err != nil {
 			return nil, getAttachmentOut{}, t.readable("get_attachment", err)
