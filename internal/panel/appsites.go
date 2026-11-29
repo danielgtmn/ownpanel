@@ -524,6 +524,15 @@ func (s *Service) makeAppLive(ctx context.Context, a Actor, site store.Site, ver
 		s.appSites.mu.Unlock()
 	}
 	defer endSwitch()
+	// A version the app service does not know yet needs room for its
+	// copy (after quick changes of settings, copies may still drain). It
+	// is marked as being made live above, so making room never lets it
+	// go; the live copy stays too (letGo).
+	if _, err := r.Get(ctx, site.Name, version); apps.IsNotFound(err) {
+		if err := s.roomForCopy(ctx, r, site.Name, oldInst); err != nil {
+			return err
+		}
+	}
 	if _, err := s.store.UpdateAppVersion(ctx, site.Name, version, func(v *store.AppVersion) {
 		v.State, v.Message = store.AppVersionSwitching, ""
 	}); err != nil {

@@ -795,8 +795,115 @@ func TestAppSettingsMakeRoomForTheirCopy(t *testing.T) {
 	}
 	svc.appSites.mu.Unlock()
 	_, err := svc.SetSiteAppVariables(ctx, admin, "acme", []AppVariableInput{{Name: "A", Value: ptr("y")}})
-	if KindOf(err) != Conflict || !strings.Contains(err.Error(), "copies right now") {
+	if KindOf(err) != Conflict || !strings.Contains(err.Error(), "the most it may") || !strings.Contains(err.Error(), "try again in a few seconds") {
 		t.Fatalf("no room: %v", err)
+	}
+}
+
+// Versions stopped by hand are not let go to make room: the answer names
+// them and does not ask to try again, which would not help.
+func TestAppSettingsNameStoppedCopies(t *testing.T) {
+	svc, runner, _, v1 := appSettingsService(t)
+	ctx := context.Background()
+	var stopped []string
+	for range 3 {
+		v, err := buildApp(t, svc, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stopped = append(stopped, v)
+	}
+	// As after a restart of the panel: known to the app service, stopped,
+	// not used lately.
+	runner.mu.Lock()
+	for _, v := range stopped {
+		runner.instances["acme/"+v] = &apps.Instance{App: "acme", Version: v, State: apps.StateStopped, Desired: apps.DesiredStopped}
+	}
+	runner.mu.Unlock()
+	svc.appSites.mu.Lock()
+	for _, v := range stopped {
+		svc.appSites.previews["acme/"+v] = &appPreview{lastSeen: time.Now()}
+	}
+	svc.appSites.mu.Unlock()
+
+	_, err := svc.SetSiteAppVariables(ctx, admin, "acme", []AppVariableInput{{Name: "A", Value: ptr("1")}})
+	if KindOf(err) != Conflict {
+		t.Fatalf("not refused: %v", err)
+	}
+	msg := err.Error()
+	for _, v := range stopped {
+		if !strings.Contains(msg, v) {
+			t.Errorf("%s not named: %s", v, msg)
+		}
+	}
+	if !strings.Contains(msg, "stopped by hand") || strings.Contains(msg, "try again") {
+		t.Fatalf("message: %s", msg)
+	}
+	// Nothing was let go and nothing changed.
+	if !runner.running("acme", v1) {
+		t.Fatal("the live version was touched")
+	}
+	runner.mu.Lock()
+	for _, v := range stopped {
+		if runner.instances["acme/"+v] == nil {
+			t.Errorf("%s was let go", v)
+		}
+	}
+	runner.mu.Unlock()
+	if got, _ := svc.appLiveInstance(ctx, "acme"); got != v1 {
+		t.Fatalf("live instance %q", got)
+	}
+	if row, _ := svc.store.AppEnv(ctx, "acme"); len(row.Variables) != 0 {
+		t.Fatalf("variables stored: %+v", row.Variables)
+	}
+}
+
+// Going live after quick changes of settings makes room as a change does:
+// the copies that drain go, the live one stays until the switch.
+func TestMakeLiveMakesRoomForItsCopy(t *testing.T) {
+	svc, runner, _, v1 := appSettingsService(t)
+	ctx := context.Background()
+	appDrain = time.Hour
+	v2, _ := buildApp(t, svc, false)
+	v3, _ := buildApp(t, svc, false)
+	svc.appSites.mu.Lock()
+	svc.appSites.previews["acme/"+v2] = &appPreview{starting: true, lastSeen: time.Now()}
+	svc.appSites.mu.Unlock()
+	svc.startPreview("acme", v2)
+	for i := 1; i <= 2; i++ {
+		if _, err := svc.SetSiteAppVariables(ctx, admin, "acme", []AppVariableInput{{Name: "A", Value: ptr(strconv.Itoa(i))}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live := appInstanceName(v1, 2)
+	if got, _ := svc.appLiveInstance(ctx, "acme"); got != live {
+		t.Fatalf("live instance %q", got)
+	}
+	list, _ := runner.List(ctx)
+	if len(list) != apps.MaxVersionsPerApp || !runner.running("acme", v1) || !runner.running("acme", appInstanceName(v1, 1)) || !runner.running("acme", v2) {
+		t.Fatalf("setup: %d copies", len(list))
+	}
+	// letGo is the one place of the rule: what serves is never stopped.
+	if svc.letGo(ctx, runner, "acme", live) {
+		t.Fatal("letGo stopped the live copy")
+	}
+
+	if _, err := svc.MakeLive(ctx, admin, "acme", v3); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := svc.appLiveInstance(ctx, "acme"); got != v3 || !runner.running("acme", v3) {
+		t.Fatalf("live instance %q", got)
+	}
+	// The oldest copy that drained made room; the one live before drains
+	// now and the preview stays.
+	if runner.running("acme", v1) {
+		t.Fatal("the oldest draining copy is still there")
+	}
+	if !runner.running("acme", live) || !runner.running("acme", v2) {
+		t.Fatal("the copy live before or the preview was let go")
+	}
+	if list, _ := runner.List(ctx); len(list) > apps.MaxVersionsPerApp {
+		t.Fatalf("%d copies", len(list))
 	}
 }
 
