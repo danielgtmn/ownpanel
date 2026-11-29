@@ -276,6 +276,11 @@ func (h *Handler) storeError(w http.ResponseWriter, res *resource, err error) bo
 		writeError(w, http.StatusInsufficientStorage, preQuotaExceeded, "")
 	case errors.Is(err, storage.ErrTooManyObjects), errors.Is(err, storage.ErrTooManyCollections):
 		http.Error(w, "There are too many objects here.", http.StatusInsufficientStorage)
+	case errors.Is(err, storage.ErrSchedBody):
+		http.Error(w, "This change is too large to be passed on to the other people's calendars.", http.StatusRequestEntityTooLarge)
+	case errors.Is(err, storage.ErrTooManySchedJobs):
+		w.Header().Set("Retry-After", "60")
+		http.Error(w, "Too many calendar changes are still waiting to reach the other people's calendars. Try again in a minute.", http.StatusTooManyRequests)
 	case errors.Is(err, storage.ErrNoObject), errors.Is(err, storage.ErrNoCollection):
 		http.Error(w, "Not found.", http.StatusNotFound)
 	case errors.Is(err, storage.ErrInvalidDAVName):

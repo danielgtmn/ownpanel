@@ -278,11 +278,11 @@ func SetStatus(cal *ical.Calendar, statuses map[string]string) bool {
 // scheduling parameters (RFC 6638 section 7) and the server's own, and the
 // organiser's alarms.
 func clean(c *ical.Component) {
-	for _, name := range []string{ical.PropOrganizer, ical.PropAttendee} {
-		list := c.Props[name]
+	for name, list := range c.Props {
+		sched := name == ical.PropOrganizer || name == ical.PropAttendee
 		for i := range list {
 			for k := range list[i].Params {
-				if k == ParamScheduleAgent || k == ParamScheduleStatus || k == ParamForceSend || strings.HasPrefix(k, paramPrefixOwn) {
+				if strings.HasPrefix(k, paramPrefixOwn) || sched && (k == ParamScheduleAgent || k == ParamScheduleStatus || k == ParamForceSend) {
 					delete(list[i].Params, k)
 				}
 			}

@@ -52,8 +52,15 @@ const (
 	MaxSchedBody = 256 << 10
 )
 
+// MaxPendingSchedJobs bounds the unfinished jobs (refreshes aside) one
+// mailbox's changes may have waiting; more refuse the change.
+const MaxPendingSchedJobs = 500
+
 // ErrSchedBody: a job's content is larger than MaxSchedBody.
 var ErrSchedBody = errors.New("scheduling content too large")
+
+// ErrTooManySchedJobs: the mailbox has MaxPendingSchedJobs jobs waiting.
+var ErrTooManySchedJobs = errors.New("too many scheduling jobs waiting")
 
 // SchedRecipient is one recipient of a job: its address, its storage id
 // as resolved when the job was written, and what became of it (Result:
@@ -65,6 +72,9 @@ type SchedRecipient struct {
 	// Create: the recipient may get a new copy (a new invitation or a
 	// reschedule); otherwise only existing copies change.
 	Create bool `json:"create,omitempty"`
+	// Counted: a new copy for this recipient was counted against the daily
+	// number of new copies already (a retry does not count again).
+	Counted bool `json:"counted,omitempty"`
 }
 
 // ResultPending is the result of a recipient not handled yet.
@@ -91,6 +101,10 @@ type SchedJob struct {
 	Attempts   int
 	LastError  string
 	Created    time.Time
+	// Coalesce, for a reply job: when a reply of the same attendee mailbox
+	// (SourceSID) to the same event is still waiting, its body is replaced
+	// in place by Coalesce(its body) instead of a new job being added.
+	Coalesce func(prev []byte) []byte
 }
 
 func (r schedJobRec) job() SchedJob {
@@ -126,7 +140,13 @@ func (s *Store) SetSchedJobHook(fn func()) {
 
 // insertSchedJobs writes jobs in a write transaction. A refresh is
 // coalesced: none is added while one of the event is still waiting, and it
-// waits RefreshDelay, and RefreshEvery after the last one of the event.
+// waits RefreshDelay, and RefreshEvery after the last one of the event. A
+// reply is coalesced with a waiting reply of the same attendee mailbox to
+// the same event (Coalesce), and replaces that pair's finished replies, so
+// an attendee changing their answer again and again keeps at most one
+// waiting, one running and one finished job. Other jobs are refused with
+// ErrTooManySchedJobs beyond MaxPendingSchedJobs unfinished ones of the
+// same SourceSID.
 func (s *Store) insertSchedJobs(ctx context.Context, tx *repos, ch *changes, jobs []SchedJob) error {
 	now := s.now()
 	for _, j := range jobs {
@@ -135,6 +155,45 @@ func (s *Store) insertSchedJobs(ctx context.Context, tx *repos, ch *changes, job
 		}
 		if err := checkID(j.OrganiserSID); err != nil {
 			return err
+		}
+		if j.Kind == SchedReply {
+			same := ablage.And(ablage.Eq("kind", SchedReply), ablage.Eq("organiser_sid", j.OrganiserSID), ablage.Eq("uid", j.UID),
+				ablage.Eq("source_sid", j.SourceSID))
+			if _, err := tx.schedJobs.DeleteWhere(ctx, ablage.And(same, ablage.In("state", JobDone, JobFailed))); err != nil {
+				return err
+			}
+			prev, err := tx.schedJobs.First(ctx, ablage.Query{Where: ablage.And(same, ablage.Eq("state", JobPending))})
+			if err == nil {
+				body := j.Body
+				if j.Coalesce != nil {
+					body = j.Coalesce([]byte(prev.Body))
+				}
+				if len(body) > MaxSchedBody {
+					return ErrSchedBody
+				}
+				rcpts, err := encodeRecipients(j.Recipients)
+				if err != nil {
+					return err
+				}
+				if err := tx.schedJobs.Patch(ctx, prev.ID, ablage.Row{"body": string(body), "actor_sid": j.ActorSID, "recipients": rcpts,
+					"attempts": int64(0), "last_error": "", "not_before": sec(time.Time{})}); err != nil {
+					return err
+				}
+				ch.jobs = true
+				continue
+			} else if !errors.Is(err, ablage.ErrNotFound) {
+				return err
+			}
+		}
+		if j.Kind != SchedRefresh {
+			n, err := tx.schedJobs.Count(ctx, ablage.And(ablage.Eq("source_sid", j.SourceSID), ablage.In("state", JobPending, JobRunning),
+				ablage.Ne("kind", SchedRefresh)))
+			if err != nil {
+				return err
+			}
+			if n >= MaxPendingSchedJobs {
+				return ErrTooManySchedJobs
+			}
 		}
 		notBefore := j.NotBefore
 		if j.Kind == SchedRefresh {
@@ -190,34 +249,45 @@ func (s *Store) AddSchedJobs(ctx context.Context, jobs ...SchedJob) error {
 // running with an expired lease; not_before reached; and no earlier
 // unfinished job of the same event (refresh jobs, which read the current
 // state when they run, never hold others up). The job becomes running
-// with a lease of SchedLease. ok is false when there is none.
+// with a lease of SchedLease. ok is false when there is none. Jobs that
+// wait for an earlier one of their event never hide runnable jobs behind
+// them: the ready jobs are read page by page until one may run.
 func (s *Store) ClaimSchedJob(ctx context.Context, now time.Time) (job SchedJob, ok bool, err error) {
 	err = s.write(ctx, func(tx *repos, _ *changes) error {
-		ready := ablage.And(ablage.Lte("not_before", sec(now)), ablage.Or(ablage.Eq("state", JobPending),
-			ablage.And(ablage.Eq("state", JobRunning), ablage.Lt("lease_until", sec(now)))))
-		list, err := tx.schedJobs.Find(ctx, ablage.Query{Where: ready, OrderBy: []ablage.Order{ablage.Asc("seq")}, Limit: 200})
+		// The first unfinished (non-refresh) job of every event.
+		heads, err := tx.schedJobs.Aggregate(ctx, ablage.Aggregation{
+			Where:   ablage.And(ablage.In("state", JobPending, JobRunning), ablage.Ne("kind", SchedRefresh)),
+			GroupBy: []string{"organiser_sid", "uid"}, Values: []ablage.Agg{ablage.Min("seq", "first")}})
 		if err != nil {
 			return err
 		}
-		for _, r := range list {
-			earlier := ablage.And(ablage.Eq("organiser_sid", r.OrganiserSID), ablage.Eq("uid", r.UID), ablage.Lt("seq", r.Seq),
-				ablage.In("state", JobPending, JobRunning), ablage.Ne("kind", SchedRefresh))
-			n, err := tx.schedJobs.Count(ctx, earlier)
-			if err != nil {
-				return err
-			}
-			if n > 0 {
-				continue
-			}
-			lease := sec(now.Add(SchedLease))
-			if err := tx.schedJobs.Patch(ctx, r.ID, ablage.Row{"state": JobRunning, "lease_until": lease}); err != nil {
-				return err
-			}
-			r.State, r.LeaseUntil = JobRunning, lease
-			job, ok = r.job(), true
-			return nil
+		first := map[[2]string]int64{}
+		for _, h := range heads {
+			first[[2]string{h["organiser_sid"].(string), h["uid"].(string)}] = h["first"].(int64)
 		}
-		return nil
+		ready := ablage.And(ablage.Lte("not_before", sec(now)), ablage.Or(ablage.Eq("state", JobPending),
+			ablage.And(ablage.Eq("state", JobRunning), ablage.Lt("lease_until", sec(now)))))
+		after := int64(0)
+		for {
+			list, err := tx.schedJobs.Find(ctx, ablage.Query{Where: ablage.And(ready, ablage.Gt("seq", after)), OrderBy: []ablage.Order{ablage.Asc("seq")}, Limit: 200})
+			if err != nil || len(list) == 0 {
+				return err
+			}
+			for _, r := range list {
+				after = r.Seq
+				f, has := first[[2]string{r.OrganiserSID, r.UID}]
+				if has && f < r.Seq {
+					continue
+				}
+				lease := sec(now.Add(SchedLease))
+				if err := tx.schedJobs.Patch(ctx, r.ID, ablage.Row{"state": JobRunning, "lease_until": lease}); err != nil {
+					return err
+				}
+				r.State, r.LeaseUntil = JobRunning, lease
+				job, ok = r.job(), true
+				return nil
+			}
+		}
 	})
 	return job, ok, err
 }

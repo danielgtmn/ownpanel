@@ -213,9 +213,9 @@ func TestMergeCopy(t *testing.T) {
 	m.Props.SetText("X-BOB", "1")
 	m.Props.Get("ORGANIZER").Params.Set(ParamScheduleStatus, "2.0")
 	m.Children = append(m.Children, parse(t, "BEGIN:VCALENDAR\nBEGIN:VALARM\nACTION:DISPLAY\nDESCRIPTION:bob\nTRIGGER:-PT5M\nEND:VALARM\nEND:VCALENDAR\n").Children[0])
-	ex := m.Props.Values("EXDATE")
-	m.Props["EXDATE"] = append(ex, ex[0])
-	m.Props["EXDATE"][len(ex)].Value = "20261222T100000"
+	declined := propWith("EXDATE", "Europe/Berlin", "20261222T100000")
+	declined.Params.Set(paramDeclined, "TRUE")
+	m.Props["EXDATE"] = append(m.Props.Values("EXDATE"), *declined)
 	ov := cloneComp(m)
 	ov.Children = nil
 	ov.Props.Del("RRULE")
@@ -226,7 +226,7 @@ func TestMergeCopy(t *testing.T) {
 
 	got := string(Encode(MergeCopy(stored, in, "bob@example.org")))
 	mustHave(t, got, "PARTSTAT=TENTATIVE", "TRANSP:TRANSPARENT", "CATEGORIES:Mine", "X-BOB;VALUE=TEXT:1", "DESCRIPTION:bob", "ORGANIZER;SCHEDULE-STATUS=2.0",
-		"EXDATE;TZID=Europe/Berlin:20261222T100000", "RECURRENCE-ID;TZID=Europe/Berlin:20261229T100000", "PARTSTAT=DECLINED")
+		"EXDATE;TZID=Europe/Berlin;X-OWNPANEL-DECLINED=TRUE:20261222T100000", "RECURRENCE-ID;TZID=Europe/Berlin:20261229T100000", "PARTSTAT=DECLINED")
 	// A reschedule: the organiser's answer wins, the attendee's overrides
 	// go; the EXDATE stays while the series is the same.
 	setSeq(master(in), 1)
@@ -234,7 +234,7 @@ func TestMergeCopy(t *testing.T) {
 	if strings.Contains(got, "TENTATIVE") || strings.Contains(got, "20261229T100000") {
 		t.Fatalf("rescheduled:\n%s", got)
 	}
-	mustHave(t, got, "EXDATE;TZID=Europe/Berlin:20261222T100000")
+	mustHave(t, got, "EXDATE;TZID=Europe/Berlin;X-OWNPANEL-DECLINED=TRUE:20261222T100000")
 	// A new rule: the attendee's EXDATEs may name occurrences that are
 	// gone; dropped.
 	master(in).Props.SetText("RRULE", "FREQ=DAILY;COUNT=3")
@@ -348,5 +348,71 @@ func TestRefreshJobLimits(t *testing.T) {
 	}
 	if j := RefreshJob(dir, &alice, parse(t, event("ATTENDEE:mailto:p0@example.org\n")), "p0@example.org"); j != nil {
 		t.Fatal("refresh with nobody else to tell")
+	}
+}
+
+// The reviewer's case: EXDATEs in a copy are the organiser's unless the
+// attendee added them; an occurrence the organiser restores shows again,
+// and one the attendee is invited to again is not also excluded.
+func TestMergeCopyExdates(t *testing.T) {
+	withEx := strings.Replace(series, "RRULE:FREQ=WEEKLY;COUNT=10", "RRULE:FREQ=WEEKLY;COUNT=10\nEXDATE;TZID=Europe/Berlin:20261222T100000", 1)
+	org := parse(t, withEx)
+	stored := CopyFor(org, "bob@example.org")
+	// Bob declines the occurrence of 29 December by an EXDATE in his copy.
+	mine := clone(stored)
+	master(mine).Props["EXDATE"] = append(master(mine).Props.Values("EXDATE"), *propWith("EXDATE", "Europe/Berlin", "20261229T100000"))
+	if !MarkAttendeeExdates(stored, mine) {
+		t.Fatal("nothing marked")
+	}
+	got := string(Encode(mine))
+	mustHave(t, got, "EXDATE;TZID=Europe/Berlin;X-OWNPANEL-DECLINED=TRUE:20261229T100000", "EXDATE;TZID=Europe/Berlin:20261222T100000")
+	// A program dropping the mark later keeps it marked.
+	again := parse(t, strings.ReplaceAll(got, ";X-OWNPANEL-DECLINED=TRUE", ""))
+	if !MarkAttendeeExdates(mine, again) || !strings.Contains(string(Encode(again)), "X-OWNPANEL-DECLINED=TRUE:20261229T100000") {
+		t.Fatal("mark lost")
+	}
+	// The organiser restores 22 December and invites bob to an override on
+	// 29 December.
+	restored := parse(t, strings.Replace(series, "END:VCALENDAR", `BEGIN:VEVENT
+UID:s1
+DTSTAMP:20261101T000000Z
+RECURRENCE-ID;TZID=Europe/Berlin:20261229T100000
+DTSTART;TZID=Europe/Berlin:20261229T140000
+DTEND;TZID=Europe/Berlin:20261229T150000
+SUMMARY:Series, later
+ORGANIZER:mailto:alice@example.org
+ATTENDEE:mailto:bob@example.org
+END:VEVENT
+END:VCALENDAR`, 1))
+	merged := string(Encode(MergeCopy(mine, CopyFor(restored, "bob@example.org"), "bob@example.org")))
+	if strings.Contains(merged, "20261222T100000") {
+		t.Errorf("an occurrence the organiser restored stays excluded:\n%s", merged)
+	}
+	if strings.Contains(merged, "EXDATE;TZID=Europe/Berlin;X-OWNPANEL-DECLINED=TRUE:20261229T100000") || !strings.Contains(merged, "Series, later") {
+		t.Errorf("override and EXDATE for the same occurrence:\n%s", merged)
+	}
+	// Without the override, bob's own EXDATE stays.
+	plain := string(Encode(MergeCopy(mine, CopyFor(parse(t, series), "bob@example.org"), "bob@example.org")))
+	mustHave(t, plain, "X-OWNPANEL-DECLINED=TRUE:20261229T100000")
+}
+
+func TestReplyJobBodyBounded(t *testing.T) {
+	alice := &config.Mailbox{StorageID: mailtest.ID('a'), Address: "alice@example.org"}
+	own := func(a string) bool { return a == "bob@example.org" }
+	old := parse(t, event(attBob))
+	big := parse(t, event(strings.Replace(attBob, "NEEDS-ACTION", "ACCEPTED", 1)+"DESCRIPTION:"+strings.Repeat("x", 100000)+"\n"))
+	reply, _ := PlanAttendee(old, big, own, now)
+	j := ReplyJob(*reply, alice, "alice@example.org", mailtest.ID('b'), mailtest.ID('c'), "carol@example.de")
+	body := string(j.Body)
+	if len(body) > 1000 || strings.Contains(body, "xxxx") || strings.Contains(body, "SUMMARY") || strings.Contains(body, "DTSTART") {
+		t.Fatalf("reply body (%d bytes):\n%s", len(body), body)
+	}
+	mustHave(t, body, "UID:ev1@example.org", "PARTSTAT=ACCEPTED", "SENT-BY=\"mailto:carol@example.de\"", "ORGANIZER:mailto:alice@example.org", "DTSTAMP:")
+	// A newer answer for the master and an older one for an occurrence are
+	// joined; the newer master answer wins.
+	occ := parse(t, "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:x\nMETHOD:REPLY\nBEGIN:VEVENT\nUID:ev1@example.org\nRECURRENCE-ID:20261208T100000Z\nDTSTAMP:20261101T000000Z\nATTENDEE;PARTSTAT=DECLINED:mailto:bob@example.org\nEND:VEVENT\nBEGIN:VEVENT\nUID:ev1@example.org\nDTSTAMP:20261101T000000Z\nATTENDEE;PARTSTAT=TENTATIVE:mailto:bob@example.org\nEND:VEVENT\nEND:VCALENDAR\n")
+	merged := string(j.Coalesce(Encode(occ)))
+	if strings.Count(merged, "BEGIN:VEVENT") != 2 || strings.Contains(merged, "TENTATIVE") || !strings.Contains(merged, "PARTSTAT=DECLINED") {
+		t.Fatalf("merged:\n%s", merged)
 	}
 }

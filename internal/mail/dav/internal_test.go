@@ -460,13 +460,132 @@ func TestInternalLimits(t *testing.T) {
 	}
 	e.runJobs()
 	expect(t, e.bob("GET", bobCal+"lim-a.ics", nil, ""), http.StatusOK)
-	if err := e.srv.Store().SetBlocked(ctx, mailtest.ID('a'), "test"); err != nil {
+}
+
+func TestBlockedOrganiserRefusedAtOnce(t *testing.T) {
+	// Far from any sending limit: only the block refuses.
+	e := schedEnv(t, nil)
+	if err := e.srv.Store().SetBlocked(context.Background(), mailtest.ID('a'), "test"); err != nil {
 		t.Fatal(err)
 	}
-	// Blocked: refused at once.
 	expect(t, e.as("PUT", calPath+"c.ics", putHdr, invite("lim-c", "C", withBob)), http.StatusCreated)
 	if len(e.jobs("lim-c")) != 0 {
 		t.Fatal("a blocked organiser wrote a job")
+	}
+	mustContain(t, unfold(e.as("GET", calPath+"c.ics", nil, "").body), "SCHEDULE-STATUS=5.1:mailto:bob@example.org")
+}
+
+func TestAnswerFlippingCostsConstantStorage(t *testing.T) {
+	e := schedEnv(t, nil)
+	expect(t, e.as("PUT", calPath+"flip.ics", putHdr, invite("flip-1", "Flip", withBob)), http.StatusCreated)
+	e.runJobs()
+	copy := e.bob("GET", bobCal+"flip-1.ics", nil, "").body
+	stats := []string{"ACCEPTED", "DECLINED", "TENTATIVE"}
+	for round := 0; round < 4; round++ {
+		for i := 0; i < 15; i++ {
+			body := strings.Replace(copy, "CN=Bob;PARTSTAT=NEEDS-ACTION", "CN=Bob;PARTSTAT="+stats[(round+i)%3], 1)
+			body = strings.Replace(body, "SUMMARY:Flip", "SUMMARY:Flip\r\nDESCRIPTION:"+strings.Repeat("x", 5000), 1)
+			expect(t, e.bob("PUT", bobCal+"flip-1.ics", putHdr, body), http.StatusNoContent)
+		}
+		e.runJobs()
+	}
+	var replies []storage.SchedJob
+	for _, j := range e.jobs("flip-1") {
+		if j.Kind == storage.SchedReply {
+			replies = append(replies, j)
+			if len(j.Body) > 1000 {
+				t.Errorf("reply job of %d bytes", len(j.Body))
+			}
+		}
+	}
+	if len(replies) > 2 {
+		t.Fatalf("%d reply jobs for one attendee", len(replies))
+	}
+	want := stats[(3+14)%3]
+	if l := line(e.as("GET", calPath+"flip.ics", nil, "").body, ":mailto:bob@example.org"); !strings.Contains(l, "PARTSTAT="+want) {
+		t.Fatalf("last answer %s not applied: %s", want, l)
+	}
+}
+
+func TestTooManyWaitingJobs(t *testing.T) {
+	e := schedEnv(t, nil)
+	var many []storage.SchedJob
+	for i := 0; i < storage.MaxPendingSchedJobs; i++ {
+		many = append(many, storage.SchedJob{Kind: storage.SchedDeliver, OrganiserSID: mailtest.ID('a'), UID: "w", SourceSID: mailtest.ID('a'), Method: "REQUEST"})
+	}
+	if err := e.srv.Store().AddSchedJobs(context.Background(), many...); err != nil {
+		t.Fatal(err)
+	}
+	r := e.as("PUT", calPath+"t.ics", putHdr, invite("many-1", "Many", withBob))
+	expect(t, r, http.StatusTooManyRequests)
+	if r.hdr.Get("Retry-After") == "" {
+		t.Error("no Retry-After")
+	}
+	expect(t, e.as("GET", calPath+"t.ics", nil, ""), http.StatusNotFound)
+}
+
+func TestNewCopyNameTaken(t *testing.T) {
+	e := schedEnv(t, nil)
+	// Bob has an unrelated entry under the name the copy would get.
+	expect(t, e.bob("PUT", bobCal+"name-1.ics", putHdr, event("something-else", "")), http.StatusCreated)
+	expect(t, e.as("PUT", calPath+"n.ics", putHdr, invite("name-1", "Named", withBob)), http.StatusCreated)
+	e.runJobs()
+	if j := e.jobs("name-1"); j[0].Recipients[0].Result != "1.2" {
+		t.Fatalf("job %+v", j[0])
+	}
+	r := e.bob("REPORT", bobCal, nil, `<c:calendar-query xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:d="DAV:"><d:prop><c:calendar-data/></d:prop>`+
+		`<c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:prop-filter name="UID"><c:text-match>name-1</c:text-match></c:prop-filter></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>`)
+	expect(t, r, http.StatusMultiStatus, "SUMMARY:Named", "name-1-")
+	expect(t, e.bob("GET", bobCal+"name-1.ics", nil, ""), http.StatusOK, "UID:something-else")
+}
+
+func TestNewCopyCountedOncePerJob(t *testing.T) {
+	e := schedEnv(t, nil)
+	expect(t, e.as("PUT", calPath+"o.ics", putHdr, invite("once-1", "Once", withBob)), http.StatusCreated)
+	// The first try fails: bob's program stores its own entry of the UID
+	// just then.
+	first := true
+	e.h.jobs.BeforeWrite = func(storage.SchedJob, string) {
+		if first {
+			first = false
+			own := strings.ReplaceAll(invite("once-1", "Bob's", ""), "alice@example.org", bob)
+			expect(t, e.bob("PUT", bobCal+"mine.ics", putHdr, own), http.StatusCreated)
+		}
+	}
+	e.runJobs()
+	e.h.jobs.BeforeWrite = nil
+	j := e.jobs("once-1")
+	if j[0].State != storage.JobPending || !j[0].Recipients[0].Counted {
+		t.Fatalf("job %+v", j[0])
+	}
+	expect(t, e.bob("DELETE", bobCal+"mine.ics", nil, ""), http.StatusNoContent)
+	e.h.jobs.Now = func() time.Time { return time.Now().Add(2 * time.Minute) }
+	e.runJobs()
+	e.h.jobs.Now = nil
+	expect(t, e.bob("GET", bobCal+"once-1.ics", nil, ""), http.StatusOK, "SUMMARY:Once")
+	key := "schedcopy:" + mailtest.ID('a') + ":" + mailtest.ID('b')
+	if n, _ := e.srv.Store().CountMarks(context.Background(), key, time.Now().Add(-time.Hour)); n != 1 {
+		t.Fatalf("new copy counted %d times", n)
+	}
+}
+
+func TestCopyNotMovedIntoCalendarForOtherComponents(t *testing.T) {
+	e := schedEnv(t, nil)
+	expect(t, e.as("PUT", calPath+"k.ics", putHdr, invite("kind-1", "Kind", withBob)), http.StatusCreated)
+	e.runJobs()
+	// Bob keeps it in a calendar for events only.
+	expect(t, e.bob("MKCALENDAR", bobCalHome+"events/", nil, `<c:mkcalendar xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:set><d:prop>`+
+		`<c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set></d:prop></d:set></c:mkcalendar>`), http.StatusCreated)
+	copy := e.bob("GET", bobCal+"kind-1.ics", nil, "").body
+	expect(t, e.bob("PUT", bobCalHome+"events/kind-1.ics", putHdr, copy), http.StatusCreated)
+	expect(t, e.bob("DELETE", bobCal+"kind-1.ics", nil, ""), http.StatusNoContent)
+	// Alice turns the event into a task.
+	task := strings.NewReplacer("BEGIN:VEVENT", "BEGIN:VTODO", "END:VEVENT", "END:VTODO", "DTEND:", "DUE:").Replace(e.as("GET", calPath+"k.ics", nil, "").body)
+	expect(t, e.as("PUT", calPath+"k.ics", putHdr, task), http.StatusNoContent)
+	e.runJobs()
+	expect(t, e.bob("GET", bobCalHome+"events/kind-1.ics", nil, ""), http.StatusOK, "BEGIN:VEVENT")
+	if l := line(e.as("GET", calPath+"k.ics", nil, "").body, ":mailto:bob@example.org"); !strings.Contains(l, "SCHEDULE-STATUS=5.1") {
+		t.Fatalf("status: %s", l)
 	}
 }
 
@@ -531,7 +650,8 @@ func TestTeamCalendarAnswersWithSentBy(t *testing.T) {
 		t.Fatalf("reply job %+v\n%s", j, j[len(j)-1].Body)
 	}
 	e.runJobs()
-	if l := line(e.as("GET", calPath+"o.ics", nil, "").body, ":mailto:"+office); !strings.Contains(l, "PARTSTAT=ACCEPTED") {
+	if l := line(e.as("GET", calPath+"o.ics", nil, "").body, ":mailto:"+office); !strings.Contains(l, "PARTSTAT=ACCEPTED") ||
+		!strings.Contains(l, `SENT-BY="mailto:bob@example.org"`) {
 		t.Fatalf("office's answer: %s", l)
 	}
 }

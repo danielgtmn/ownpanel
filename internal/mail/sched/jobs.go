@@ -3,6 +3,7 @@ package sched
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -290,7 +291,7 @@ func (r *Runner) deliver(ctx context.Context, job *storage.SchedJob) error {
 		case blocked:
 			res = StatusNotDelivered
 		default:
-			res, err = r.deliverTo(ctx, dir, org, *job, body, rc)
+			res, err = r.deliverTo(ctx, dir, org, job, body, rc)
 			if err != nil && !permanent(err) {
 				return err
 			}
@@ -308,7 +309,8 @@ func (r *Runner) deliver(ctx context.Context, job *storage.SchedJob) error {
 }
 
 // deliverTo brings the job's change into recipient rc's copies.
-func (r *Runner) deliverTo(ctx context.Context, dir *directory.Directory, org *config.Mailbox, job storage.SchedJob, body *ical.Calendar, rc *storage.SchedRecipient) (string, error) {
+func (r *Runner) deliverTo(ctx context.Context, dir *directory.Directory, org *config.Mailbox, jp *storage.SchedJob, body *ical.Calendar, rc *storage.SchedRecipient) (string, error) {
+	job := *jp
 	m := Internal(dir, org, rc.Address)
 	if m == nil || m.StorageID != rc.SID {
 		return StatusInvalidUser, nil
@@ -348,7 +350,26 @@ func (r *Runner) deliverTo(ctx context.Context, dir *directory.Directory, org *c
 		if job.Method != MethodRequest || !rc.Create || Cancelled(body) || attendeePartStat(body, rc.Address) == "DECLINED" {
 			return ResultSkipped, nil
 		}
-		return r.create(ctx, job, org, m, in)
+		return r.create(ctx, jp, rc, org, m, in)
+	}
+	if in != nil {
+		// A calendar takes only its component set: an event that became a
+		// task does not go into a calendar for events.
+		colls, err := r.Store.DAVCollections(ctx, m.StorageID, davobj.Calendar)
+		if err != nil {
+			return "", err
+		}
+		comp := davobj.CompEvent
+		if mc := master(in); mc != nil {
+			comp = mc.Name
+		}
+		for _, o := range copies {
+			for _, c := range colls {
+				if c.ID == o.CollectionID && len(c.Components) > 0 && !slices.Contains(c.Components, comp) {
+					return StatusNotDelivered, nil
+				}
+			}
+		}
 	}
 	result := ResultSkipped
 	for _, o := range copies {
@@ -393,15 +414,24 @@ func (r *Runner) deliverTo(ctx context.Context, dir *directory.Directory, org *c
 	return result, nil
 }
 
-// create stores a new copy in the recipient's default calendar.
-func (r *Runner) create(ctx context.Context, job storage.SchedJob, org, m *config.Mailbox, in *ical.Calendar) (string, error) {
+// create stores a new copy in the recipient's default calendar. The new
+// copy counts against MaxNewCopies once per job and recipient, however
+// often the job is tried. A name taken by another object gives way to one
+// with a random suffix.
+func (r *Runner) create(ctx context.Context, job *storage.SchedJob, rc *storage.SchedRecipient, org, m *config.Mailbox, in *ical.Calendar) (string, error) {
 	now := r.now()
-	ok, err := r.Store.ReserveMarks(ctx, KeySchedCopies+org.StorageID+":"+m.StorageID, 1, MaxNewCopies, now.Add(-24*time.Hour), now)
-	if err != nil {
-		return "", err
-	}
-	if !ok {
-		return StatusNotDelivered, nil
+	if !rc.Counted {
+		ok, err := r.Store.ReserveMarks(ctx, KeySchedCopies+org.StorageID+":"+m.StorageID, 1, MaxNewCopies, now.Add(-24*time.Hour), now)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return StatusNotDelivered, nil
+		}
+		rc.Counted = true
+		if err := r.progress(ctx, job); err != nil {
+			return "", err
+		}
 	}
 	comp := davobj.CompEvent
 	if mc := master(in); mc != nil {
@@ -416,34 +446,50 @@ func (r *Runner) create(ctx context.Context, job storage.SchedJob, org, m *confi
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", errPermanent, err)
 	}
-	name := copyName(job.UID)
-	if _, err := r.Store.DAVObject(ctx, coll, name); err == nil {
-		name = copyName(job.UID + "-" + org.StorageID)
-	}
 	if r.BeforeWrite != nil {
-		r.BeforeWrite(job, m.StorageID)
+		r.BeforeWrite(*job, m.StorageID)
 	}
-	_, _, err = r.Store.PutDAVObject(ctx, coll, name, out, info, storage.PutCondition{IfNoneMatch: []string{"*"}})
-	if errors.Is(err, storage.ErrPrecondition) {
-		// Created meanwhile: the next try finds it.
-		return "", err
+	name := copyName(job.UID, "")
+	for try := 0; try < 5; try++ {
+		_, _, err = r.Store.PutDAVObject(ctx, coll, name, out, info, storage.PutCondition{IfNoneMatch: []string{"*"}})
+		var uc *storage.UIDConflictError
+		switch {
+		case err == nil:
+			return StatusDelivered, nil
+		case errors.Is(err, storage.ErrPrecondition):
+			// The name belongs to another object.
+			name = copyName(job.UID, randomSuffix())
+		case errors.As(err, &uc):
+			// The recipient's program stored the UID meanwhile: the next
+			// try looks at it.
+			return "", errors.New("the event was stored meanwhile")
+		default:
+			return "", err
+		}
 	}
-	if err != nil {
-		return "", err
-	}
-	return StatusDelivered, nil
+	return "", fmt.Errorf("%w: no free name", errPermanent)
+}
+
+func randomSuffix() string {
+	b := make([]byte, 6)
+	rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 var simpleName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,100}$`)
 
 // copyName is the object name of a new copy: the UID when it is a simple
-// name, else a hash of it.
-func copyName(uid string) string {
-	if simpleName.MatchString(uid) {
-		return uid + ".ics"
+// name, else a hash of it, with suffix (if any) after a dash.
+func copyName(uid, suffix string) string {
+	base := uid
+	if !simpleName.MatchString(uid) {
+		sum := sha256.Sum256([]byte(uid))
+		base = hex.EncodeToString(sum[:16])
 	}
-	sum := sha256.Sum256([]byte(uid))
-	return hex.EncodeToString(sum[:16]) + ".ics"
+	if suffix != "" {
+		base += "-" + suffix
+	}
+	return base + ".ics"
 }
 
 // defaultCalendar is where a new copy of a component goes in mailbox sid:
@@ -545,6 +591,7 @@ func (r *Runner) applyReply(ctx context.Context, job storage.SchedJob) (string, 
 			if !ApplyReply(stored, reply, from, now) {
 				return false, false, nil
 			}
+			setSentBy(stored, reply, from)
 			return true, true, RefreshJob(dir, org, stored, from)
 		})
 		if errors.Is(err, storage.ErrOverQuota) {

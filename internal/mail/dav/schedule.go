@@ -360,6 +360,9 @@ func (h *Handler) attendeePut(rq *request, res *resource, s *scheduling, old, ca
 		if sched.ReconcileAttendee(old, cal, own) {
 			*changed = true
 		}
+		if sched.MarkAttendeeExdates(old, cal) {
+			*changed = true
+		}
 	}
 	reply, me := sched.PlanAttendee(old, cal, own, h.opts.Now())
 	if sched.DropForceReply(cal) {

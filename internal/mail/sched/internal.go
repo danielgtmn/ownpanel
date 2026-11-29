@@ -218,20 +218,105 @@ func organiserDataChanged(old, cur *ical.Calendar) bool {
 // PlanAttendee) to the organiser mailbox org: it applies to org's copy
 // when it runs. source is the attendee's mailbox, actor the signed-in one;
 // sentBy (a holder answering for a shared mailbox) goes into the reply's
-// SENT-BY.
+// SENT-BY. The job carries only what identifies the answer (replyBody),
+// and a waiting reply of the same mailbox to the same event takes it in
+// (MergeReplies) instead of a new job being added.
 func ReplyJob(reply Outgoing, org *config.Mailbox, orgAddr, source, actor, sentBy string) storage.SchedJob {
-	cal := reply.Cal
-	if sentBy != "" {
-		cal = clone(cal)
-		for _, c := range events(cal) {
-			list := c.Props[ical.PropAttendee]
-			for i := range list {
-				list[i].Params.Set("SENT-BY", "mailto:"+sentBy)
+	body := Encode(replyBody(reply.Cal, sentBy))
+	return storage.SchedJob{Kind: storage.SchedReply, OrganiserSID: org.StorageID, UID: UID(reply.Cal), ActorSID: actor, SourceSID: source,
+		Method: MethodReply, Body: body, Recipients: []storage.SchedRecipient{{Address: orgAddr, SID: org.StorageID, Result: storage.ResultPending}},
+		Coalesce: func(prev []byte) []byte { return MergeReplies(prev, body) }}
+}
+
+// replyBody is a REPLY reduced to what identifies each answer: UID,
+// RECURRENCE-ID, SEQUENCE, DTSTAMP, the ORGANIZER's address and the
+// replying ATTENDEE with PARTSTAT (and SENT-BY), with the time zones the
+// RECURRENCE-IDs name. Nothing an attendee's program writes into the copy
+// besides that can grow it.
+func replyBody(src *ical.Calendar, sentBy string) *ical.Calendar {
+	cal := ical.NewCalendar()
+	cal.Props.SetText(ical.PropVersion, "2.0")
+	cal.Props.SetText(ical.PropProductID, davobj.ProdID)
+	cal.Props.SetText(ical.PropMethod, MethodReply)
+	tzids := map[string]bool{}
+	var comps []*ical.Component
+	for _, c := range events(src) {
+		n := ical.NewComponent(c.Name)
+		for _, name := range []string{ical.PropUID, ical.PropSequence, ical.PropDateTimeStamp} {
+			if p := c.Props.Get(name); p != nil {
+				n.Props.Set(&ical.Prop{Name: name, Params: ical.Params{}, Value: p.Value})
+			}
+		}
+		if p := c.Props.Get(ical.PropRecurrenceID); p != nil {
+			rid := &ical.Prop{Name: ical.PropRecurrenceID, Params: ical.Params{}, Value: p.Value}
+			for _, param := range []string{ical.ParamTimezoneID, ical.ParamValue} {
+				if v := p.Params.Get(param); v != "" {
+					rid.Params.Set(param, v)
+				}
+			}
+			if tz := p.Params.Get(ical.ParamTimezoneID); tz != "" {
+				tzids[tz] = true
+			}
+			n.Props.Set(rid)
+		}
+		if p := c.Props.Get(ical.PropOrganizer); p != nil {
+			n.Props.Set(&ical.Prop{Name: ical.PropOrganizer, Params: ical.Params{}, Value: p.Value})
+		}
+		if list := c.Props.Values(ical.PropAttendee); len(list) == 1 {
+			at := &ical.Prop{Name: ical.PropAttendee, Params: ical.Params{}, Value: list[0].Value}
+			at.Params.Set(ParamPartStat, partStat(&list[0]))
+			if sentBy != "" {
+				at.Params.Set(paramSentBy, "mailto:"+sentBy)
+			}
+			n.Props.Set(at)
+		}
+		comps = append(comps, n)
+	}
+	for _, c := range src.Children {
+		if c.Name == ical.CompTimezone && tzids[propText(c, ical.PropTimezoneID)] {
+			cal.Children = append(cal.Children, cloneComp(c))
+		}
+	}
+	cal.Children = append(cal.Children, comps...)
+	return cal
+}
+
+const paramSentBy = "SENT-BY"
+
+// MergeReplies joins a waiting reply (prev) and a newer one (next) of the
+// same attendee to the same event: next's answers, and prev's for the
+// occurrences next does not answer.
+func MergeReplies(prev, next []byte) []byte {
+	p, err1 := davobj.DecodeCalendar(prev)
+	n, err2 := davobj.DecodeCalendar(next)
+	if err1 != nil || err2 != nil {
+		return next
+	}
+	have := map[string]bool{}
+	tz := map[string]bool{}
+	for _, c := range n.Children {
+		switch c.Name {
+		case ical.CompTimezone:
+			tz[propText(c, ical.PropTimezoneID)] = true
+		case davobj.CompEvent, davobj.CompToDo:
+			have[davobj.RecurrenceKey(n, c)] = true
+		}
+	}
+	for _, c := range p.Children {
+		switch c.Name {
+		case ical.CompTimezone:
+			if !tz[propText(c, ical.PropTimezoneID)] {
+				tz[propText(c, ical.PropTimezoneID)] = true
+				n.Children = append([]*ical.Component{cloneComp(c)}, n.Children...)
+			}
+		case davobj.CompEvent, davobj.CompToDo:
+			if k := davobj.RecurrenceKey(p, c); !have[k] {
+				have[k] = true
+				n.Children = append(n.Children, cloneComp(c))
 			}
 		}
 	}
-	return storage.SchedJob{Kind: storage.SchedReply, OrganiserSID: org.StorageID, UID: UID(cal), ActorSID: actor, SourceSID: source,
-		Method: MethodReply, Body: Encode(cal), Recipients: []storage.SchedRecipient{{Address: orgAddr, SID: org.StorageID, Result: storage.ResultPending}}}
+	return Encode(n)
 }
 
 // RefreshJob is the refresh of the copies of an event of organiser org
@@ -378,6 +463,12 @@ func MergeCopy(stored, in *ical.Calendar, addr string) *ical.Calendar {
 	}
 	seen := map[string]bool{}
 	sameTiming := timingKey(master(stored)) == timingKey(master(in))
+	overrides := map[string]bool{}
+	for _, c := range events(in) {
+		if p := c.Props.Get(ical.PropRecurrenceID); p != nil {
+			overrides[strings.ToUpper(p.Params.Get(ical.ParamTimezoneID))+";"+strings.TrimSpace(p.Value)] = true
+		}
+	}
 	for _, c := range events(out) {
 		k := davobj.RecurrenceKey(out, c)
 		seen[k] = true
@@ -408,12 +499,17 @@ func MergeCopy(stored, in *ical.Calendar, addr string) *ical.Calendar {
 			}
 		}
 		if k == "" && sameTiming {
+			// Only the EXDATEs the attendee added (marked on their PUT):
+			// an occurrence the organiser restored shows again, and one
+			// the organiser invites the attendee to again (an override
+			// listing them) is not also excluded.
 			have := exdateValues(c)
 			var add []ical.Prop
 			for key, ex := range exdateValues(sc) {
-				if _, ok := have[key]; !ok {
-					add = append(add, cloneProps([]ical.Prop{ex})...)
+				if _, ok := have[key]; ok || ex.Params.Get(paramDeclined) == "" || overrides[key] {
+					continue
 				}
+				add = append(add, cloneProps([]ical.Prop{ex})...)
 			}
 			slices.SortFunc(add, func(a, b ical.Prop) int { return strings.Compare(a.Value, b.Value) })
 			c.Props[ical.PropExceptionDates] = append(c.Props[ical.PropExceptionDates], add...)
@@ -562,4 +658,84 @@ func SetOrganizerStatus(cal *ical.Calendar, status string) bool {
 		}
 	}
 	return changed
+}
+
+// setSentBy writes the SENT-BY of an internal reply (a holder answering
+// for a shared mailbox; the server wrote it into the job) onto the
+// answering ATTENDEE of the organiser's copy, so the organiser sees who
+// answered; an answer without one removes it.
+func setSentBy(stored, reply *ical.Calendar, from string) {
+	byKey := map[string]*ical.Component{}
+	for _, c := range events(stored) {
+		byKey[davobj.RecurrenceKey(stored, c)] = c
+	}
+	for _, rc := range events(reply) {
+		target := byKey[davobj.RecurrenceKey(reply, rc)]
+		ra := attendeeIn(rc, from)
+		if target == nil || ra == nil {
+			continue
+		}
+		at := attendeeIn(target, from)
+		if at == nil {
+			continue
+		}
+		if v := ra.Params.Get(paramSentBy); v != "" {
+			at.Params.Set(paramSentBy, v)
+		} else {
+			at.Params.Del(paramSentBy)
+		}
+	}
+}
+
+// paramDeclined marks an EXDATE of an attendee's copy that the attendee
+// added (an occurrence they declined), as opposed to the organiser's.
+const paramDeclined = "X-OWNPANEL-DECLINED"
+
+// MarkAttendeeExdates marks, in an attendee's copy a program stores (cur),
+// the EXDATEs of the master the attendee added: those the stored copy
+// (stored) has not, and those it had marked. Every other EXDATE is the
+// organiser's and loses a mark a program set. It tells whether cur
+// changed.
+func MarkAttendeeExdates(stored, cur *ical.Calendar) bool {
+	sm, cm := master(stored), master(cur)
+	if sm == nil || cm == nil || sm.Props.Get(ical.PropRecurrenceID) != nil || cm.Props.Get(ical.PropRecurrenceID) != nil {
+		return false
+	}
+	before := exdateValues(sm)
+	now := exdateValues(cm)
+	keys := make([]string, 0, len(now))
+	for k := range now {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	var out []ical.Prop
+	for _, k := range keys {
+		ex := now[k]
+		p := ical.Prop{Name: ical.PropExceptionDates, Params: ical.Params{}, Value: ex.Value}
+		for _, param := range []string{ical.ParamTimezoneID, ical.ParamValue} {
+			if v := ex.Params.Get(param); v != "" {
+				p.Params.Set(param, v)
+			}
+		}
+		if old, had := before[k]; !had || old.Params.Get(paramDeclined) != "" {
+			p.Params.Set(paramDeclined, "TRUE")
+		}
+		out = append(out, p)
+	}
+	key := func(list []ical.Prop) string {
+		var b strings.Builder
+		for _, p := range list {
+			b.WriteString(paramsKey(p.Params) + ":" + p.Value + "\n")
+		}
+		return b.String()
+	}
+	if key(out) == key(cm.Props.Values(ical.PropExceptionDates)) {
+		return false
+	}
+	if len(out) == 0 {
+		delete(cm.Props, ical.PropExceptionDates)
+	} else {
+		cm.Props[ical.PropExceptionDates] = out
+	}
+	return true
 }

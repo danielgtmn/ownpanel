@@ -150,3 +150,79 @@ func TestSchedRefreshCoalesced(t *testing.T) {
 		t.Fatalf("after pruning %d", len(list))
 	}
 }
+
+func TestSchedClaimNotBlockedByWaitingJobs(t *testing.T) {
+	ctx := context.Background()
+	s := open(t, t.TempDir(), 0)
+	now := time.Now()
+	// One event with a running job and 300 waiting behind it, then another
+	// event's job: still claimed.
+	var jobs []SchedJob
+	for i := 0; i < 301; i++ {
+		jobs = append(jobs, job(SchedDeliver, "busy"))
+	}
+	if err := s.AddSchedJobs(ctx, jobs...); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddSchedJobs(ctx, job(SchedDeliver, "other")); err != nil {
+		t.Fatal(err)
+	}
+	if j, ok, _ := s.ClaimSchedJob(ctx, now); !ok || j.UID != "busy" {
+		t.Fatalf("first %+v", j)
+	}
+	j, ok, err := s.ClaimSchedJob(ctx, now)
+	if err != nil || !ok || j.UID != "other" {
+		t.Fatalf("head-of-line blocked: %+v %v %v", j, ok, err)
+	}
+}
+
+func TestSchedReplyCoalescedAndCapped(t *testing.T) {
+	ctx := context.Background()
+	s := open(t, t.TempDir(), 0)
+	now := time.Now()
+	reply := func(body string) SchedJob {
+		j := job(SchedReply, "r")
+		j.SourceSID, j.Body = idB, []byte(body)
+		j.Coalesce = func(prev []byte) []byte { return append(append([]byte{}, prev...), body...) }
+		return j
+	}
+	// An attendee changing their answer over and over: one job waiting.
+	for _, b := range []string{"a", "b", "c"} {
+		if err := s.AddSchedJobs(ctx, reply(b)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, _ := s.SchedJobs(ctx, idA, "r")
+	if len(list) != 1 || string(list[0].Body) != "abc" {
+		t.Fatalf("%d jobs, body %q", len(list), list[0].Body)
+	}
+	// Running jobs are not changed; finished ones go when the next answer
+	// comes.
+	for round := 0; round < 5; round++ {
+		j, ok, _ := s.ClaimSchedJob(ctx, now)
+		if !ok {
+			t.Fatal("not claimed")
+		}
+		if err := s.AddSchedJobs(ctx, reply("x")); err != nil {
+			t.Fatal(err)
+		}
+		j.State = JobDone
+		s.SaveSchedJob(ctx, j, now)
+	}
+	if list, _ = s.SchedJobs(ctx, idA, "r"); len(list) > 2 {
+		t.Fatalf("answers kept %d jobs", len(list))
+	}
+	// Other jobs of one mailbox are capped.
+	var many []SchedJob
+	for i := 0; i < MaxPendingSchedJobs; i++ {
+		j := job(SchedDeliver, "cap")
+		j.SourceSID = idB
+		many = append(many, j)
+	}
+	if err := s.AddSchedJobs(ctx, many...); !errors.Is(err, ErrTooManySchedJobs) {
+		t.Fatalf("cap: %v", err)
+	}
+	if err := s.AddSchedJobs(ctx, job(SchedDeliver, "fine")); err != nil {
+		t.Fatalf("another mailbox refused: %v", err)
+	}
+}
