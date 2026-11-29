@@ -479,7 +479,10 @@ func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, se
 	if err != nil {
 		endSwitch()
 		s.letGo(ctx, r, site, newInst)
-		msg := apps.MaskSecrets(errorMessage(err), append(env.secretValues(), have.secretValues()...))
+		// The reason speaks of a new version (startHealthy); here it is
+		// the live one with new settings.
+		msg := strings.Replace(errorMessage(err), "the new version", "the app with the new settings", 1)
+		msg = apps.MaskSecrets(msg, append(env.secretValues(), have.secretValues()...))
 		s.record(ctx, a, "site.app-settings-failed", site, detail)
 		return &Error{Kind: Conflict, Code: CodeAppUnhealthy, Msg: msg + "; the app keeps running with its previous settings, which were kept"}
 	}

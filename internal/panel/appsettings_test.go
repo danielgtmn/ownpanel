@@ -402,7 +402,7 @@ func TestAppSettingsFailedStart(t *testing.T) {
 			{Name: "API_KEY", Value: ptr(acmeSecret + "-new"), Secret: true},
 		})
 		var pe *Error
-		if KindOf(err) != Conflict || !errors.As(err, &pe) || pe.Code != CodeAppUnhealthy || !strings.Contains(err.Error(), "previous settings") {
+		if KindOf(err) != Conflict || !errors.As(err, &pe) || pe.Code != CodeAppUnhealthy || !strings.Contains(err.Error(), "previous settings") || !strings.Contains(err.Error(), "the app with the new settings") {
 			t.Fatalf("%s: %v", behave, err)
 		}
 		if strings.Contains(err.Error(), acmeSecret) {
