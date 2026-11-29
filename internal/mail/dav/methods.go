@@ -1,6 +1,7 @@
 package dav
 
 import (
+	"bytes"
 	"encoding/xml"
 	"errors"
 	"io"
@@ -10,6 +11,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/emersion/go-ical"
 
 	"github.com/danielgtmn/ownpanel/internal/mail/davobj"
 	"github.com/danielgtmn/ownpanel/internal/mail/storage"
@@ -55,7 +58,12 @@ func etagList(v string) []string {
 }
 
 func conditions(r *http.Request) storage.PutCondition {
-	return storage.PutCondition{IfMatch: etagList(r.Header.Get("If-Match")), IfNoneMatch: etagList(r.Header.Get("If-None-Match"))}
+	c := storage.PutCondition{IfMatch: etagList(r.Header.Get("If-Match")), IfNoneMatch: etagList(r.Header.Get("If-None-Match"))}
+	if v, ok := r.Header["If-Schedule-Tag-Match"]; ok && len(v) > 0 {
+		// RFC 6638 section 3.3: one quoted Schedule-Tag.
+		c.IfScheduleTag = append([]string{}, etagList(v[0])...)
+	}
+	return c
 }
 
 // ---- GET, HEAD ----
@@ -85,6 +93,9 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request, rq *request, res *
 		hd.Set("ETag", `"`+etag+`"`)
 		hd.Set("Last-Modified", mod.UTC().Format(httpDate))
 		hd.Set("Content-Type", contentType(res.kind, comp))
+		if res.obj != nil && res.obj.ScheduleTag() != "" {
+			hd.Set("Schedule-Tag", `"`+res.obj.ScheduleTag()+`"`)
+		}
 		for _, v := range etagList(r.Header.Get("If-None-Match")) {
 			if v == "*" || v == etag {
 				w.WriteHeader(http.StatusNotModified)
@@ -96,7 +107,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request, rq *request, res *
 		if r.Method != http.MethodHead {
 			w.Write(data)
 		}
-	case res.typ == resCollection:
+	case res.typ == resCollection && res.box == "":
 		// The whole calendar or address book as one file.
 		hd := w.Header()
 		hd.Set("Content-Type", exportType(res.kind))
@@ -184,9 +195,10 @@ func (h *Handler) put(w http.ResponseWriter, r *http.Request, rq *request, res *
 		return
 	}
 	var info davobj.Info
+	var cal *ical.Calendar
 	var err error
 	if res.kind == davobj.Calendar {
-		info, _, err = davobj.ParseCalendar(data, res.coll.Components)
+		info, cal, err = davobj.ParseCalendar(data, res.coll.Components)
 	} else {
 		info, _, err = davobj.ParseCard(data)
 	}
@@ -199,11 +211,46 @@ func (h *Handler) put(w http.ResponseWriter, r *http.Request, rq *request, res *
 		h.fail(w, err)
 		return
 	}
-	obj, created, err := rq.st.PutDAVObject(rq.ctx, *res.coll, res.name, data, info, conditions(r))
+	cond := conditions(r)
+	stored := data
+	var sc *scheduling
+	if cal != nil {
+		// If-Schedule-Tag-Match is checked before anything is decided,
+		// and again when storing.
+		if cond.IfScheduleTag != nil && (!res.exists || !containsString(cond.IfScheduleTag, res.obj.ScheduleTag()) || res.obj.ScheduleTag() == "") {
+			http.Error(w, "The event was changed meanwhile.", http.StatusPreconditionFailed)
+			return
+		}
+		sc, err = h.schedulePut(rq, res, cal)
+		if errors.Is(err, errTooManyAttendees) {
+			writeError(w, http.StatusForbidden, cn("max-attendees-per-instance"), "")
+			return
+		}
+		if err != nil {
+			h.fail(w, err)
+			return
+		}
+		if sc != nil && sc.data != nil {
+			stored = sc.data
+			if info, _, err = davobj.ParseCalendar(stored, res.coll.Components); err != nil {
+				h.fail(w, err)
+				return
+			}
+		}
+	}
+	obj, created, err := rq.st.PutDAVObject(rq.ctx, *res.coll, res.name, stored, info, cond)
 	if !h.storeError(w, res, err) {
 		return
 	}
-	w.Header().Set("ETag", `"`+obj.ETag()+`"`)
+	obj, stored = h.afterPut(rq, res, sc, obj, stored)
+	if tag := obj.ScheduleTag(); tag != "" {
+		w.Header().Set("Schedule-Tag", `"`+tag+`"`)
+	}
+	// When the server changed the object, the client must fetch it again
+	// (RFC 4791 section 5.3.4): no ETag then.
+	if bytes.Equal(stored, data) {
+		w.Header().Set("ETag", `"`+obj.ETag()+`"`)
+	}
 	if created {
 		w.WriteHeader(http.StatusCreated)
 	} else {
@@ -244,8 +291,17 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request, rq *request, re
 	}
 	switch {
 	case res.typ == resObject && res.dir == nil && res.privs.Has(PrivUnbind|PrivWriteContent):
+		var old *ical.Calendar
+		if res.kind == davobj.Calendar {
+			if data, err := rq.st.ReadDAVObject(*res.obj); err == nil {
+				old, _ = davobj.DecodeCalendar(data)
+			}
+		}
 		if !h.storeError(w, res, rq.st.DeleteDAVObject(rq.ctx, *res.coll, res.name, conditions(r))) {
 			return
+		}
+		if old != nil {
+			h.afterDelete(rq, res, old)
 		}
 	case res.typ == resCollection && res.view != nil && res.view.Share != nil:
 		// The receiver removes the share from its list, read-only or not;
