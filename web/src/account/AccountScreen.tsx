@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { useQueryClient } from '../shared/query/index.ts'
 import { ErrorState, LoadingState } from '../shared/ui/index.ts'
 import { AccountPage } from './AccountPage.tsx'
+import { connectRequestId } from './aiPrograms.ts'
 import { accountErrorMessage, isSessionEnded, loadMe, onSessionEnded, SESSION_ENDED, type Me } from './api.ts'
+import { ConnectScreen } from './ConnectScreen.tsx'
 import { SignInForm } from './SignInForm.tsx'
 import './account.css'
 
@@ -17,6 +19,8 @@ type State =
 // only to the mail server's own API, never to the panel's.
 export function AccountScreen({ host }: { host: string }) {
   const [state, setState] = useState<State>({ status: 'loading' })
+  // A program asking to be connected (?connect=… in the address): its page comes instead of the account's.
+  const [connect, setConnect] = useState(() => connectRequestId(window.location.search))
   const queryClient = useQueryClient()
 
   // Signing out or an ended session forgets the loaded data, so the next mailbox signing in on this
@@ -66,8 +70,31 @@ export function AccountScreen({ host }: { host: string }) {
   }, [signedIn])
 
   useEffect(() => {
-    document.title = state.status === 'signedIn' ? `${state.me.address} · ${host}` : `Sign in to your mailbox · ${host}`
-  }, [state, host])
+    document.title = connect
+      ? `Connect a program · ${host}`
+      : state.status === 'signedIn'
+        ? `${state.me.address} · ${host}`
+        : `Sign in to your mailbox · ${host}`
+  }, [state, host, connect])
+
+  function leaveConnect() {
+    window.history.replaceState(null, '', window.location.pathname + window.location.hash)
+    setConnect(null)
+  }
+
+  if (connect && (state.status === 'signedOut' || state.status === 'signedIn')) {
+    return (
+      <ConnectScreen
+        host={host}
+        requestId={connect}
+        me={state.status === 'signedIn' ? state.me : null}
+        notice={state.status === 'signedOut' ? state.notice : null}
+        onSignedIn={(me) => setState({ status: 'signedIn', me })}
+        onSignedOut={() => setState({ status: 'signedOut', notice: 'You signed out.' })}
+        onLeave={leaveConnect}
+      />
+    )
+  }
 
   switch (state.status) {
     case 'loading':

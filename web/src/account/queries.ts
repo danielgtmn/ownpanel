@@ -11,3 +11,9 @@ export const sharePeopleKey = ['account', 'share-people'] as const
 
 // The filters of the own mailbox (mailbox undefined) or of one the person manages.
 export const filtersKey = (mailbox?: string) => ['account', 'filters', mailbox ?? ''] as const
+
+// The AI programs connected to the mailbox.
+export const connectedProgramsKey = ['account', 'connected-programs'] as const
+
+// A program asking to be connected (the request id from the page's address).
+export const connectRequestKey = (id: string) => ['account', 'connect', id] as const

@@ -378,3 +378,46 @@ export const setForwarding = (forwarding: ForwardingInput, replace: boolean, mai
 
 export const setFilterRules = (filters: FilterRule[], replace: boolean, mailbox?: string) =>
   saveFilters(forMailbox('/filters', mailbox), replace ? { filters, replace } : { filters })
+
+// ---- connecting AI programs (internal/mail/account, G7b) ----
+
+// What a program may do with the mailbox. "read" is always granted; "send-outside" includes "send-inside".
+export type ProgramRight = 'read' | 'organise' | 'send-inside' | 'send-outside'
+
+export type ProgramInfo = {
+  name: string
+  // The program named itself; nobody checked the name.
+  self_reported: boolean
+  // Where the program's description comes from.
+  host: string
+  // Where the browser goes back to after the answer.
+  redirect_host: string
+}
+
+export type ConnectRequest = { program: ProgramInfo; expires_at: string }
+
+export type ConnectedProgram = {
+  id: string
+  name: string
+  self_reported: boolean
+  host: string
+  rights: string[]
+  created_at: string
+  last_used_at: string | null
+}
+
+// Anyone with the link may look at the request; answering needs a signed-in mailbox.
+export const loadConnectRequest = (id: string) =>
+  request<ConnectRequest>(`/connect/${encodeURIComponent(id)}`, { quiet401: true })
+
+// The answer carries the browser back to the program, also when the person said no.
+export const answerConnectRequest = (id: string, accept: boolean, rights: ProgramRight[]) =>
+  request<{ redirect_to: string }>(`/connect/${encodeURIComponent(id)}`, { method: 'POST', body: { accept, rights } })
+
+export const loadConnectedPrograms = () =>
+  request<{ programs: ConnectedProgram[] | null }>('/connected-programs').then((data) =>
+    (data.programs ?? []).map((program) => ({ ...program, rights: program.rights ?? [] })),
+  )
+
+export const removeConnectedProgram = (id: string) =>
+  request<void>(`/connected-programs/${encodeURIComponent(id)}`, { method: 'DELETE' })

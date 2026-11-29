@@ -1,7 +1,7 @@
 import { Button } from '@ui-sdk/react/button'
 import { Field, FieldError, FieldLabel } from '@ui-sdk/react/field'
 import { Input } from '@ui-sdk/react/input'
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { useMutation } from '../shared/query/index.ts'
 import { PasswordField } from '../shared/ui/index.ts'
 import { accountErrorMessage, signIn, type Me } from './api.ts'
@@ -11,10 +11,15 @@ export function SignInForm({
   host,
   notice,
   onSignedIn,
+  title = 'Sign in to your mailbox',
+  lead,
 }: {
   host: string
   notice: string | null
   onSignedIn: (me: Me) => void
+  // Another heading and introduction, e.g. when a program asks to be connected.
+  title?: string
+  lead?: ReactNode
 }) {
   const [address, setAddress] = useState('')
   const [password, setPassword] = useState('')
@@ -48,11 +53,13 @@ export function SignInForm({
       <form className="gate-card" onSubmit={submit} noValidate>
         <div className="gate-head">
           <span className="brand">{host}</span>
-          <h1>Sign in to your mailbox</h1>
-          <p className="muted">
-            Change your password, create passwords for your phone and mail programs, and see how much room your mail
-            takes.
-          </p>
+          <h1>{title}</h1>
+          {lead ?? (
+            <p className="muted">
+              Change your password, create passwords for your phone and mail programs, and see how much room your mail
+              takes.
+            </p>
+          )}
           {notice ? (
             <p className="notice" role="status">
               {notice}
