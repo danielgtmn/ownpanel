@@ -48,6 +48,17 @@ function signedOut(notice: string | null): SessionState {
   return { status: 'signedOut', notice, passwordReset }
 }
 
+// Whether a password can be reset by e-mail may have changed while signed in (an administrator set up sending mail),
+// so the sign-in screen asks again instead of keeping what was true at sign-in.
+async function refreshPasswordReset(): Promise<void> {
+  try {
+    await readSession()
+  } catch {
+    return
+  }
+  if (state.status === 'signedOut' && state.passwordReset !== passwordReset) update({ ...state, passwordReset })
+}
+
 export async function loadSession(notice: string | null = null): Promise<void> {
   try {
     const info = await readSession()
@@ -106,11 +117,13 @@ export function markSetupComplete() {
 export async function signOutNow(): Promise<void> {
   await request<void>('/logout', { method: 'POST', silentUnauthorized: true, changesNoData: true })
   update(signedOut(null))
+  await refreshPasswordReset()
 }
 
 export async function signOutEverywhereNow(): Promise<void> {
   await request<void>('/account/logout-everywhere', { method: 'POST', silentUnauthorized: true, changesNoData: true })
   update(signedOut(null))
+  await refreshPasswordReset()
 }
 
 // Updates the signed-in person as shown, e.g. after turning two-factor sign-in on or off.
@@ -119,7 +132,9 @@ export function updateOwnUser(changes: Partial<User>) {
 }
 
 export function endSession() {
-  if (state.status === 'signedIn') update(signedOut(SIGNED_OUT_NOTICE))
+  if (state.status !== 'signedIn') return
+  update(signedOut(SIGNED_OUT_NOTICE))
+  void refreshPasswordReset()
 }
 
 export async function changePassword(current: string, next: string): Promise<void> {

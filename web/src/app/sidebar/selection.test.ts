@@ -34,6 +34,12 @@ describe('route to selection', () => {
     expect(tileFor('#/d/Shop.DE')).toBe('shop.de')
   })
 
+  it('opens the family of a subdomain address, and keeps an unknown one as it is', () => {
+    expect(tileFor('#/d/go.shop.de')).toBe('shop.de')
+    expect(tileFor('#/d/mail.example.com')).toBe('example.com')
+    expect(tileFor('#/d/unknown.org')).toBe('unknown.org')
+  })
+
   it('selects the family of a site opened by address', () => {
     expect(tileFor('#/sites/blog')).toBe('example.com')
     expect(tileFor('#/sites/blog/versions')).toBe('example.com')

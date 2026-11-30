@@ -11,7 +11,7 @@ import {
   type FamilyRow,
 } from '../shared/families/index.ts'
 import { useCurrentPageTitle, useMediaQuery, usePageTitle } from '../shared/hooks/index.ts'
-import { hrefFor, useRoute } from '../shared/routing/index.ts'
+import { hrefFor, replaceHash, useRoute } from '../shared/routing/index.ts'
 import { useSession } from '../shared/session/index.ts'
 import { EmptyState, MenuIcon } from '../shared/ui/index.ts'
 import { ChangePasswordDialog } from './ChangePasswordDialog.tsx'
@@ -25,6 +25,7 @@ import {
   ALL,
   currentRow,
   familyFromRoute,
+  familyHref,
   familyRows,
   overviewRows,
   railEntries,
@@ -103,6 +104,11 @@ export function Shell() {
   const tile = selectTile(route, families, rowsOf, overview, lastTile)
   const selected = tile === ALL ? undefined : findFamily(families, tile)
   if (tile !== lastTile) setLastTile(tile)
+  // A subdomain's page is its family's page: the address names the family, so its row is marked and links match.
+  const familyAddress = familyDomain && selected && selected.domain !== familyDomain ? familyHref(selected.domain) : null
+  useEffect(() => {
+    if (familyAddress) replaceHash(familyAddress)
+  }, [familyAddress])
   // Following a link in the drawer closes it.
   const [shownRoute, setShownRoute] = useState(routeKey)
   if (shownRoute !== routeKey) {

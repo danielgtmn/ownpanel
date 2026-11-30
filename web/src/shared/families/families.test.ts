@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { attentionText, buildFamilies, familyStatus, familySummary, initialsOf, type DomainSources } from './families.ts'
+import {
+  attentionText,
+  buildFamilies,
+  familyStatus,
+  familySummary,
+  findFamily,
+  initialsOf,
+  type DomainSources,
+} from './families.ts'
 import { registrableDomain } from './suffix.ts'
 
 const empty: DomainSources = { sites: [], zones: [], redirects: [] }
@@ -95,6 +103,30 @@ describe('buildFamilies', () => {
 
   it('returns no families without data', () => {
     expect(buildFamilies(empty)).toEqual([])
+  })
+})
+
+describe('findFamily', () => {
+  const families = buildFamilies({
+    ...empty,
+    sites: [{ name: 'blog', domains: ['example.com'], live: true }],
+    mailDomains: [{ domain: 'mail.srv24.it', active: true }],
+  })
+
+  it('finds a family by its own domain', () => {
+    expect(findFamily(families, 'Example.COM.')?.domain).toBe('example.com')
+  })
+
+  it('finds the family a subdomain belongs to, like a mail domain', () => {
+    expect(findFamily(families, 'mail.srv24.it')?.domain).toBe('srv24.it')
+    expect(findFamily(families, 'srv24.it')?.mailDomains).toEqual([{ domain: 'mail.srv24.it', active: true }])
+    expect(findFamily(families, 'www.example.com')?.domain).toBe('example.com')
+  })
+
+  it('finds nothing for a domain no family has', () => {
+    expect(findFamily(families, 'other.org')).toBeUndefined()
+    expect(findFamily(families, 'mail.other.org')).toBeUndefined()
+    expect(findFamily(families, '')).toBeUndefined()
   })
 })
 

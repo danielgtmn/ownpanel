@@ -170,6 +170,46 @@ describe('signing in and out', () => {
   })
 })
 
+describe('the password link on the sign-in screen', () => {
+  const noReset = { setup_required: false, user: null, via: null, password_reset: false }
+  const withReset = { ...noReset, password_reset: true }
+
+  it('asks again after signing out, since mail may have been set up while signed in', async () => {
+    mockFetch(json(anna), json(noReset))
+    await signIn('anna', 'correct horse battery')
+    const fetchMock = mockFetch(new Response(null, { status: 204 }), json(withReset))
+    await signOutNow()
+    expect(call(fetchMock, 1)[0]).toBe('/api/session')
+    expect(getSessionState()).toEqual({ status: 'signedOut', notice: null, passwordReset: true })
+  })
+
+  it('asks again after signing out everywhere', async () => {
+    mockFetch(json(anna), json(noReset))
+    await signIn('anna', 'correct horse battery')
+    mockFetch(new Response(null, { status: 204 }), json(withReset))
+    await signOutEverywhereNow()
+    expect(getSessionState()).toEqual({ status: 'signedOut', notice: null, passwordReset: true })
+  })
+
+  it('asks again when the login ended', async () => {
+    mockFetch(json(anna), json(noReset))
+    await signIn('anna', 'correct horse battery')
+    mockFetch(json({ error: 'sign in first' }, 401), json(withReset))
+    await request('/sites').catch(() => undefined)
+    await vi.waitFor(() =>
+      expect(getSessionState()).toEqual({ status: 'signedOut', notice: SIGNED_OUT_NOTICE, passwordReset: true }),
+    )
+  })
+
+  it('keeps what it knew when the server cannot be asked', async () => {
+    mockFetch(json(anna), json(withReset))
+    await signIn('anna', 'correct horse battery')
+    mockFetch(new Response(null, { status: 204 }), new TypeError('Failed to fetch'))
+    await signOutNow()
+    expect(getSessionState()).toEqual({ status: 'signedOut', notice: null, passwordReset: true })
+  })
+})
+
 describe('an ended login', () => {
   it('returns to the sign-in screen with a notice when any call answers 401', async () => {
     mockFetch(json(anna))

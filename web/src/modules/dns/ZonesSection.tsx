@@ -6,7 +6,7 @@ import type { UseQueryResult } from '../../shared/query/index.ts'
 import { connectAccountHref, hrefFor } from '../../shared/routing/index.ts'
 import { EmptyState, ErrorState, LoadingState, Section } from '../../shared/ui/index.ts'
 import type { ZoneList } from './types.ts'
-import { describeZones } from './zones.ts'
+import { describeZones, zonesDescription } from './zones.ts'
 
 type Props = { zones: UseQueryResult<ZoneList>; hasAccounts: boolean; onAdd: () => void }
 
@@ -15,7 +15,7 @@ export function ZonesSection({ zones, hasAccounts, onAdd }: Props) {
   return (
     <Section
       title="Domains"
-      description="The domains you manage here, and those your sites, redirects or e-mail use. Pick one to see and change its DNS records."
+      description={zonesDescription(hasAccounts)}
     >
       {zones.status === 'pending' ? <LoadingState label="Loading your domains…" /> : null}
       {zones.status === 'error' ? (

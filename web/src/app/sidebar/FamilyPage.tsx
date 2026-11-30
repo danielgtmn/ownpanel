@@ -243,7 +243,7 @@ function FamilyContent({ family, sources, states, allHref }: ContentProps) {
 
 export function FamilyPage({ domain, data, allHref }: { domain: string; data: DomainData; allHref: string }) {
   const family = data.status === 'ready' ? findFamily(data.families, domain) : undefined
-  usePageTitle(domain)
+  usePageTitle(family?.domain ?? domain)
   if (data.status === 'loading') return <LoadingState label="Loading your domains…" />
   if (data.status === 'error') {
     return (

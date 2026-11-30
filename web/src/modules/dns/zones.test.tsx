@@ -15,6 +15,7 @@ import {
   nameserverList,
   parseConnectionId,
   problemMessage,
+  zonesDescription,
   validateZoneName,
 } from './zones.ts'
 
@@ -27,6 +28,12 @@ const list: ZoneList = {
 }
 
 describe('zone list', () => {
+  it('promises the domains in use only when an account is connected', () => {
+    expect(zonesDescription(true)).toMatch(/connected accounts .* sites, redirects or e-mail use/)
+    expect(zonesDescription(false)).not.toMatch(/sites|e-mail/)
+    expect(zonesDescription(false)).toMatch(/once you connect the account/)
+  })
+
   it('sorts domains and turns problems into notices', () => {
     const view = describeZones(list)
     expect(view.rows.map((row) => row.name)).toEqual(['alpha.com', 'zeta.org'])
