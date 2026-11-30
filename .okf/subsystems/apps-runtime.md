@@ -5,7 +5,7 @@ description: Sites that run as a server process; each app version runs isolated 
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/apps
 tags: [apps, podman, isolation]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:55:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-01T00:10:00Z }
 stale_after: 2027-01-31
 sources:
   - id: issue-32
@@ -129,6 +129,12 @@ Marked `draft` because the epic is still in progress.[^issue-32]
   the store). `sandbox.PodmanError.Detail` carries all of Podman's
   standard error (the agent passes it on), so a full area is reported as
   one.[^wiki-security] [^wiki-config]
+* An app's versions may keep images up to a share of the images area,
+  half of it by default (`OWNPANEL_APP_IMAGES_SIZE`; a quarter before).
+  The share counts each image once, not the copy a running image gets
+  with the app's ids, so one app can fill the area: accepted so that
+  ready-made images of a few GB fit on mid-size servers, documented as a
+  limitation.[^wiki-security] [^wiki-config]
 * Crashed apps restart with back-off from 1 s to 5 min (crash loop reported).
   If the packet filter disappears, all apps pause until it returns. Desired
   state is kept on the app disk, so apps come back after a reboot without the

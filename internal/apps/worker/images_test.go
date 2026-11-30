@@ -169,10 +169,10 @@ func TestForgetKeepsTheImage(t *testing.T) {
 }
 
 func TestImageShareAndNoReplace(t *testing.T) {
-	e := start(t, t.TempDir(), nil) // images area 1 GB, a quarter per app
+	e := start(t, t.TempDir(), nil) // images area 1 GB, half per app
 	ctx := context.Background()
-	a1, id1 := archiveOf(t, "acme big 1", 150<<20)
-	a2, id2 := archiveOf(t, "acme big 2", 150<<20)
+	a1, id1 := archiveOf(t, "acme big 1", 300<<20)
+	a2, id2 := archiveOf(t, "acme big 2", 300<<20)
 	a3, id3 := archiveOf(t, "acme small", 20<<20)
 	if _, err := e.w.LoadVersionImage(ctx, "acme", "v1", bytes.NewReader(a1)); err != nil {
 		t.Fatal(err)

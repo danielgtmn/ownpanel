@@ -1019,13 +1019,16 @@ func TestImagesArePruned(t *testing.T) {
 }
 
 // The images of one app's versions must fit into its share of the images
-// area (a quarter by default), so no app can fill it for the others.
+// area (half by default), so no app can fill it for the others.
 func TestImageBudgetPerApp(t *testing.T) {
 	e := start(t, t.TempDir(), nil)
 	e.rt.mu.Lock()
 	e.rt.images[otherImage] = true
-	e.rt.sizes = map[string]int64{testImage: 200 << 20, otherImage: 100 << 20} // budget: 1 GB / 4 = 256 MB
+	e.rt.sizes = map[string]int64{testImage: 300 << 20, otherImage: 300 << 20} // budget: 1 GB / 2 = 512 MB
 	e.rt.mu.Unlock()
+	if got := e.w.Status().AppImagesBytes; got != e.w.cfg.ImagesBytes/2 {
+		t.Fatalf("default share %d, want half of %d", got, e.w.cfg.ImagesBytes)
+	}
 	ctx := context.Background()
 	if _, err := e.w.RunVersion(ctx, "shop", "v1", spec()); err != nil {
 		t.Fatal(err)

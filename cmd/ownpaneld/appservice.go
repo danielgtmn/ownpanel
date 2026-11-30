@@ -42,7 +42,7 @@ func runAppService(args []string) error {
 	maxApps := fs.Int("max-apps", 20, "how many apps may exist (the quotas ownpanel-apps-setup sets)")
 	appSize := fs.String("app-size", "256M", "disk space of one app (the quota ownpanel-apps-setup sets)")
 	imagesSize := fs.String("images-size", "4G", "disk space of the images (the quota ownpanel-apps-setup sets)")
-	appImagesSize := fs.String("app-images-size", os.Getenv("OWNPANEL_APP_IMAGES_SIZE"), "how much of it the images of one app's versions may take (default: a quarter)")
+	appImagesSize := fs.String("app-images-size", os.Getenv("OWNPANEL_APP_IMAGES_SIZE"), "how much of it the images of one app's versions may take (default: half)")
 	dataMount := fs.String("data-mount", "", "the app disk mounted once more without programs (by ownpanel-apps-setup); the apps' data is mounted from there")
 	dataSize := fs.String("data-size", "", "room for the data of all apps together (OWNPANEL_APPS_DATA_SIZE; the quotas ownpanel-apps-setup sets)")
 	ports := fs.String("ports", "20000-20999", "ports on the server's loopback apps are published on (the range of ownpanel-apps-setup's packet filter)")
