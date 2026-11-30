@@ -110,22 +110,22 @@ describe('findFamily', () => {
   const families = buildFamilies({
     ...empty,
     sites: [{ name: 'blog', domains: ['example.com'], live: true }],
-    mailDomains: [{ domain: 'mail.srv24.it', active: true }],
+    redirects: [{ id: '1', source: 'go.srv24.it', target: 'https://example.com' }],
   })
 
   it('finds a family by its own domain', () => {
     expect(findFamily(families, 'Example.COM.')?.domain).toBe('example.com')
   })
 
-  it('finds the family a subdomain belongs to, like a mail domain', () => {
-    expect(findFamily(families, 'mail.srv24.it')?.domain).toBe('srv24.it')
-    expect(findFamily(families, 'srv24.it')?.mailDomains).toEqual([{ domain: 'mail.srv24.it', active: true }])
+  it('finds the family a subdomain belongs to', () => {
+    expect(findFamily(families, 'shop.srv24.it')?.domain).toBe('srv24.it')
+    expect(findFamily(families, 'srv24.it')?.redirects.map((redirect) => redirect.source)).toEqual(['go.srv24.it'])
     expect(findFamily(families, 'www.example.com')?.domain).toBe('example.com')
   })
 
   it('finds nothing for a domain no family has', () => {
     expect(findFamily(families, 'other.org')).toBeUndefined()
-    expect(findFamily(families, 'mail.other.org')).toBeUndefined()
+    expect(findFamily(families, 'shop.other.org')).toBeUndefined()
     expect(findFamily(families, '')).toBeUndefined()
   })
 })
@@ -219,35 +219,15 @@ describe('attentionText', () => {
     ).toBe("The site blog has no content yet, and 2 addresses don't point to this server yet.")
   })
 
-  it('names a mail domain that waits for its records', () => {
-    const [mail] = buildFamilies({ ...empty, mailDomains: [{ domain: 'example.org', active: false }] })
-    expect(attentionText(mail, {})).toBe('e-mail for example.org waits for its mail records.')
-  })
-
   it('is empty when nothing needs attention', () => {
     const [live] = buildFamilies({ ...empty, sites: [{ name: 'blog', domains: ['example.com'], live: true }] })
     expect(attentionText(live, { 'example.com': 'points_here' })).toBe('')
   })
 })
 
-describe('families with e-mail', () => {
-  it('makes a family for a mail domain without a site', () => {
-    const families = buildFamilies({ ...empty, mailDomains: [{ domain: 'Shop.Example.org.', active: false }] })
-    expect(families.map((family) => family.domain)).toEqual(['example.org'])
-    expect(families[0].mailDomains).toEqual([{ domain: 'shop.example.org', active: false }])
-    expect(familySummary(families[0])).toBe('E-mail · DNS managed elsewhere')
-  })
-
-  it('needs attention while a mail domain waits for its records, and is fine once it receives mail', () => {
-    const [waiting] = buildFamilies({ ...empty, mailDomains: [{ domain: 'example.org', active: false }] })
-    const [active] = buildFamilies({ ...empty, mailDomains: [{ domain: 'example.org', active: true }] })
-    expect(familyStatus(waiting, {})).toBe('attention')
-    expect(familyStatus(active, {})).toBe('ok')
-  })
-
-  it('works without mail data', () => {
+describe('families with only DNS', () => {
+  it('has nothing running', () => {
     const [family] = buildFamilies({ ...empty, zones: [{ connectionId: '1', connectionName: 'x', name: 'example.org' }] })
-    expect(family.mailDomains).toEqual([])
     expect(familyStatus(family, {})).toBe('idle')
   })
 })

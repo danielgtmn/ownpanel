@@ -18,8 +18,6 @@ export { guideHref } from './guide.ts'
 export {
   addDomainHref,
   connectAccountHref,
-  mailSettingsHref,
-  newMailHref,
   newRedirectHref,
   newSiteHref,
   prefilledDomain,

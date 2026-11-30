@@ -6,9 +6,6 @@ import { normalizeHost, registrableDomain } from './suffix.ts'
 export type AddressUse =
   | { kind: 'site'; site: string; live: boolean }
   | { kind: 'redirect'; id: string; target: string }
-  // autoconfig.<domain> / autodiscover.<domain>: mail programs fetch their settings there. mailHere: e-mail for
-  // <domain> is turned on in the panel, which then answers on these names itself.
-  | { kind: 'mail-setup'; program: 'any' | 'outlook'; domain: string; mailHere: boolean }
   | { kind: 'none' }
 
 // wildcard: a DNS record like *.example.com that answers for every name without its own record.
@@ -16,7 +13,7 @@ export type Address = { host: string; wildcard: boolean; use: AddressUse }
 
 export type ZoneRecords = { zone: string; records: RecordName[] }
 
-export type AddressState = 'website' | 'redirect' | 'mail-setup' | 'unused' | 'wildcard'
+export type AddressState = 'website' | 'redirect' | 'unused' | 'wildcard'
 export type AddressAction = 'add-website' | 'add-redirect' | 'add-to-website'
 
 // Only these record types make a name reachable in a browser. MX, TXT, NS and the like don't.
@@ -33,18 +30,6 @@ export function recordHost(zone: string, name: string): string {
 // Names with underscores (_dmarc, _acme-challenge, …) are for services, never for visitors.
 const isServiceName = (host: string) => host.includes('_')
 const isWildcard = (host: string) => host.startsWith('*.')
-
-// The first names mail programs look up to set themselves up (see internal/panel/mailsetup.go). They belong to
-// e-mail even when it runs elsewhere, so they are never "unused".
-const MAIL_SETUP_LABELS: Record<string, 'any' | 'outlook'> = { autoconfig: 'any', autodiscover: 'outlook' }
-
-function mailSetupUse(host: string, mailDomains: string[]): AddressUse | undefined {
-  const dot = host.indexOf('.')
-  const program = dot > 0 ? MAIL_SETUP_LABELS[host.slice(0, dot)] : undefined
-  if (!program) return undefined
-  const domain = host.slice(dot + 1)
-  return { kind: 'mail-setup', program, domain, mailHere: mailDomains.includes(domain) }
-}
 
 function compareHosts(domain: string) {
   const rank = (host: string) => (host === domain ? 0 : host === `www.${domain}` ? 1 : 2)
@@ -76,13 +61,10 @@ export function collectAddresses(domain: string, sources: DomainSources, zones: 
     }
   }
 
-  const mailDomains = (sources.mailDomains ?? []).map((mail) => normalizeHost(mail.domain))
   return [...hosts].sort(compareHosts(own)).map((host) => ({
     host,
     wildcard: isWildcard(host),
-    use: isWildcard(host)
-      ? { kind: 'none' }
-      : (uses.get(host) ?? mailSetupUse(host, mailDomains) ?? { kind: 'none' }),
+    use: isWildcard(host) ? { kind: 'none' } : (uses.get(host) ?? { kind: 'none' }),
   }))
 }
 
@@ -90,7 +72,6 @@ export function addressState(address: Address): AddressState {
   if (address.wildcard) return 'wildcard'
   if (address.use.kind === 'site') return 'website'
   if (address.use.kind === 'redirect') return 'redirect'
-  if (address.use.kind === 'mail-setup') return 'mail-setup'
   return 'unused'
 }
 

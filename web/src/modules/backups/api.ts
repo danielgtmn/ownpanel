@@ -25,16 +25,16 @@ export type TargetSettings = {
 export type Schedule = {
   /** Daily times in the server's time zone, "03:00"; empty: only when asked. */
   times: string[]
-  /** Mail the admins after this many days without a backup that worked; 0: never. */
+  /** After this many days without a backup that worked the target counts as overdue; 0: never. */
   alert_after_days: number
 }
 
 export type Retention = { last: number; daily: number; weekly: number; monthly: number }
 
 /** What a target backs up. `panel` is always included and listed first. */
-export type BackupPart = 'panel' | 'sites' | 'mail' | 'certificates'
+export type BackupPart = 'panel' | 'sites' | 'certificates'
 
-export const ALL_PARTS: readonly BackupPart[] = ['panel', 'sites', 'mail', 'certificates']
+export const ALL_PARTS: readonly BackupPart[] = ['panel', 'sites', 'certificates']
 
 export type BackupRunPart = { name: string; files: number; bytes: number; new_bytes: number }
 
@@ -76,7 +76,6 @@ export type BackupRun = {
   /** Sizes of the parts it backed up; empty for failed runs and older ones. */
   parts?: BackupRunPart[] | null
   excluded_sites?: number
-  excluded_mailboxes?: number
 }
 
 export type BackupTarget = {

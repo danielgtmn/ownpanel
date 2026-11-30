@@ -274,7 +274,7 @@ function Rail({
             <NavigationMenuItem>
               <TipTrigger
                 tips={tips}
-                tip={{ title: 'All domains', detail: 'Sites, DNS, redirects and e-mail' }}
+                tip={{ title: 'All domains', detail: 'Sites, DNS and redirects' }}
                 render={
                   <NavigationMenuLink
                     href={allHref}
@@ -297,9 +297,9 @@ function Rail({
         <Menu>
           <TipTrigger
             tips={tips}
-            tip={{ title: 'Add', detail: 'A site, a domain, a redirect or e-mail' }}
+            tip={{ title: 'Add', detail: 'A site, a domain or a redirect' }}
             render={
-              <MenuTrigger className="tile" data-kind="add" aria-label="Add a site, domain, redirect or e-mail" />
+              <MenuTrigger className="tile" data-kind="add" aria-label="Add a site, domain or redirect" />
             }
           >
             <span className="tile-face">
@@ -313,7 +313,6 @@ function Rail({
             <MenuItem render={<a href={hrefWithQuery(['databases'], { new: '1' })} />}>{ADD.database}</MenuItem>
             <MenuItem render={<a href={hrefWithQuery(['dns'], { add: '1' })} />}>{ADD.domain}</MenuItem>
             <MenuItem render={<a href={hrefWithQuery(['redirects'], { new: '1' })} />}>{ADD.redirect}</MenuItem>
-            <MenuItem render={<a href={hrefWithQuery(['mail'], { new: '1' })} />}>{ADD.mail}</MenuItem>
           </MenuContent>
         </Menu>
       </div>

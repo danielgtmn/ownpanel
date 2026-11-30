@@ -52,20 +52,4 @@ export {
   type BuildSummary,
 } from './builds.ts'
 export { appAvailabilityQuery, buildAvailabilityQuery, installCommand, INSTALLER_URL } from './capabilities.ts'
-export {
-  getMailHealth,
-  getMailReadiness,
-  getMailService,
-  healthLine,
-  mailHealthKey,
-  mailReadinessKey,
-  mailServiceKey,
-  pointMailHost,
-  setUpMailHostSPF,
-  validateMailHost,
-  type HealthCheck,
-  type HealthLine,
-  type HealthState,
-  type MailHealth,
-} from './mailHealth.ts'
 export { AppsStatus, BuildsStatus, ServerCommand } from './ServerStatus.tsx'

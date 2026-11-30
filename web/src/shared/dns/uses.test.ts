@@ -13,10 +13,6 @@ describe('what uses a domain', () => {
       label: 'Redirect of go.shop.example.co.uk',
       href: '#/redirects?family=example.co.uk',
     })
-    expect(linkFor({ kind: 'mail', name: 'example.com', domains: ['example.com'] })).toEqual({
-      label: 'E-mail for example.com',
-      href: '#/mail/example.com',
-    })
     expect(linkFor({ kind: 'panel', name: 'panel.example.com', domains: ['panel.example.com'] })).toEqual({
       label: 'Panel address',
       href: '#/settings',
@@ -29,7 +25,7 @@ describe('what uses a domain', () => {
       label: 'A site of another person',
       detail: 'shop.example.com',
     })
-    expect(linkFor({ kind: 'mail', name: '', domains: ['example.com'] }).href).toBeUndefined()
+    expect(linkFor({ kind: 'redirect', name: '', domains: ['go.example.com'] }).href).toBeUndefined()
   })
 
   it('keeps only well-formed uses from the server', () => {
@@ -38,7 +34,8 @@ describe('what uses a domain', () => {
       usesOf([
         { kind: 'site', name: 'blog', domains: ['a.com', 7] },
         { kind: 'printer', name: 'x', domains: [] },
-        { kind: 'mail', name: 3 },
+        { kind: 'mail', name: 'example.com', domains: [] },
+        { kind: 'site', name: 3 },
         'nope',
         { kind: 'redirect', name: 'go.a.com' },
       ]),

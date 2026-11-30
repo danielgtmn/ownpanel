@@ -87,8 +87,8 @@ describe('choosing domains', () => {
 
   it('says why a used domain stays', () => {
     expect(staysBecause(zone('1', 'A', 'example.com'))).toBeNull()
-    expect(staysBecause(zone('1', 'A', 'example.com', { uses: [{ kind: 'site', name: 'blog', domains: ['blog.example.com'] }, { kind: 'mail', name: 'example.com', domains: ['example.com'] }] }))).toBe(
-      'example.com stays here while it is used by: Site blog (blog.example.com), E-mail for example.com.',
+    expect(staysBecause(zone('1', 'A', 'example.com', { uses: [{ kind: 'site', name: 'blog', domains: ['blog.example.com'] }, { kind: 'redirect', name: 'go.example.com', domains: ['go.example.com'] }] }))).toBe(
+      'example.com stays here while it is used by: Site blog (blog.example.com), Redirect of go.example.com.',
     )
   })
 })

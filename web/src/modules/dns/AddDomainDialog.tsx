@@ -239,7 +239,7 @@ export function AddDomainForm({ accounts, available, domain, onAdopt, onCreate, 
             <div className="choice-text">
               <FieldLabel>Use a domain whose DNS is managed elsewhere</FieldLabel>
               <FieldDescription>
-                Keep it here to set up a site, a redirect or e-mail. Nothing changes where it is managed.
+                Keep it here to set up a site or a redirect. Nothing changes where it is managed.
               </FieldDescription>
             </div>
           </Field>

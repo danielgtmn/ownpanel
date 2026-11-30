@@ -49,22 +49,6 @@ function AddressUse({ address, domain }: { address: Address; domain: string }) {
       </p>
     )
   }
-  if (use.kind === 'mail-setup') {
-    const purpose = use.program === 'outlook' ? 'Lets Outlook set itself up' : 'Lets mail programs set themselves up'
-    return (
-      <p className="address-use">
-        <span>
-          {purpose}
-          {use.mailHere ? (
-            <>
-              {' for '}
-              <a href={hrefFor('mail', use.domain)}>e-mail of {use.domain}</a>
-            </>
-          ) : null}
-        </span>
-      </p>
-    )
-  }
   return <p className="muted address-use">Not used</p>
 }
 

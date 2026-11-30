@@ -37,10 +37,10 @@ export function describeZones(list: ZoneList): ZonesView {
 }
 
 // What the list of domains shows. Only domains in connected accounts are listed, so without one it says what
-// connecting brings instead of promising the domains the sites and e-mail use.
+// connecting brings instead of promising the domains the sites use.
 export function zonesDescription(hasAccounts: boolean): string {
   return hasAccounts
-    ? 'The domains in your connected accounts that you manage here or that your sites, redirects or e-mail use. Pick one to see and change its DNS records.'
+    ? 'The domains in your connected accounts that you manage here or that your sites or redirects use. Pick one to see and change its DNS records.'
     : 'Your domains show up here once you connect the account at the company that manages them.'
 }
 

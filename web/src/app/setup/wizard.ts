@@ -5,17 +5,14 @@ import {
   type SaveResult,
   type SettingsChange,
 } from '../../shared/settings/index.ts'
-import { registrableDomain } from '../../shared/families/index.ts'
-import { validateMailHost } from '../../shared/settings/mailHealth.ts'
 import { normalizeDomain, validateDomain, validateEmail } from '../../shared/settings/rules.ts'
 
-export type StepId = 'account' | 'addresses' | 'panel' | 'mail' | 'server' | 'done'
+export type StepId = 'account' | 'addresses' | 'panel' | 'server' | 'done'
 
 export const STEPS: { id: StepId; name: string }[] = [
   { id: 'account', name: 'Account' },
   { id: 'addresses', name: 'Server addresses' },
   { id: 'panel', name: 'Panel address' },
-  { id: 'mail', name: 'E-mail' },
   { id: 'server', name: 'Builds and apps' },
   { id: 'done', name: 'Done' },
 ]
@@ -52,7 +49,6 @@ export function canContinue(step: StepId, context: ContinueContext): boolean {
     case 'addresses':
       return context.settings.server_ips_locked || context.selectedAddresses.length > 0
     case 'panel':
-    case 'mail':
       // Continue checks and saves what was entered; problems show at the fields.
       return true
     case 'server':
@@ -69,7 +65,6 @@ export function continueHint(step: StepId, context: ContinueContext): string | n
 }
 
 export function canSkip(step: StepId, settings: PanelSettings): boolean {
-  if (step === 'mail') return true
   return step === 'panel' && settings.panel_domain === '' && !settings.panel_domain_locked
 }
 
@@ -77,7 +72,6 @@ export function skipNote(step: StepId): string | null {
   if (step === 'panel') {
     return 'Without a domain, the panel stays at this IP address with a browser warning. You can add one later under Settings.'
   }
-  if (step === 'mail') return 'You can set up e-mail later under Settings.'
   return null
 }
 
@@ -106,61 +100,6 @@ export function checkPanelStep(settings: PanelSettings, draft: PanelDraft): Pane
     if (!emailError && email !== settings.acme_email) change.acme_email = email
   }
   return { domainError, emailError, change }
-}
-
-export type MailDraft = { host: string; postmaster: string }
-
-// The name suggested for the mail server: mail. on the domain the panel's address belongs to.
-export function suggestedMailHost(panelDomain: string): string {
-  const domain = registrableDomain(normalizeDomain(panelDomain))
-  return domain ? `mail.${domain}` : ''
-}
-
-// What the mail step starts with: the saved values, else the suggestions.
-export function mailDraft(settings: PanelSettings): MailDraft {
-  return {
-    host: settings.mail_host || suggestedMailHost(settings.panel_domain),
-    postmaster: settings.postmaster_address || settings.acme_email,
-  }
-}
-
-// The mail step's fields after the earlier steps changed the settings: a field still showing the old
-// suggestion takes the new one (a new panel domain, a new certificate e-mail); what the person typed stays.
-export function followSuggestions(draft: MailDraft, before: PanelSettings, after: PanelSettings): MailDraft {
-  const old = mailDraft(before)
-  const next = mailDraft(after)
-  return {
-    host: draft.host === old.host ? next.host : draft.host,
-    postmaster: draft.postmaster === old.postmaster ? next.postmaster : draft.postmaster,
-  }
-}
-
-export type MailStepCheck = {
-  hostError: string | null
-  postmasterError: string | null
-  change: SettingsChange
-}
-
-// Checks the mail step's fields for Continue: a name is needed (or Skip), the postmaster address is optional.
-export function checkMailStep(settings: PanelSettings, draft: MailDraft): MailStepCheck {
-  const change: SettingsChange = {}
-  let hostError: string | null = null
-  if (!settings.mail_host_locked) {
-    const host = normalizeDomain(draft.host)
-    hostError = host ? validateMailHost(host) : 'Enter a name like mail.example.com, or skip this step.'
-    if (!hostError && host !== settings.mail_host) change.mail_host = host
-  }
-  const postmaster = draft.postmaster.trim().toLowerCase()
-  const postmasterError = validateEmail(postmaster)
-  if (!postmasterError && postmaster !== settings.postmaster_address) change.postmaster_address = postmaster
-  return { hostError, postmasterError, change }
-}
-
-// The name the readiness checks look at while the person types: only one that could be saved.
-export function mailHostToCheck(settings: PanelSettings, draft: MailDraft): string {
-  if (settings.mail_host_locked) return settings.mail_host
-  const host = normalizeDomain(draft.host)
-  return host && !validateMailHost(host) ? host : ''
 }
 
 export type FinishOutcome = 'app' | 'open' | 'wait'

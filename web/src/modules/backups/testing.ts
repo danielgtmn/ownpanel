@@ -13,7 +13,7 @@ export function targetFixture(overrides: Partial<BackupTarget> = {}): BackupTarg
     repository_id: 'r1',
     schedule: { times: ['03:00'], alert_after_days: 3 },
     retention: { last: 0, daily: 7, weekly: 4, monthly: 6 },
-    parts: ['panel', 'sites', 'mail', 'certificates'],
+    parts: ['panel', 'sites', 'certificates'],
     next_run: null,
     last_run: null,
     last_success: null,

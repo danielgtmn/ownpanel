@@ -1,4 +1,4 @@
-/* The rail and the column are dark in both themes, like the mail app's sidebar. color-scheme: dark
+/* The rail and the column are dark in both themes. color-scheme: dark
    makes ui-sdk's own tokens (menus, tooltips) resolve to their dark values inside it. */
 .sidebar {
   --side-rail: oklch(0.235 0.045 264);

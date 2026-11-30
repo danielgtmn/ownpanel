@@ -9,7 +9,7 @@ export function isSelf(current: User, target: User): boolean {
   return current.id === target.id
 }
 
-export const EMAIL_HINT = 'Used to send a link when the person forgets their password. They can also sign in with it.'
+export const EMAIL_HINT = 'They can sign in with it instead of their name.'
 
 export type NewUserErrors = { name?: string; email?: string; password?: string }
 

@@ -40,4 +40,4 @@ Modules: `sites` (domains with their DNS status, main address with www handling,
 
 Sign-in uses accounts with a login cookie; every request that changes something carries the `X-Ownpanel-Request` header (see `src/shared/api/client.ts`).
 
-To add a module (DNS, e-mail, ...): create `src/modules/<name>/` with an `index.ts` that exports a `PanelModule`, then add one line to `registry.ts`. Modules never import from each other.
+To add a module (DNS, backups, ...): create `src/modules/<name>/` with an `index.ts` that exports a `PanelModule`, then add one line to `registry.ts`. Modules never import from each other.

@@ -1,7 +1,7 @@
 import { attentionText, familyStatus, type DomainSources, type Family, type PointStates } from '../../shared/families/index.ts'
-import { addDomainHref, connectAccountHref, newMailHref, newSiteHref } from '../../shared/routing/index.ts'
+import { addDomainHref, connectAccountHref, newSiteHref } from '../../shared/routing/index.ts'
 
-export type ChecklistItem = { id: 'dns' | 'domain' | 'site' | 'mail'; label: string; done: boolean; href: string }
+export type ChecklistItem = { id: 'dns' | 'domain' | 'site'; label: string; done: boolean; href: string }
 
 export type ChecklistInput = {
   sources: DomainSources
@@ -10,11 +10,10 @@ export type ChecklistInput = {
   dnsAccounts: number | null
 }
 
-// The first things to do on a new panel, each ticked off by what exists. E-mail is left out for people
-// who may not see it.
+// The first things to do on a new panel, each ticked off by what exists.
 export function checklist({ sources, families, dnsAccounts }: ChecklistInput): ChecklistItem[] {
   const firstDomain = families[0]?.domain
-  const items: ChecklistItem[] = [
+  return [
     {
       id: 'dns',
       label: 'Connect a DNS account',
@@ -24,15 +23,6 @@ export function checklist({ sources, families, dnsAccounts }: ChecklistInput): C
     { id: 'domain', label: 'Add a domain', done: families.length > 0, href: addDomainHref() },
     { id: 'site', label: 'Add your first site', done: sources.sites.length > 0, href: newSiteHref(firstDomain) },
   ]
-  if (sources.mailDomains) {
-    items.push({
-      id: 'mail',
-      label: 'Turn on e-mail for a domain',
-      done: sources.mailDomains.length > 0,
-      href: newMailHref(firstDomain),
-    })
-  }
-  return items
 }
 
 export function checklistDone(items: ChecklistItem[]): boolean {
@@ -49,9 +39,5 @@ export type Problem = { domain: string; text: string }
 export function problems(families: Family[], states: PointStates): Problem[] {
   return families
     .filter((family) => familyStatus(family, states) === 'attention')
-    .map((family) => {
-      const text = attentionText(family, states)
-      // Shown on a line of its own; only a domain at the start keeps its small letter.
-      return { domain: family.domain, text: text.startsWith('e-mail') ? `E${text.slice(1)}` : text }
-    })
+    .map((family) => ({ domain: family.domain, text: attentionText(family, states) }))
 }

@@ -91,13 +91,12 @@ describe('a target', () => {
             { name: 'sites', files: 1197, bytes: 44_500_000, new_bytes: 2_000_000 },
           ],
           excluded_sites: 2,
-          excluded_mailboxes: 1,
         }}
       />,
     )
     expect(html).toContain('<dt>Panel settings</dt><dd>3 files, 500 KB, nothing new</dd>')
     expect(html).toContain('<dt>Sites</dt><dd>1,197 files, 45 MB, 2.0 MB new</dd>')
-    expect(html).toContain('2 sites and 1 mailbox not backed up')
+    expect(html).toContain('2 sites not backed up')
   })
 
   it('names the files a backup left out', () => {
@@ -127,16 +126,15 @@ describe('a target', () => {
 
 describe('what is backed up', () => {
   it('shows the panel settings as always included, with why', () => {
-    const html = renderToStaticMarkup(<PartsChoice value={['panel', 'mail']} onChange={() => {}} />)
+    const html = renderToStaticMarkup(<PartsChoice value={['panel', 'sites']} onChange={() => {}} />)
     expect(html).toContain('Panel settings')
     expect(html).toContain('Always included')
     expect(html).toContain('can be issued again')
     expect(html).toContain('href="#/sites"')
-    expect(html).toContain('href="#/mail"')
   })
 
   it('says on the card what is backed up and when', () => {
-    expect(card({ parts: ['panel', 'mail'] })).toContain('Panel settings and e-mail')
+    expect(card({ parts: ['panel', 'sites'] })).toContain('Panel settings and sites')
     expect(card({})).toContain('Everything')
     const html = card({})
     expect(html).toContain('Every day at 03:00')
@@ -150,8 +148,8 @@ describe('a backup under way', () => {
     trigger: 'manual' as const,
     started_at: '2026-11-28T03:00:00Z',
     progress: {
-      part: 'mail',
-      done: ['panel', 'sites'],
+      part: 'sites',
+      done: ['panel'],
       files: 1500,
       bytes: 30_000_000,
       new_bytes: 2_500_000,
@@ -163,9 +161,9 @@ describe('a backup under way', () => {
 
   it('shows its steps, counts and how far it is', () => {
     const html = card({ running })
-    expect(html).toContain('Backing up e-mail…')
+    expect(html).toContain('Backing up sites…')
     expect(html).toMatch(/data-state="done"[^>]*>.*?Panel settings/)
-    expect(html).toMatch(/data-state="running"[^>]*aria-current="step"[^>]*>.*?E-mail/)
+    expect(html).toMatch(/data-state="running"[^>]*aria-current="step"[^>]*>.*?Sites/)
     expect(html).toMatch(/data-state="waiting"[^>]*>.*?Certificates/)
     expect(html).toContain('1,500 files so far in this backup, 2.5 MB of it new')
     expect(html).toContain('3,000 files of the last backup')
@@ -175,7 +173,7 @@ describe('a backup under way', () => {
   it('announces only the heading, not the numbers of every look', () => {
     const html = card({ running })
     expect(html.match(/role="status"|aria-live/g)).toEqual(['role="status"'])
-    expect(html).toContain('<strong role="status">Backing up e-mail…</strong>')
+    expect(html).toContain('<strong role="status">Backing up sites…</strong>')
   })
 
   it('says how old the numbers are when the backup has been quiet', () => {

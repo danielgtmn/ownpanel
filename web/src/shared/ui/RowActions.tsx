@@ -4,7 +4,7 @@ import { useRef, type ReactNode } from 'react'
 import { splitActions, type MoreAction } from './moreActions.ts'
 
 type Props = {
-  // Names the row for screen readers, like the mailbox's address.
+  // Names the row for screen readers, like a site's name.
   subject: string
   // The few actions people use often, as buttons.
   children?: ReactNode

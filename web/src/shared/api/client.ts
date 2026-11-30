@@ -151,7 +151,7 @@ export function isUnauthorized(error: unknown): boolean {
   return error instanceof ApiError && error.status === 401
 }
 
-// The change is saved, only the web or mail server catches up. The server marks it with a code: a 502
+// The change is saved, only the web server catches up. The server marks it with a code: a 502
 // without it is an outside service (DNS provider, GitHub, a backup target) that failed, and nothing changed.
 export function isSavedButNotApplied(error: unknown): boolean {
   return error instanceof ApiError && error.status === 502 && error.code === 'not_applied'
