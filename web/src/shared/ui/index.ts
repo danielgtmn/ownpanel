@@ -8,6 +8,7 @@ export {
   ArrowLeftIcon,
   BackupIcon,
   CopyIcon,
+  DatabaseIcon,
   ExternalIcon,
   GlobeIcon,
   KeyIcon,

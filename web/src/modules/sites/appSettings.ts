@@ -30,7 +30,8 @@ export function checkAppVariables(rows: VariableRow[]): string | null {
 
 /** Rows to edit from the saved variables: secret values stay empty (unchanged unless typed). */
 export function appVariableRows(variables: AppVariable[] | undefined): VariableRow[] {
-  return (variables ?? []).map((v, key) => ({
+  // Variables of a linked database are its link's, never edited here.
+  return (variables ?? []).filter((v) => !v.database).map((v, key) => ({
     key,
     name: v.name,
     value: v.value ?? '',

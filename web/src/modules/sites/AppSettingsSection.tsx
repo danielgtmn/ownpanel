@@ -7,6 +7,7 @@ import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { useMutation, useQuery } from '../../shared/query/index.ts'
+import { hrefFor } from '../../shared/routing/index.ts'
 import { FormDialog, Section } from '../../shared/ui/index.ts'
 import { saveAppSettings, saveAppVariables } from './api.ts'
 import { getSiteSource } from './source.ts'
@@ -344,6 +345,9 @@ function VariablesForm({ site, open, onSaved }: { site: Site; open: boolean; onS
         namePlaceholder="API_KEY"
         description="Secret values are kept encrypted, never shown again and hidden in the app’s output. Leave a secret value empty to keep it."
       />
+      {site.app?.variables?.some((v) => v.database) ? (
+        <p className="muted">Variables from a linked database are not listed here; they change with the database’s link.</p>
+      ) : null}
       {note ? <p className="muted">{note}</p> : null}
       {error ? (
         <p className="form-error" role="alert">
@@ -387,6 +391,12 @@ export function AppVariablesSection({ site }: Props) {
           {variables.map((v) => (
             <Fact key={v.name} label={v.name}>
               {v.secret ? <span className="muted">Secret, hidden</span> : <code>{v.value}</code>}
+              {v.database ? (
+                <span className="muted">
+                  {' '}
+                  · from the database <a href={hrefFor('databases', v.database)}>{v.database}</a>
+                </span>
+              ) : null}
             </Fact>
           ))}
         </dl>

@@ -207,3 +207,14 @@ describe('app sites', () => {
     expect(versionLabel({ version: 'v1-s2', release: 'v1' })).toBe('Version v1, with its earlier settings')
   })
 })
+
+describe('variables of a linked database', () => {
+  it('are shown with their database and never edited with the others', async () => {
+    const { appVariableRows } = await import('./appSettings.ts')
+    const rows = appVariableRows([
+      { name: 'MODE', value: 'prod', secret: false },
+      { name: 'DATABASE_URL', secret: true, database: 'shop-db' },
+    ])
+    expect(rows.map((r) => r.name)).toEqual(['MODE'])
+  })
+})
