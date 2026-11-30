@@ -42,6 +42,69 @@ export type TemplateInput = {
 
 export type TemplateInstall = { site: Site; databases: string[] }
 
+/**
+ * How far setting up an app from a template got. The answer to adding it comes once the site and its
+ * databases exist; the databases then start (the first time their image is fetched, which takes a few
+ * minutes), are connected to the app and its first build starts. If a step fails, everything is removed
+ * again and `message` says why (kept for a day).
+ */
+export type TemplateInstallState = {
+  site: string
+  template: string
+  template_name: string
+  state: 'installing' | 'failed'
+  step: 'site' | 'databases' | 'links' | 'build'
+  message?: string
+  databases: { name: string; state?: 'creating' | 'ready' | 'failed'; message?: string }[]
+  started_at: string
+  updated_at: string
+}
+
+export function templateInstallKey(site: string) {
+  return ['sites', site, 'install'] as const
+}
+
+export function getTemplateInstall(site: string, signal?: AbortSignal): Promise<TemplateInstallState> {
+  return request<TemplateInstallState>(`/sites/${encodeSegment(site)}/install`, { signal })
+}
+
+export type InstallStep = { key: string; label: string; status: 'done' | 'current' | 'waiting' | 'failed'; hint?: string }
+
+const STEP_ORDER = ['site', 'databases', 'links', 'build'] as const
+
+/** The steps of setting up an app, as shown while it runs. */
+export function installSteps(install: TemplateInstallState): InstallStep[] {
+  const at = STEP_ORDER.indexOf(install.step)
+  const status = (step: (typeof STEP_ORDER)[number]): InstallStep['status'] => {
+    const i = STEP_ORDER.indexOf(step)
+    if (i < at) return 'done'
+    if (i > at) return 'waiting'
+    return install.state === 'failed' ? 'failed' : 'current'
+  }
+  const steps: InstallStep[] = [{ key: 'site', label: 'Add the site and its settings', status: status('site') }]
+  if (install.databases.length > 0) {
+    for (const db of install.databases) {
+      let s = status('databases')
+      if (s === 'current' && db.state === 'ready') s = 'done'
+      if (s === 'current' && db.state === 'failed') s = 'failed'
+      steps.push({
+        key: `db-${db.name}`,
+        label: `Start the database ${db.name}`,
+        status: s,
+        hint:
+          s === 'current'
+            ? 'The first time, its software is downloaded. This can take a few minutes.'
+            : s === 'failed'
+              ? db.message
+              : undefined,
+      })
+    }
+    steps.push({ key: 'links', label: 'Connect the app to its databases', status: status('links') })
+  }
+  steps.push({ key: 'build', label: 'Start the first build', status: status('build') })
+  return steps
+}
+
 export const templatesKey = ['templates'] as const
 
 export function listTemplates(signal?: AbortSignal): Promise<AppTemplate[]> {

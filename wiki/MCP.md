@@ -112,7 +112,8 @@ See [[App Templates|App-Templates]].
 | Tool | Arguments | What it does |
 |---|---|---|
 | `list_templates` | none | The ready-made apps with their image, databases, `inputs`, `needs_domain` and `readme` (first steps after installing). Read-only. |
-| `install_template` | `template`, `site`, `domain` (required when `needs_domain`), `inputs` (optional) | Creates the app site, its databases `<site>-<name>`, the links and the variables, and starts the first build. All or nothing: a failing step removes what was created. Not idempotent. |
+| `install_template` | `template`, `site`, `domain` (required when `needs_domain`), `inputs` (optional), `wait_seconds` (optional, at most 180) | Creates the app site, its databases `<site>-<name>` and the variables and answers; the databases then start, are linked and the first build starts. `install` says how far it got and `next` how to follow it; `wait_seconds` waits for that first. All or nothing: a failing step removes what was created. A second call while the name is being installed says so. Not idempotent. |
+| `get_template_install` | `site`, `wait_seconds` (optional, at most 180) | How far an install got (step, each database's state), or why it failed (everything was removed; kept for a day); no `install` once it finished. Read-only. |
 ### GitHub
 
 | Tool | Arguments | What it does |

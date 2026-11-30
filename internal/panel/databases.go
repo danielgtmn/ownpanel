@@ -1614,6 +1614,9 @@ type DeleteDatabaseInput struct {
 	// stopped (UnlinkInput.StopApp); without it the database is not
 	// deleted when one of them needs it.
 	StopApps bool `json:"stop_apps"`
+	// byInstall: an install of a template removes a database it created
+	// (no one else may while it runs, installHolds).
+	byInstall bool
 }
 
 // DeleteDatabase deletes a database with its data, after unlinking the
@@ -1628,6 +1631,11 @@ func (s *Service) DeleteDatabase(ctx context.Context, a Actor, name string, in D
 	}
 	if !in.DeleteData {
 		return errorf(Invalid, "deleting a database deletes its data; confirm that the data may be deleted")
+	}
+	if !in.byInstall {
+		if err := s.installHolds(ctx, d.Name); err != nil {
+			return err
+		}
 	}
 	if s.siteJobs.running(databaseRestoreJob(d.Name)) {
 		return errorf(Conflict, "the database is being restored from a backup; delete it when that is done")
@@ -1883,6 +1891,12 @@ func (s *Service) DeleteSiteWith(ctx context.Context, a Actor, name string, in D
 			return errorf(Forbidden, "you cannot delete the database %s; nothing was deleted", n)
 		}
 		ids = append(ids, dbs[n])
+	}
+	// Nothing goes while an install holds one of the names.
+	for _, n := range append([]string{st.Name}, in.Databases...) {
+		if err := s.installHolds(ctx, n); err != nil {
+			return err
+		}
 	}
 	ctx = context.WithoutCancel(ctx)
 	// NotSynced: the site is gone, the web server follows later.

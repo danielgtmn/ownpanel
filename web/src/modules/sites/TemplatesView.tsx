@@ -4,7 +4,7 @@ import { Input } from '@ui-sdk/react/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ui-sdk/react/select'
 import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent } from 'react'
-import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
+import { ApiError, errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
 import { ADD } from '../../shared/areas/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
 import { useMutation, useQuery } from '../../shared/query/index.ts'
@@ -219,6 +219,11 @@ export function TemplateInstall({ template, takenNames }: { template: AppTemplat
     try {
       await install.mutateAsync({ site, domain: host, inputs: values })
     } catch (error) {
+      // Already being set up (an earlier attempt whose answer got lost): its page shows how far it got.
+      if (error instanceof ApiError && error.code === 'installing') {
+        navigate('sites', site)
+        return
+      }
       if (!isSavedButNotApplied(error)) {
         setErrors(routeError(errorMessage(error)))
         setBusy(false)
@@ -226,7 +231,7 @@ export function TemplateInstall({ template, takenNames }: { template: AppTemplat
       }
       toast.warning(errorMessage(error))
     }
-    toast.success(`${template.name} is set up. It goes online once it has started.`)
+    toast.success(`${template.name} is being set up. Its page shows how far it got.`)
     navigate('sites', site)
   }
 

@@ -2,6 +2,7 @@ package panel
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
 	"slices"
@@ -20,8 +21,10 @@ import (
 //
 // Installing is all or nothing up to the first build: when a step fails,
 // what was created (the site, its databases and so their links) is
-// removed again, and the answer says why. The build itself runs after the
-// answer, like every build; the site's page shows it.
+// removed again. The answer comes once the site and its databases exist;
+// the databases start, are linked and the first build starts afterwards
+// (#260, templateinstalls.go), and the site's page shows how far it got
+// or, when it failed, why. The build itself runs like every build.
 //
 // Who may create a site and a database may install a template: not a
 // read-only token, not one limited to sites. Values of variables, inputs
@@ -171,7 +174,8 @@ func (s *Service) TemplateIcon(ctx context.Context, a Actor, id string) ([]byte,
 func templateDatabaseName(site, local string) string { return site + "-" + local }
 
 // InstallTemplate installs the template id as a new site owned by the
-// actor (see the top of this file).
+// actor (see the top of this file and templateinstalls.go). It answers
+// once the site and its databases exist; the rest goes on in the panel.
 func (s *Service) InstallTemplate(ctx context.Context, a Actor, id string, in InstallRequest) (TemplateInstall, error) {
 	if err := needAuth(a); err != nil {
 		return TemplateInstall{}, err
@@ -241,6 +245,20 @@ func (s *Service) InstallTemplate(ctx context.Context, a Actor, id string, in In
 	if err != nil {
 		return TemplateInstall{}, err
 	}
+	// One install per name at a time: a second one (a retry after the
+	// first answer got lost) hears that it is being installed.
+	if !s.installs.start(name) {
+		return TemplateInstall{}, errInstalling(name)
+	}
+	running := false
+	defer func() {
+		if !running {
+			s.installs.end(name)
+		}
+	}()
+	if rec, err := s.store.TemplateInstall(ctx, name); err == nil && rec.State == store.TemplateInstalling {
+		return TemplateInstall{}, errInstalling(name)
+	}
 	for _, n := range append([]string{name}, dbNames...) {
 		if _, err := s.store.Site(ctx, n); err == nil {
 			return TemplateInstall{}, errorf(Conflict, "the name %q is already taken by a site", n)
@@ -255,27 +273,35 @@ func (s *Service) InstallTemplate(ctx context.Context, a Actor, id string, in In
 
 	// Not left half done when the caller goes away.
 	ctx = context.WithoutCancel(ctx)
+	s.forgetOldInstalls(ctx)
+	rec, err := s.store.StartTemplateInstall(ctx, store.TemplateInstall{Site: name, Template: t.ID, OwnerID: a.UserID,
+		Databases: dbNames, Step: InstallStepSite})
+	if err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			return TemplateInstall{}, errInstalling(name)
+		}
+		return TemplateInstall{}, storeError(err)
+	}
 	var siteMade bool
 	var made []string
 	undo := func(cause error) (TemplateInstall, error) {
 		// The site first: its links go with it.
 		if siteMade {
-			if err := s.DeleteSite(ctx, a, name); err != nil && KindOf(err) != NotSynced {
+			if err := s.deleteSite(ctx, a, name, true); err != nil && KindOf(err) != NotSynced {
 				slog.Error("removing the site of a template that could not be installed", "site", name, "err", err)
 			}
 		}
 		for _, db := range made {
-			s.dbWork.waitCreated(ctx, db)
-			if err := s.DeleteDatabase(ctx, a, db, DeleteDatabaseInput{DeleteData: true, Unlink: true}); err != nil {
+			if err := s.deleteInstallDatabase(ctx, a, db); err != nil {
 				slog.Error("removing a database of a template that could not be installed", "database", db, "err", err)
 			}
 		}
-		s.record(ctx, a, "template.install-failed", name, t.ID)
-		kind := KindOf(cause)
-		if kind == NotSynced {
-			kind = Unavailable
+		// The answer says why; nothing is left to show on the site's page.
+		if err := s.store.DeleteTemplateInstall(ctx, name); err != nil {
+			slog.Error("forgetting a template install", "site", name, "err", err)
 		}
-		return TemplateInstall{}, errorf(kind, "%s could not be installed, so nothing of it was kept: %s", t.Name, errorMessage(cause))
+		s.record(ctx, a, "template.install-failed", name, installFailedDetail(t.ID, InstallStepSite))
+		return TemplateInstall{}, installFailed(t.Name, cause)
 	}
 
 	var domains []string
@@ -286,9 +312,17 @@ func (s *Service) InstallTemplate(ctx context.Context, a Actor, id string, in In
 	// databases are linked.
 	_, notSynced := s.saveSite(ctx, a, name, domains, &settings)
 	if notSynced != nil && KindOf(notSynced) != NotSynced {
+		if err := s.store.DeleteTemplateInstall(ctx, name); err != nil {
+			slog.Error("forgetting a template install", "site", name, "err", err)
+		}
 		return TemplateInstall{}, notSynced
 	}
 	siteMade = true
+	// What the install created is recorded as it goes: the steps after
+	// the answer, and its undo, act only on these (installStillOurs).
+	if err := s.recordInstallSite(ctx, name); err != nil {
+		return undo(err)
+	}
 	if len(appVars) > 0 {
 		sealed, err := s.sealAppVars(appVars)
 		if err != nil {
@@ -298,37 +332,21 @@ func (s *Service) InstallTemplate(ctx context.Context, a Actor, id string, in In
 			return undo(storeError(err))
 		}
 	}
-
-	// The databases are made side by side; each is waited for.
+	// The databases are made side by side, in the background.
 	for i, d := range t.Databases {
 		if _, err := s.CreateDatabase(ctx, a, DatabaseInput{Name: dbNames[i], Engine: d.Engine, Major: d.Major}); err != nil {
 			return undo(err)
 		}
 		made = append(made, dbNames[i])
-	}
-	for _, db := range made {
-		s.dbWork.waitCreated(ctx, db)
-		row, err := s.store.Database(ctx, db)
-		if err != nil {
-			return undo(storeError(err))
-		}
-		if row.State != store.DatabaseReady {
-			return undo(errorf(Unavailable, "the database %s could not be created: %s", db, orDefault(row.Message, "it did not start")))
-		}
-	}
-	for i, d := range t.Databases {
-		if _, err := s.LinkDatabase(ctx, a, dbNames[i], name, t.Links[d.Name]); err != nil {
+		if err := s.recordInstallDatabases(ctx, name, made); err != nil {
 			return undo(err)
 		}
 	}
-	if _, err := s.startImageBuild(ctx, a, name, settings.Image); err != nil {
+	if rec, err = s.setInstallStep(ctx, name, InstallStepDatabases); err != nil {
 		return undo(err)
 	}
-	detail := t.ID
-	if len(made) > 0 {
-		detail += ", databases " + strings.Join(made, " ")
-	}
-	s.record(ctx, a, "template.install", name, detail)
+	running = true
+	go s.continueInstall(s.runContext(), a, rec)
 	view, err := s.Site(ctx, a, name)
 	if err != nil {
 		return TemplateInstall{}, err

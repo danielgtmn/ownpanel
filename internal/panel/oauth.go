@@ -284,7 +284,9 @@ func (s *Service) RevokeOAuthConsent(ctx context.Context, a Actor, clientID stri
 }
 
 // cleanUpAuth removes expired sessions, waiting sign-ins and OAuth codes,
-// requests and tokens every oauthDeleteExpiredEvery, until ctx ends.
+// requests and tokens every oauthDeleteExpiredEvery, until ctx ends; with
+// them the failed installs of templates kept long enough
+// (forgetOldInstalls).
 func (s *Service) cleanUpAuth(ctx context.Context) {
 	t := time.NewTicker(oauthDeleteExpiredEvery)
 	defer t.Stop()
@@ -296,6 +298,7 @@ func (s *Service) cleanUpAuth(ctx context.Context) {
 			if err := s.auth.DeleteExpired(ctx); err != nil && ctx.Err() == nil {
 				slog.Warn("could not remove expired sign-in data", "err", err)
 			}
+			s.forgetOldInstalls(ctx)
 		}
 	}
 }

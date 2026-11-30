@@ -1013,3 +1013,109 @@
   flex: none;
   margin-top: 0.125rem;
 }
+
+/* Setting up an app from a template: its steps while they run, and why it failed. */
+.install-progress {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-muted);
+}
+
+.install-progress p {
+  margin: 0;
+}
+
+.install-steps {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: start;
+}
+
+.install-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+}
+
+.install-steps li[data-status='waiting'] {
+  color: var(--ui-muted-foreground);
+}
+
+.install-step-text {
+  display: grid;
+  gap: 0.125rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.install-step-hint {
+  font-size: 0.8125rem;
+}
+
+.install-step-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin-top: 0.125rem;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
+
+.install-step-mark[data-status='done'] {
+  background: light-dark(oklch(0.5 0.12 150), oklch(0.75 0.14 150));
+  box-shadow: none;
+  color: var(--ui-background);
+}
+
+.install-step-mark[data-status='failed'] {
+  background: var(--ui-destructive);
+  box-shadow: none;
+  color: var(--ui-background);
+}
+
+.install-step-mark[data-status='current'] {
+  border: 2px solid var(--ui-muted-foreground);
+  border-top-color: transparent;
+  box-shadow: none;
+  animation: install-spin 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .install-step-mark[data-status='current'] {
+    animation: none;
+    border-top-color: var(--ui-muted-foreground);
+  }
+}
+
+@keyframes install-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.install-progress-note {
+  font-size: 0.8125rem;
+}
+
+.install-failed {
+  margin-top: 1rem;
+}
+
+.install-failed h1 {
+  margin: 0 0 0.5rem;
+  font-size: 1.25rem;
+  color: var(--ui-destructive);
+}
+
+.install-failed .install-steps {
+  margin: 0.25rem 0 1rem;
+}
