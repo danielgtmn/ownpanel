@@ -55,25 +55,31 @@ type setBuildSettingsInput struct {
 	Variables []buildVariableInput `json:"variables,omitempty" jsonschema:"the complete list: variables left out are removed"`
 }
 
+type envExampleInfo struct {
+	Path  string   `json:"path"`
+	Names []string `json:"names"`
+}
+
 type buildProposalOutput struct {
-	Site           string   `json:"site"`
-	Branch         string   `json:"branch"`
-	Commit         string   `json:"commit" jsonschema:"the commit whose files were looked at"`
-	Preset         string   `json:"preset" jsonschema:"kind of site recognised, e.g. vite, astro, next, eleventy, hugo, jekyll, html; empty if none"`
-	Name           string   `json:"name"`
-	Confidence     string   `json:"confidence" jsonschema:"high, medium, low or none"`
-	Buildable      bool     `json:"buildable" jsonschema:"false: this server cannot build it as proposed (see notes)"`
-	Command        string   `json:"command"`
-	Output         string   `json:"output"`
-	Image          string   `json:"image"`
-	PackageManager string   `json:"package_manager,omitempty"`
-	Also           []string `json:"also,omitempty" jsonschema:"other kinds of site that matched"`
-	Notes          []string `json:"notes,omitempty" jsonschema:"what to check before saving"`
-	Folder         string   `json:"folder,omitempty" jsonschema:"the site's folder in the repository the proposal is for; the command runs at the root of the repository, the output folder is relative to this folder"`
-	Workspace      string   `json:"workspace,omitempty" jsonschema:"pnpm, npm, yarn or bun: the folder is a package of a workspace at the root of the repository, which the command installs as a whole"`
-	Package        string   `json:"package,omitempty" jsonschema:"the package name of the folder in the workspace"`
-	Turbo          bool     `json:"turbo,omitempty" jsonschema:"Turborepo builds the package"`
-	Dockerfiles    []string `json:"dockerfiles,omitempty" jsonschema:"the Dockerfiles found in the repository, those in the site's folder first: the choices for dockerfile in set_site_app_settings"`
+	Site           string          `json:"site"`
+	Branch         string          `json:"branch"`
+	Commit         string          `json:"commit" jsonschema:"the commit whose files were looked at"`
+	Preset         string          `json:"preset" jsonschema:"kind of site recognised, e.g. vite, astro, next, eleventy, hugo, jekyll, html; empty if none"`
+	Name           string          `json:"name"`
+	Confidence     string          `json:"confidence" jsonschema:"high, medium, low or none"`
+	Buildable      bool            `json:"buildable" jsonschema:"false: this server cannot build it as proposed (see notes)"`
+	Command        string          `json:"command"`
+	Output         string          `json:"output"`
+	Image          string          `json:"image"`
+	PackageManager string          `json:"package_manager,omitempty"`
+	Also           []string        `json:"also,omitempty" jsonschema:"other kinds of site that matched"`
+	Notes          []string        `json:"notes,omitempty" jsonschema:"what to check before saving"`
+	Folder         string          `json:"folder,omitempty" jsonschema:"the site's folder in the repository the proposal is for; the command runs at the root of the repository, the output folder is relative to this folder"`
+	Workspace      string          `json:"workspace,omitempty" jsonschema:"pnpm, npm, yarn or bun: the folder is a package of a workspace at the root of the repository, which the command installs as a whole"`
+	Package        string          `json:"package,omitempty" jsonschema:"the package name of the folder in the workspace"`
+	Turbo          bool            `json:"turbo,omitempty" jsonschema:"Turborepo builds the package"`
+	Dockerfiles    []string        `json:"dockerfiles,omitempty" jsonschema:"the Dockerfiles found in the repository, those in the site's folder first: the choices for dockerfile in set_site_app_settings"`
+	EnvExample     *envExampleInfo `json:"env_example,omitempty" jsonschema:"the example file of variables the site expects (.env.example and the like, in the site's folder, else at the root): its path and the names in it, never its values"`
 }
 
 type runInput struct {
@@ -134,7 +140,8 @@ func addSiteBuildTools(s *sdk.Server, p *panel.Service) {
 		Description: "Look at the files of the newest commit of the site's linked branch and suggest build settings " +
 			"(kind of site, command, output folder, build environment) with notes. For a site in a folder of the " +
 			"repository it looks into that folder and recognises workspaces (pnpm, npm, Yarn, Turborepo) at the root. " +
-			"It also lists the Dockerfiles in the repository (dockerfiles), for apps. " +
+			"It also lists the Dockerfiles in the repository (dockerfiles), for apps, and the names of the variables " +
+			"an example file such as .env.example expects (env_example), to set with set_site_build_settings or set_site_app_variables. " +
 			"Nothing is saved: pass what fits to set_site_build_settings (or the Dockerfile to set_site_app_settings).",
 		Annotations: reachesGitHub(annotations("Suggest how a site is built", true, false, true)),
 	}, func(ctx context.Context, c call, in siteInput) (buildProposalOutput, error) {
@@ -145,7 +152,7 @@ func addSiteBuildTools(s *sdk.Server, p *panel.Service) {
 		return buildProposalOutput{Site: r.Site, Branch: r.Branch, Commit: r.Commit, Preset: r.Preset, Name: r.Name,
 			Confidence: string(r.Confidence), Buildable: r.Buildable, Command: r.Settings.Command, Output: r.Settings.Output,
 			Image: r.Settings.Image, PackageManager: r.PackageManager, Also: r.Also, Notes: r.Notes, Folder: r.Folder,
-			Workspace: r.Workspace, Package: r.Package, Turbo: r.Turbo, Dockerfiles: r.Dockerfiles}, nil
+			Workspace: r.Workspace, Package: r.Package, Turbo: r.Turbo, Dockerfiles: r.Dockerfiles, EnvExample: envExampleOf(r.EnvExample)}, nil
 	})
 
 	add(s, &sdk.Tool{
@@ -182,4 +189,11 @@ func addSiteBuildTools(s *sdk.Server, p *panel.Service) {
 		return runLogOutput{RunID: l.RunID, Status: l.Status, Text: l.Text, Offset: l.Offset, Next: l.Next, Done: l.Done,
 			Live: l.Live, Truncated: l.Truncated}, err
 	})
+}
+
+func envExampleOf(e *panel.EnvExample) *envExampleInfo {
+	if e == nil {
+		return nil
+	}
+	return &envExampleInfo{Path: e.Path, Names: e.Names}
 }

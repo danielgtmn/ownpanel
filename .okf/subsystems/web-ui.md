@@ -4,7 +4,7 @@ title: Web UI
 description: The React app embedded in ownpaneld, its module layout, lazy-loaded pages, data loading and changes with TanStack Query, strict CSP, and the self-reload after an update.
 resource: https://github.com/danielgtmn/ownpanel/tree/main/web
 tags: [web, react, csp, tanstack-query]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T18:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T03:00:00Z }
 sources:
   - id: web-src
     resource: https://github.com/danielgtmn/ownpanel/tree/main/web/src
@@ -30,6 +30,12 @@ sources:
   - id: web-agents
     resource: https://github.com/danielgtmn/ownpanel/blob/main/web/AGENTS.md
     title: web/AGENTS.md
+  - id: web-variables
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/web/src/modules/sites/variables.ts
+    title: web/src/modules/sites/variables.ts (parsing and merging variables)
+  - id: wiki-sites
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Sites-and-Publishing.md
+    title: wiki/Sites-and-Publishing.md
 ---
 
 # Layout
@@ -85,6 +91,24 @@ normalized cache (Normy) was left out because many things are identified by
 name rather than an id and the lists are small on a nearby server, so
 loading again is cheap; GraphQL was left out because the REST API is public
 (publish action, tokens) and the MCP server already covers agents.
+
+# Variables
+
+* The build variables and the variables of a running app share one editor
+  (`VariablesEditor`, state in `useVariables`); each place keeps its own
+  checks (`checkVariables`, `checkAppVariables`).[^web-variables]
+* `NAME=value` text is parsed in the browser (`variables.ts`): pasted into
+  any field, read from a chosen file (at most 256 KB, never uploaded as a
+  file), or edited in the text view. Errors name the line, never a value.
+* **Why the text view never shows more than the list:** a secret, stored or
+  just typed, is always `NAME=` there, and an empty value keeps the stored
+  one, the same rule as the list.
+* Names from an example file in the repository (`env_example` of the build
+  settings proposal: names only, the server never sends its values) are
+  added as empty rows; rows left empty are not saved. The app editor loads
+  the proposal under the same query key as the Dockerfile list, so one
+  download serves both; the build dialog only uses a proposal it already
+  has.[^wiki-sites]
 
 # Reload after an update
 

@@ -1,5 +1,4 @@
 import { Button } from '@ui-sdk/react/button'
-import { Checkbox, CheckboxIndicator } from '@ui-sdk/react/checkbox'
 import { DialogClose } from '@ui-sdk/react/dialog'
 import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
 import { Input } from '@ui-sdk/react/input'
@@ -21,8 +20,9 @@ import {
   type BuildProposal,
   type BuildSettings,
   type BuildSettingsInput,
-  type VariableRow,
 } from './builds.ts'
+import { useVariables } from './useVariables.ts'
+import { VariablesEditor } from './VariablesEditor.tsx'
 
 type Props = {
   open: boolean
@@ -85,10 +85,14 @@ function SettingsForm({ site, settings, onSaved }: Omit<Props, 'open' | 'onOpenC
   const [command, setCommand] = useState(settings.command)
   const [output, setOutput] = useState(settings.configured ? settings.output : 'dist')
   const [image, setImage] = useState(settings.image || settings.images[0] || '')
-  const [rows, setRows] = useState<VariableRow[]>(() => variableRows(settings))
-  const nextKey = useRef(rows.length)
   const [proposal, setProposal] = useState<Proposal>({ status: 'idle' })
   const [error, setError] = useState<string | null>(null)
+  // Uses the suggestion this dialog loads anyway (for a site without settings, or when asked for): no extra download.
+  const variables = useVariables(
+    () => variableRows(settings),
+    proposal.status === 'ready' ? proposal.data.env_example : null,
+    () => setError(null),
+  )
   const [busy, setBusy] = useState(false)
   const saveSettings = useMutation({ mutationFn: (input: BuildSettingsInput) => saveBuildSettings(site, input) })
 
@@ -119,17 +123,14 @@ function SettingsForm({ site, settings, onSaved }: Omit<Props, 'open' | 'onOpenC
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  function change(key: number, patch: Partial<VariableRow>) {
-    setRows((list) => list.map((row) => (row.key === key ? { ...row, ...patch } : row)))
-    setError(null)
-  }
-
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!output.trim()) {
       setError('Enter the folder to publish, or . for the whole repository.')
       return
     }
+    const rows = variables.rowsForSave()
+    if (!rows) return
     const problem = checkVariables(rows)
     if (problem) {
       setError(problem)
@@ -216,65 +217,11 @@ function SettingsForm({ site, settings, onSaved }: Omit<Props, 'open' | 'onOpenC
           <FieldDescription>The tools the commands run with.</FieldDescription>
         </Field>
       ) : null}
-      <fieldset className="build-variables">
-        <legend>Variables</legend>
-        <p className="muted">
-          Values the build can read, like an address of a service. Secret values are kept encrypted, never shown again
-          and hidden in the output.
-        </p>
-        {rows.map((row) => (
-          <div key={row.key} className="build-variable" role="group" aria-label={row.name || 'New variable'}>
-            <Field name={`name-${row.key}`}>
-              <FieldLabel>Name</FieldLabel>
-              <Input
-                value={row.name}
-                autoComplete="off"
-                autoCapitalize="characters"
-                spellCheck={false}
-                placeholder="API_URL"
-                onValueChange={(value) => change(row.key, { name: value.toUpperCase() })}
-              />
-            </Field>
-            <Field name={`value-${row.key}`}>
-              <FieldLabel>Value</FieldLabel>
-              <Input
-                value={row.value}
-                type={row.secret ? 'password' : 'text'}
-                autoComplete="off"
-                spellCheck={false}
-                placeholder={row.stored && row.secret ? 'Unchanged' : ''}
-                onValueChange={(value) => change(row.key, { value })}
-              />
-            </Field>
-            <Field className="build-variable-secret">
-              <Checkbox
-                checked={row.secret}
-                disabled={row.stored && row.secret}
-                onCheckedChange={(next) => change(row.key, { secret: next === true })}
-              >
-                <CheckboxIndicator />
-              </Checkbox>
-              <FieldLabel>Secret</FieldLabel>
-            </Field>
-            <Button
-              onClick={() => {
-                setRows((list) => list.filter((r) => r.key !== row.key))
-                setError(null)
-              }}
-            >
-              Remove<span className="visually-hidden"> {row.name || 'the new variable'}</span>
-            </Button>
-          </div>
-        ))}
-        <Button
-          onClick={() => {
-            const key = nextKey.current++
-            setRows((list) => [...list, { key, name: '', value: '', secret: false, stored: false }])
-          }}
-        >
-          Add variable
-        </Button>
-      </fieldset>
+      <VariablesEditor
+        state={variables}
+        namePlaceholder="API_URL"
+        description="Values the build can read, like an address of a service. Secret values are kept encrypted, never shown again and hidden in the output."
+      />
       {error ? (
         <p className="form-error" role="alert">
           {error}
