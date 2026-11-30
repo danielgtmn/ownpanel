@@ -309,6 +309,7 @@ function Rail({
           </TipTrigger>
           <MenuContent side="right" align="start">
             <MenuItem render={<a href={hrefWithQuery(['sites'], { new: '1' })} />}>{ADD.site}</MenuItem>
+            <MenuItem render={<a href={hrefWithQuery(['databases'], { new: '1' })} />}>{ADD.database}</MenuItem>
             <MenuItem render={<a href={hrefWithQuery(['dns'], { add: '1' })} />}>{ADD.domain}</MenuItem>
             <MenuItem render={<a href={hrefWithQuery(['redirects'], { new: '1' })} />}>{ADD.redirect}</MenuItem>
             <MenuItem render={<a href={hrefWithQuery(['mail'], { new: '1' })} />}>{ADD.mail}</MenuItem>

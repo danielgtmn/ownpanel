@@ -366,12 +366,12 @@ func (s *Service) SetSiteAppSettings(ctx context.Context, a Actor, name string, 
 		return Site{}, err
 	}
 	set := store.SiteApp{Site: site.Name, HealthPath: clean.HealthPath, HealthTimeoutSeconds: clean.HealthTimeoutSeconds, Preset: clean.Preset, Dockerfile: clean.Dockerfile}
-	if err := s.applyAppSettings(ctx, a, site.Name, set, false, func(have appEnv) (appEnv, error) {
+	if err := s.applyAppSettings(ctx, a, site.Name, set, appChange{}, func(have appEnv) (appEnv, error) {
 		port := have.Port // left out: the port stays
 		if in.Port != nil {
 			port = clean.Port
 		}
-		return appEnv{Port: port, Vars: have.Vars}, nil
+		return appEnv{Port: port, Vars: have.Vars, Links: have.Links}, nil
 	}); err != nil {
 		return Site{}, err
 	}
@@ -406,6 +406,8 @@ func appSpec(set store.SiteApp, v store.AppVersion, env appEnv) apps.Spec {
 			// for the first good answer anyway.
 			StartSeconds: timeout,
 		},
+		// The databases linked to it (#241): their socket folders.
+		Uses: env.uses(),
 		// The app's data belongs to this app site (#147, appdata.go).
 		DataKey: set.ID,
 		// Data without a key older than this site is an earlier site's.
@@ -447,7 +449,7 @@ func (s *Service) withApp(ctx context.Context, views ...*Site) {
 		as := appSettingsOf(set)
 		as.Port = envs[v.Name].Port
 		if env, err := s.appEnvOf(envs[v.Name]); err == nil {
-			as.Variables = appVariablesView(env.Vars)
+			as.Variables = append(appVariablesView(env.Vars), linkedVariablesView(envs[v.Name].Links)...)
 		} else {
 			// Shown in the answer; nothing to log on every view.
 			as.VariablesUnreadable = true
@@ -1250,6 +1252,17 @@ func (s *Service) reconcileApps(ctx context.Context) error {
 		}
 		byApp[in.App][in.Version] = in
 	}
+	// Databases first (#241): the app service refuses to run an app that
+	// uses a database it does not run.
+	dbs, err := s.store.Databases(ctx)
+	if err != nil {
+		return err
+	}
+	dbKeys := map[string]string{}
+	for _, d := range dbs {
+		dbKeys[d.Name] = d.ID
+	}
+	s.reconcileDatabases(ctx, r, dbs, byApp)
 	changed := false
 	now := time.Now()
 	for _, name := range names {
@@ -1259,9 +1272,12 @@ func (s *Service) reconcileApps(ctx context.Context) error {
 		}
 		changed = changed || c
 	}
-	// Apps of sites that are gone.
+	// Apps of sites that are gone (databases are no sites).
 	for app, versions := range byApp {
 		if _, ok := appSites[app]; ok {
+			continue
+		}
+		if _, ok := dbKeys[app]; ok {
 			continue
 		}
 		for ver := range versions {
@@ -1281,7 +1297,7 @@ func (s *Service) reconcileApps(ctx context.Context) error {
 			}
 		}
 	}
-	s.reconcileAppData(ctx, appSites, sets)
+	s.reconcileAppData(ctx, appSites, sets, dbKeys)
 	if changed {
 		return s.syncSaved(ctx)
 	}
@@ -1298,6 +1314,13 @@ func (s *Service) removeStrayImage(ctx context.Context, r AppRunner, app, ver st
 		return
 	}
 	if site, err := s.store.Site(ctx, app); err == nil && site.Kind == store.SiteKindApp && s.deploys.HasRelease(app, ver) {
+		return
+	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return
+	}
+	// The image of a database's version is kept while the database is
+	// there (#241); one being created may be getting it right now.
+	if d, err := s.store.Database(ctx, app); err == nil && (d.Version == ver || s.dbWork.busy(app)) {
 		return
 	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return
@@ -1344,6 +1367,14 @@ func (s *Service) reconcileApp(ctx context.Context, r AppRunner, site string, se
 	}
 	if cur != "" {
 		row, ok := rows[cur]
+		// The list was read before the site's lock: a switch or a change
+		// of settings since may have run the live version again elsewhere,
+		// so its address is asked for now.
+		if fresh, err := r.Get(ctx, site, inst); err == nil {
+			running[inst] = fresh
+		} else if apps.IsNotFound(err) {
+			delete(running, inst)
+		}
 		in, known := running[inst]
 		switch {
 		case !ok:

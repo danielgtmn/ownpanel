@@ -136,6 +136,10 @@ type targetResponse struct {
 	// AppData: the backups "app-data-backups" found that hold an app's
 	// data (unread ones are counted in SiteVersionsUnread).
 	AppData []appDataRow `json:"app_data,omitempty"`
+	// Databases: the backups "database-backups" found that hold a
+	// complete dump of a database (unread ones are counted in
+	// SiteVersionsUnread).
+	Databases []databaseRow `json:"databases,omitempty"`
 }
 
 type siteVersionRow struct {
@@ -670,6 +674,16 @@ func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writ
 		resp.AppData, resp.SiteVersionsUnread = rows, unread
 	case "restore-app-data":
 		if err := restoreAppData(ctx, r, req); err != nil {
+			return resp, err
+		}
+	case "database-backups":
+		rows, unread, err := databaseBackups(ctx, r, req.Site, req.Snapshot)
+		if err != nil {
+			return resp, err
+		}
+		resp.Databases, resp.SiteVersionsUnread = rows, unread
+	case "restore-database":
+		if err := restoreDatabase(ctx, r, req); err != nil {
 			return resp, err
 		}
 	case "check":

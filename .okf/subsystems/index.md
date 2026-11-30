@@ -2,6 +2,7 @@
 
 * [Apps runtime](apps-runtime.md) - Sites that run as a server process; each app version runs isolated in rootless Podman under ownpanel-apps, reachable only through Caddy.
 * [Backups and restore](backup.md) - Local archives plus encrypted, deduplicated offsite snapshots to S3-compatible storage or SFTP, run by a root worker with an unprivileged child, with restore of a server, a site version or one mailbox.
+* [Databases](databases.md) - PostgreSQL databases as a resource of the panel next to sites, run by the app service, linked to app sites over a socket folder and variables, backed up as dumps.
 * [Build isolation](build-isolation.md) - Untrusted build code runs in rootless Podman under the ownpanel-build user, behind a narrow socket, a packet filter, a quota disk and a seccomp profile.
 * [Git sources, runs and builds](git-sources-and-runs.md) - A site can be linked to a GitHub repository (via a GitHub App) or any Git host (via a deploy key); pushes create runs that build and publish through the normal publish path.
 * [Mail service and groupware](mail-service.md) - ownpanel's own mail server (ownpaneld mail) for receiving, sending, filtering and sharing mail plus calendars and contacts, configured by the panel over an admin socket.

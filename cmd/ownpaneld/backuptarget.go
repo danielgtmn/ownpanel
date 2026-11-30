@@ -390,6 +390,14 @@ func backupParts(ctx context.Context, dataDir, mailData, caddyStorage string, se
 		case src != nil:
 			parts = append(parts, appDataPart(ctx, src, sel.excludeSites))
 		}
+		// The dumps of the databases (#241), with the sites as well.
+		dbs, err := databaseSource(apps.DefaultSocket)
+		switch {
+		case err != nil:
+			fmt.Fprintf(os.Stderr, "Warning: %v\n", err)
+		case dbs != nil:
+			parts = append(parts, databasesPart(ctx, dbs))
+		}
 	}
 	if sel.has(worker.PartMail) {
 		mail, err := mailSource(ctx, mailData, sel.excludeMailboxes)

@@ -26,6 +26,8 @@ export type AppVariable = {
   name: string
   value?: string
   secret: boolean
+  // The linked database that sets it; it is changed on the database's page only.
+  database?: string
 }
 
 /** The state of a version of an app. */

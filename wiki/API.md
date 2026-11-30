@@ -263,6 +263,25 @@ Only when the panel has a domain (see [[MCP|MCP#connect-with-sign-in-oauth]]); o
 | `PUT` | `/api/redirects/{id}` | write; owner, admin, or (path redirects) whoever may change the site | same as `POST` | Redirect |
 | `DELETE` | `/api/redirects/{id}` | same | | `204` |
 
+### Databases
+
+See [[Databases|Databases]]. Answers that hold a password are never cached (`Cache-Control: no-store`, like every answer).
+
+| Method | Path | Who | Request | Response |
+|---|---|---|---|---|
+| `GET` | `/api/databases` | anyone | | `{"databases": [Database, …], "engines": [{"name", "label", "majors": [..]}], "offered", "default_data_mb", "max_data_mb"}`: the databases you may see; `offered` is false when the server runs no apps; `max_data_mb` is the most you may ask for |
+| `POST` | `/api/databases` | write, not site-limited | `{"name", "engine", "major", "data_mb"}`; `engine` default `postgres`, `major` default the newest, `data_mb` 0 for the default (above it administrators only); `memory_mb` administrators only | `201` Database in state `creating`, **with `password`** and the connection address with it, shown only here. `409` name taken (by a site or a database), `502` when the server runs no apps |
+| `GET` | `/api/databases/{name}` | who sees it | | Database |
+| `DELETE` | `/api/databases/{name}?delete_data=true&unlink=true` | write, not site-limited | | `204`. `400` without `delete_data`; `409` with `"code": "database_linked"` while apps are linked and `unlink` is missing (with it they are unlinked first and start again without it) |
+| `POST` | `/api/databases/{name}/links` | write, who may change the database and the site | `{"site", "vars": {"DATABASE_URL": "url"}}`; `vars` maps variables of the app to `url`, `host`, `port`, `user`, `password` or `database` (at most 8; empty is `{"DATABASE_URL": "url"}`) | Database. The site's live version starts again with the link, without downtime. `409` while the database is being set up, when the site is linked already, or a variable name is taken (by the site's own variables or another link); `400` for sites that are no app |
+| `DELETE` | `/api/databases/{name}/links/{site}` | same | | Database; the site starts again without it |
+| `PUT` | `/api/databases/{name}/limits` | admin | `{"memory_mb", "data_mb"}`, either may be left out | Database. A new memory limit restarts the database |
+| `POST` | `/api/databases/{name}/password` | write, who may change it | | Database **with the new `password`**, shown only here; `problems` lists linked apps that did not start with it |
+| `GET` | `/api/databases/{name}/backups` | write, who may change it | | `{"backups": [{"target", "target_name", "backup", "backup_time", "bytes"}], "problems": [..]}`: backups with a complete dump of this database, newest first |
+| `POST` | `/api/databases/{name}/restore` | same | `{"target", "backup"}` | Database. The linked apps stop, the dump is read into the database, they start again. `404` when the backup holds no dump of this database |
+
+**Database:** `{"name", "engine", "engine_label", "major", "owner", "state", "message", "status", "data", "memory_bytes", "links", "connection", "can_change", "can_set_limits", "created_at"}`. `state` is `creating`, `ready` or `failed`; `status` (absent while not known) is `{"state", "ready", "message", "restarts", "since", "memory_used_bytes"}` with `ready` true while it accepts connections; `data` is `{"used_bytes", "limit_bytes", "max_limit_bytes"}`; `links` are `[{"site", "vars", "created_at"}]` (only sites you may see); `connection` is `{"url", "host", "port", "user", "database"}` without the password.
+
 ### Backups
 
 Scheduled backups to S3 or SFTP ([[Backup and Restore|Backup-and-Restore#scheduled-backups-in-the-panel]]). Admins only (a password sign-in or an unrestricted `write` token); members and other tokens get `403` (`404` for the recovery key).

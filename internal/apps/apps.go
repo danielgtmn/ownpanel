@@ -77,10 +77,15 @@ const StateFile = "/etc/ownpanel/apps"
 //	PUT    /apps/{app}/dump                 body: a dump → 204: restore it into
 //	                                        the running version (at most the
 //	                                        data limit)
+//	PUT    /databases/{app}/password        body: PasswordInput → 204: the
+//	                                        engine's fixed SetPassword command
+//	                                        gives the superuser that password
+//	                                        (dbengine.ValidPassword)
 const (
-	PathStatus = "/status"
-	PathImages = "/images"
-	PathApps   = "/apps"
+	PathStatus    = "/status"
+	PathImages    = "/images"
+	PathApps      = "/apps"
+	PathDatabases = "/databases"
 )
 
 // What the panel wants of a version (Instance.Desired).

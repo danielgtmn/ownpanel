@@ -107,7 +107,7 @@ func runRestore(args []string) error {
 	req.Op, req.Snapshot = "restore", *snapshot
 	// The apps' data goes back app by app once the apps run again (from
 	// the panel, or ownpaneld restore-app-data).
-	req.Exclude = []string{backup.AppDataDir}
+	req.Exclude = []string{backup.AppDataDir, backup.DatabasesDir}
 	if *noMail {
 		req.Exclude = append(req.Exclude, backup.MailDir)
 	}
@@ -165,6 +165,9 @@ func runRestore(args []string) error {
 	}
 	if slices.Contains(parts, backup.AppDataDir) {
 		fmt.Fprintln(os.Stderr, "The data of the apps is restored app by app once the apps run again: on each app's page (Stored data → Restore from a backup).")
+	}
+	if slices.Contains(parts, backup.DatabasesDir) {
+		fmt.Fprintln(os.Stderr, "Databases are restored one by one once they run again: on each database's page (Restore from a backup).")
 	}
 	fmt.Fprintf(os.Stderr, "Restored %s: %d files, %d folders, %d links, %s in %s.\n",
 		strings.Join(rep.Parts, ", "), rep.Files, rep.Dirs, rep.Links, size(rep.Bytes), time.Since(start).Round(time.Second))

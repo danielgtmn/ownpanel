@@ -159,6 +159,13 @@ func (j *siteJobs) start(key string) bool {
 	return true
 }
 
+// running tells whether the job key runs.
+func (j *siteJobs) running(key string) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.busy[key]
+}
+
 func (j *siteJobs) done(key string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()

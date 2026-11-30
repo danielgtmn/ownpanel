@@ -32,6 +32,9 @@ type AppEnv struct {
 	// was removed or nobody did).
 	UpdatedBy string
 	UpdatedAt time.Time
+	// Links are the databases linked to the site (#241), by database
+	// name: their variables and socket folders are part of how it runs.
+	Links []AppLink
 }
 
 // appEnvRow is AppEnv as stored; the id is the site's name.
@@ -75,12 +78,24 @@ func (s *Store) AppEnvs(ctx context.Context, sites []string) (map[string]AppEnv,
 	if err != nil {
 		return nil, err
 	}
+	links, _, err := siteLinks(ctx, s.r, sites)
+	if err != nil {
+		return nil, err
+	}
 	for _, site := range sites {
 		out[site] = AppEnv{Site: site}
 	}
 	for _, row := range rows {
 		out[row.SiteName] = AppEnv{Site: row.SiteName, Port: row.Port, Variables: row.Variables, Instance: row.Instance,
 			Runs: row.Runs, UpdatedBy: names[deref(row.UpdatedBy)], UpdatedAt: row.UpdatedAt}
+	}
+	for site, list := range links {
+		env := out[site]
+		for _, l := range list {
+			env.Links = append(env.Links, AppLink{Database: l.Database, Engine: l.db.Engine, Major: l.db.Major, Vars: l.Vars,
+				Password: l.db.Password, Runs: l.db.Image != "" && l.db.State == DatabaseReady})
+		}
+		out[site] = env
 	}
 	return out, nil
 }
@@ -127,6 +142,9 @@ type AppSettingsChange struct {
 	Live     string
 	Instance string
 	Upstream string
+	// Link, when not nil, adds or removes a link of a database to the
+	// site (#241) in the same transaction.
+	Link *DatabaseLinkChange
 }
 
 // CommitAppSettings stores new settings of an app site in one
@@ -143,6 +161,11 @@ func (s *Store) CommitAppSettings(ctx context.Context, site string, c AppSetting
 			have.HealthPath, have.HealthTimeoutSeconds, have.Preset, have.UpdatedAt = c.App.HealthPath, c.App.HealthTimeoutSeconds, c.App.Preset, now
 			have.Dockerfile = c.App.Dockerfile
 			if err := r.siteApps.Replace(ctx, &have); err != nil {
+				return err
+			}
+		}
+		if c.Link != nil {
+			if err := applyLinkChange(ctx, r, now, site, *c.Link); err != nil {
 				return err
 			}
 		}

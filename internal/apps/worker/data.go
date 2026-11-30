@@ -218,7 +218,8 @@ func (w *Worker) ensureDataDir(ctx context.Context, app string, slot int, limit 
 
 // dataInfoLocked is the view of an app's data (usage read by the caller).
 func (w *Worker) dataInfoLocked(app string, d *appData) apps.Data {
-	out := apps.Data{App: app, Key: d.key, CreatedAt: stamp(d.created), LimitBytes: d.limit, FilesLimit: apps.DataFilesLimit(d.limit), State: apps.DataReady, Message: d.message}
+	out := apps.Data{App: app, Key: d.key, CreatedAt: stamp(d.created), LimitBytes: d.limit, FilesLimit: apps.DataFilesLimit(d.limit), State: apps.DataReady, Message: d.message,
+		Engine: w.engineOfLocked(app)}
 	if d.restoring {
 		out.State = apps.DataRestoring
 	}

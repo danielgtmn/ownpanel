@@ -2,6 +2,8 @@ package worker
 
 import (
 	"bufio"
+	"encoding/json"
+	"io"
 	"net/http"
 	"time"
 
@@ -42,6 +44,21 @@ func (w *Worker) dumpRoutes(mux *http.ServeMux) {
 		_ = rc.SetReadDeadline(time.Now().Add(apps.DataStreamTimeout))
 		_ = rc.SetWriteDeadline(time.Now().Add(apps.DataStreamTimeout))
 		if err := w.Restore(r.Context(), r.PathValue("app"), r.Body); err != nil {
+			writeError(rw, err)
+			return
+		}
+		rw.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("PUT "+apps.PathDatabases+"/{app}/password", func(rw http.ResponseWriter, r *http.Request) {
+		var in apps.PasswordInput
+		dec := json.NewDecoder(io.LimitReader(r.Body, 4<<10))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil {
+			writeError(rw, errorf(statusBadRequest, "the request is not valid"))
+			return
+		}
+		err := w.SetPassword(r.Context(), r.PathValue("app"), in.Password)
+		if err != nil {
 			writeError(rw, err)
 			return
 		}

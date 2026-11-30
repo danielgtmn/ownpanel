@@ -117,6 +117,12 @@ func (s *Store) createSite(ctx context.Context, name string, domains []string, o
 		if app != nil {
 			row.Kind = SiteKindApp
 		}
+		// Databases share the namespace of sites (#241).
+		if n, err := r.databases.Count(ctx, ablage.Eq("name", name)); err != nil {
+			return err
+		} else if n > 0 {
+			return conflictf("the name %q is already taken by a database", name)
+		}
 		if err := r.sites.Create(ctx, row); err != nil {
 			if errors.Is(err, ablage.ErrReference) {
 				return errUserNotFound
@@ -286,6 +292,10 @@ func dropAppRows(ctx context.Context, r repos, name string) error {
 		return err
 	}
 	if _, err := r.appEnvs.DeleteWhere(ctx, ablage.Eq("site_name", name)); err != nil {
+		return err
+	}
+	// A site of files is linked to no database (#241).
+	if _, err := r.dbLinks.DeleteWhere(ctx, ablage.Eq("site_name", name)); err != nil {
 		return err
 	}
 	_, err := r.appVersions.DeleteWhere(ctx, ablage.Eq("site_name", name))

@@ -214,8 +214,9 @@ func (s *Service) removeAppDataOf(ctx context.Context, site string) {
 var appDataRemoveWait = 2 * time.Minute
 
 // reconcileAppData removes data the app service keeps for apps whose site
-// is gone, or that belongs to an earlier site of the same name.
-func (s *Service) reconcileAppData(ctx context.Context, appSites map[string]store.Site, sets map[string]store.SiteApp) {
+// (or database, dbKeys: name → the key of its data) is gone, or that
+// belongs to an earlier site or database of the same name.
+func (s *Service) reconcileAppData(ctx context.Context, appSites map[string]store.Site, sets map[string]store.SiteApp, dbKeys map[string]string) {
 	r := s.appDataRunner()
 	if r == nil {
 		return
@@ -229,6 +230,10 @@ func (s *Service) reconcileAppData(ctx context.Context, appSites map[string]stor
 		set, hasSet := sets[d.App]
 		stale := !isApp || (hasSet && d.Key != "" && set.ID != "" && d.Key != set.ID) ||
 			(hasSet && d.Key == "" && keylessOlder(d, set))
+		if key, isDB := dbKeys[d.App]; isDB {
+			// Data of databases always has a key (#241).
+			stale = d.Key != key
+		}
 		if !stale || d.State == apps.DataRestoring {
 			continue
 		}
@@ -239,7 +244,7 @@ func (s *Service) reconcileAppData(ctx context.Context, appSites map[string]stor
 			slog.Debug("the data of a removed app is not removed yet", "app", d.App, "err", err)
 			continue
 		}
-		slog.Info("removed the data of an app whose site is gone", "app", d.App)
+		slog.Info("removed the data of an app whose site or database is gone", "app", d.App)
 	}
 }
 

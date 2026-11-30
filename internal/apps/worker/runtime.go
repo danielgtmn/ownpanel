@@ -111,6 +111,9 @@ const (
 	ExecReady   = "ready"
 	ExecDump    = "dump"
 	ExecRestore = "restore"
+	// ExecPassword changes the superuser's password: the standard input
+	// is dbengine.Engine.PasswordInput.
+	ExecPassword = "password"
 )
 
 // ExecResult is how a command of an engine ended: its exit code and how
@@ -130,6 +133,8 @@ func engineCommand(e dbengine.Engine, op string) []string {
 		return e.Dump
 	case ExecRestore:
 		return e.Restore
+	case ExecPassword:
+		return e.SetPassword
 	}
 	return nil
 }

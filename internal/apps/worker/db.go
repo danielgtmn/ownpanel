@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -262,6 +263,33 @@ func (w *Worker) Restore(ctx context.Context, app string, r io.Reader) error {
 		return errorf(statusBadRequest, "restoring the dump into %s failed (exit code %d, %d errors)", app, res.Exit, res.Errors)
 	}
 	w.log.Info("dump restored into a database", "app", app, "bytes", lr.read, "errors", res.Errors)
+	return nil
+}
+
+// SetPassword gives the superuser of the running version of the database
+// app the password pw (dbengine.ValidPassword), through the engine's fixed
+// SetPassword command. The password is only in its standard input, never
+// logged; the engine's errors are counted, never kept. The container's
+// own variables keep the old one until the panel runs it with the new one.
+func (w *Worker) SetPassword(ctx context.Context, app, pw string) error {
+	name, engine, _, err := w.runningEngine(app)
+	if err != nil {
+		return err
+	}
+	e, _ := dbengine.Get(engine)
+	in, ok := e.PasswordInput(pw)
+	if !ok {
+		return errorf(statusBadRequest, "the password must be %d to %d letters, digits, - and _", dbengine.MinPasswordLen, dbengine.MaxPasswordLen)
+	}
+	res, err := w.cfg.Runtime.Exec(ctx, name, engine, ExecPassword, bytes.NewReader(in), nil)
+	clear(in)
+	switch {
+	case err != nil:
+		return err
+	case res.Exit != 0:
+		return errorf(statusConflict, "changing the password of %s failed (exit code %d, %d errors)", app, res.Exit, res.Errors)
+	}
+	w.log.Info("database password changed", "app", app)
 	return nil
 }
 

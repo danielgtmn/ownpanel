@@ -83,6 +83,10 @@ type Sources struct {
 	// if set, gets what was written.
 	AppData     *AppDataSource
 	AppDataDone func(AppDataStats)
+	// Databases are the dumps of the databases (#241); nil means none.
+	// DatabasesDone, if set, gets what was written.
+	Databases     *DatabaseSource
+	DatabasesDone func(DatabaseStats)
 }
 
 // CreateFrom writes a backup of dataDir to out like Create, with the parts
@@ -146,6 +150,15 @@ func CreateFrom(dataDir, out string, src Sources) (err error) {
 		}
 		if src.AppDataDone != nil {
 			src.AppDataDone(st)
+		}
+	}
+	if src.Databases != nil {
+		st, err := WriteDatabases(context.Background(), tw, *src.Databases, nil)
+		if err != nil {
+			return fmt.Errorf("databases: %w", err)
+		}
+		if src.DatabasesDone != nil {
+			src.DatabasesDone(st)
 		}
 	}
 	if err := tw.Close(); err != nil {

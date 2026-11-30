@@ -48,3 +48,30 @@ func (c *Client) Restore(ctx context.Context, app string, r io.Reader) error {
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxAnswerBytes))
 	return resp.Body.Close()
 }
+
+// PasswordInput is the body of PUT PathDatabases/{app}/password.
+type PasswordInput struct {
+	Password string `json:"password"`
+}
+
+// String keeps the password out of logs.
+func (p PasswordInput) String() string { return "password" }
+
+// GoString is String.
+func (p PasswordInput) GoString() string { return "PasswordInput{}" }
+
+// SetDatabasePassword gives the superuser of the running version of the
+// database app the password pw (dbengine.ValidPassword) inside the
+// database. The versions keep running with what their spec says: the
+// caller runs the database with the new password as its secret next.
+func (c *Client) SetDatabasePassword(ctx context.Context, app, pw string) error {
+	if !ValidApp(app) {
+		return errors.New("the app name is not valid")
+	}
+	resp, err := c.request(ctx, http.MethodPut, PathDatabases+"/"+app+"/password", PasswordInput{Password: pw})
+	if err != nil {
+		return err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxAnswerBytes))
+	return resp.Body.Close()
+}

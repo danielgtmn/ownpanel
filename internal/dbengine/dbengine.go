@@ -61,6 +61,10 @@ type Engine struct {
 	CertFile, KeyFile, HBAFile string
 	HBA                        string
 	PublicArgs                 []string
+	// SetPassword is the command that changes the superuser's password
+	// (#241): it reads one statement from its standard input, which
+	// PasswordInput makes. The new password is never on a command line.
+	SetPassword []string
 }
 
 // Version is one major version of an engine.
@@ -100,7 +104,12 @@ var Postgres = Engine{
 	},
 	Password: []string{"POSTGRES_PASSWORD", "PGPASSWORD"},
 	Ready:    []string{"pg_isready", "-q", "-h", "/run/postgresql", "-U", "postgres"},
-	Dump:     []string{"pg_dumpall", "-h", "/run/postgresql", "-U", "postgres", "--clean", "--if-exists"},
+	// --no-role-passwords: a dump never carries a password. One with the
+	// superuser's password of its time would set that back on restore,
+	// and psql's \connect to each database (with the current password)
+	// would then fail halfway through the restore. Roles an app made
+	// itself come back without a password, too.
+	Dump: []string{"pg_dumpall", "-h", "/run/postgresql", "-U", "postgres", "--clean", "--if-exists", "--no-role-passwords"},
 	// Without ON_ERROR_STOP: a dump of pg_dumpall is meant to be restored
 	// like that (creating the role it connects as always fails).
 	Restore: []string{"psql", "-X", "-q", "-h", "/run/postgresql", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=0"},
@@ -129,6 +138,51 @@ var Postgres = Engine{
 		"-c", "password_encryption=scram-sha-256",
 		"-c", "hba_file=/run/ownpanel/tls/pg_hba.conf",
 	},
+	// Stops at the first error: the statement is all there is.
+	SetPassword: []string{"psql", "-X", "-q", "-h", "/run/postgresql", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1"},
+}
+
+// Limits of a password PasswordInput takes.
+const (
+	MinPasswordLen = 24
+	MaxPasswordLen = 128
+)
+
+// ValidPassword tells whether a password may be set: MinPasswordLen to
+// MaxPasswordLen letters, digits, - and _ (what the panel generates).
+// Nothing else is accepted, so the statement PasswordInput makes cannot
+// be anything but that statement.
+func ValidPassword(pw string) bool {
+	if len(pw) < MinPasswordLen || len(pw) > MaxPasswordLen {
+		return false
+	}
+	for i := 0; i < len(pw); i++ {
+		c := pw[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// PasswordInput is the standard input of SetPassword that gives the
+// superuser the password pw; false for a password ValidPassword refuses.
+func (e Engine) PasswordInput(pw string) ([]byte, bool) {
+	if !ValidPassword(pw) || len(e.SetPassword) == 0 {
+		return nil, false
+	}
+	switch e.Name {
+	case "postgres":
+		// The server hashes it (scram-sha-256, its default). The settings
+		// before it keep the statement out of the server's log, also when
+		// it fails (log_min_error_statement would quote it) or when
+		// statements are logged.
+		return []byte("SET log_statement = 'none';\n" +
+			"SET log_min_error_statement = panic;\n" +
+			"SET log_min_duration_statement = -1;\n" +
+			"ALTER ROLE postgres WITH PASSWORD '" + pw + "';\n"), true
+	}
+	return nil, false
 }
 
 var engines = []Engine{Postgres}
