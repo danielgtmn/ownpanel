@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
+	"github.com/danielgtmn/ownpanel/internal/dbengine"
 	"github.com/danielgtmn/ownpanel/internal/sandbox"
 )
 
@@ -199,6 +200,16 @@ func (p *Podman) Start(ctx context.Context, s Start) error {
 			return fmt.Errorf("%s is not a file of the app disk", f)
 		}
 	}
+	for _, m := range s.Sockets {
+		if !sandbox.InDir(p.Work, m.Source) && (p.DataMount == "" || !sandbox.InDir(p.DataMount, m.Source)) || strings.ContainsAny(m.Source+m.Target, ":,=") {
+			return fmt.Errorf("%s is not a folder of the app disk", m.Source)
+		}
+	}
+	if s.Engine != "" {
+		if _, ok := dbengine.Get(s.Engine); !ok {
+			return errors.New("unknown database engine")
+		}
+	}
 	if s.Name != containerName(s.App, s.Version) || !apps.ValidApp(s.App) || !apps.ValidVersion(s.Version) || !apps.ValidImage(s.Image) {
 		return errors.New("the app's names are not valid")
 	}
@@ -269,6 +280,8 @@ type inspected struct {
 	Mounts []inspectedMount `json:"Mounts"`
 	Config struct {
 		Healthcheck *healthcheck `json:"Healthcheck"`
+		User        string       `json:"User"`
+		Cmd         []string     `json:"Cmd"`
 	} `json:"Config"`
 	HostConfig struct {
 		ReadonlyRootfs bool     `json:"ReadonlyRootfs"`
@@ -341,7 +354,8 @@ func (p *Podman) Verify(ctx context.Context, c Container, s Start) error {
 		{len(hc.PortBindings) == 1 && len(binding) == 1 && binding[0].HostIP == "127.0.0.1" && binding[0].HostPort == strconv.Itoa(s.HostPort), "another port"},
 		{hc.CgroupParent == p.parent+"/"+s.Name, "another control group"},
 		{len(hc.Tmpfs) == 1 && hc.Tmpfs["/tmp"] != "", "other memory file systems"},
-		{dataMountOK(in.Mounts, hc.Binds, s.DataDir), "mounts other than its data"},
+		{mountsOK(in.Mounts, hc.Binds, s.mounts()), "mounts other than its data and socket folders"},
+		{engineOK(in.Config.User, in.Config.Cmd, s.Engine), "another user or command than its database engine's"},
 		{len(hc.CapAdd) == 0 && !hc.Privileged && containsAll(hc.CapDrop, defaultCapabilities), "capabilities"},
 		// Podman 4.3 calls a private IPC namespace "shareable": still the
 		// container's own, never the server's or another container's.
@@ -361,8 +375,10 @@ func (p *Podman) Verify(ctx context.Context, c Container, s Start) error {
 	if err := checkProcess(in.State.Pid); err != nil {
 		return err
 	}
-	// What the kernel mounted at its /data: the app's own folder of the
-	// app disk, nothing else, with no set-user-ID, devices or programs.
+	// What the kernel mounted at its /data and its socket folders: the
+	// app's own folders of the app disk, nothing else, with no set-user-ID,
+	// devices or programs, the socket folders of databases it uses
+	// read-only.
 	if err := p.checkDataMount(in.State.Pid, s); err != nil {
 		return err
 	}
@@ -579,28 +595,53 @@ func (p *Podman) LoadImage(ctx context.Context, file string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-// dataMountOK: the container has exactly one mount, its data folder at
-// apps.DataPath, writable, with nosuid, nodev and noexec.
-func dataMountOK(mounts []inspectedMount, binds []string, dataDir string) bool {
-	if len(mounts) != 1 || len(binds) != 1 || dataDir == "" {
+// mountsOK: the container has exactly the mounts of want (its data folder
+// at apps.DataPath, writable, and its socket folders), each a bind mount of
+// its source with nosuid, nodev and noexec, writable or read-only as
+// wanted.
+func mountsOK(mounts []inspectedMount, binds []string, want []wantMount) bool {
+	if len(mounts) != len(want) || len(binds) != len(want) {
 		return false
 	}
-	m := mounts[0]
-	if m.Type != "bind" || m.Source != dataDir || m.Destination != apps.DataPath || !m.RW {
-		return false
+	for _, w := range want {
+		if w.source == "" {
+			return false
+		}
+		i := slices.IndexFunc(mounts, func(m inspectedMount) bool { return m.Destination == w.target })
+		if i < 0 {
+			return false
+		}
+		m := mounts[i]
+		if m.Type != "bind" || m.Source != w.source || m.RW != w.write {
+			return false
+		}
+		j := slices.IndexFunc(binds, func(b string) bool { return strings.HasPrefix(b, w.source+":"+w.target+":") })
+		if j < 0 {
+			return false
+		}
+		opts := strings.Split(strings.TrimPrefix(binds[j], w.source+":"+w.target+":"), ",")
+		if !containsAll(opts, []string{"nosuid", "nodev", "noexec"}) || slices.Contains(opts, "ro") == w.write {
+			return false
+		}
 	}
-	src, rest, ok := strings.Cut(binds[0], ":")
-	if !ok || src != dataDir || !strings.HasPrefix(rest, apps.DataPath+":") {
-		return false
-	}
-	opts := strings.Split(strings.TrimPrefix(rest, apps.DataPath+":"), ",")
-	return containsAll(opts, []string{"nosuid", "nodev", "noexec"}) && !slices.Contains(opts, "ro")
+	return true
 }
 
-// checkDataMount reads the mounts of the container's first process: the
-// one at apps.DataPath must be the app's data folder (its path on the app
-// disk, on the app disk's device), writable, with nosuid, nodev and
-// noexec, and nothing may be mounted below it.
+// engineOK: a database runs as its engine's user with its arguments; an
+// app as its image says (no user of the service's choosing).
+func engineOK(user string, cmd []string, engine string) bool {
+	if engine == "" {
+		return true
+	}
+	e, ok := dbengine.Get(engine)
+	return ok && user == e.User && slices.Equal(cmd, e.Args)
+}
+
+// checkDataMount reads the mounts of the container's first process: those
+// at apps.DataPath, apps.SocketsPath and the targets of s's mounts must be
+// exactly s's folders (their paths on the app disk, on the app disk's
+// device), with nosuid, nodev and noexec, and nothing may be mounted below
+// them.
 func (p *Podman) checkDataMount(pid int, s Start) error {
 	mnt := p.DataMount
 	if mnt == "" {
@@ -610,44 +651,73 @@ func (p *Podman) checkDataMount(pid int, s Start) error {
 	if err := syscall.Stat(p.Work, &st); err != nil {
 		return err
 	}
-	rel, err := filepath.Rel(mnt, s.DataDir)
-	if err != nil || !filepath.IsLocal(rel) {
-		return errors.New("the data folder is not on the app disk")
+	var want []kernelMount
+	for _, m := range s.mounts() {
+		rel, err := filepath.Rel(mnt, m.source)
+		if err != nil || !filepath.IsLocal(rel) {
+			return errors.New("a folder mounted into the container is not on the app disk")
+		}
+		want = append(want, kernelMount{point: m.target, root: "/" + rel, write: m.write})
 	}
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/mountinfo", pid))
 	if err != nil {
 		return err
 	}
 	dev := fmt.Sprintf("%d:%d", unixMajor(uint64(st.Dev)), unixMinor(uint64(st.Dev)))
-	return checkMountinfo(string(data), dev, "/"+rel)
+	return checkMountinfo(string(data), dev, want)
+}
+
+// kernelMount is a mount as the kernel must show it in a container.
+type kernelMount struct {
+	point, root string
+	write       bool
 }
 
 func unixMajor(dev uint64) uint64 { return ((dev >> 8) & 0xfff) | ((dev >> 32) &^ 0xfff) }
 func unixMinor(dev uint64) uint64 { return (dev & 0xff) | ((dev >> 12) &^ 0xff) }
 
-// checkMountinfo checks the mounts of a container (mountinfo) at and
-// below apps.DataPath: exactly one, of device dev, of the folder root of
-// it, with rw, nosuid, nodev and noexec.
-func checkMountinfo(mountinfo, dev, root string) error {
-	found := 0
+// checkMountinfo checks the mounts of a container (mountinfo) at and below
+// apps.DataPath, apps.SocketsPath and every wanted mount point: exactly one
+// at each wanted point, of device dev, of the folder root of it, with
+// nosuid, nodev, noexec and rw or ro as wanted; none anywhere else there.
+func checkMountinfo(mountinfo, dev string, want []kernelMount) error {
+	watched := []string{apps.DataPath, apps.SocketsPath}
+	for _, w := range want {
+		watched = append(watched, w.point)
+	}
+	under := func(point string) bool {
+		return slices.ContainsFunc(watched, func(w string) bool { return point == w || strings.HasPrefix(point, w+"/") })
+	}
+	found := map[string]int{}
 	for _, line := range strings.Split(mountinfo, "\n") {
 		f := strings.Fields(line)
 		if len(f) < 10 {
 			continue
 		}
 		point := unescapeMountinfo(f[4])
-		if point != apps.DataPath && !strings.HasPrefix(point, apps.DataPath+"/") {
+		if !under(point) {
 			continue
 		}
-		found++
 		opts := strings.Split(f[5], ",")
-		if point != apps.DataPath || f[2] != dev || unescapeMountinfo(f[3]) != root ||
-			!containsAll(opts, []string{"rw", "nosuid", "nodev", "noexec"}) {
+		i := slices.IndexFunc(want, func(w kernelMount) bool { return w.point == point })
+		ok := i >= 0
+		if ok {
+			w := want[i]
+			mode := "ro"
+			if w.write {
+				mode = "rw"
+			}
+			ok = f[2] == dev && unescapeMountinfo(f[3]) == w.root && containsAll(opts, []string{mode, "nosuid", "nodev", "noexec"})
+		}
+		if !ok {
 			return fmt.Errorf("the container has %s mounted from %s %s with %s", point, f[2], f[3], f[5])
 		}
+		found[point]++
 	}
-	if found != 1 {
-		return fmt.Errorf("the container has %d mounts at %s instead of one", found, apps.DataPath)
+	for _, w := range want {
+		if found[w.point] != 1 {
+			return fmt.Errorf("the container has %d mounts at %s instead of one", found[w.point], w.point)
+		}
 	}
 	return nil
 }

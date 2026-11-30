@@ -14,6 +14,7 @@ import (
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
 	"github.com/danielgtmn/ownpanel/internal/apps/appdata"
+	"github.com/danielgtmn/ownpanel/internal/dbengine"
 )
 
 // Runtime is what the service needs from the container runtime. The real
@@ -87,6 +88,46 @@ type Runtime interface {
 	// RepairData puts dir in order after a restore or swap was cut off
 	// (the service stopped in the middle).
 	RepairData(ctx context.Context, dir string, idBase int64) error
+
+	// Databases (#239).
+	//
+	// PrepareSocket gives the new socket folder dir (sockets/<app>) to
+	// owner, an id of the database's range in the app user's namespace.
+	PrepareSocket(ctx context.Context, dir string, owner int64) error
+	// Exec runs a command of a database engine (an ExecOp) in the running
+	// container name as the engine's user: in is its standard input (nil
+	// for none), out receives its standard output (nil: discarded). It
+	// returns the command's exit code; err is a failure to run it at all.
+	// Standard error is never passed on: it may hold the database's data.
+	Exec(ctx context.Context, name, engine, op string, in io.Reader, out io.Writer) (ExecResult, error)
+}
+
+// Commands of a database engine run in its container (Exec).
+const (
+	ExecReady   = "ready"
+	ExecDump    = "dump"
+	ExecRestore = "restore"
+)
+
+// ExecResult is how a command of an engine ended: its exit code and how
+// many lines of its standard error report an error (their text is never
+// kept).
+type ExecResult struct {
+	Exit   int `json:"exit"`
+	Errors int `json:"errors"`
+}
+
+// engineCommand is the fixed command line of an engine's op.
+func engineCommand(e dbengine.Engine, op string) []string {
+	switch op {
+	case ExecReady:
+		return e.Ready
+	case ExecDump:
+		return e.Dump
+	case ExecRestore:
+		return e.Restore
+	}
+	return nil
 }
 
 // RuntimeInfo describes the machine and the runtime.
@@ -154,6 +195,12 @@ type Start struct {
 	// DataDir is the app's data folder (data/<app>/files on the app
 	// disk), mounted at apps.DataPath.
 	DataDir string
+	// Engine is the dbengine engine the version runs as ("" for an app).
+	Engine string
+	// Sockets are the socket folders mounted besides the data: a
+	// database's own (writable, at its engine's Socket), or those of the
+	// databases an app uses (read-only, at apps.SocketsPath/<database>).
+	Sockets []SocketMount
 	// Spec is specHash of the version, kept as a label of the container.
 	Spec string
 }
@@ -165,9 +212,34 @@ const (
 	labelSpec    = "ownpanel.spec"
 )
 
+// SocketMount is a socket folder of a database (sockets/<db> below the
+// mount without programs) mounted at Target.
+type SocketMount struct {
+	Source, Target string
+	Write          bool
+}
+
 // dataMountOptions are the options of the data mount (Verify checks the
-// kernel has them).
-const dataMountOptions = "rw,nosuid,nodev,noexec,rprivate"
+// kernel has them); socketOptions those of a socket folder an app uses.
+const (
+	dataMountOptions = "rw,nosuid,nodev,noexec,rprivate"
+	socketOptions    = "ro,nosuid,nodev,noexec,rprivate"
+)
+
+// wantMount is a mount a container must have.
+type wantMount struct {
+	source, target string
+	write          bool
+}
+
+// mounts are every mount of s: its data, then its socket folders.
+func (s Start) mounts() []wantMount {
+	out := []wantMount{{s.DataDir, apps.DataPath, true}}
+	for _, m := range s.Sockets {
+		out = append(out, wantMount{m.Source, m.Target, m.Write})
+	}
+	return out
+}
 
 // IDsPerApp is the size of the user and group id range of one app.
 const IDsPerApp = 65536
@@ -227,6 +299,26 @@ func runArgs(s Start, cgroupParent, seccomp string) []string {
 		// set-user-ID and no devices. Every version of the app has the
 		// same one.
 		"--volume", s.DataDir+":"+apps.DataPath+":"+dataMountOptions,
+	)
+	// Socket folders of databases (#239): a database's own, writable for
+	// its server; those of the databases an app uses, read-only (a socket
+	// can be connected to on a read-only mount). Nothing in them can be
+	// run, no set-user-ID, no devices.
+	for _, m := range s.Sockets {
+		opts := socketOptions
+		if m.Write {
+			opts = dataMountOptions
+		}
+		args = append(args, "--volume", m.Source+":"+m.Target+":"+opts)
+	}
+	engine, isEngine := dbengine.Get(s.Engine)
+	if isEngine {
+		// The engine's server runs as its own user of the range: with
+		// every capability dropped, root in the container could not switch
+		// to it.
+		args = append(args, "--user", engine.User)
+	}
+	args = append(args,
 		"--ipc", "private",
 		"--pid", "private",
 		"--uts", "private",
@@ -255,6 +347,9 @@ func runArgs(s Start, cgroupParent, seccomp string) []string {
 		// The full ID, never a name: nothing is looked up or fetched.
 		strings.TrimPrefix(s.Image, "sha256:"),
 	)
+	if isEngine {
+		args = append(args, engine.Args...)
+	}
 	return args
 }
 
@@ -269,6 +364,8 @@ func specHash(spec apps.Spec, hostPort int, idBase int64) string {
 		}
 		return m
 	}
+	// Engine and Uses only when set: the hash of every other app stays
+	// what it was, so an update does not make their containers again.
 	data, _ := json.Marshal(struct {
 		Image    string
 		Port     int
@@ -277,7 +374,9 @@ func specHash(spec apps.Spec, hostPort int, idBase int64) string {
 		Limits   apps.Limits
 		Env      map[string]string
 		Secrets  map[string]string
-	}{spec.Image, spec.Port, hostPort, idBase, spec.Limits, norm(spec.Env), norm(spec.Secrets)})
+		Engine   string   `json:",omitempty"`
+		Uses     []string `json:",omitempty"`
+	}{spec.Image, spec.Port, hostPort, idBase, spec.Limits, norm(spec.Env), norm(spec.Secrets), spec.Engine, spec.Uses})
 	sum := sha256.Sum256(append([]byte("ownpanel app spec 1\n"), data...))
 	return hex.EncodeToString(sum[:])
 }

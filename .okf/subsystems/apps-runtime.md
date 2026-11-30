@@ -5,7 +5,7 @@ description: Sites that run as a server process; each app version runs isolated 
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/apps
 tags: [apps, podman, isolation]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T01:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T12:00:00Z }
 stale_after: 2027-01-31
 sources:
   - id: issue-32
@@ -47,6 +47,15 @@ sources:
   - id: issue-216
     resource: https://github.com/danielgtmn/ownpanel/issues/216
     title: "Issue #216: change a site's kind between files and app (decisions in a comment)"
+  - id: issue-239
+    resource: https://github.com/danielgtmn/ownpanel/issues/239
+    title: "Issue #239: database engines, socket links, readiness, dump and restore (design comment on the issue)"
+  - id: dbengine-go
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/dbengine/dbengine.go
+    title: internal/dbengine/dbengine.go
+  - id: worker-db-go
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/apps/worker/db.go
+    title: internal/apps/worker/db.go
   - id: deploy-dir
     resource: https://github.com/danielgtmn/ownpanel/tree/main/deploy
     title: deploy/ (systemd units, incl. ownpanel-apps-runtime.service)
@@ -224,6 +233,45 @@ Marked `draft` because the epic is still in progress.[^issue-32]
   second restore can start at once).[^worker-data-go]
 * Adoption (`Verify`) expects exactly that one mount, also in the kernel's
   mountinfo (path on the app disk, its device, options).[^wiki-security]
+
+# Databases in the app service (#239)
+
+Part of epic #237; the panel's side is #241.
+
+* `internal/dbengine` holds the engines as fixed Go data (PostgreSQL 17,
+  image pinned by digest): the user the server runs as (`999:999`), its
+  arguments (no TCP, socket in `/run/postgresql`), fixed variables
+  (`PGDATA=/data/pgdata`, scram-sha-256 also locally), the password
+  variables (the first must be a secret of the spec, the service copies
+  it to the others), and the Ready / Dump / Restore command lines.[^dbengine-go]
+* `apps.Spec.Engine` makes a version a database: no HTTP check, no `Uses`,
+  none of the engine's variables in the spec, one running version at a time
+  (a new one starts only once the old container is gone: two servers on one
+  `PGDATA` would corrupt it). All versions of an app share the kind.
+  `Spec.Uses` (≤ 8) names databases mounted read-only at
+  `apps.SocketsPath/<db>`; using an unknown database or an app is refused.[^worker-db-go]
+* Socket folder `sockets/<db>` on the app disk: project of the database's
+  data, made 0755 and chowned in the app user's namespace (agent
+  `POST /socket`) to the engine's user of the database's range; `rw` in the
+  database, `ro,nosuid,nodev,noexec` in linked apps. Removed with the data;
+  removing the data of a database still used is refused.[^worker-db-go]
+* `Verify` checks every mount (data and sockets) in `podman inspect` and
+  in the kernel's mountinfo, nothing else below `/data`, `/run/ownpanel/db`
+  or the socket targets, plus user and command of a database. `specHash`
+  adds `Engine`/`Uses` only when set, so the hash of existing apps did not
+  change.[^issue-239]
+* Readiness = engine's Ready via the agent's `POST /exec` (`podman exec`
+  as the engine's user, fixed argv; exit code and a count of error lines
+  in HTTP trailers, stderr never passed on). `GET|PUT /apps/{app}/dump`
+  stream dump (≤ `apps.DumpLimit`) and restore (≤ data limit); the version
+  name `dump` is reserved. Agent protocol 5.[^worker-db-go]
+* Known gap: the socket is reachable by unconfined local users through
+  the 0711/0755 folders (they meet the password check); see
+  wiki/Security.md.[^wiki-security]
+
+[^issue-239]: Issue #239: database engines, socket links, readiness, dump and restore (design comment on the issue)
+[^dbengine-go]: internal/dbengine/dbengine.go
+[^worker-db-go]: internal/apps/worker/db.go
 
 [^issue-147]: Issue #147: persistent data for apps (design comment on the issue)
 [^sitekind-go]: internal/panel/sitekind.go

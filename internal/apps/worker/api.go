@@ -189,6 +189,10 @@ func (w *Worker) RunVersion(ctx context.Context, app, ver string, spec apps.Spec
 		w.mu.Unlock()
 		return apps.Instance{}, errorf(statusTooMany, "this server runs at most %d apps", w.cfg.MaxApps)
 	}
+	if err := w.checkSpecLocked(app, ver, spec); err != nil {
+		w.mu.Unlock()
+		return apps.Instance{}, err
+	}
 	created, err := w.claimDataLocked(app, spec.DataKey, spec.DataSince)
 	if err != nil {
 		w.mu.Unlock()
@@ -342,6 +346,12 @@ func sameSpec(a, b apps.Spec) bool {
 	}
 	a.Env, a.Secrets = norm(a.Env), norm(a.Secrets)
 	b.Env, b.Secrets = norm(b.Env), norm(b.Secrets)
+	if len(a.Uses) == 0 {
+		a.Uses = nil
+	}
+	if len(b.Uses) == 0 {
+		b.Uses = nil
+	}
 	return reflect.DeepEqual(a, b)
 }
 

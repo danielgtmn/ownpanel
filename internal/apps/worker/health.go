@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -38,7 +39,7 @@ type health struct {
 // at started.
 func (w *Worker) resetHealthLocked(v *version, started time.Time) {
 	v.health = health{}
-	if v.spec.Health == nil {
+	if _, ok := checkOf(v.spec); !ok {
 		return
 	}
 	v.health.state, v.health.since = apps.HealthStarting, started
@@ -55,22 +56,28 @@ func (w *Worker) healthChecks() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, v := range w.versions {
-		if v.spec.Health == nil || v.state != apps.StateRunning || v.health.checking || now.Before(v.health.next) {
+		check, ok := checkOf(v.spec)
+		if !ok || v.state != apps.StateRunning || v.health.checking || now.Before(v.health.next) {
 			continue
 		}
 		if v.health.state == "" {
 			w.resetHealthLocked(v, v.started)
 		}
-		check := v.spec.Health.Resolved()
 		v.health.checking = true
 		v.health.next = now.Add(time.Duration(check.IntervalSeconds) * time.Second)
 		addr := w.cfg.HealthAddr(v.hostPort)
+		name, engine := containerName(v.app, v.version), v.spec.Engine
 		go func() {
-			err := probe(addr, check)
+			var err error
+			if engine != "" {
+				err = w.engineReady(name, engine, check)
+			} else {
+				err = probe(addr, check)
+			}
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			v.health.checking = false
-			if w.versions[key{v.app, v.version}] != v || v.state != apps.StateRunning || v.spec.Health == nil {
+			if _, ok := checkOf(v.spec); w.versions[key{v.app, v.version}] != v || v.state != apps.StateRunning || !ok {
 				return
 			}
 			w.recordHealthLocked(v, check, err)
@@ -132,6 +139,39 @@ func probe(addr string, check apps.HealthCheck) error {
 	resp.Body.Close()
 	if !check.Accepts(resp.StatusCode) {
 		return fmt.Errorf("it answered %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// engineCheck is the readiness check of a database (#239): its engine's
+// Ready command every 10 seconds, at most 10 seconds each; failures in the
+// first 2 minutes do not count (the first start sets the database up).
+var engineCheck = apps.HealthCheck{Path: "/", IntervalSeconds: 10, TimeoutSeconds: 10, StartSeconds: 120}
+
+// checkOf is the check of a version: its engine's readiness, its HTTP
+// check, or none.
+func checkOf(spec apps.Spec) (apps.HealthCheck, bool) {
+	switch {
+	case spec.Engine != "":
+		return engineCheck.Resolved(), true
+	case spec.Health != nil:
+		return spec.Health.Resolved(), true
+	}
+	return apps.HealthCheck{}, false
+}
+
+// engineReady runs the engine's Ready command in the container.
+func (w *Worker) engineReady(name, engine string, check apps.HealthCheck) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(check.TimeoutSeconds)*time.Second)
+	defer cancel()
+	res, err := w.cfg.Runtime.Exec(ctx, name, engine, ExecReady, nil, nil)
+	switch {
+	case ctx.Err() != nil:
+		return fmt.Errorf("no answer within %d s", check.TimeoutSeconds)
+	case err != nil:
+		return errors.New("the readiness check could not be run")
+	case res.Exit != 0:
+		return errors.New("the database does not accept connections yet")
 	}
 	return nil
 }

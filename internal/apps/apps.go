@@ -33,8 +33,11 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/danielgtmn/ownpanel/internal/dbengine"
 )
 
 // DefaultSocket is where ownpanel-apps.service lets the service listen.
@@ -64,6 +67,13 @@ const StateFile = "/etc/ownpanel/apps"
 //	                                        ?bytes=N (default 64 KB, at most 1 MB)
 //	GET    /apps/{app}/{version}/log/follow the same, then new lines as they
 //	                                        come (PathFollowLog, logs.go)
+//	GET    /apps/{app}/dump                 the engine's dump of the running
+//	                                        version of a database (Spec.Engine;
+//	                                        409 for other apps), at most
+//	                                        DumpLimit of its data limit
+//	PUT    /apps/{app}/dump                 body: a dump → 204: restore it into
+//	                                        the running version (at most the
+//	                                        data limit)
 const (
 	PathStatus = "/status"
 	PathImages = "/images"
@@ -219,7 +229,21 @@ const (
 	// DefaultLogTail and MaxLogTail bound what Log returns.
 	DefaultLogTail = 64 << 10
 	MaxLogTail     = 1 << 20
+	// MaxUses is how many databases one version may use.
+	MaxUses = 8
 )
+
+// SocketsPath is where a version finds the socket folders of the databases
+// it uses (Spec.Uses): SocketsPath/<database>.
+const SocketsPath = "/run/ownpanel/db"
+
+// DumpVersion is the name a version cannot have: GET and PUT
+// /apps/{app}/dump are the dump of a database.
+const DumpVersion = "dump"
+
+// DumpLimit is the most a dump of a database with a data limit of limit
+// bytes may be: a dump is text and may be larger than the files.
+func DumpLimit(limit int64) int64 { return 4*limit + 64<<20 }
 
 // Spec is a version of an app as the panel asks for it.
 type Spec struct {
@@ -249,6 +273,14 @@ type Spec struct {
 	// seconds, 0 for unknown): data without a key that is older is an
 	// earlier app's and never taken over.
 	DataSince int64 `json:"data_since,omitempty"`
+	// Engine names a dbengine engine: the version runs as that database
+	// server (its user, arguments, variables, socket folder, readiness and
+	// dump). "" is an app. Health must be nil: the engine's readiness is
+	// its check.
+	Engine string `json:"engine,omitempty"`
+	// Uses are databases (apps whose versions have an Engine) whose socket
+	// folder is mounted read-only at SocketsPath+"/"+name in this version.
+	Uses []string `json:"uses,omitempty"`
 }
 
 // HealthCheck is an HTTP check of a running version: the service asks
@@ -354,7 +386,7 @@ func ValidApp(s string) bool { return nameRe.MatchString(s) }
 
 // ValidVersion tells whether s can name a version: letters, digits, dots
 // and hyphens, up to 64 characters (a release ID of internal/deploy fits).
-func ValidVersion(s string) bool { return versionRe.MatchString(s) }
+func ValidVersion(s string) bool { return versionRe.MatchString(s) && s != DumpVersion }
 
 // ValidImage tells whether s is an image ID.
 func ValidImage(s string) bool { return imageRe.MatchString(s) }
@@ -401,6 +433,46 @@ func (s Spec) Validate() error {
 	if s.Health != nil {
 		if err := s.Health.Validate(); err != nil {
 			return err
+		}
+	}
+	if len(s.Uses) > MaxUses {
+		return fmt.Errorf("a version may use at most %d databases", MaxUses)
+	}
+	for i, db := range s.Uses {
+		if !ValidApp(db) {
+			return errors.New("the name of a database it uses is not valid")
+		}
+		if slices.Contains(s.Uses[:i], db) {
+			return fmt.Errorf("the database %s is named twice", db)
+		}
+	}
+	if s.Engine != "" {
+		return s.validateEngine()
+	}
+	return nil
+}
+
+// validateEngine checks what a database version needs: a known engine, no
+// health check of its own, no databases of its own, the password as a
+// secret, and none of the engine's fixed variables.
+func (s Spec) validateEngine() error {
+	e, ok := dbengine.Get(s.Engine)
+	switch {
+	case !ok:
+		return fmt.Errorf("the database engine must be one of %s", strings.Join(dbengine.Names(), ", "))
+	case s.Health != nil:
+		return errors.New("a database has no health check of its own: its engine says when it is ready")
+	case len(s.Uses) > 0:
+		return errors.New("a database cannot use other databases")
+	}
+	if len(s.Secrets[e.Password[0]]) < MinSecretMask {
+		return fmt.Errorf("a database needs its password in the secret variable %s (at least %d characters)", e.Password[0], MinSecretMask)
+	}
+	for _, vars := range []map[string]string{s.Env, s.Secrets} {
+		for name := range vars {
+			if _, fixed := e.Env[name]; fixed || slices.Contains(e.Password[1:], name) {
+				return fmt.Errorf("the variable %s is set by the database engine", name)
+			}
 		}
 	}
 	return nil
