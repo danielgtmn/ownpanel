@@ -5,7 +5,11 @@ description: Sites that run as a server process; each app version runs isolated 
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/apps
 tags: [apps, podman, isolation]
 status: draft
+<<<<<<< HEAD
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-01T00:10:00Z }
+=======
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:59:00Z }
+>>>>>>> a6e3a927 (docs: the app disk is hidden from the panel, Caddy, mail and backups (#249))
 stale_after: 2027-01-31
 sources:
   - id: issue-32
@@ -331,9 +335,14 @@ Part of epic #237; the panel's side is #241.
   fixed `SetPassword` command with fixed `SET`s (no statement logging) and one
   `ALTER ROLE` statement on stdin
   (password `[A-Za-z0-9_-]{24,128}`, #241). Agent protocol 7.[^worker-db-go]
-* Known gap: the socket is reachable by unconfined local users through
-  the 0711/0755 folders (they meet the password check); see
-  wiki/Security.md.[^wiki-security]
+* The app disk (`/var/lib/ownpanel-apps`, root 0711) is hidden with
+  `InaccessiblePaths=` from `ownpaneld`, Caddy, the mail service and the
+  backup worker (#249): none of them needs it, the panel and the backup
+  reach apps, their data and dumps only through `apps.sock`.[^deploy-dir]
+  `TestUnitsHideTheAppDisk` parses the unit files. Known gap: local
+  logins outside those units (and `nobody`) can still reach the socket
+  through the 0711/0755 folders, which the apps' id ranges need (they
+  meet the password check); see wiki/Security.md.[^wiki-security]
 
 # Databases on a public port (#240)
 
