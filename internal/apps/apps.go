@@ -565,3 +565,38 @@ type Status struct {
 	DiskBytes      int64 `json:"disk_bytes"`
 	FreeBytes      int64 `json:"free_bytes"`
 }
+
+// MaxPanelVariables is how many variables the panel lets one app have
+// (fewer than MaxEnvVars: the server adds its own).
+const MaxPanelVariables = 50
+
+// ReservedEnv tells whether name is a variable an app cannot set: PORT is
+// the port setting; HOSTNAME and HOME are set by the container runtime;
+// PATH and the dynamic linker's variables would change which program of
+// the image starts, invisibly; OWNPANEL_* is the server's.
+func ReservedEnv(name string) bool {
+	switch name {
+	case "PORT", "HOSTNAME", "HOME", "PATH", "GCONV_PATH":
+		return true
+	}
+	return strings.HasPrefix(name, "LD_") || strings.HasPrefix(name, "OWNPANEL_")
+}
+
+// ValidEnvName tells whether name has the form of an app's variable:
+// upper-case letters, digits and _, not starting with a digit, at most
+// MaxEnvNameBytes. ReservedEnv is checked separately.
+func ValidEnvName(name string) bool {
+	if name == "" || len(name) > MaxEnvNameBytes {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c >= 'A' && c <= 'Z', c == '_':
+		case c >= '0' && c <= '9' && i > 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
