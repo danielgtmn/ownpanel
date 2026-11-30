@@ -204,6 +204,24 @@ func TestMongoDBURL(t *testing.T) {
 	}
 }
 
+func TestMongoDBPasswordAndRestore(t *testing.T) {
+	pw := "abcdefghijklmnopqrstuvwxyz-_09"
+	in, ok := MongoDB.PasswordInput(pw)
+	if !ok || string(in) != pw+"\n" {
+		t.Fatalf("%q %v", in, ok)
+	}
+	if _, ok := MongoDB.PasswordInput(pw + "'"); ok {
+		t.Error("a password with a quote taken")
+	}
+	s := strings.Join(MongoDB.SetPassword, " ")
+	if strings.Contains(s, pw) || !strings.Contains(s, "readFileSync(0") || !strings.Contains(s, "process.env.MONGO_INITDB_ROOT_PASSWORD") {
+		t.Errorf("set password: %s", s)
+	}
+	if !strings.Contains(MongoDB.Restore[2], "--nsExclude 'admin.system.users'") {
+		t.Error("a restore would bring back the users and their passwords")
+	}
+}
+
 func TestCacheSize(t *testing.T) {
 	for mem, want := range map[int64]string{256 << 20: "0.25", 1 << 30: "0.25", 1536 << 20: "0.25", 2 << 30: "0.5", 3 << 30: "1", 8 << 30: "3.5", 1792 << 20: "0.375"} {
 		if got := cacheSizeGB(mem); got != want {

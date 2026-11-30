@@ -202,6 +202,10 @@ func (e Engine) PasswordInput(pw string) ([]byte, bool) {
 			"SET log_min_error_statement = panic;\n" +
 			"SET log_min_duration_statement = -1;\n" +
 			"ALTER ROLE postgres WITH PASSWORD '" + pw + "';\n"), true
+	case "mongodb":
+		// Read by the fixed script as it is (ValidPassword: letters,
+		// digits, - and _ only).
+		return []byte(pw + "\n"), true
 	}
 	return nil, false
 }
@@ -271,10 +275,20 @@ exec mongosh --quiet --norc "$u" --eval 'const a = db.getSiblingDB("admin"); a.a
 	Dump: []string{"sh", "-c", mongoURI + mongoToolsConfig + `
 mongodump --config "$f" --uri "$u" --archive --quiet
 `},
-	// A dump of every database (the users in admin included), each
-	// collection replaced by the dump's.
+	// A dump of every database, each collection replaced by the dump's.
+	// The users and roles (all kept in admin) are left as they are: an
+	// archive from before a password reset would bring the old password of
+	// root back, and the tools log in with the current one. Users an app
+	// made itself are not restored (as PostgreSQL's dumps carry no
+	// passwords of roles).
 	Restore: []string{"sh", "-c", mongoURI + mongoToolsConfig + `
-mongorestore --config "$f" --uri "$u" --archive --drop --quiet
+mongorestore --config "$f" --uri "$u" --archive --drop --quiet --nsExclude 'admin.system.users' --nsExclude 'admin.system.roles' --nsExclude 'admin.system.version'
+`},
+	// The new password of root comes on standard input (PasswordInput),
+	// never on a command line; mongosh logs in with the current one from
+	// the container's variables.
+	SetPassword: []string{"sh", "-c", mongoURI + `
+exec mongosh --quiet --norc "$u" --eval 'const a = db.getSiblingDB("admin"); a.auth("root", process.env.MONGO_INITDB_ROOT_PASSWORD); const p = require("fs").readFileSync(0, "utf8").trim(); a.changeUserPassword("root", p); quit(0)'
 `},
 
 	Port:        27017,
