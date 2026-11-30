@@ -131,12 +131,23 @@ describe('site page actions', () => {
     expect(siteActions({ app: true, source: 'unknown' }).primary).toBeNull()
   })
 
+  it('offers an app from a ready-made image fetching it again', () => {
+    expect(siteActions({ app: true, image: true, source: 'none', publishingAvailable: true })).toEqual({
+      primary: 'fetch',
+      more: [],
+    })
+    expect(siteActions({ app: true, image: true, source: 'none' })).toEqual({ primary: 'fetch', more: [] })
+    expect(siteActions({ app: true, image: true, source: 'none', publishingAvailable: false }).primary).toBeNull()
+  })
+
   it('shows a first step only for a site with neither version nor source', () => {
     expect(firstStep(fresh, 'none')).toBe('upload-or-link')
     expect(firstStep({ ...fresh, kind: 'app' }, 'none')).toBe('link-source')
     expect(firstStep(fresh, 'repository')).toBeNull()
     expect(firstStep(fresh, 'unknown')).toBeNull()
     expect(firstStep(files, 'none')).toBeNull()
+    const imageApp = { ...fresh, kind: 'app' as const, app: { health_path: '/', health_timeout_seconds: 60, preset: '', image: 'nginx' } }
+    expect(firstStep(imageApp, 'none')).toBeNull()
   })
 })
 

@@ -22,6 +22,11 @@ export function createAppSite(name: string, domains: string[], app: AppSettings)
   return request<Site>(sitePath(name), { method: 'PUT', body: { domains, kind: 'app', app } })
 }
 
+/** Sets the ready-made image an app runs and fetches it; "" builds it from a repository again. */
+export function setSiteImage(name: string, image: string): Promise<Site> {
+  return request<Site>(`${sitePath(name)}/image`, { method: 'PUT', body: { image } })
+}
+
 export function saveAppSettings(name: string, app: Omit<AppSettings, 'variables'>): Promise<Site> {
   return request<Site>(`${sitePath(name)}/app/settings`, { method: 'PUT', body: app })
 }

@@ -25,6 +25,8 @@ import {
   StatusBadge,
 } from '../../shared/ui/index.ts'
 import { deleteSite, getSite, saveSite } from './api.ts'
+import { AppImageSection } from './AppImageSection.tsx'
+import { siteImage } from './appImage.ts'
 import { AppOutputSection, AppOverview } from './AppSection.tsx'
 import { useSiteApp } from './useSiteApp.ts'
 import { AppDataSection } from './AppDataSection.tsx'
@@ -78,6 +80,7 @@ const actionLabels: Record<SiteAction, string> = {
   build: 'Build now',
   'setup-build': 'Set up the build',
   'link-source': 'Link the source',
+  fetch: 'Fetch again',
 }
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
@@ -95,6 +98,7 @@ function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
   const [settingUpBuild, setSettingUpBuild] = useState(false)
   const { isAdmin } = useSession()
   const app = isApp(site)
+  const image = siteImage(site)
   const query = useSearchParams()
   const source = useQuery({ queryKey: ['sites', site.name, 'source'], queryFn: () => getSiteSource(site.name) })
   const known = sourceKnown(source)
@@ -135,6 +139,7 @@ function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
   const published = publishedText(site)
   const actions = siteActions({
     app,
+    image: image !== '',
     source: known,
     publishingAvailable: source.data?.publishing_available,
     buildSettings: buildSettings.data,
@@ -158,10 +163,13 @@ function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
       case 'link-source':
         navigateTo(hrefWithQuery(tabSegments(site.name, 'settings'), { link: '1' }))
         return
+      case 'fetch':
       case 'build': {
         const started = await buildSite.mutateAsync().catch(() => undefined)
         if (!started) return
-        toast.success(`Building ${site.name} from commit ${started.short_commit}.`)
+        toast.success(
+          started.image ? `Fetching ${started.image} again.` : `Building ${site.name} from commit ${started.short_commit}.`,
+        )
         navigateTo(hrefWithQuery(tabSegments(site.name, 'builds'), { run: started.id }))
       }
     }
@@ -196,6 +204,7 @@ function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
   let sourceFact: ReactNode
   if (source.status === 'pending') sourceFact = <span className="muted">Loading…</span>
   else if (source.status === 'error') sourceFact = <span className="muted">Couldn't load it</span>
+  else if (image) sourceFact = `Ready-made image ${image}`
   else if (source.data.source) {
     const linked = source.data.source
     sourceFact = linked.url ? (
@@ -221,7 +230,9 @@ function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
             {actions.primary ? (
               <Button
                 data-variant="solid"
-                pendingAnnouncement={actions.primary === 'build' ? 'Starting the build' : undefined}
+                pendingAnnouncement={
+                  actions.primary === 'build' || actions.primary === 'fetch' ? 'Starting the build' : undefined
+                }
                 onClick={() => run(actions.primary as SiteAction)}
               >
                 {actionLabels[actions.primary]}
@@ -279,12 +290,19 @@ function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
           <div className="site-first-step">
             <p>
               {step === 'link-source'
-                ? 'Next: link the repository your app comes from. Every push to its branch builds a new version.'
+                ? 'Next: link the repository your app comes from, or choose a ready-made image to run. Every push to the branch builds a new version.'
                 : 'Next: upload the files of your site, or link a repository to publish it from a branch.'}
             </p>
             {step === 'upload-or-link' ? (
               <div className="site-first-step-actions">
                 <Button onClick={() => run('link-source')}>Link a repository</Button>
+              </div>
+            ) : null}
+            {step === 'link-source' ? (
+              <div className="site-first-step-actions">
+                <Button onClick={() => navigateTo(hrefWithQuery(tabSegments(site.name, 'settings'), { image: '1' }))}>
+                  Choose an image
+                </Button>
               </div>
             ) : null}
           </div>
@@ -341,7 +359,7 @@ function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
         </TabsPanel>
         {tabs.includes('builds') ? (
           <TabsPanel value="builds">
-            <RunsSection site={site.name} app={app} />
+            <RunsSection site={site.name} app={app} image={image} />
           </TabsPanel>
         ) : null}
         {app ? (
@@ -350,7 +368,8 @@ function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
           </TabsPanel>
         ) : null}
         <TabsPanel value="settings">
-          <SourceSection site={site.name} app={app} />
+          {image ? null : <SourceSection site={site.name} app={app} />}
+          {app && (image || known === 'none') ? <AppImageSection site={site} /> : null}
           <SiteKindSection site={site} source={source.status === 'success' ? source.data.source : undefined} />
           {!app && known === 'repository' ? <BuildSettingsSection site={site.name} /> : null}
           {app ? <AppSettingsSection site={site} /> : null}

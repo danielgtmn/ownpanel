@@ -97,6 +97,8 @@ function useDockerfiles(site: Site, open: boolean) {
 
 export function SettingsForm({ site, open, onSaved }: { site: Site; open: boolean; onSaved: () => void }) {
   const current: AppSettings = site.app ?? DEFAULT_APP_SETTINGS
+  // A ready-made image is not built: how it would be built doesn't apply.
+  const fromImage = Boolean(current.image)
   const [path, setPath] = useState(current.health_path)
   const [seconds, setSeconds] = useState(String(current.health_timeout_seconds))
   const [preset, setPreset] = useState(current.preset)
@@ -179,43 +181,47 @@ export function SettingsForm({ site, open, onSaved }: { site: Site; open: boolea
           declares.
         </FieldDescription>
       </Field>
-      <Field name="dockerfile">
-        <FieldLabel>Dockerfile</FieldLabel>
-        <Select value={dockerfile} onValueChange={(value) => setDockerfile(value ?? '')}>
-          <SelectTrigger>
-            <SelectValue>{dockerfileText(dockerfile)}</SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="">{dockerfileText('')}</SelectItem>
-            {dockerfiles.map((path) => (
-              <SelectItem key={path} value={path}>
-                {path}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <FieldDescription>
-          Automatic uses the Dockerfile in the site’s folder, else the one at the top of the repository. Paths in it
-          start at the top of the repository.
-        </FieldDescription>
-        <DockerfileSearch site={site} open={open} />
-      </Field>
-      <Field name="preset">
-        <FieldLabel>Kind of app</FieldLabel>
-        <Select value={preset} onValueChange={(value) => setPreset(value ?? '')}>
-          <SelectTrigger>
-            <SelectValue>{presetText(preset)}</SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            {appPresets.map((p) => (
-              <SelectItem key={p.value || 'auto'} value={p.value}>
-                {p.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <FieldDescription>Used only when the site is built without a Dockerfile.</FieldDescription>
-      </Field>
+      {fromImage ? null : (
+        <>
+          <Field name="dockerfile">
+            <FieldLabel>Dockerfile</FieldLabel>
+            <Select value={dockerfile} onValueChange={(value) => setDockerfile(value ?? '')}>
+              <SelectTrigger>
+                <SelectValue>{dockerfileText(dockerfile)}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="">{dockerfileText('')}</SelectItem>
+                {dockerfiles.map((path) => (
+                  <SelectItem key={path} value={path}>
+                    {path}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <FieldDescription>
+              Automatic uses the Dockerfile in the site’s folder, else the one at the top of the repository. Paths in it
+              start at the top of the repository.
+            </FieldDescription>
+            <DockerfileSearch site={site} open={open} />
+          </Field>
+          <Field name="preset">
+            <FieldLabel>Kind of app</FieldLabel>
+            <Select value={preset} onValueChange={(value) => setPreset(value ?? '')}>
+              <SelectTrigger>
+                <SelectValue>{presetText(preset)}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {appPresets.map((p) => (
+                  <SelectItem key={p.value || 'auto'} value={p.value}>
+                    {p.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <FieldDescription>Used only when the site is built without a Dockerfile.</FieldDescription>
+          </Field>
+        </>
+      )}
       {note ? <p className="muted">{note}</p> : null}
       {error ? (
         <p className="form-error" role="alert">
@@ -252,10 +258,14 @@ export function AppSettingsSection({ site }: Props) {
         </Fact>
         <Fact label="Seconds to wait">{current.health_timeout_seconds}</Fact>
         <Fact label="Port">{portText(current)}</Fact>
-        <Fact label="Dockerfile">
-          {current.dockerfile ? <code>{current.dockerfile}</code> : dockerfileText('')}
-        </Fact>
-        <Fact label="Kind of app">{presetText(current.preset)}</Fact>
+        {current.image ? null : (
+          <>
+            <Fact label="Dockerfile">
+              {current.dockerfile ? <code>{current.dockerfile}</code> : dockerfileText('')}
+            </Fact>
+            <Fact label="Kind of app">{presetText(current.preset)}</Fact>
+          </>
+        )}
       </dl>
       <FormDialog
         open={editing}

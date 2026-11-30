@@ -5,6 +5,7 @@ import { settingsHref } from '../../shared/routing/index.ts'
 import { useMutation, wentThrough } from '../../shared/query/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { Section, StatusBadge } from '../../shared/ui/index.ts'
+import { shortDigest } from './appImage.ts'
 import { makeLive } from './api.ts'
 import { formatReleaseDate, isApp, releasePhrase, releaseTimestamp, siteVersions, versionState } from './releases.ts'
 import { isOtherKind, otherKindNote } from './siteKind.ts'
@@ -86,6 +87,11 @@ export function VersionsSection({ site }: VersionsSectionProps) {
                     {other ? <span className="muted">{otherKindNote(site, version.live)}</span> : null}
                     {!other && version.app?.image_gone ? (
                       <span className="muted">Removed to make room for newer versions. Build it again to make it live.</span>
+                    ) : null}
+                    {version.app?.from_digest ? (
+                      <span className="muted" title={version.app.from_digest}>
+                        {version.app.from} · <code>{shortDigest(version.app.from_digest)}</code>
+                      </span>
                     ) : null}
                     {version.restored_from ? (
                       <span className="muted">Restored from a backup: {releasePhrase(version.restored_from)}</span>
