@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -148,15 +149,125 @@ func (s *Service) setInstallStep(ctx context.Context, site, step string) (store.
 	return rec, nil
 }
 
+// installHolds refuses (Conflict, CodeInstalling) to delete the site or
+// database name while an install of a template that creates it runs: the
+// install would otherwise go on with, or undo, another site or database
+// of the same name made meanwhile. The install itself deletes them when
+// it fails (byInstall).
+func (s *Service) installHolds(ctx context.Context, name string) error {
+	all, err := s.store.TemplateInstalls(ctx)
+	if err != nil {
+		return storeError(err)
+	}
+	for _, rec := range all {
+		if rec.State != store.TemplateInstalling {
+			continue
+		}
+		if rec.Site == name {
+			return &Error{Kind: Conflict, Code: CodeInstalling, Msg: "the site " + name + " is being installed from a template; wait until that is done (its page shows how far it got)"}
+		}
+		if slices.Contains(rec.Databases, name) {
+			return &Error{Kind: Conflict, Code: CodeInstalling, Msg: "the database " + name + " is being installed with the site " + rec.Site + "; wait until that is done (the site's page shows how far it got)"}
+		}
+	}
+	return nil
+}
+
+// recordInstallSite records the site the install created (by when it was
+// created: a site of the same name made later is another one).
+func (s *Service) recordInstallSite(ctx context.Context, name string) error {
+	st, err := s.store.Site(ctx, name)
+	if err != nil {
+		return storeError(err)
+	}
+	created := st.CreatedAt
+	_, err = s.store.UpdateTemplateInstall(ctx, name, store.TemplateInstallChange{SiteCreatedAt: &created})
+	return storeErrorOrNil(err)
+}
+
+// recordInstallDatabases records the databases the install created so
+// far (by their ids), in the order of the install's databases.
+func (s *Service) recordInstallDatabases(ctx context.Context, site string, made []string) error {
+	ids := make([]string, 0, len(made))
+	for _, n := range made {
+		d, err := s.store.Database(ctx, n)
+		if err != nil {
+			return storeError(err)
+		}
+		ids = append(ids, d.ID)
+	}
+	_, err := s.store.UpdateTemplateInstall(ctx, site, store.TemplateInstallChange{DatabaseIDs: ids})
+	return storeErrorOrNil(err)
+}
+
+// installSiteIs tells whether st is the site the install rec created.
+func installSiteIs(rec store.TemplateInstall, st store.Site) bool {
+	return !rec.SiteCreatedAt.IsZero() && st.OwnerID == rec.OwnerID && st.CreatedAt.Equal(rec.SiteCreatedAt)
+}
+
+// installDatabaseID is the id of the i-th database of rec as it was
+// created, "" if that was not recorded.
+func installDatabaseID(rec store.TemplateInstall, i int) string {
+	if i < len(rec.DatabaseIDs) {
+		return rec.DatabaseIDs[i]
+	}
+	return ""
+}
+
+// installStillOurs checks that the site and databases of the install rec
+// are still the ones it created: one deleted, or replaced by another of
+// the same name, ends the install (and its undo leaves the other alone).
+func (s *Service) installStillOurs(ctx context.Context, rec store.TemplateInstall) error {
+	st, err := s.store.Site(ctx, rec.Site)
+	if errors.Is(err, store.ErrNotFound) {
+		return errorf(NotFound, "the site was deleted while it was being installed")
+	}
+	if err != nil {
+		return storeError(err)
+	}
+	if !installSiteIs(rec, st) {
+		return errorf(Conflict, "the site %s was replaced by another one while it was being installed", rec.Site)
+	}
+	for i, n := range rec.Databases {
+		d, err := s.store.Database(ctx, n)
+		if errors.Is(err, store.ErrNotFound) {
+			return errorf(NotFound, "the database %s was deleted while it was being installed", n)
+		}
+		if err != nil {
+			return storeError(err)
+		}
+		if d.ID != installDatabaseID(rec, i) {
+			return errorf(Conflict, "the database %s was replaced by another one while it was being installed", n)
+		}
+	}
+	return nil
+}
+
+// runContext is the context of Run while it runs (Background before):
+// installs that go on after their answer stop with it, and the next start
+// of the panel goes on with them (resumeTemplateInstalls).
+func (s *Service) runContext() context.Context {
+	if ctx := s.runCtx.Load(); ctx != nil {
+		return *ctx
+	}
+	return context.Background()
+}
+
 // continueInstall does the steps of an install after the answer, as the
 // actor who started it (System after a restart), and undoes it when one
-// fails.
-func (s *Service) continueInstall(a Actor, rec store.TemplateInstall) {
+// fails. When the panel stops meanwhile, the install is left as it is
+// and the next start goes on with it.
+func (s *Service) continueInstall(ctx context.Context, a Actor, rec store.TemplateInstall) {
 	defer s.installs.end(rec.Site)
-	ctx := context.Background()
-	if err := s.installSteps(ctx, a, rec); err != nil {
-		s.undoInstall(ctx, a, rec, err)
+	err := s.installSteps(ctx, a, rec)
+	if err == nil {
+		return
 	}
+	if ctx.Err() != nil {
+		slog.Info("the panel stops; the install of a template goes on at the next start", "site", rec.Site)
+		return
+	}
+	s.undoInstall(context.WithoutCancel(ctx), a, rec, err)
 }
 
 func (s *Service) installSteps(ctx context.Context, a Actor, rec store.TemplateInstall) error {
@@ -168,18 +279,16 @@ func (s *Service) installSteps(ctx context.Context, a Actor, rec store.TemplateI
 		return errorf(Unavailable, "the panel stopped while the site was being created")
 	}
 	name := rec.Site
-	for _, db := range rec.Databases {
-		if err := s.waitInstallDatabase(ctx, db); err != nil {
+	if err := s.installStillOurs(ctx, rec); err != nil {
+		return err
+	}
+	for i, db := range rec.Databases {
+		if err := s.waitInstallDatabase(ctx, db, installDatabaseID(rec, i)); err != nil {
 			return err
 		}
 	}
 	if _, err := s.setInstallStep(ctx, name, InstallStepLinks); err != nil {
 		return err
-	}
-	if _, err := s.store.Site(ctx, name); errors.Is(err, store.ErrNotFound) {
-		return errorf(NotFound, "the site was deleted while it was being installed")
-	} else if err != nil {
-		return storeError(err)
 	}
 	links, err := s.store.SiteDatabaseLinks(ctx, name)
 	if err != nil {
@@ -190,11 +299,17 @@ func (s *Service) installSteps(ctx context.Context, a Actor, rec store.TemplateI
 		if linkedTo(links[name], db) {
 			continue // linked before a restart
 		}
+		if err := s.installStillOurs(ctx, rec); err != nil {
+			return err
+		}
 		if _, err := s.LinkDatabase(ctx, a, db, name, t.Links[d.Name]); err != nil {
 			return err
 		}
 	}
 	if _, err := s.setInstallStep(ctx, name, InstallStepBuild); err != nil {
+		return err
+	}
+	if err := s.installStillOurs(ctx, rec); err != nil {
 		return err
 	}
 	runs, err := s.store.SiteRuns(ctx, name, 1)
@@ -230,9 +345,9 @@ func linkedTo(links []store.DatabaseLink, db string) bool {
 	return false
 }
 
-// waitInstallDatabase waits until the database name runs; an error says
-// why it does not.
-func (s *Service) waitInstallDatabase(ctx context.Context, name string) error {
+// waitInstallDatabase waits until the database name (with the id the
+// install created it with) runs; an error says why it does not.
+func (s *Service) waitInstallDatabase(ctx context.Context, name, id string) error {
 	poll := s.installPoll
 	if poll == 0 {
 		poll = installPollEvery
@@ -246,6 +361,9 @@ func (s *Service) waitInstallDatabase(ctx context.Context, name string) error {
 		}
 		if err != nil {
 			return storeError(err)
+		}
+		if d.ID != id {
+			return errorf(Conflict, "the database %s was replaced by another one while it was being installed", name)
 		}
 		switch d.State {
 		case store.DatabaseReady:
@@ -264,26 +382,63 @@ func (s *Service) waitInstallDatabase(ctx context.Context, name string) error {
 	}
 }
 
+// claimDatabase waits until no creation of the database name runs in this
+// panel and keeps another from starting (the reconcile loop goes on with
+// creations after a restart) until the returned function is called, so
+// deleting it never overlaps creating it.
+func (s *Service) claimDatabase(ctx context.Context, name string) func() {
+	for !s.dbWork.start(name) {
+		if ctx.Err() != nil {
+			return func() {}
+		}
+		s.dbWork.waitCreated(ctx, name)
+	}
+	return func() { s.dbWork.end(name) }
+}
+
+// deleteInstallDatabase deletes a database an install created (it holds
+// the name, see installHolds), never while it is being created.
+func (s *Service) deleteInstallDatabase(ctx context.Context, a Actor, name string) error {
+	release := s.claimDatabase(ctx, name)
+	defer release()
+	return s.DeleteDatabase(ctx, a, name, DeleteDatabaseInput{DeleteData: true, Unlink: true, byInstall: true})
+}
+
+// installFailedDetail is the activity's detail of an install that
+// failed: the template and the step, not the reason (the install keeps
+// that for a while).
+func installFailedDetail(template, step string) string {
+	return template + ", step " + step
+}
+
 // undoInstall removes what the install created and keeps why it failed.
-// Only what it made is removed: a site or database of the name that
-// belongs to someone else, or is older than the install, stays.
+// Only what it made is removed: a site or database of the name that is
+// not the one it created (installStillOurs) stays. When the panel stopped
+// before the install recorded what it made, a site or database counts as
+// its own when it belongs to its owner and is not older than the install.
 func (s *Service) undoInstall(ctx context.Context, a Actor, rec store.TemplateInstall, cause error) {
 	name := rec.Site
+	if cur, err := s.store.TemplateInstall(ctx, name); err == nil {
+		rec = cur // the step it failed at, and what it recorded
+	}
 	ours := func(owner string, created time.Time) bool {
 		return owner == rec.OwnerID && !created.Before(rec.CreatedAt)
 	}
-	if st, err := s.store.Site(ctx, name); err == nil && ours(st.OwnerID, st.CreatedAt) {
-		if err := s.DeleteSite(ctx, a, name); err != nil && KindOf(err) != NotSynced && KindOf(err) != NotFound {
+	if st, err := s.store.Site(ctx, name); err == nil &&
+		(installSiteIs(rec, st) || (rec.SiteCreatedAt.IsZero() && ours(st.OwnerID, st.CreatedAt))) {
+		if err := s.deleteSite(ctx, a, name, true); err != nil && KindOf(err) != NotSynced && KindOf(err) != NotFound {
 			slog.Error("removing the site of a template that could not be installed", "site", name, "err", err)
 		}
 	}
-	for _, db := range rec.Databases {
+	for i, db := range rec.Databases {
 		d, err := s.store.Database(ctx, db)
-		if err != nil || !ours(d.OwnerID, d.CreatedAt) {
+		if err != nil {
 			continue
 		}
-		s.dbWork.waitCreated(ctx, db)
-		if err := s.DeleteDatabase(ctx, a, db, DeleteDatabaseInput{DeleteData: true, Unlink: true}); err != nil && KindOf(err) != NotFound {
+		if id := installDatabaseID(rec, i); id != d.ID && (id != "" || !ours(d.OwnerID, d.CreatedAt)) {
+			continue
+		}
+		if err := s.deleteInstallDatabase(ctx, a, db); err != nil && KindOf(err) != NotFound {
 			slog.Error("removing a database of a template that could not be installed", "database", db, "err", err)
 		}
 	}
@@ -296,11 +451,12 @@ func (s *Service) undoInstall(ctx context.Context, a Actor, rec store.TemplateIn
 	if _, err := s.store.UpdateTemplateInstall(ctx, name, store.TemplateInstallChange{State: &failed, Message: &msg}); err != nil {
 		slog.Error("recording a template install that failed", "site", name, "err", err)
 	}
-	s.record(ctx, a, "template.install-failed", name, rec.Template+": "+errorMessage(cause))
+	s.record(ctx, a, "template.install-failed", name, installFailedDetail(rec.Template, rec.Step))
 }
 
 // resumeTemplateInstalls goes on with the installs a restart of the panel
-// interrupted, and forgets old failed ones.
+// interrupted (as part of ctx, the context of Run), and forgets old
+// failed ones.
 func (s *Service) resumeTemplateInstalls(ctx context.Context) {
 	s.forgetOldInstalls(ctx)
 	all, err := s.store.TemplateInstalls(ctx)
@@ -313,11 +469,12 @@ func (s *Service) resumeTemplateInstalls(ctx context.Context) {
 			continue
 		}
 		slog.Info("going on with the install of a template", "site", rec.Site, "template", rec.Template, "step", rec.Step)
-		go s.continueInstall(System, rec)
+		go s.continueInstall(ctx, System, rec)
 	}
 }
 
-// forgetOldInstalls removes failed installs older than failedInstallKept.
+// forgetOldInstalls removes failed installs older than failedInstallKept
+// (at start, with every new install and with the hourly clean-up).
 func (s *Service) forgetOldInstalls(ctx context.Context) {
 	all, err := s.store.TemplateInstalls(ctx)
 	if err != nil {

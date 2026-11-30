@@ -297,19 +297,30 @@ func TestInstallTemplateRollback(t *testing.T) {
 	failedAfter("link", "variables")
 	svc.templates = []templates.Template{notesTemplate()}
 
-	// The person deletes the site while its database starts.
+	// Neither the site nor its database can be deleted while it is being
+	// installed: the install would go on with, or undo, another of the
+	// same name made meanwhile (TestInstallTemplateReplaced).
 	release := r.holdDatabases()
 	if _, err := svc.InstallTemplate(ctx, bob, "notes", in); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.DeleteSite(ctx, bob, "notes"); err != nil {
-		t.Fatal(err)
+	for what, err := range map[string]error{
+		"site":           svc.DeleteSite(ctx, bob, "notes"),
+		"site by admin":  svc.DeleteSite(ctx, admin, "notes"),
+		"site with data": svc.DeleteSiteWith(ctx, bob, "notes", DeleteSiteInput{}),
+		"database":       svc.DeleteDatabase(ctx, bob, "notes-db", DeleteDatabaseInput{DeleteData: true, Unlink: true}),
+	} {
+		if KindOf(err) != Conflict || CodeOf(err) != CodeInstalling || !strings.Contains(err.Error(), "wait until that is done") {
+			t.Errorf("deleting the %s while it is installed: %v", what, err)
+		}
 	}
 	release()
 	waitInstall(t, svc, "notes")
-	gone("site deleted")
-	if st, err := svc.TemplateInstallOf(ctx, bob, "notes"); err != nil || !strings.Contains(st.Message, "deleted while it was being installed") {
-		t.Errorf("site deleted: %+v %v", st, err)
+	if _, err := svc.store.Site(ctx, "notes"); err != nil {
+		t.Fatalf("the install did not finish: %v", err)
+	}
+	if err := svc.DeleteSiteWith(ctx, bob, "notes", DeleteSiteInput{Databases: []string{"notes-db"}, DeleteData: true}); err != nil {
+		t.Fatalf("deleting after the install: %v", err)
 	}
 
 	// Installing again replaces the failed install.
@@ -343,9 +354,14 @@ func TestInstallTemplateRollback(t *testing.T) {
 		}
 		if a.Action == "template.install-failed" {
 			failed++
+			// Short, like the failure before the answer: the template and
+			// the step.
+			if a.Detail != "notes, step databases" && a.Detail != "notes, step links" {
+				t.Errorf("the failure's detail: %q", a.Detail)
+			}
 		}
 	}
-	if failed != 3 {
+	if failed != 2 {
 		t.Errorf("%d failed installs in the activity: %+v", failed, acts)
 	}
 }
@@ -420,6 +436,12 @@ func TestInstallTemplateResume(t *testing.T) {
 		Version: "v17", Password: sealed}); err != nil {
 		t.Fatal(err)
 	}
+	if err := svc.recordInstallSite(ctx, "notes"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.recordInstallDatabases(ctx, "notes", []string{"notes-db"}); err != nil {
+		t.Fatal(err)
+	}
 	svc.resumeTemplateInstalls(ctx)
 	if _, err := svc.InstallTemplate(ctx, bob, "notes", InstallRequest{Site: "notes", Domain: "n.example.com",
 		Inputs: map[string]string{"ADMIN_PASSWORD": notesPassword}}); KindOf(err) != Conflict || !strings.Contains(err.Error(), "being installed") {
@@ -466,6 +488,209 @@ func TestInstallTemplateResume(t *testing.T) {
 	svc.resumeTemplateInstalls(ctx)
 	if _, err := svc.store.TemplateInstall(ctx, "half"); err == nil {
 		t.Error("an old failure is kept")
+	}
+}
+
+// The install goes on with, and undoes, only the site and databases it
+// created: when one was replaced by another of the same name (which the
+// panel refuses while it runs, so here behind its back), it fails and
+// leaves the other alone.
+func TestInstallTemplateReplaced(t *testing.T) {
+	svc, r := templateService(t)
+	ctx := context.Background()
+	in := InstallRequest{Site: "notes", Domain: "notes.example.com", Inputs: map[string]string{"ADMIN_PASSWORD": notesPassword}}
+	tpl := notesTemplate()
+	settings := AppSettings{HealthPath: "/health", HealthTimeoutSeconds: 30, Port: 3000, Image: tpl.Image}
+	carol := addUser(t, svc, "carol", store.RoleMember)
+	carolA := Actor{UserID: carol.ID, Name: "carol", Via: ViaSession}
+	// replaceSite deletes the site behind the panel's back and makes
+	// another of the name, as owner, an app (CreatedAt differs: whole
+	// seconds).
+	replaceSite := func(owner Actor) store.Site {
+		t.Helper()
+		old, err := svc.store.Site(ctx, "notes")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.store.DeleteSite(ctx, "notes"); err != nil {
+			t.Fatal(err)
+		}
+		for time.Now().Unix() <= old.CreatedAt.Unix() {
+			time.Sleep(20 * time.Millisecond)
+		}
+		if _, err := svc.saveSite(ctx, owner, "notes", nil, &settings); err != nil && KindOf(err) != NotSynced {
+			t.Fatal(err)
+		}
+		st, err := svc.store.Site(ctx, "notes")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	// untouched checks that the other site is still there, not linked and
+	// not built.
+	untouched := func(step string, want store.Site) {
+		t.Helper()
+		st, err := svc.store.Site(ctx, "notes")
+		if err != nil || st.OwnerID != want.OwnerID || !st.CreatedAt.Equal(want.CreatedAt) {
+			t.Errorf("%s: the other site: %+v %v", step, st, err)
+		}
+		if links, _ := svc.store.SiteDatabaseLinks(ctx, "notes"); len(links["notes"]) != 0 {
+			t.Errorf("%s: the other site was linked: %+v", step, links)
+		}
+		if runs, _ := svc.store.SiteRuns(ctx, "notes", 10); len(runs) != 0 {
+			t.Errorf("%s: the other site was built: %+v", step, runs)
+		}
+	}
+	failedWith := func(step string, a Actor, why string) {
+		t.Helper()
+		st, err := svc.TemplateInstallOf(ctx, a, "notes")
+		if err != nil || st.State != store.TemplateInstallFailed || !strings.Contains(st.Message, why) {
+			t.Errorf("%s: %+v %v", step, st, err)
+		}
+	}
+
+	// The owner replaces the site: the install's database goes, the new
+	// site stays.
+	release := r.holdDatabases()
+	if _, err := svc.InstallTemplate(ctx, bob, "notes", in); err != nil {
+		t.Fatal(err)
+	}
+	other := replaceSite(bob)
+	release()
+	waitInstall(t, svc, "notes")
+	untouched("owner", other)
+	failedWith("owner", bob, "replaced")
+	if _, err := svc.store.Database(ctx, "notes-db"); err == nil {
+		t.Error("owner: the install's database is still there")
+	}
+	if err := svc.DeleteSite(ctx, bob, "notes"); err != nil {
+		t.Fatal(err)
+	}
+
+	// An administrator installs; another person's site takes the name.
+	release = r.holdDatabases()
+	if _, err := svc.InstallTemplate(ctx, admin, "notes", in); err != nil {
+		t.Fatal(err)
+	}
+	other = replaceSite(carolA)
+	release()
+	waitInstall(t, svc, "notes")
+	untouched("someone else", other)
+	failedWith("someone else", admin, "replaced")
+	if err := svc.DeleteSite(ctx, carolA, "notes"); err != nil {
+		t.Fatal(err)
+	}
+
+	// The database is made again: the new one keeps its data, the
+	// install's site goes.
+	release = r.holdDatabases()
+	if _, err := svc.InstallTemplate(ctx, bob, "notes", in); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.store.DeleteDatabase(ctx, "notes-db"); err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := svc.sealDatabasePassword(generateDatabasePassword())
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := svc.store.CreateDatabase(ctx, store.Database{Name: "notes-db", OwnerID: bob.UserID, Engine: "postgres", Major: "17", Version: "v17", Password: sealed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	waitInstall(t, svc, "notes")
+	failedWith("database", bob, "replaced")
+	if d, err := svc.store.Database(ctx, "notes-db"); err != nil || d.ID != again.ID {
+		t.Errorf("database: the new one was deleted: %+v %v", d, err)
+	}
+	if _, err := svc.store.Site(ctx, "notes"); err == nil {
+		t.Error("database: the install's site is still there")
+	}
+}
+
+// Undoing an install after a restart never overlaps creating one of its
+// databases, which the reconcile loop goes on with: it waits for the
+// creation to end, then deletes it.
+func TestInstallTemplateUndoWaitsForCreation(t *testing.T) {
+	svc, r := templateService(t)
+	ctx := context.Background()
+	if _, err := svc.store.StartTemplateInstall(ctx, store.TemplateInstall{Site: "half", Template: "notes", OwnerID: bob.UserID,
+		Databases: []string{"half-db"}, Step: InstallStepSite}); err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := svc.sealDatabasePassword(generateDatabasePassword())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.store.CreateDatabase(ctx, store.Database{Name: "half-db", OwnerID: bob.UserID, Engine: "postgres", Major: "17",
+		Version: "v17", Password: sealed}); err != nil {
+		t.Fatal(err)
+	}
+	release := r.holdDatabases()
+	defer release()
+	svc.startCreating("half-db") // what reconcileDatabases does
+	svc.resumeTemplateInstalls(ctx)
+	svc.installs.wait(ctx, "half", 100*time.Millisecond)
+	if svc.installs.start("half") {
+		t.Fatal("the undo did not wait for the creation")
+	}
+	if _, err := svc.store.Database(ctx, "half-db"); err != nil {
+		t.Fatalf("deleted while it was created: %v", err)
+	}
+	release()
+	waitInstall(t, svc, "half")
+	if _, err := svc.store.Database(ctx, "half-db"); err == nil {
+		t.Error("the database is still there")
+	}
+	list, err := r.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range list {
+		if in.App == "half-db" {
+			t.Errorf("the database still runs: %+v", in)
+		}
+	}
+	// While the undo holds it, the reconcile loop does not start creating.
+	release2 := svc.claimDatabase(ctx, "x")
+	svc.startCreating("x")
+	release2()
+	if svc.dbWork.busy("x") {
+		t.Error("a creation started while the database was claimed")
+	}
+}
+
+// When the panel stops, an install after its answer is left as it is (not
+// undone) and the next start goes on with it.
+func TestInstallTemplateStopsWithThePanel(t *testing.T) {
+	svc, r := templateService(t)
+	svc.installPoll = 10 * time.Millisecond
+	ctx := context.Background()
+	runCtx, stop := context.WithCancel(ctx)
+	svc.runCtx.Store(&runCtx)
+	release := r.holdDatabases()
+	defer release()
+	if _, err := svc.InstallTemplate(ctx, bob, "notes", InstallRequest{Site: "notes", Domain: "notes.example.com",
+		Inputs: map[string]string{"ADMIN_PASSWORD": notesPassword}}); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	waitInstall(t, svc, "notes")
+	rec, err := svc.store.TemplateInstall(ctx, "notes")
+	if err != nil || rec.State != store.TemplateInstalling {
+		t.Fatalf("after the stop: %+v %v", rec, err)
+	}
+	if _, err := svc.store.Site(ctx, "notes"); err != nil {
+		t.Fatalf("the site was removed: %v", err)
+	}
+	release()
+	svc.resumeTemplateInstalls(ctx)
+	waitInstall(t, svc, "notes")
+	waitVersions(t, svc, bob, "notes", 1)
+	if _, err := svc.store.TemplateInstall(ctx, "notes"); err == nil {
+		t.Error("the finished install is still recorded")
 	}
 }
 

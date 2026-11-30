@@ -34,6 +34,13 @@ type TemplateInstall struct {
 	OwnerID string
 	// Databases are the names of the databases it creates.
 	Databases []string
+	// SiteCreatedAt and DatabaseIDs say which site and databases the
+	// install created (Site.CreatedAt, Database.ID; DatabaseIDs in the
+	// order of Databases), once it answered: a site or database of the
+	// same name made by someone else is not one of them. Zero and nil
+	// before.
+	SiteCreatedAt time.Time
+	DatabaseIDs   []string
 	State     string
 	// Step is the step it is at (internal/panel names them).
 	Step      string
@@ -54,17 +61,24 @@ type templateInstallRow struct {
 	Message   string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// SiteCreatedAt and DatabaseIDs (comma-separated): TemplateInstall.
+	SiteCreatedAt time.Time
+	DatabaseIDs   string
 }
 
 var errNoTemplateInstall = notFoundf("no install of a template for this site")
 
-func templateInstallOf(row templateInstallRow) TemplateInstall {
-	var dbs []string
-	if row.Databases != "" {
-		dbs = strings.Split(row.Databases, ",")
+func splitList(s string) []string {
+	if s == "" {
+		return nil
 	}
-	return TemplateInstall{Site: row.ID, Template: row.Template, OwnerID: deref(row.OwnerID), Databases: dbs,
-		State: row.State, Step: row.Step, Message: row.Message, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}
+	return strings.Split(s, ",")
+}
+
+func templateInstallOf(row templateInstallRow) TemplateInstall {
+	return TemplateInstall{Site: row.ID, Template: row.Template, OwnerID: deref(row.OwnerID), Databases: splitList(row.Databases),
+		State: row.State, Step: row.Step, Message: row.Message, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		SiteCreatedAt: row.SiteCreatedAt, DatabaseIDs: splitList(row.DatabaseIDs)}
 }
 
 // TemplateInstall returns the install of the site name; ErrNotFound if
@@ -127,6 +141,10 @@ type TemplateInstallChange struct {
 	State   *string
 	Step    *string
 	Message *string
+	// SiteCreatedAt and DatabaseIDs (when not nil) record what the
+	// install created.
+	SiteCreatedAt *time.Time
+	DatabaseIDs   []string
 }
 
 // UpdateTemplateInstall changes the install of site.
@@ -140,6 +158,12 @@ func (s *Store) UpdateTemplateInstall(ctx context.Context, site string, c Templa
 		}
 		if c.Message != nil {
 			row.Message = *c.Message
+		}
+		if c.SiteCreatedAt != nil {
+			row.SiteCreatedAt = *c.SiteCreatedAt
+		}
+		if c.DatabaseIDs != nil {
+			row.DatabaseIDs = strings.Join(c.DatabaseIDs, ",")
 		}
 		row.UpdatedAt = s.now()
 		return nil

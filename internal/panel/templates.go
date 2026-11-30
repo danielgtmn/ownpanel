@@ -287,13 +287,12 @@ func (s *Service) InstallTemplate(ctx context.Context, a Actor, id string, in In
 	undo := func(cause error) (TemplateInstall, error) {
 		// The site first: its links go with it.
 		if siteMade {
-			if err := s.DeleteSite(ctx, a, name); err != nil && KindOf(err) != NotSynced {
+			if err := s.deleteSite(ctx, a, name, true); err != nil && KindOf(err) != NotSynced {
 				slog.Error("removing the site of a template that could not be installed", "site", name, "err", err)
 			}
 		}
 		for _, db := range made {
-			s.dbWork.waitCreated(ctx, db)
-			if err := s.DeleteDatabase(ctx, a, db, DeleteDatabaseInput{DeleteData: true, Unlink: true}); err != nil {
+			if err := s.deleteInstallDatabase(ctx, a, db); err != nil {
 				slog.Error("removing a database of a template that could not be installed", "database", db, "err", err)
 			}
 		}
@@ -301,7 +300,7 @@ func (s *Service) InstallTemplate(ctx context.Context, a Actor, id string, in In
 		if err := s.store.DeleteTemplateInstall(ctx, name); err != nil {
 			slog.Error("forgetting a template install", "site", name, "err", err)
 		}
-		s.record(ctx, a, "template.install-failed", name, t.ID)
+		s.record(ctx, a, "template.install-failed", name, installFailedDetail(t.ID, InstallStepSite))
 		return TemplateInstall{}, installFailed(t.Name, cause)
 	}
 
@@ -319,6 +318,11 @@ func (s *Service) InstallTemplate(ctx context.Context, a Actor, id string, in In
 		return TemplateInstall{}, notSynced
 	}
 	siteMade = true
+	// What the install created is recorded as it goes: the steps after
+	// the answer, and its undo, act only on these (installStillOurs).
+	if err := s.recordInstallSite(ctx, name); err != nil {
+		return undo(err)
+	}
 	if len(appVars) > 0 {
 		sealed, err := s.sealAppVars(appVars)
 		if err != nil {
@@ -334,12 +338,15 @@ func (s *Service) InstallTemplate(ctx context.Context, a Actor, id string, in In
 			return undo(err)
 		}
 		made = append(made, dbNames[i])
+		if err := s.recordInstallDatabases(ctx, name, made); err != nil {
+			return undo(err)
+		}
 	}
 	if rec, err = s.setInstallStep(ctx, name, InstallStepDatabases); err != nil {
 		return undo(err)
 	}
 	running = true
-	go s.continueInstall(a, rec)
+	go s.continueInstall(s.runContext(), a, rec)
 	view, err := s.Site(ctx, a, name)
 	if err != nil {
 		return TemplateInstall{}, err

@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/danielgtmn/sesam/v2"
@@ -231,6 +232,8 @@ type Service struct {
 	// database it waits for.
 	installs    installWork
 	installPoll time.Duration
+	// runCtx is the context of Run while it runs (runContext).
+	runCtx atomic.Pointer[context.Context]
 	// templates is the catalog of app templates (#243); nil is the
 	// built-in one (tests set their own).
 	templates []templates.Template
@@ -642,6 +645,12 @@ func (s *Service) domainError(ctx context.Context, a Actor, err error) error {
 // half-removed directory; the next successful sync removes them
 // (removeOrphanSites).
 func (s *Service) DeleteSite(ctx context.Context, a Actor, name string) error {
+	return s.deleteSite(ctx, a, name, false)
+}
+
+// deleteSite is DeleteSite; byInstall: an install of a template removes
+// the site it created (no one else may while it runs, installHolds).
+func (s *Service) deleteSite(ctx context.Context, a Actor, name string, byInstall bool) error {
 	site, err := s.visibleSite(ctx, a, name)
 	if err != nil {
 		return err
@@ -651,6 +660,11 @@ func (s *Service) DeleteSite(ctx context.Context, a Actor, name string) error {
 	}
 	if a.Sites != nil {
 		return errorf(Forbidden, "this access token is limited to certain sites and cannot delete sites")
+	}
+	if !byInstall {
+		if err := s.installHolds(ctx, name); err != nil {
+			return err
+		}
 	}
 	// A restore from a backup that is still running would otherwise add its
 	// version to a new site of the same name created meanwhile. Holding its
@@ -947,6 +961,7 @@ func (s *Service) syncSaved(ctx context.Context) error {
 // started. Until the first successful sync, for up to startupGrace, Run
 // retries often and quietly; only then does it warn.
 func (s *Service) Run(ctx context.Context, interval time.Duration) {
+	s.runCtx.Store(&ctx)
 	go s.runMail(ctx, interval)
 	go s.runApps(ctx)
 	go s.cleanUpAuth(ctx)

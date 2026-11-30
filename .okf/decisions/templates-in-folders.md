@@ -93,9 +93,23 @@ gone.[^panel-templates] [^panel-templateinstalls] [^issue-260]
   "the name is taken".
 * A restart of the panel goes on with installs past their answer
   (`resumeTemplateInstalls`, as the system actor; the reconcile loop starts
-  the databases again) and undoes one that stopped at step `site`. Undoing
-  removes only a site or database of the install's owner created after it
-  started.[^panel-templateinstalls]
+  the databases again) and undoes one that stopped at step `site`. Installs
+  run in the context of `Run`: when the panel stops, one is left as it is
+  (not undone) for the next start.[^panel-templateinstalls]
+* While an install runs, its site and databases cannot be deleted by
+  anyone else (`installHolds`, `409` code `installing`, for API, MCP and
+  the web app alike); only the install's own undo deletes them. It also
+  records what it created as it goes (`SiteCreatedAt`, `DatabaseIDs`) and
+  checks before every step and before undoing that the site and databases
+  of those names are still those: one replaced by another (say after a
+  deletion behind its back) fails the install, and the undo leaves the
+  other alone. Only an install stopped before it recorded them falls back
+  to "the owner's, created after it started".
+* Undoing claims each database first (`claimDatabase`): it waits for a
+  creation the reconcile loop runs after a restart, and none starts while
+  it deletes. The activity of a failure names the template and the step,
+  not the reason; failed rows older than a day go with the hourly clean-up
+  (`cleanUpAuth`).[^panel-templateinstalls]
 * The row has no reference to the site (it outlives it); it goes with the
   user who installs.[^store-templateinstalls]
 * `Site.Install` carries the state while it runs (only for one site), and
