@@ -55,11 +55,12 @@ export function OutsideSection({ db }: { db: Database }) {
 
   const list = parseNetworks(networks)
   const everyone = enabled && list.length === 0
+  const changed = enabled !== Boolean(outside) || (enabled && list.join(',') !== (outside?.allow ?? []).join(','))
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (enabled && list.length > MAX_ALLOWED_NETWORKS) return setError(`Enter at most ${MAX_ALLOWED_NETWORKS} networks.`)
-    if (!enabled && !outside) return setError('Nothing was changed.')
+    if (!changed) return setError('Nothing was changed.')
     const turning = Boolean(outside) !== enabled
     if (turning) {
       const yes = await confirm({
@@ -131,7 +132,9 @@ export function OutsideSection({ db }: { db: Database }) {
             </Switch>
             <div className="choice-text">
               <FieldLabel>Reachable from outside</FieldLabel>
-              <FieldDescription>Off: only apps on this server reach the database.</FieldDescription>
+              <FieldDescription>
+                {enabled ? 'Programs elsewhere can connect from the networks below.' : 'Off: only apps on this server reach the database.'}
+              </FieldDescription>
             </div>
           </Field>
           {enabled ? (
@@ -143,13 +146,13 @@ export function OutsideSection({ db }: { db: Database }) {
                 autoComplete="off"
                 autoCapitalize="none"
                 spellCheck={false}
-                placeholder={'203.0.113.0/24\n198.51.100.7'}
+                placeholder="For example 203.0.113.0/24"
                 onValueChange={(value) => {
                   setNetworks(value)
                   setError(null)
                 }}
               />
-              <FieldDescription>One address or network per line. Only they can connect.</FieldDescription>
+              <FieldDescription>One address or network per line, like 203.0.113.0/24. Only they can connect.</FieldDescription>
             </Field>
           ) : null}
           {everyone ? (
@@ -164,7 +167,7 @@ export function OutsideSection({ db }: { db: Database }) {
             </p>
           ) : null}
           <div className="form-actions">
-            <Button type="submit" disabled={save.isPending}>
+            <Button type="submit" disabled={save.isPending || !changed}>
               {save.isPending ? 'Saving…' : 'Save'}
             </Button>
           </div>
