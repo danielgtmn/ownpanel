@@ -300,6 +300,7 @@ export function BuildSettingsDialog({ open, onOpenChange, site, settings, onSave
     <FormDialog
       open={open}
       onOpenChange={onOpenChange}
+      size="wide"
       title="Build settings"
       description={`How ${site} is built from its repository before it is published.`}
     >

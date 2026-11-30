@@ -124,6 +124,18 @@ a {
   }
 }
 
+/*
+ * Dialogs: wider than the library's 28rem, so forms have room; wide ones for lists of several columns and logs.
+ * Questions asked through confirm() stay narrow: a sentence and two buttons. On a phone all fill the width.
+ */
+[data-slot='dialog-content'] {
+  width: min(40rem, calc(100% - 2rem));
+}
+
+[data-slot='dialog-content'][data-size='wide'] {
+  width: min(60rem, calc(100% - 2rem));
+}
+
 /* Questions asked through confirm(): the shared host renders bare buttons. */
 [data-slot='alert-dialog-content'] > div:last-child {
   display: flex;

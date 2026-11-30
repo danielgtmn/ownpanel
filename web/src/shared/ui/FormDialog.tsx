@@ -15,9 +15,11 @@ type FormDialogProps = {
   title: string
   description: string
   children: ReactNode
+  // wide: for lists of several columns and logs, such as variables or the output of a build.
+  size?: 'wide'
 }
 
-export function FormDialog({ open, onOpenChange, title, description, children }: FormDialogProps) {
+export function FormDialog({ open, onOpenChange, title, description, children, size }: FormDialogProps) {
   const [session, setSession] = useState(0)
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
@@ -28,7 +30,7 @@ export function FormDialog({ open, onOpenChange, title, description, children }:
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogBackdrop />
-      <DialogContent>
+      <DialogContent data-size={size}>
         <div className="dialog-head">
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
