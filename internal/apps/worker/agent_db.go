@@ -24,7 +24,7 @@ import (
 // (made by the app service) to the id N of the app user's namespace.
 //
 // POST /exec?name=C&engine=E&op=O runs the fixed command O (ExecReady,
-// ExecDump, ExecRestore) of engine E in the running container C, as the
+// ExecDump, ExecRestore, ExecPassword) of engine E in the running container C, as the
 // engine's user: the body is its standard input, the answer its standard
 // output, and the trailers say how it ended. Its standard error is only
 // counted, never passed on or logged: it may quote the database's data.
@@ -37,7 +37,7 @@ const (
 // execTimeout bounds a command of an engine: readiness is quick, a dump or
 // restore may take long.
 func execTimeout(op string) time.Duration {
-	if op == ExecReady {
+	if op == ExecReady || op == ExecPassword {
 		return 30 * time.Second
 	}
 	return apps.DataStreamTimeout
@@ -106,8 +106,9 @@ func (a *Agent) handleExec(rw http.ResponseWriter, r *http.Request) {
 		writeError(rw, errorf(statusBadRequest, "not a command of a database"))
 		return
 	}
+	takesInput := op == ExecRestore || op == ExecPassword
 	args := []string{"exec"}
-	if op == ExecRestore {
+	if takesInput {
 		args = append(args, "--interactive")
 	}
 	args = append(args, "--user", e.User, "--", name)
@@ -116,7 +117,7 @@ func (a *Agent) handleExec(rw http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	cmd := a.Podman.Command(ctx, args...)
 	cmd.WaitDelay = 5 * time.Second
-	if op == ExecRestore {
+	if takesInput {
 		cmd.Stdin = r.Body
 	}
 	errs := &errorCounter{}

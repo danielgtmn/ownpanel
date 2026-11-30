@@ -52,7 +52,7 @@ import (
 // update replaces the runtime's code in place (it re-executes itself on
 // systemctl reload), so both sides speak the same one afterwards; the app
 // service refuses to work with a runtime that speaks another.
-const AgentProtocol = 6
+const AgentProtocol = 7
 
 // AgentInfo is what the agent says about itself.
 type AgentInfo struct {

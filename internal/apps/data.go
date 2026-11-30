@@ -64,6 +64,10 @@ type Data struct {
 	State string `json:"state"`
 	// Message says what went wrong last (a restore that failed).
 	Message string `json:"message,omitempty"`
+	// Engine is the engine of the database whose data it is (#241), ""
+	// for an app (or when no version of it is known): the files of a
+	// running database are backed up as its dump, never copied.
+	Engine string `json:"engine,omitempty"`
 }
 
 // States of an app's data (Data.State).

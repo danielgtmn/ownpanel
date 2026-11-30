@@ -63,6 +63,8 @@ type fakeRuntime struct {
 	readyExit    int
 	dump         []byte
 	restored     []byte
+	// passwordInput is the input of the last ExecPassword.
+	passwordInput string
 }
 
 type fakeContainer struct {

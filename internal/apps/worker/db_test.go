@@ -53,6 +53,15 @@ func (f *fakeRuntime) Exec(_ context.Context, name, engine, op string, in io.Rea
 		f.restored = data
 		f.mu.Unlock()
 		return ExecResult{Errors: 1}, nil
+	case ExecPassword:
+		data, err := io.ReadAll(in)
+		if err != nil {
+			return ExecResult{}, err
+		}
+		f.mu.Lock()
+		f.passwordInput = string(data)
+		f.mu.Unlock()
+		return ExecResult{}, nil
 	}
 	return ExecResult{Exit: 127}, nil
 }
@@ -437,4 +446,56 @@ func (f *fakeRuntime) PrepareTLS(_ context.Context, dir string, owner int64) err
 	}
 	f.tlsOwners[strings.TrimSuffix(filepath.Base(dir), ".new")] = owner
 	return nil
+}
+
+func TestSetDatabasePassword(t *testing.T) {
+	rt := newFakeRuntime()
+	e := start(t, t.TempDir(), rt)
+	ctx := context.Background()
+	pw := strings.Repeat("Ab3-_", 8)
+	if err := e.w.SetPassword(ctx, "db", pw); !isStatus(err, statusNotFound) {
+		t.Errorf("password of nothing: %v", err)
+	}
+	if _, err := e.w.RunVersion(ctx, "shop", "v1", spec()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.w.SetPassword(ctx, "shop", pw); !isStatus(err, statusConflict) {
+		t.Errorf("password of an app: %v", err)
+	}
+	if _, err := e.w.RunVersion(ctx, "db", "v1", dbSpec()); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"short", pw + "'; drop table x; --", pw + " x", pw + "\\", strings.Repeat("a", 129)} {
+		if err := e.w.SetPassword(ctx, "db", bad); !isStatus(err, statusBadRequest) {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	if err := e.w.SetPassword(ctx, "db", pw); err != nil {
+		t.Fatal(err)
+	}
+	rt.mu.Lock()
+	got := rt.passwordInput
+	rt.mu.Unlock()
+	if got != "ALTER ROLE postgres WITH PASSWORD '"+pw+"';\n" {
+		t.Errorf("input %q", got)
+	}
+	// Through the client and the route.
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	if len(sock) > 100 {
+		t.Skip("temporary path too long for a socket")
+	}
+	ln, err := Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: e.w.Handler()}
+	go srv.Serve(ln)
+	defer srv.Close()
+	c := apps.NewClient(sock)
+	if err := c.SetDatabasePassword(ctx, "db", "x"); err == nil {
+		t.Error("a bad password was taken")
+	}
+	if err := c.SetDatabasePassword(ctx, "db", pw+"x"); err != nil {
+		t.Fatal(err)
+	}
 }

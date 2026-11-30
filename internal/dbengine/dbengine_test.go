@@ -106,3 +106,16 @@ func TestPostgresPublicRequiresTLS(t *testing.T) {
 		t.Error("connections without TLS are not refused")
 	}
 }
+
+func TestPasswordInput(t *testing.T) {
+	pw := "abcdefghijklmnopqrstuvwxyz-_09"
+	in, ok := Postgres.PasswordInput(pw)
+	if !ok || string(in) != "ALTER ROLE postgres WITH PASSWORD '"+pw+"';\n" {
+		t.Fatalf("%q %v", in, ok)
+	}
+	for _, bad := range []string{"", "short", pw + "'", pw + `\`, pw + ";", pw + " ", pw + "\n", pw + "é"} {
+		if _, ok := Postgres.PasswordInput(bad); ok {
+			t.Errorf("%q taken", bad)
+		}
+	}
+}
