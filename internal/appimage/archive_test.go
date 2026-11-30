@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -66,6 +69,9 @@ func TestCopyRefuses(t *testing.T) {
 			i := bytes.Index(f["index.json"], []byte(`ref.name":"`)) + len(`ref.name":"`)
 			f["index.json"] = append(append(append([]byte{}, f["index.json"][:i]...), "docker.io/library/node:latest"...), f["index.json"][i+71:]...)
 		}},
+		"fetched from elsewhere": {Mutate: func(f map[string][]byte, _ *[]string) {
+			f["index.json"] = bytes.Replace(f["index.json"], []byte(`"manifests":[{`), []byte(`"manifests":[{"urls":["https://example.com/x"],`), 1)
+		}},
 		"symlink": {Extra: func(tw *tar.Writer) {
 			tw.WriteHeader(&tar.Header{Name: "blobs/sha256/link", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"})
 		}},
@@ -86,6 +92,9 @@ func TestCopyRefuses(t *testing.T) {
 		if !appimage.IsInvalid(err) {
 			t.Errorf("%s: %v", name, err)
 		}
+		if _, err := appimage.Unpack(openRoot(t), bytes.NewReader(archive), lim); !appimage.IsInvalid(err) {
+			t.Errorf("unpacked, %s: %v", name, err)
+		}
 	}
 	// Not a tar archive, cut off, too large.
 	archive, _ := appimagetest.Archive(appimagetest.Image{})
@@ -97,6 +106,80 @@ func TestCopyRefuses(t *testing.T) {
 	}
 	big, _ := appimagetest.Archive(appimagetest.Image{Layers: [][]byte{bytes.Repeat([]byte("x"), 2<<20)}})
 	if _, err := appimage.Copy(io.Discard, bytes.NewReader(big), lim); !errors.Is(err, appimage.ErrTooLarge) {
+		t.Errorf("too large: %v", err)
+	}
+}
+
+func openRoot(t *testing.T) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	return root
+}
+
+// TestUnpack: the archive becomes an OCI layout folder with exactly its
+// files, checked like Copy checks them. The image is shaped like one that
+// once did not fit into the images area while Podman loaded it: layers
+// that are there twice (empty ones) among large ones; the same layer is
+// one file.
+func TestUnpack(t *testing.T) {
+	empty := []byte("empty layer")
+	layers := [][]byte{[]byte("base"), empty, bytes.Repeat([]byte("x"), 300<<10), empty}
+	archive, id := appimagetest.Archive(appimagetest.Image{Layers: layers, Ports: []int{3000}})
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	info, err := appimage.Unpack(root, bytes.NewReader(archive), lim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.ID != id || info.Layers != 4 || info.Bytes != int64(len(archive)) || len(info.Ports) != 1 || info.Ports[0] != 3000 {
+		t.Errorf("%+v", info)
+	}
+	want := map[string][]byte{}
+	tr := tar.NewReader(bytes.NewReader(archive))
+	for {
+		h, err := tr.Next()
+		if err != nil {
+			break
+		}
+		if h.Typeflag == tar.TypeReg {
+			want[h.Name], _ = io.ReadAll(tr)
+		}
+	}
+	got := map[string][]byte{}
+	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, path)
+		got[filepath.ToSlash(rel)], err = os.ReadFile(path)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(want) || len(want) != 7 { // 3 different layers, config, manifest, index, layout
+		t.Errorf("files: %d, archive: %d", len(got), len(want))
+	}
+	for name, data := range want {
+		if !bytes.Equal(got[name], data) {
+			t.Errorf("%s differs", name)
+		}
+	}
+	// Into a folder that is not empty: refused, nothing overwritten.
+	if _, err := appimage.Unpack(root, bytes.NewReader(archive), lim); err == nil {
+		t.Error("unpacked over an image")
+	}
+	// Too large.
+	big, _ := appimagetest.Archive(appimagetest.Image{Layers: [][]byte{bytes.Repeat([]byte("x"), 2<<20)}})
+	if _, err := appimage.Unpack(openRoot(t), bytes.NewReader(big), lim); !errors.Is(err, appimage.ErrTooLarge) {
 		t.Errorf("too large: %v", err)
 	}
 }

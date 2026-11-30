@@ -608,12 +608,13 @@ func TestOnBuildBase(t *testing.T) {
 	}
 }
 
-// TestHugeImage: an image above the limit is not handed over.
+// TestHugeImage: an image above the limit (4 GB) is not handed over; it
+// fails on the limit, or before on the room of its slot.
 func TestHugeImage(t *testing.T) {
 	bc, _ := clients(t)
 	ref, _ := build.FindImage(build.Images, "node-24")
 	b, log := buildImage(t, bc, "iso-img-huge", map[string]string{
-		"Dockerfile": "FROM " + ref.Ref + "\nRUN head -c 2300M /dev/urandom > /big && ls -la /big\n",
+		"Dockerfile": "FROM " + ref.Ref + "\nRUN head -c 4200M /dev/zero > /big && ls -la /big\n",
 	}, "", build.Limits{Seconds: 1800}, nil)
 	t.Logf("build: %s %s %s", b.State, b.Reason, b.Message)
 	if b.State == build.StateSucceeded {

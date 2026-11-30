@@ -121,6 +121,8 @@ type agentAnswer struct {
 	Stdout []byte `json:"stdout"`
 	// Stderr is the first line of what Podman printed on standard error.
 	Stderr string `json:"stderr,omitempty"`
+	// Detail is all of it (sandbox.PodmanError.Detail).
+	Detail string `json:"detail,omitempty"`
 	// Exit is Podman's exit code: 0 for success, -1 when it did not run.
 	Exit int `json:"exit"`
 }
@@ -191,7 +193,7 @@ func (a *Agent) Handler() http.Handler {
 			ans.Exit = sandbox.ExitCode(err)
 			var pe *sandbox.PodmanError
 			if errors.As(err, &pe) {
-				ans.Stderr = pe.Msg
+				ans.Stderr, ans.Detail = pe.Msg, pe.Detail
 			} else {
 				ans.Stderr = err.Error()
 			}
@@ -605,7 +607,7 @@ func (c *agentClient) info(ctx context.Context) (AgentInfo, error) {
 
 // podman runs a Podman command through the agent. Errors look like those
 // of sandbox.Podman.Run: a *sandbox.PodmanError with the first line of
-// Podman's output, wrapping an exitError with Podman's exit code.
+// Podman's output (and all of it as Detail), wrapping an exitError with Podman's exit code.
 func (c *agentClient) podman(ctx context.Context, timeout time.Duration, args ...string) ([]byte, error) {
 	body, _ := json.Marshal(agentRequest{Args: args, Seconds: int(timeout / time.Second)})
 	ctx, cancel := context.WithTimeout(ctx, timeout+30*time.Second)
@@ -626,7 +628,7 @@ func (c *agentClient) podman(ctx context.Context, timeout time.Duration, args ..
 		return nil, fmt.Errorf("the app runtime: unreadable answer: %w", err)
 	}
 	if ans.Exit != 0 {
-		return ans.Stdout, &sandbox.PodmanError{Command: args[0], Msg: ans.Stderr, Err: exitError(ans.Exit)}
+		return ans.Stdout, &sandbox.PodmanError{Command: args[0], Msg: ans.Stderr, Detail: ans.Detail, Err: exitError(ans.Exit)}
 	}
 	return ans.Stdout, nil
 }

@@ -25,7 +25,7 @@ import (
 // MaxImageArchiveBytes bounds an image archive the service accepts, and
 // MaxImageLayers its layers (the build service's own limits are the same).
 const (
-	MaxImageArchiveBytes int64 = 1 << 30
+	MaxImageArchiveBytes int64 = 4 << 30
 	MaxImageLayers             = 127
 	// loadTimeout bounds handing over and loading one image.
 	loadTimeout = 30 * time.Minute

@@ -58,8 +58,8 @@ const (
 	// MaxImageBytes bounds an image as it is unpacked (all its layers),
 	// and MaxImageArchiveBytes the archive it is handed over in. The
 	// layers travel uncompressed, so both are the same.
-	MaxImageBytes        int64 = 1 << 30
-	MaxImageArchiveBytes int64 = 1 << 30
+	MaxImageBytes        int64 = 4 << 30
+	MaxImageArchiveBytes int64 = 4 << 30
 	// MaxImageLayers bounds the layers of an image.
 	MaxImageLayers = 127
 	// MaxDockerfileBytes bounds a Dockerfile.

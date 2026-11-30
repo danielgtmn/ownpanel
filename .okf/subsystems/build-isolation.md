@@ -4,7 +4,7 @@ title: Build isolation
 description: Untrusted build code runs in rootless Podman under the ownpanel-build user, behind a narrow socket, a packet filter, a quota disk and a seccomp profile.
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/build
 tags: [builds, podman, isolation, security]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T02:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T04:30:00Z }
 sources:
   - id: wiki-install
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Installation.md
@@ -15,6 +15,9 @@ sources:
   - id: wiki-security
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Security.md
     title: wiki/Security.md
+  - id: wiki-config
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Configuration.md
+    title: wiki/Configuration.md
   - id: pr-176
     resource: https://github.com/danielgtmn/ownpanel/pull/176
     title: "PR #176: feat(build): build app images from a repository"
@@ -90,9 +93,15 @@ tree's Dockerfile or a preset (Astro with the Node adapter, Next.js).[^pr-176]
   digest, else the one `podman image inspect` reports for the pulled
   base; without one the build fails. Recipe `image`.[^issue-238]
 * The image is handed to the app service as an OCI archive with
-  uncompressed layers, so the 1 GB limit is also the unpacked size. The
-  archive is checked (layout, SHA-256 of every file, diff IDs) on both
-  sides and sent once.
+  uncompressed layers, so the 4 GB limit (`build.MaxImageBytes`,
+  `MaxImageArchiveBytes`, equal to `apps.MaxImageArchiveBytes`) is also
+  the unpacked size. The archive is checked (layout, SHA-256 of every
+  file, diff IDs) on both sides and sent once. A slot holds the image
+  unpacked plus Podman's compressed archive (about 1.4×, so the default
+  workspace is 6 GB), and the results area (default 4 GB) holds the
+  uncompressed archive until the hand-over; `install.sh` scales both down
+  on small build disks and grows an old 1 GB results area on upgrades when
+  the disk has room.[^wiki-config]
 
 # Known limits
 
@@ -111,3 +120,4 @@ the disk, ignore time limits and outlive the service.[^wiki-dev]
 [^wiki-dev]: wiki/Development.md
 [^pr-176]: PR #176: feat(build): build app images from a repository
 [^issue-238]: Issue #238: ready-made images as the source of an app
+[^wiki-config]: wiki/Configuration.md

@@ -5,7 +5,7 @@ description: Sites that run as a server process; each app version runs isolated 
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/apps
 tags: [apps, podman, isolation]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:30:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:45:00Z }
 stale_after: 2027-01-31
 sources:
   - id: issue-32
@@ -108,6 +108,18 @@ Marked `draft` because the epic is still in progress.[^issue-32]
   other command keeps `images/tmp`: Podman puts the large temporary files
   of `podman load` in `TMPDIR` whenever it is set (`image_copy_tmp_dir`
   counts only without it), and `images/tmp` is on the quota'd app disk.
+* An image handed over arrives as a folder, not an archive:
+  `appimage.Unpack` checks the stream like `Copy` and writes the OCI
+  layout into `images/incoming/oci` through an `os.Root`, and `podman
+  load` reads the folder. Loading an archive made Podman unpack it into
+  `TMPDIR` first and then copy every blob there again, so a load took
+  about 4× the image in the images area and a 954 MB image failed in a
+  5 GB area with "payload does not match any of the supported image
+  formats" (the reason, "disk quota exceeded", is on a later line of
+  Podman's message). Now it is about 3× (folder, Podman's blob copies,
+  the store). `sandbox.PodmanError.Detail` carries all of Podman's
+  standard error (the agent passes it on), so a full area is reported as
+  one.[^wiki-security] [^wiki-config]
 * Crashed apps restart with back-off from 1 s to 5 min (crash loop reported).
   If the packet filter disappears, all apps pause until it returns. Desired
   state is kept on the app disk, so apps come back after a reboot without the

@@ -3,6 +3,7 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -138,14 +139,15 @@ func (p *Podman) Run(ctx context.Context, timeout time.Duration, args ...string)
 	cmd.Stderr = &LimitedBuffer{B: &stderr, N: 64 << 10}
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
+		detail := strings.TrimSpace(stderr.String())
+		msg := detail
 		if i := strings.IndexByte(msg, '\n'); i >= 0 {
 			msg = msg[:i]
 		}
 		if msg == "" {
 			msg = err.Error()
 		}
-		return stdout.Bytes(), &PodmanError{Command: args[0], Msg: msg, Err: err}
+		return stdout.Bytes(), &PodmanError{Command: args[0], Msg: msg, Detail: detail, Err: err}
 	}
 	return stdout.Bytes(), nil
 }
@@ -153,12 +155,30 @@ func (p *Podman) Run(ctx context.Context, timeout time.Duration, args ...string)
 // PodmanError is a podman command that failed.
 type PodmanError struct {
 	Command string
-	Msg     string
-	Err     error
+	// Msg is the first line of what Podman printed on standard error.
+	Msg string
+	// Detail is all of it (at most 64 KB): Podman puts the reasons of
+	// some failures on the lines after the first (loading an image names
+	// why each format it tried failed, a full disk among them).
+	Detail string
+	Err    error
 }
 
 func (e *PodmanError) Error() string { return "podman " + e.Command + ": " + e.Msg }
 func (e *PodmanError) Unwrap() error { return e.Err }
+
+// PodmanDetail is all Podman printed on standard error for err, when it
+// is a *PodmanError, else err's message.
+func PodmanDetail(err error) string {
+	var pe *PodmanError
+	if errors.As(err, &pe) && pe.Detail != "" {
+		return pe.Detail
+	}
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
 
 // WriteConfig writes Podman's configuration files. They are complete files
 // of the service's own: /etc/containers and the user's ~/.config/containers
