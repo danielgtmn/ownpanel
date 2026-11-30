@@ -480,7 +480,9 @@ func dumpEntries(t *testing.T, name, key, dump string) []byte {
 		List: func(context.Context) ([]backup.DatabaseInfo, error) {
 			return []backup.DatabaseInfo{{Name: name, Engine: "postgres", Key: key}}, nil
 		},
-		Dump: func(context.Context, string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(dump)), nil },
+		Dump: func(context.Context, string) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader(dump)), nil
+		},
 	}
 	if _, err := backup.WriteDatabases(context.Background(), tw, src, nil); err != nil {
 		t.Fatal(err)
