@@ -3,7 +3,7 @@ type: Decision
 title: App templates as folders compiled into the binary
 description: App templates are one folder each under templates/ (template.json, icon.svg, README.md), embedded into ownpaneld and validated all or nothing, instead of a downloadable catalog.
 tags: [decision, apps, templates]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T20:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:30:00Z }
 sources:
   - id: issue-243
     resource: https://github.com/danielgtmn/ownpanel/issues/243
@@ -14,6 +14,12 @@ sources:
   - id: templates-readme
     resource: https://github.com/danielgtmn/ownpanel/blob/main/templates/README.md
     title: templates/README.md
+  - id: panel-templates
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/templates.go
+    title: internal/panel/templates.go
+  - id: wiki-app-templates
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/App-Templates.md
+    title: wiki/App-Templates.md
 ---
 
 # Decision
@@ -56,6 +62,32 @@ ships.[^templates-go] [^templates-readme]
 * New templates arrive with panel releases; a person cannot add one at
   runtime (catalogs from elsewhere are out of scope).
 
+# Installing
+
+`InstallTemplate` (internal/panel/templates.go) checks name, domain and
+inputs first, then creates the app site (without its build), seals the
+rendered variables, creates the databases `<site>-<name>` and waits until
+they run, links them with the template's `links`, and only then starts the
+first build of the image. Any failing step deletes the site (its links go
+with it) and the databases; the build itself runs after the answer, like
+every build.[^panel-templates]
+
+* Permissions are those of creating a site and a database: write, not a
+  site-limited token, not the system.
+* The template's `user` and `memory_mb` are stored on the site app row
+  (`User`, `MemoryBytes`) and go into every spec (`apps.Spec.User`,
+  `Limits.MemoryBytes`); `CreateAppSite` ignores them and
+  `applyAppSettings` keeps what is stored, so only a template sets them.
+  The app service passes the user as `--user`, hashes it only when set
+  (existing containers keep their hash) and checks it when adopting.
+* A template whose variables use `{{site.*}}` needs a domain
+  (`Template.NeedsDomain`); changing the domain later does not change the
+  variables.
+* The activity entry `template.install` names the template and the
+  databases, never values; the web interface shows the README with headings, lists and bold text, built from text nodes (nothing in it is taken as HTML).[^wiki-app-templates]
+
 [^issue-243]: Issue #243: app templates
 [^templates-go]: templates/templates.go
 [^templates-readme]: templates/README.md
+[^panel-templates]: internal/panel/templates.go
+[^wiki-app-templates]: wiki/App-Templates.md

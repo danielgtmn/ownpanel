@@ -356,7 +356,7 @@ func (p *Podman) Verify(ctx context.Context, c Container, s Start) error {
 		{hc.CgroupParent == p.parent+"/"+s.Name, "another control group"},
 		{len(hc.Tmpfs) == 1 && hc.Tmpfs["/tmp"] != "", "other memory file systems"},
 		{mountsOK(in.Mounts, hc.Binds, s.mounts()), "mounts other than its data and socket folders"},
-		{engineOK(in.Config.User, in.Config.Cmd, s), "another user or command than its database engine's"},
+		{engineOK(in.Config.User, in.Config.Cmd, s), "another user or command than its database engine's or the one it asked for"},
 		{len(hc.CapAdd) == 0 && !hc.Privileged && containsAll(hc.CapDrop, defaultCapabilities), "capabilities"},
 		// Podman 4.3 calls a private IPC namespace "shareable": still the
 		// container's own, never the server's or another container's.
@@ -632,11 +632,12 @@ func mountsOK(mounts []inspectedMount, binds []string, want []wantMount) bool {
 }
 
 // engineOK: a database runs as its engine's user with its arguments; an
-// app as its image says (no user of the service's choosing).
+// app as the user it asked for (apps.Spec.User) or else as its image says
+// (no user of the service's choosing).
 func engineOK(user string, cmd []string, s Start) bool {
 	public := s.Public != nil
 	if s.Engine == "" {
-		return !public
+		return !public && (s.User == "" || user == s.User)
 	}
 	e, ok := dbengine.Get(s.Engine)
 	return ok && user == e.User && slices.Equal(cmd, e.ServerArgs(s.Limits.MemoryBytes, public))

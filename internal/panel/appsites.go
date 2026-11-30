@@ -98,6 +98,12 @@ type AppSettings struct {
 	// #238), "" when it is built from its source. Creating a site takes
 	// it; SetSiteImage changes it.
 	Image string `json:"image,omitempty"`
+	// User ("UID:GID") and MemoryBytes are what an app template chose
+	// (#243): the app starts as that user of its own range, with that
+	// memory limit. Shown in answers; only installing a template sets
+	// them (CreateAppSite ignores them).
+	User        string `json:"user,omitempty"`
+	MemoryBytes int64  `json:"memory_bytes,omitempty"`
 	// Variables are the environment variables of the running app, in
 	// answers only (SetSiteAppVariables changes them); secret values are
 	// never shown (#144).
@@ -269,11 +275,18 @@ func cleanAppSettings(in AppSettings) (AppSettings, error) {
 	if out.Image, err = cleanAppImage(out.Image); err != nil {
 		return AppSettings{}, err
 	}
+	if out.User != "" && !apps.ValidUser(out.User) {
+		return AppSettings{}, errorf(Invalid, "the user must be UID:GID, numbers from 1 to 65535")
+	}
+	if out.MemoryBytes < 0 || (out.MemoryBytes != 0 && (out.MemoryBytes < 64<<20 || out.MemoryBytes > apps.MaxLimits.MemoryBytes)) {
+		return AppSettings{}, errorf(Invalid, "the memory of an app must be between 64 MB and %d MB", apps.MaxLimits.MemoryBytes>>20)
+	}
 	return out, nil
 }
 
 func appSettingsOf(a store.SiteApp) AppSettings {
-	return AppSettings{HealthPath: a.HealthPath, HealthTimeoutSeconds: a.HealthTimeoutSeconds, Preset: a.Preset, Dockerfile: a.Dockerfile, Image: a.Image}
+	return AppSettings{HealthPath: a.HealthPath, HealthTimeoutSeconds: a.HealthTimeoutSeconds, Preset: a.Preset, Dockerfile: a.Dockerfile, Image: a.Image,
+		User: a.User, MemoryBytes: a.MemoryBytes}
 }
 
 // AppsOffered tells whether sites that run as an app can be created on
@@ -309,6 +322,8 @@ func (s *Service) appsOffered(ctx context.Context) bool {
 // Everything else is as for SaveSite creating a site.
 func (s *Service) CreateAppSite(ctx context.Context, a Actor, name string, domains []string, settings AppSettings) (view Site, _ error) {
 	defer s.offerSiteExclusion(ctx, a, &view)
+	// Only app templates choose the user and the memory (#243).
+	settings.User, settings.MemoryBytes = "", 0
 	if err := needAuth(a); err != nil {
 		return Site{}, err
 	}
@@ -412,6 +427,10 @@ func appSpec(set store.SiteApp, v store.AppVersion, env appEnv) apps.Spec {
 		DataKey: set.ID,
 		// Data without a key older than this site is an earlier site's.
 		DataSince: unixOrZero(set.CreatedAt),
+		// What an app template chose (#243); "" and 0 are the image's
+		// user and the service's default.
+		User:   set.User,
+		Limits: apps.Limits{MemoryBytes: set.MemoryBytes},
 	}
 }
 

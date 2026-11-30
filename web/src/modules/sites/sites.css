@@ -871,3 +871,112 @@
   margin: -0.25rem 0 0;
   font-size: 0.8125rem;
 }
+
+/* App templates: a grid of cards, then the form next to what the app is. */
+.template-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.template-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  height: 100%;
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--ui-border);
+  border-radius: calc(var(--ui-radius) * 1.5);
+  background: var(--ui-background);
+  color: var(--ui-foreground);
+  text-decoration: none;
+}
+
+.template-card:hover {
+  border-color: var(--ui-ring-border);
+}
+
+.template-card:focus-visible {
+  outline: 2px solid var(--ui-ring);
+  outline-offset: 2px;
+}
+
+.template-icon {
+  flex: none;
+  border-radius: var(--ui-radius);
+}
+
+.template-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+.template-name {
+  font-weight: 650;
+}
+
+.template-card:hover .template-name {
+  color: var(--ui-primary);
+}
+
+.template-summary {
+  font-size: 0.875rem;
+}
+
+.template-meta {
+  color: var(--ui-muted-foreground);
+  font-size: 0.8125rem;
+}
+
+.template-head-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  color: var(--ui-muted-foreground);
+  font-size: 0.875rem;
+}
+
+.template-install {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
+}
+
+.template-creates ul {
+  margin: 0.25rem 0 0;
+  padding-left: 1.25rem;
+}
+
+.template-readme {
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.template-readme > * {
+  margin: 0 0 0.625rem;
+}
+
+.template-readme > :last-child {
+  margin-bottom: 0;
+}
+
+.template-readme h3 {
+  font-size: 0.9375rem;
+}
+
+.template-readme ol,
+.template-readme ul {
+  padding-left: 1.25rem;
+}
+
+@media (max-width: 960px) {
+  .template-install {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

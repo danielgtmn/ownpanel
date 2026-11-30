@@ -292,6 +292,10 @@ Part of epic #237; the panel's side is #241.
   or the socket targets, plus user and command of a database. `specHash`
   adds `Engine`/`Uses` only when set, so the hash of existing apps did not
   change.[^issue-239]
+* `apps.Spec.User` ("UID:GID" of the app's own range, `apps.ValidUser`)
+  starts an app as that user (`--user`) instead of its image's; set only
+  by app templates (#243), hashed only when set, and checked against
+  `Config.User` when a container is adopted.
 * Readiness = engine's Ready via the agent's `POST /exec` (`podman exec`
   as the engine's user, fixed argv; exit code and a count of error lines
   in HTTP trailers, stderr never passed on). `GET|PUT /apps/{app}/dump`

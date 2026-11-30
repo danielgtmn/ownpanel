@@ -206,6 +206,9 @@ type Start struct {
 	DataDir string
 	// Engine is the dbengine engine the version runs as ("" for an app).
 	Engine string
+	// User is the "UID:GID" of the app's own range it starts as
+	// (apps.Spec.User), "" for its image's user.
+	User string
 	// Sockets are the socket folders mounted besides the data: a
 	// database's own (writable, at its engine's Socket), or those of the
 	// databases an app uses (read-only, at apps.SocketsPath/<database>).
@@ -353,6 +356,10 @@ func runArgs(s Start, cgroupParent, seccomp string) []string {
 		// every capability dropped, root in the container could not switch
 		// to it.
 		args = append(args, "--user", engine.User)
+	} else if s.User != "" {
+		// An app that asked to start as one of its own ids (apps.Spec.User):
+		// still inside its range, with no capabilities.
+		args = append(args, "--user", s.User)
 	}
 	args = append(args,
 		"--ipc", "private",
@@ -420,7 +427,7 @@ func specHash(spec apps.Spec, hostPort int, idBase int64) string {
 		sum := sha256.Sum256([]byte(spec.Public.Cert + "\x00" + spec.Public.Key))
 		pub = &public{spec.Public.Port, hex.EncodeToString(sum[:])}
 	}
-	// Engine, Uses and Public only when set: the hash of every other app
+	// Engine, Uses, Public and User only when set: the hash of every other app
 	// stays what it was, so an update does not make their containers
 	// again.
 	data, _ := json.Marshal(struct {
@@ -434,7 +441,8 @@ func specHash(spec apps.Spec, hostPort int, idBase int64) string {
 		Engine   string   `json:",omitempty"`
 		Uses     []string `json:",omitempty"`
 		Public   *public  `json:",omitempty"`
-	}{spec.Image, spec.Port, hostPort, idBase, spec.Limits, norm(spec.Env), norm(spec.Secrets), spec.Engine, spec.Uses, pub})
+		User     string   `json:",omitempty"`
+	}{spec.Image, spec.Port, hostPort, idBase, spec.Limits, norm(spec.Env), norm(spec.Secrets), spec.Engine, spec.Uses, pub, spec.User})
 	sum := sha256.Sum256(append([]byte("ownpanel app spec 1\n"), data...))
 	return hex.EncodeToString(sum[:])
 }

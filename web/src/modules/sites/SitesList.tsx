@@ -5,7 +5,7 @@ import { errorMessage, isSavedButNotApplied } from '../../shared/api/index.ts'
 import { ADD, AREA } from '../../shared/areas/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
 import { useMutation, useQuery } from '../../shared/query/index.ts'
-import { clearQuery, hrefFor, navigate, prefilledDomain, useSearchParams } from '../../shared/routing/index.ts'
+import { clearQuery, hrefFor, navigate, navigateTo, prefilledDomain, useSearchParams } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import { EmptyState, ErrorState, ExternalIcon, LoadingState, PageHeader, StatusBadge } from '../../shared/ui/index.ts'
 import { appsOffered, createAppSite, listSites, saveSite } from './api.ts'
@@ -13,6 +13,7 @@ import { useSiteApp } from './useSiteApp.ts'
 import { DEFAULT_APP_SETTINGS, hasContent, isApp, releaseTimestamp } from './releases.ts'
 import { appVersionsOf, kindText, mainAddress, publishedText, siteStatus } from './sitePage.ts'
 import { SiteFormDialog, type SiteKind } from './SiteFormDialog.tsx'
+import { templatesHref } from './templates.ts'
 import type { Site } from './types.ts'
 
 function SiteRow({ site, showOwner }: { site: Site; showOwner: boolean }) {
@@ -75,10 +76,14 @@ export function SitesList() {
       kind === 'app' ? createAppSite(name, domains, { ...DEFAULT_APP_SETTINGS, image }) : saveSite(name, domains),
   })
 
+  const canRunApps = offer.status === 'success' && offer.data
   const newSiteButton = (
-    <Button data-variant="solid" onClick={() => setCreating(true)}>
-      {ADD.site}
-    </Button>
+    <>
+      {canRunApps ? <Button onClick={() => navigateTo(templatesHref())}>{ADD.template}</Button> : null}
+      <Button data-variant="solid" onClick={() => setCreating(true)}>
+        {ADD.site}
+      </Button>
+    </>
   )
 
   async function create(name: string, domains: string[], kind: SiteKind, image: string) {
@@ -126,8 +131,12 @@ export function SitesList() {
         mode="create"
         initialDomains={wantsNew && domain ? [domain] : undefined}
         takenNames={sites.status === 'success' ? sites.data.map((site) => site.name) : []}
-        offerApps={offer.status === 'success' && offer.data}
+        offerApps={canRunApps}
         onSubmit={create}
+        onChooseTemplate={() => {
+          setCreating(false)
+          navigateTo(templatesHref())
+        }}
       />
     </>
   )

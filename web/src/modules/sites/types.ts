@@ -15,6 +15,10 @@ export type AppSettings = {
   port?: number
   /** The ready-made image the app runs instead of being built from a repository; missing when it is built. */
   image?: string
+  /** "UID:GID" the app starts as, chosen by the template it was set up from; missing: the app's own choice. */
+  user?: string
+  /** The app's memory limit in bytes, chosen by its template; missing: the server's default. */
+  memory_bytes?: number
   /** What the running app gets as its environment. Only in answers; secret values are never sent. */
   variables?: AppVariable[]
   /** The stored variables can't be read (the server's key changed): they must be entered again. */

@@ -483,6 +483,9 @@ func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, se
 	if err != nil {
 		return storeError(err)
 	}
+	// What no change here touches comes from what is stored: the key of
+	// the app's data, its image, and what a template chose (#243).
+	set.ID, set.CreatedAt, set.Image, set.User, set.MemoryBytes = oldSet.ID, oldSet.CreatedAt, oldSet.Image, oldSet.User, oldSet.MemoryBytes
 	row, have, err := s.loadAppEnv(ctx, site)
 	unreadable := err != nil
 	if unreadable && (KindOf(err) != Conflict || !newVars) {

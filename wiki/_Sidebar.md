@@ -12,6 +12,7 @@
 
 - [[Sites and Publishing|Sites-and-Publishing]]
 - [[Databases|Databases]]
+- [[App Templates|App-Templates]]
 - [[GitHub Action|GitHub-Action]]
 - [[GitHub|GitHub]]
 - [[Git repositories|Git-Repositories]]
