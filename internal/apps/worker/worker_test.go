@@ -32,6 +32,10 @@ type fakeRuntime struct {
 	containers map[string]*fakeContainer
 	images     map[string]bool
 	sizes      map[string]int64
+	// loadedFrom lists what LoadImage was given; loadErr, when set, is
+	// its error (after it read the folder).
+	loadedFrom []string
+	loadErr    error
 	starts     []Start
 	envSeen    map[string]string // env file content at start, by container
 	failStart  error

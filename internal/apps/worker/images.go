@@ -18,6 +18,7 @@ import (
 
 	"github.com/danielgtmn/ownpanel/internal/appimage"
 	"github.com/danielgtmn/ownpanel/internal/apps"
+	"github.com/danielgtmn/ownpanel/internal/sandbox"
 )
 
 // Images of versions (#142, see apps.Client.LoadImage). The panel streams
@@ -195,16 +196,22 @@ func (w *Worker) LoadVersionImage(ctx context.Context, app, ver string, body io.
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return apps.Image{}, err
 	}
-	file := filepath.Join(dir, "image.tar")
+	// The archive arrives unpacked, as a folder Podman loads as it is
+	// (appimage.Unpack): Podman would otherwise unpack an archive into its
+	// temporary folder first, which takes the image's size once more.
+	layout := filepath.Join(dir, "oci")
 	defer os.RemoveAll(dir)
-	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err := os.Mkdir(layout, 0o700); err != nil {
+		return apps.Image{}, err
+	}
+	root, err := os.OpenRoot(layout)
 	if err != nil {
 		return apps.Image{}, err
 	}
-	info, err := appimage.Copy(f, body, appimage.Limits{
+	info, err := appimage.Unpack(root, body, appimage.Limits{
 		MaxBytes: apps.MaxImageArchiveBytes, MaxLayers: apps.MaxImageLayers, Architecture: runtime.GOARCH,
 	})
-	if cerr := f.Close(); err == nil {
+	if cerr := root.Close(); err == nil {
 		err = cerr
 	}
 	switch {
@@ -225,9 +232,12 @@ func (w *Worker) LoadVersionImage(ctx context.Context, app, ver string, body io.
 		return apps.Image{}, err
 	}
 	if !had {
-		if out, err := loader.LoadImage(ctx, file); err != nil {
-			w.log.Warn("loading an image failed", "app", app, "version", ver, "image", info.ID, "err", err, "output", out)
-			if diskFull(err) || strings.Contains(err.Error(), "no space left") || strings.Contains(err.Error(), "quota exceeded") {
+		if out, err := loader.LoadImage(ctx, layout); err != nil {
+			detail := sandbox.PodmanDetail(err)
+			w.log.Warn("loading an image failed", "app", app, "version", ver, "image", info.ID, "err", err, "detail", detail, "output", out)
+			// Podman names the reason of each format it tried on lines
+			// of their own, after the first.
+			if diskFull(err) || strings.Contains(detail, "no space left") || strings.Contains(detail, "quota exceeded") {
 				w.pruneImage(context.WithoutCancel(ctx), info.ID)
 				return apps.Image{}, errorf(statusNoSpace, "there is no room for the image in the images area; remove versions first")
 			}

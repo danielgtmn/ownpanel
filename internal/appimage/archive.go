@@ -8,7 +8,8 @@
 // loads it. The archive is untrusted for the app service: a build runs
 // code nobody reviewed and could have replaced the archive, so Copy
 // accepts only the plain layout podman writes, checks the SHA-256 of every
-// file against its name, and allows only one image with a bounded number
+// file against its name (and unpacks it into a folder for Podman to load,
+// Unpack), and allows only one image with a bounded number
 // of layers in a bounded size. What the layers contain is unpacked by the
 // app service's rootless runtime into its quota-limited images area.
 package appimage
@@ -23,6 +24,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -89,12 +91,37 @@ var blobRe = regexp.MustCompile(`^blobs/sha256/([0-9a-f]{64})$`)
 // checks it. It returns once the archive has been read to its end; when
 // the error is not nil, what was written must be thrown away.
 func Copy(w io.Writer, r io.Reader, lim Limits) (Info, error) {
+	return check(r, lim, w, nil)
+}
+
+// Unpack reads an OCI archive from r and writes its files into dst, an
+// empty folder, as an OCI image layout (oci-layout, index.json and
+// blobs/sha256/…) while it checks it, with the same checks as Copy. Podman
+// loads such a folder as it is; an archive it would first unpack into its
+// temporary folder, which takes the image's size once more in the images
+// area. When the error is not nil, what was written must be thrown away.
+func Unpack(dst *os.Root, r io.Reader, lim Limits) (Info, error) {
+	for _, d := range []string{"blobs", "blobs/sha256"} {
+		if err := dst.Mkdir(d, 0o700); err != nil {
+			return Info{}, err
+		}
+	}
+	return check(r, lim, nil, dst)
+}
+
+// check reads and checks an archive; it copies the stream to w, or each
+// file of it into dst (a name only once it was found to be one an archive
+// may have).
+func check(r io.Reader, lim Limits, w io.Writer, dst *os.Root) (Info, error) {
 	if lim.MaxBytes <= 0 || lim.MaxLayers <= 0 {
 		return Info{}, errors.New("appimage: limits are needed")
 	}
 	counted := &countingReader{r: r, left: lim.MaxBytes}
-	tee := io.TeeReader(counted, w)
-	tr := tar.NewReader(tee)
+	var in io.Reader = counted
+	if w != nil {
+		in = io.TeeReader(counted, w)
+	}
+	tr := tar.NewReader(in)
 	seen := map[string]bool{}
 	blobs := map[string]int64{} // digest → size
 	small := map[string][]byte{}
@@ -137,9 +164,15 @@ func Copy(w io.Writer, r io.Reader, lim Limits) (Info, error) {
 			if layout, err = readSmall(tr, 1<<10); err != nil {
 				return Info{}, readErr(counted, err)
 			}
+			if err := writeFile(dst, name, layout); err != nil {
+				return Info{}, err
+			}
 		case name == "index.json":
 			if index, err = readSmall(tr, maxIndex); err != nil {
 				return Info{}, readErr(counted, err)
+			}
+			if err := writeFile(dst, name, index); err != nil {
+				return Info{}, err
 			}
 		case m != nil:
 			sum := sha256.New()
@@ -148,7 +181,19 @@ func Copy(w io.Writer, r io.Reader, lim Limits) (Info, error) {
 				keep = &bytes.Buffer{}
 				smallTotal += h.Size
 			}
-			if err := hashTo(sum, keep, tr); err != nil {
+			var f *os.File
+			if dst != nil {
+				if f, err = dst.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err != nil {
+					return Info{}, err
+				}
+			}
+			err := hashTo(sum, keep, f, tr)
+			if f != nil {
+				if cerr := f.Close(); err == nil {
+					err = cerr
+				}
+			}
+			if err != nil {
 				return Info{}, readErr(counted, err)
 			}
 			if hex.EncodeToString(sum.Sum(nil)) != m[1] {
@@ -164,7 +209,7 @@ func Copy(w io.Writer, r io.Reader, lim Limits) (Info, error) {
 	}
 	// The rest of the stream (the archive's padding) is read too, so it is
 	// counted and written as it came.
-	if _, err := io.Copy(io.Discard, tee); err != nil {
+	if _, err := io.Copy(io.Discard, in); err != nil {
 		return Info{}, readErr(counted, err)
 	}
 	info, err := checkImage(layout, index, blobs, small, lim)
@@ -173,6 +218,22 @@ func Copy(w io.Writer, r io.Reader, lim Limits) (Info, error) {
 	}
 	info.Bytes = lim.MaxBytes - counted.left
 	return info, nil
+}
+
+// writeFile writes a small file of the archive into dst, when there is one.
+func writeFile(dst *os.Root, name string, data []byte) error {
+	if dst == nil {
+		return nil
+	}
+	f, err := dst.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 func checkImage(layout, index []byte, blobs map[string]int64, small map[string][]byte, lim Limits) (Info, error) {
@@ -287,12 +348,15 @@ func checkImage(layout, index []byte, blobs map[string]int64, small map[string][
 	return info, nil
 }
 
-func hashTo(h hash.Hash, keep *bytes.Buffer, r io.Reader) error {
-	var w io.Writer = h
+func hashTo(h hash.Hash, keep *bytes.Buffer, f *os.File, r io.Reader) error {
+	ws := []io.Writer{h}
 	if keep != nil {
-		w = io.MultiWriter(h, keep)
+		ws = append(ws, keep)
 	}
-	_, err := io.Copy(w, r)
+	if f != nil {
+		ws = append(ws, f)
+	}
+	_, err := io.Copy(io.MultiWriter(ws...), r)
 	return err
 }
 

@@ -1,8 +1,10 @@
 package worker
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"slices"
@@ -13,6 +15,7 @@ import (
 	"github.com/danielgtmn/ownpanel/internal/appimage"
 	"github.com/danielgtmn/ownpanel/internal/appimage/appimagetest"
 	"github.com/danielgtmn/ownpanel/internal/apps"
+	"github.com/danielgtmn/ownpanel/internal/sandbox"
 )
 
 // loadSizes is the unpacked size the fake runtime gives a loaded image.
@@ -21,14 +24,25 @@ var (
 	loadSizes   = map[string]int64{}
 )
 
-// LoadImage loads an archive as the real runtime would: it reads it from
-// the images area.
-func (f *fakeRuntime) LoadImage(_ context.Context, file string) (string, error) {
-	data, err := os.ReadFile(file)
-	if err != nil {
+// LoadImage loads an image as the real runtime would: from the OCI layout
+// folder in the images area, packed again and checked.
+func (f *fakeRuntime) LoadImage(_ context.Context, dir string) (string, error) {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	if err := tw.AddFS(os.DirFS(dir)); err != nil {
 		return "", err
 	}
-	info, err := appimage.Copy(io.Discard, bytes.NewReader(data), appimage.Limits{MaxBytes: apps.MaxImageArchiveBytes, MaxLayers: apps.MaxImageLayers})
+	if err := tw.Close(); err != nil {
+		return "", err
+	}
+	f.mu.Lock()
+	f.loadedFrom = append(f.loadedFrom, dir)
+	loadErr := f.loadErr
+	f.mu.Unlock()
+	if loadErr != nil {
+		return "", loadErr
+	}
+	info, err := appimage.Copy(io.Discard, &buf, appimage.Limits{MaxBytes: apps.MaxImageArchiveBytes, MaxLayers: apps.MaxImageLayers})
 	if err != nil {
 		return "", err
 	}
@@ -207,6 +221,56 @@ func TestLoadRefusesBadArchives(t *testing.T) {
 	}
 	if imgs, _ := e.w.Images(ctx); len(imgs) != 1 { // the test image only
 		t.Errorf("images: %+v", imgs)
+	}
+}
+
+// TestLoadFromFolder: the image reaches the runtime as an OCI layout
+// folder (Podman would unpack an archive into its temporary folder first,
+// which takes its size once more), and the folder is gone afterwards.
+func TestLoadFromFolder(t *testing.T) {
+	work := t.TempDir()
+	e := start(t, work, nil)
+	ctx := context.Background()
+	// Shaped like the image that did not fit: layers that are there twice
+	// (empty ones), a few large among them.
+	empty := []byte("empty layer")
+	layers := [][]byte{[]byte("base"), empty, bytes.Repeat([]byte("x"), 1<<20), empty, []byte("app"), empty}
+	archive, id := appimagetest.Archive(appimagetest.Image{Layers: layers, Ports: []int{3000}})
+	img, err := e.w.LoadVersionImage(ctx, "acme", "v1", bytes.NewReader(archive))
+	if err != nil || img.ID != id {
+		t.Fatalf("load: %+v %v", img, err)
+	}
+	e.rt.mu.Lock()
+	from := slices.Clone(e.rt.loadedFrom)
+	e.rt.mu.Unlock()
+	if len(from) != 1 || !strings.HasPrefix(from[0], work) {
+		t.Fatalf("loaded from %v", from)
+	}
+	if _, err := os.Stat(from[0]); !os.IsNotExist(err) {
+		t.Errorf("the folder stayed: %v", err)
+	}
+}
+
+// TestLoadReportsFullImagesArea: Podman's reason is on a line after the
+// first ("payload does not match any of the supported image formats:");
+// a full images area is still reported as such, and nothing stays.
+func TestLoadReportsFullImagesArea(t *testing.T) {
+	e := start(t, t.TempDir(), nil)
+	ctx := context.Background()
+	e.rt.mu.Lock()
+	e.rt.loadErr = &sandbox.PodmanError{Command: "load", Msg: "Error: payload does not match any of the supported image formats:",
+		Detail: "Error: payload does not match any of the supported image formats:\n * oci: writing blob: storing blob to file \"/x/images/tmp/container_images_storage1/8\": write /x/images/tmp/container_images_storage1/8: disk quota exceeded\n * docker-archive: loading tar component manifest.json: file does not exist",
+		Err: errors.New("exit status 125")}
+	e.rt.mu.Unlock()
+	archive, id := archiveOf(t, "acme-full", 1)
+	if _, err := e.w.LoadVersionImage(ctx, "acme", "v1", bytes.NewReader(archive)); !isStatus(err, statusNoSpace) {
+		t.Fatalf("load: %v", err)
+	}
+	if has, _ := e.rt.HasImage(ctx, id); has {
+		t.Error("the image is there")
+	}
+	if kept := e.w.keptByApp("acme"); len(kept) != 0 {
+		t.Errorf("kept: %v", kept)
 	}
 }
 
