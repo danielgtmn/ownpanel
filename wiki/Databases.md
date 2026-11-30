@@ -9,7 +9,7 @@ Databases need the app service: on a server that does not run apps, the page say
 **Databases → Add database**, or **Add → Add database** in the sidebar. Choose:
 
 - **Name**: lower-case letters, digits and `-`. Sites and databases share their names, so a database cannot be called like a site and the other way round.
-- **Kind**: PostgreSQL or MongoDB. MongoDB needs a processor with AVX on servers with Intel or AMD processors (ARMv8.2-A on ARM servers); without it, it does not start.
+- **Kind**: PostgreSQL or MongoDB. MongoDB does not start on Intel or AMD servers with an older processor: it needs one with AVX, which most made since about 2011 have (on ARM servers ARMv8.2-A). Your hosting provider can tell you which processor your server has.
 - **Version**: the major version.
 - **Size**: how much data it may keep, in MB. Empty takes the server's default (1 GB). Members may choose up to the default; administrators up to what the room for data has left.
 
@@ -44,14 +44,18 @@ When an app site is deleted, or becomes a site of files, its links go with it.
 
 Off by default. A database tool on your computer, or a program on another server, can connect to the database once **Reachable from outside** on its page is on:
 
-- The database gets a port of the server, from the range the administrator chose when installing (`install.sh --db-public-ports`, default 15432-15531). A server installed with `--no-db-public` does not offer it, and the page says so.
+- The database gets a port of the server, from the range the administrator chose when installing (`install.sh --db-public-ports`, default 15432-15531). A server installed with `--no-db-public` does not offer it, and the page says so. When the panel cannot ask the server right now, the page says it cannot tell instead.
 - Every connection must be encrypted (TLS 1.2 or newer) and log in with the password. Unencrypted connections are refused.
-- **Allowed networks**, one address or network per line (`203.0.113.7`, `203.0.113.0/24`, `2001:db8::/48`), at most 64: only they get through, checked by the server's packet filter. Empty means everyone on the internet may try; the page warns about it. Name the networks you connect from if you can.
+- **Allowed networks**, one address or network per line (`203.0.113.7`, `203.0.113.0/24`, `2001:db8::/48`), at most 64: only they get through, checked by the server's packet filter. Empty means everyone on the internet may try, and so do `0.0.0.0/0` and `::/0` (both together are stored as empty); the page warns about it and asks again before a list of networks is replaced by everyone. Name the networks you connect from if you can.
 - The page then shows the server's name (the panel's domain, else its address), the port and the connection address for outside, without the password, for example `postgresql://postgres@panel.example.com:15432/postgres?sslmode=verify-full&sslrootcert=ownpanel-ca.pem` or `mongodb://root@panel.example.com:15433/app?authSource=admin&tls=true&tlsCAFile=ownpanel-ca.pem`. Put the password in yourself; the dialog after **Make a new password** shows the address with it.
-- **Download certificate authority** gives `ownpanel-ca.pem`. Keep it where you connect from: with it, the client checks that it really reaches this server (`sslmode=verify-full`). The panel has one authority of its own for all its databases; each exposed database gets a certificate from it for the panel's domain and the server's addresses, valid for a year and renewed by itself a month before it ends, or when the panel's domain or the server's configured addresses change (the database restarts for a few seconds then).
+- **Download certificate authority** gives `ownpanel-ca.pem`. Keep it where you connect from: with it, the client checks that it really reaches this server (`sslmode=verify-full`). The panel has one authority of its own for all its databases; each exposed database gets a certificate from it for the panel's domain and the server's addresses, valid for a year and renewed by itself a month before it ends, or when the panel's domain or the server's configured addresses change (the database restarts for a few seconds then; when that fails, the panel keeps the old certificate and tries again). Without a panel domain and without any address of the server there is nothing to put in a certificate, and turning it on is refused until one is set.
+- The authority itself is valid for 20 years and renewed by the panel: two years before its end the download holds the new one as well, and the page asks you to download it again; one year before its end the new one takes over and every exposed database gets a certificate from it. Clients that still have only the old file are then refused, so download it again within that year.
+- If the server's secret key changed (a restore without it) the authority cannot be read any more, and certificates cannot be renewed. Turning reaching it from outside on again (or changing its allowed networks) makes a new authority; every exposed database gets a certificate from it, and the page asks you to download the new file for each of them.
 - A firewall in front of the server (ufw, the firewall of your hosting provider) must open the port too; the page names it.
 
 Turning it on or off restarts the database for a few seconds (MongoDB's linked apps restart too, without a break for visitors). Changing only the allowed networks restarts nothing. Turning it off closes the port at once.
+
+If the server is set up again without ports for databases, exposed databases keep running, reachable only from their apps; the page says why. They become reachable from outside again as before, on the same port and with the same networks, once the server offers the ports again.
 
 Known limits: connections reach the database over IPv4 only for now, and the database sees every client as coming from the server itself (the allowed networks are checked before, by the packet filter).
 

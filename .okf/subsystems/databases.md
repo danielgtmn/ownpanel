@@ -5,7 +5,7 @@ description: PostgreSQL and MongoDB databases as a resource of the panel next to
 resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/databases.go
 tags: [apps, databases, postgres, backup]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:59:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:59:30Z }
 stale_after: 2027-01-31
 sources:
   - id: issue-237
@@ -162,6 +162,27 @@ loop (`renewDatabaseCert`) makes a new one 30 days before the end, when the
 authority changed, or when the domain or configured addresses are missing
 from it; addresses found on the interfaces alone never trigger it
 (temporary IPv6 addresses would restart the database again and again).
+A renewed certificate is stored only after `r.Run` with it succeeded
+(`runExposedWith`), so a failed run is retried on the next pass. The
+unsealed authority is cached in memory (`dbCACache`, keyed by the stored
+row) and the interfaces are listed only when a certificate is issued. The
+authority is renewed ahead of its end: `databaseCANext` (2 years) before,
+a successor goes into `database_ca.Next` and the download/`Outside.CA` is
+the bundle of both; `databaseCASwitch` (1 year) before, the successor
+signs (`ChangedAt` set) and every database is re-issued. A certificate
+that is not current right after issuing is refused (no loop at the end of
+an authority); one with no names at all is refused too. An authority whose
+key cannot be unsealed is replaced only by `ExposeDatabase` with
+`Enabled` (`caReplace`), never by the reconcile loop; the answer's
+`Problems` and `Outside.CANotice` say the file must be downloaded again.
+
+The reconcile loop asks the service for its public range when a database
+is exposed (`publicRangeOf`) and compares `apps.Instance.PublicPort` with
+what the database should run with: exposed while the range offers its
+port, without exposure otherwise (the stored exposure stays and
+`Outside.Problem` says why), and exposed again when the range returns. A
+database is run again (`runDatabaseAgain`) only after it was read again
+under its lock, so a change made meanwhile is not undone.
 `DatabaseConnection.Outside` gives host (domain, else an address), port,
 the URL (`sslmode=verify-full&sslrootcert=ownpanel-ca.pem`, or
 `tls=true&tlsCAFile=ownpanel-ca.pem`), the networks and the authority's
