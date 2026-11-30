@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -218,10 +219,20 @@ type setDomainsInput struct {
 type deleteSiteInput struct {
 	Name        string `json:"name" jsonschema:"name of the site to delete"`
 	ConfirmName string `json:"confirm_name" jsonschema:"must be exactly the same as name; confirms that the whole site should be deleted"`
+	// Databases linked only to the site, deleted with it.
+	DeleteDatabases []string `json:"delete_databases,omitempty" jsonschema:"databases linked only to this site (list_site_databases) to delete with it, with all their data; needs delete_data true"`
+	DeleteData      bool     `json:"delete_data,omitempty" jsonschema:"true confirms that the data of delete_databases is deleted"`
 }
 
 type deleteSiteOutput struct {
 	Deleted string `json:"deleted" jsonschema:"name of the deleted site"`
+	// DatabasesDeleted and DatabasesKept: what happened to its databases.
+	DatabasesDeleted []string `json:"databases_deleted,omitempty" jsonschema:"databases deleted with it"`
+	DatabasesKept    []string `json:"databases_kept,omitempty" jsonschema:"databases it was linked to that are kept (delete them with delete_database when no longer needed)"`
+}
+
+type siteDatabasesOutput struct {
+	Databases []panel.SiteDatabase `json:"databases" jsonschema:"databases linked to the site; only: no other site uses it; can_delete: it can be deleted with the site"`
 }
 
 type makeLiveInput struct {
@@ -437,16 +448,38 @@ func newServer(p *panel.Service, version string) *sdk.Server {
 		Title: "Delete a site",
 		Description: "Permanently delete a site: it stops being served and all its files and versions are removed. " +
 			"This cannot be undone. Only call it when the user clearly asked for it, and pass the site name " +
-			"again as confirm_name.",
+			"again as confirm_name. Databases linked to it are kept unless named in delete_databases (with delete_data " +
+			"true; ask the user, list_site_databases shows them); the answer names the ones kept.",
 		Annotations: annotations("Delete a site", false, true, false),
 	}, func(ctx context.Context, c call, in deleteSiteInput) (deleteSiteOutput, error) {
 		if in.ConfirmName != in.Name {
 			return deleteSiteOutput{}, plainError(fmt.Sprintf("not deleted: confirm_name %q does not match name %q; repeat the exact site name in confirm_name to delete the site", in.ConfirmName, in.Name))
 		}
-		if err := p.DeleteSite(ctx, c.actor, in.Name); err != nil {
+		linked, err := p.SiteDatabases(ctx, c.actor, in.Name)
+		if err != nil {
 			return deleteSiteOutput{}, err
 		}
-		return deleteSiteOutput{Deleted: in.Name}, nil
+		if err := p.DeleteSiteWith(ctx, c.actor, in.Name, panel.DeleteSiteInput{Databases: in.DeleteDatabases, DeleteData: in.DeleteData}); err != nil {
+			return deleteSiteOutput{}, err
+		}
+		out := deleteSiteOutput{Deleted: in.Name, DatabasesDeleted: in.DeleteDatabases}
+		for _, d := range linked {
+			if !slices.Contains(in.DeleteDatabases, d.Name) {
+				out.DatabasesKept = append(out.DatabasesKept, d.Name)
+			}
+		}
+		return out, nil
+	})
+
+	add(s, &sdk.Tool{
+		Name:  "list_site_databases",
+		Title: "List the databases of a site",
+		Description: "The databases linked to a site, and whether each is used by this site only (it can then be deleted " +
+			"together with the site: delete_site with delete_databases).",
+		Annotations: annotations("List the databases of a site", true, false, true),
+	}, func(ctx context.Context, c call, in siteInput) (siteDatabasesOutput, error) {
+		v, err := p.SiteDatabases(ctx, c.actor, in.Site)
+		return siteDatabasesOutput{Databases: v}, err
 	})
 
 	add(s, &sdk.Tool{

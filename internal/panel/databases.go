@@ -86,6 +86,10 @@ const (
 	// DatabaseCodeLinked: a database with links is deleted only when the
 	// request confirms that they go (Error.Code).
 	DatabaseCodeLinked = "database_linked"
+	// DatabaseCodeAppNeedsIt: an app did not start without the database,
+	// so it was not unlinked; it is when the request confirms that the app
+	// is stopped (UnlinkInput.StopApp, DeleteDatabaseInput.StopApps).
+	DatabaseCodeAppNeedsIt = "app_needs_database"
 )
 
 // Times of creating a database; variables so tests can lower them.
@@ -1150,11 +1154,11 @@ func (s *Service) LinkDatabase(ctx context.Context, a Actor, db, site string, va
 		return Database{}, err
 	}
 	link := appLinkOf(d.Name, d.Engine, pw, d.PublicPort != 0, clean)
-	change := &store.DatabaseLinkChange{Database: d.Name, Vars: clean}
-	undo := &store.DatabaseLinkChange{Database: d.Name}
+	change := []store.DatabaseLinkChange{{Database: d.Name, Vars: clean}}
+	undo := []store.DatabaseLinkChange{{Database: d.Name}}
 	names := slices.Sorted(maps.Keys(clean))
 	detail := d.Name + ": " + strings.Join(names, " ")
-	err = s.applyAppSettings(ctx, a, st.Name, set, appChange{link: change, undoLink: undo, action: "site.database-link", detail: detail},
+	err = s.applyAppSettings(ctx, a, st.Name, set, appChange{links: change, undoLinks: undo, action: "site.database-link", detail: detail},
 		func(have appEnv) (appEnv, error) {
 			if len(have.Links) >= apps.MaxUses {
 				return appEnv{}, errorf(Conflict, "an app can be linked to at most %d databases", apps.MaxUses)
@@ -1165,7 +1169,7 @@ func (s *Service) LinkDatabase(ctx context.Context, a Actor, db, site string, va
 				}
 				for _, n := range names {
 					if _, ok := l.Vars[n]; ok {
-						return appEnv{}, errorf(Conflict, "%s is set by the link to the database %s already", n, l.Database)
+						return appEnv{}, errorf(Conflict, "%s is set by the link to the database %s already; switch the app over to this database instead", n, l.Database)
 					}
 				}
 			}
@@ -1185,47 +1189,187 @@ func (s *Service) LinkDatabase(ctx context.Context, a Actor, db, site string, va
 	return s.Database(ctx, a, d.Name)
 }
 
+// UnlinkInput confirms what unlinking may do.
+type UnlinkInput struct {
+	// StopApp lets the link go even when the app does not start without
+	// the database: its live version is then stopped (Database.Problems
+	// says so). Without it such an app keeps its link and keeps running.
+	StopApp bool `json:"stop_app"`
+}
+
 // UnlinkDatabase removes the link of a database to an app site: its live
-// version starts again without the database (without downtime).
-func (s *Service) UnlinkDatabase(ctx context.Context, a Actor, db, site string) (Database, error) {
+// version starts again without the database (without downtime). When it
+// does not start without it, the link stays (Error.Code
+// DatabaseCodeAppNeedsIt) unless in.StopApp confirms that the app is
+// stopped instead.
+func (s *Service) UnlinkDatabase(ctx context.Context, a Actor, db, site string, in UnlinkInput) (Database, error) {
 	d, err := s.changeableDatabase(ctx, a, db)
 	if err != nil {
 		return Database{}, err
 	}
-	if err := s.unlinkDatabase(ctx, a, d, site); err != nil {
+	stopped, err := s.unlinkDatabase(ctx, a, d, site, in.StopApp)
+	if err != nil {
 		return Database{}, err
 	}
-	return s.Database(ctx, a, d.Name)
+	v, err := s.Database(ctx, a, d.Name)
+	if stopped != "" {
+		v.Problems = append(v.Problems, stoppedAppText(site, stopped))
+	}
+	return v, err
 }
 
-func (s *Service) unlinkDatabase(ctx context.Context, a Actor, d store.Database, site string) error {
+// startFailure is why an app did not start, from the error of
+// applyAppSettings (without what it says about the app's settings).
+func startFailure(msg string) string {
+	msg = strings.TrimPrefix(msg, "the app with the new settings could not start: ")
+	msg = strings.TrimPrefix(msg, "the app with the new settings ")
+	if i := strings.Index(msg, "; "); i > 0 {
+		msg = msg[:i]
+	}
+	return msg
+}
+
+// stoppedAppText says that an app was stopped because it did not start
+// without its database.
+func stoppedAppText(site, why string) string {
+	return site + " did not start without the database and was stopped (" + startFailure(why) + "); give it another database or change its settings, then start it again"
+}
+
+// unlinkDatabase removes the link of d to site. With stop, an app that does
+// not start without the database is stopped; stopped then says why it did
+// not start ("" when it did).
+func (s *Service) unlinkDatabase(ctx context.Context, a Actor, d store.Database, site string, stop bool) (stopped string, err error) {
 	st, set, err := s.linkedSite(ctx, a, site)
 	if err != nil {
-		return err
+		return "", err
 	}
 	links, err := s.store.SiteDatabaseLinks(ctx, st.Name)
 	if err != nil {
-		return storeError(err)
+		return "", storeError(err)
 	}
 	i := slices.IndexFunc(links[st.Name], func(l store.DatabaseLink) bool { return l.DatabaseID == d.ID })
 	if i < 0 {
-		return errorf(NotFound, "the site is not linked to this database")
+		return "", errorf(NotFound, "the site is not linked to this database")
 	}
 	old := links[st.Name][i].Vars
-	err = s.applyAppSettings(ctx, a, st.Name, set, appChange{
-		link:     &store.DatabaseLinkChange{Database: d.Name},
-		undoLink: &store.DatabaseLinkChange{Database: d.Name, Vars: old},
-		action:   "site.database-unlink", detail: d.Name,
-	}, func(have appEnv) (appEnv, error) {
+	c := appChange{
+		links:     []store.DatabaseLinkChange{{Database: d.Name}},
+		undoLinks: []store.DatabaseLinkChange{{Database: d.Name, Vars: old}},
+		action:    "site.database-unlink", detail: d.Name,
+	}
+	if stop {
+		c.stopped = &stopped
+	}
+	err = s.applyAppSettings(ctx, a, st.Name, set, c, func(have appEnv) (appEnv, error) {
 		next := have
 		next.Links = slices.DeleteFunc(slices.Clone(have.Links), func(l appLink) bool { return l.Database == d.Name })
 		return next, nil
 	})
 	if err != nil {
-		return err
+		var pe *Error
+		if errors.As(err, &pe) && pe.Code == CodeAppUnhealthy && !stop {
+			return "", &Error{Kind: Conflict, Code: DatabaseCodeAppNeedsIt, Err: err,
+				Msg: fmt.Sprintf("%s did not start without the database (%s), so it stays linked. Confirm that the app is stopped to unlink it anyway", st.Name, startFailure(pe.Msg))}
+		}
+		return "", err
 	}
 	s.record(ctx, a, "database.unlink", d.Name, st.Name)
-	return nil
+	if stopped != "" {
+		s.appRouteChanged(ctx)
+	}
+	return stopped, nil
+}
+
+// SwitchDatabase moves the link of an app site from one database to
+// another of the same engine in one restart (without downtime): the app
+// gets the new database's socket folder and connection in the variables
+// the old link set (vars, when not empty, chooses others). The old
+// database is kept with its data. Who may change the site and both
+// databases may switch.
+func (s *Service) SwitchDatabase(ctx context.Context, a Actor, to, site, from string, vars map[string]string) (Database, error) {
+	d, err := s.changeableDatabase(ctx, a, to)
+	if err != nil {
+		return Database{}, err
+	}
+	old, err := s.changeableDatabase(ctx, a, from)
+	if err != nil {
+		return Database{}, err
+	}
+	if old.ID == d.ID {
+		return Database{}, errorf(Invalid, "the app is linked to this database already")
+	}
+	if old.Engine != d.Engine {
+		return Database{}, errorf(Invalid, "the app uses a %s database; it can only be switched to another %s database", databaseEngineLabel(old.Engine), databaseEngineLabel(old.Engine))
+	}
+	st, set, err := s.linkedSite(ctx, a, site)
+	if err != nil {
+		return Database{}, err
+	}
+	links, err := s.store.SiteDatabaseLinks(ctx, st.Name)
+	if err != nil {
+		return Database{}, storeError(err)
+	}
+	i := slices.IndexFunc(links[st.Name], func(l store.DatabaseLink) bool { return l.DatabaseID == old.ID })
+	if i < 0 {
+		return Database{}, errorf(NotFound, "the site is not linked to the database %s", old.Name)
+	}
+	oldVars := links[st.Name][i].Vars
+	clean := maps.Clone(oldVars)
+	if len(vars) > 0 {
+		if clean, err = cleanLinkVars(vars); err != nil {
+			return Database{}, err
+		}
+	}
+	unlock := s.appLock(d.Name)
+	defer unlock()
+	if d, err = s.sameDatabase(ctx, d); err != nil {
+		return Database{}, err
+	}
+	if d.State != store.DatabaseReady || d.Image == "" {
+		return Database{}, errorf(Conflict, "the database is not ready yet; switch to it once it was created")
+	}
+	pw, err := s.openDatabasePassword(d.Password)
+	if err != nil {
+		return Database{}, err
+	}
+	link := appLinkOf(d.Name, d.Engine, pw, d.PublicPort != 0, clean)
+	names := slices.Sorted(maps.Keys(clean))
+	c := appChange{
+		links:     []store.DatabaseLinkChange{{Database: old.Name}, {Database: d.Name, Vars: clean}},
+		undoLinks: []store.DatabaseLinkChange{{Database: d.Name}, {Database: old.Name, Vars: oldVars}},
+		action:    "site.database-switch", detail: old.Name + " → " + d.Name + ": " + strings.Join(names, " "),
+	}
+	err = s.applyAppSettings(ctx, a, st.Name, set, c, func(have appEnv) (appEnv, error) {
+		var kept []appLink
+		for _, l := range have.Links {
+			switch {
+			case l.Database == d.Name:
+				return appEnv{}, errorf(Conflict, "the site is linked to %s already", d.Name)
+			case l.Database == old.Name:
+				continue
+			}
+			for _, n := range names {
+				if _, ok := l.Vars[n]; ok {
+					return appEnv{}, errorf(Conflict, "%s is set by the link to the database %s already", n, l.Database)
+				}
+			}
+			kept = append(kept, l)
+		}
+		for _, v := range have.Vars {
+			if _, ok := clean[v.Name]; ok {
+				return appEnv{}, errorf(Conflict, "the site has a variable %s of its own; remove it or choose another name", v.Name)
+			}
+		}
+		next := have
+		next.Links = append(kept, link)
+		return next, nil
+	})
+	if err != nil {
+		return Database{}, err
+	}
+	s.record(ctx, a, "database.unlink", old.Name, st.Name)
+	s.record(ctx, a, "database.link", d.Name, st.Name)
+	return s.Database(ctx, a, d.Name)
 }
 
 // DatabaseConnection is how apps on this server reach a database, without
@@ -1441,6 +1585,10 @@ type DeleteDatabaseInput struct {
 	// Unlink confirms that its links go first (the linked apps start again
 	// without it); without it a database with links is not deleted.
 	Unlink bool `json:"unlink"`
+	// StopApps confirms that linked apps which do not start without it are
+	// stopped (UnlinkInput.StopApp); without it the database is not
+	// deleted when one of them needs it.
+	StopApps bool `json:"stop_apps"`
 }
 
 // DeleteDatabase deletes a database with its data, after unlinking the
@@ -1476,10 +1624,19 @@ func (s *Service) DeleteDatabase(ctx context.Context, a Actor, name string, in D
 		for _, l := range links[d.Name] {
 			// The system unlinks: the person may not see every linked
 			// site, but deleting the database takes its links along.
-			if err := s.unlinkDatabase(ctx, System, d, l.Site); err != nil {
+			if _, err := s.unlinkDatabase(ctx, System, d, l.Site, in.StopApps); err != nil {
 				what := "another app"
 				if seen[l.Site] {
 					what = l.Site
+				}
+				var pe, cause *Error
+				if errors.As(err, &pe) && pe.Code == DatabaseCodeAppNeedsIt && errors.As(pe.Err, &cause) {
+					why := "" // what another's app printed is not shown
+					if seen[l.Site] {
+						why = " (" + startFailure(cause.Msg) + ")"
+					}
+					return &Error{Kind: Conflict, Code: DatabaseCodeAppNeedsIt, Err: err,
+						Msg: fmt.Sprintf("%s did not start without the database%s, so the database was not deleted. Confirm that the app is stopped to delete it anyway", what, why)}
 				}
 				return errorf(KindOf(err), "unlinking %s: %s; the database was not deleted", what, errorMessage(err))
 			}
@@ -1495,4 +1652,135 @@ func (s *Service) DeleteDatabase(ctx context.Context, a Actor, name string, in D
 	s.removeAppOf(ctx, d.Name)
 	s.removeAppDataOf(ctx, d.Name)
 	return nil
+}
+
+// ---- databases of a site ----
+
+// SiteDatabase is a database linked to a site, as the site's delete
+// dialog shows it.
+type SiteDatabase struct {
+	Name        string `json:"name"`
+	EngineLabel string `json:"engine_label"`
+	// Only: no other site is linked to it (also none the actor cannot see).
+	Only bool `json:"only"`
+	// CanDelete: it can be deleted together with the site (Only, and the
+	// actor may delete it).
+	CanDelete bool `json:"can_delete"`
+}
+
+// SiteDatabases lists the databases linked to a site that the actor sees.
+func (s *Service) SiteDatabases(ctx context.Context, a Actor, site string) ([]SiteDatabase, error) {
+	st, err := s.visibleSite(ctx, a, site)
+	if err != nil {
+		return nil, err
+	}
+	_, out, err := s.siteDatabases(ctx, a, st.Name)
+	return out, err
+}
+
+func (s *Service) siteDatabases(ctx context.Context, a Actor, site string) (map[string]store.Database, []SiteDatabase, error) {
+	out := []SiteDatabase{}
+	links, err := s.store.SiteDatabaseLinks(ctx, site)
+	if err != nil {
+		return nil, nil, storeError(err)
+	}
+	var names []string
+	for _, l := range links[site] {
+		names = append(names, l.Database)
+	}
+	if len(names) == 0 {
+		return nil, out, nil
+	}
+	all, err := s.store.DatabaseLinksOf(ctx, names...)
+	if err != nil {
+		return nil, nil, storeError(err)
+	}
+	dbs := map[string]store.Database{}
+	for _, n := range names {
+		d, err := s.store.Database(ctx, n)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			return nil, nil, storeError(err)
+		}
+		if !a.canSeeDatabase(d) {
+			continue
+		}
+		dbs[n] = d
+		only := len(all[n]) == 1
+		out = append(out, SiteDatabase{Name: n, EngineLabel: databaseEngineLabel(d.Engine), Only: only,
+			CanDelete: only && a.canChangeDatabase(d) && a.Sites == nil})
+	}
+	return dbs, out, nil
+}
+
+// DeleteSiteInput says what goes with a site (DeleteSiteWith).
+type DeleteSiteInput struct {
+	// Databases are databases linked only to this site that are deleted
+	// with it, with their data (SiteDatabases, CanDelete).
+	Databases []string `json:"databases"`
+	// DeleteData confirms that the data of those databases goes.
+	DeleteData bool `json:"delete_data"`
+}
+
+// DeleteSiteWith deletes a site like DeleteSite and then the databases
+// in.Databases with their data. They are checked first: each must be
+// linked to this site only and the actor must be allowed to delete it,
+// else nothing is deleted. The databases it was linked to and that are
+// not named stay (their links go with the site).
+func (s *Service) DeleteSiteWith(ctx context.Context, a Actor, name string, in DeleteSiteInput) error {
+	if len(in.Databases) == 0 {
+		return s.DeleteSite(ctx, a, name)
+	}
+	st, err := s.visibleSite(ctx, a, name)
+	if err != nil {
+		return err
+	}
+	if err := needWrite(a); err != nil {
+		return err
+	}
+	if a.Sites != nil {
+		return errorf(Forbidden, "this access token is limited to certain sites and cannot delete sites")
+	}
+	if !in.DeleteData {
+		return errorf(Invalid, "deleting its databases deletes their data; confirm that the data may be deleted")
+	}
+	dbs, list, err := s.siteDatabases(ctx, a, st.Name)
+	if err != nil {
+		return err
+	}
+	var ids []store.Database
+	for _, n := range in.Databases {
+		i := slices.IndexFunc(list, func(d SiteDatabase) bool { return d.Name == n })
+		switch {
+		case i < 0:
+			return errorf(NotFound, "the site is not linked to a database %s", plainText(n, 64))
+		case !list[i].Only:
+			return errorf(Conflict, "other apps use the database %s too; it was not deleted, and neither was the site", n)
+		case !list[i].CanDelete:
+			return errorf(Forbidden, "you cannot delete the database %s; nothing was deleted", n)
+		}
+		ids = append(ids, dbs[n])
+	}
+	ctx = context.WithoutCancel(ctx)
+	// NotSynced: the site is gone, the web server follows later.
+	siteErr := s.DeleteSite(ctx, a, st.Name)
+	if siteErr != nil && KindOf(siteErr) != NotSynced {
+		return siteErr
+	}
+	var failed []string
+	for _, d := range ids {
+		s.dbWork.waitCreated(ctx, d.Name)
+		// Its link went with the site; read again, someone may have
+		// linked it meanwhile: then it stays.
+		if err := s.DeleteDatabase(ctx, a, d.Name, DeleteDatabaseInput{DeleteData: true}); err != nil {
+			slog.Warn("deleting a database with its site", "site", st.Name, "database", d.Name, "err", err)
+			failed = append(failed, d.Name+" ("+errorMessage(err)+")")
+		}
+	}
+	if len(failed) > 0 {
+		return errorf(Conflict, "the site was deleted, but not its database %s", strings.Join(failed, ", "))
+	}
+	return siteErr
 }

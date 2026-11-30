@@ -49,7 +49,7 @@ func (s *Server) deleteDatabase(w http.ResponseWriter, r *http.Request) {
 	yes := func(k string) bool { b, _ := strconv.ParseBool(q.Get(k)); return b }
 	timeouts.Extend(w) // linked apps start again without it
 	err := s.Panel.DeleteDatabase(r.Context(), actorOf(r), r.PathValue("name"),
-		panel.DeleteDatabaseInput{DeleteData: yes("delete_data"), Unlink: yes("unlink")})
+		panel.DeleteDatabaseInput{DeleteData: yes("delete_data"), Unlink: yes("unlink"), StopApps: yes("stop_apps")})
 	if err != nil {
 		answer(w, 0, nil, err)
 		return
@@ -61,18 +61,27 @@ func (s *Server) linkDatabase(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Site string            `json:"site"`
 		Vars map[string]string `json:"vars"`
+		// Replace moves the site's link from this database to the new one.
+		Replace string `json:"replace"`
 	}
 	if !decodeJSON(w, r, &body, `{"site": "shop", "vars": {"DATABASE_URL": "url"}}`) {
 		return
 	}
 	timeouts.Extend(w) // the app starts again with the link
-	v, err := s.Panel.LinkDatabase(r.Context(), actorOf(r), r.PathValue("name"), body.Site, body.Vars)
+	var v panel.Database
+	var err error
+	if body.Replace != "" {
+		v, err = s.Panel.SwitchDatabase(r.Context(), actorOf(r), r.PathValue("name"), body.Site, body.Replace, body.Vars)
+	} else {
+		v, err = s.Panel.LinkDatabase(r.Context(), actorOf(r), r.PathValue("name"), body.Site, body.Vars)
+	}
 	answer(w, http.StatusOK, v, err)
 }
 
 func (s *Server) unlinkDatabase(w http.ResponseWriter, r *http.Request) {
 	timeouts.Extend(w)
-	v, err := s.Panel.UnlinkDatabase(r.Context(), actorOf(r), r.PathValue("name"), r.PathValue("site"))
+	stop, _ := strconv.ParseBool(r.URL.Query().Get("stop_app"))
+	v, err := s.Panel.UnlinkDatabase(r.Context(), actorOf(r), r.PathValue("name"), r.PathValue("site"), panel.UnlinkInput{StopApp: stop})
 	answer(w, http.StatusOK, v, err)
 }
 
