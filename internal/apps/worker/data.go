@@ -332,10 +332,18 @@ func (w *Worker) RemoveData(ctx context.Context, app string) error {
 	case d.restoring || d.removing || d.packing > 0:
 		w.mu.Unlock()
 		return errorf(statusConflict, "the data of %s is being copied or restored; try again in a moment", app)
+	case len(w.usersLocked(app)) > 0:
+		users := w.usersLocked(app)
+		w.mu.Unlock()
+		return errorf(statusConflict, "the database %s is still used by %s", app, strings.Join(users, ", "))
 	}
 	d.removing = true
 	w.mu.Unlock()
-	err := w.cfg.Runtime.RemoveTree(context.WithoutCancel(ctx), w.dataDir(app))
+	// The socket folder of a database goes with its data.
+	err := w.cfg.Runtime.RemoveTree(context.WithoutCancel(ctx), w.socketDir(app))
+	if err == nil {
+		err = w.cfg.Runtime.RemoveTree(context.WithoutCancel(ctx), w.dataDir(app))
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	d.removing = false

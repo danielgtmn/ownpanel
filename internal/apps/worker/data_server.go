@@ -73,14 +73,19 @@ func (w *Worker) dataRoutes(mux *http.ServeMux) {
 
 // startWriter sends the status line with the first byte.
 type startWriter struct {
-	rw      http.ResponseWriter
-	started bool
+	rw          http.ResponseWriter
+	started     bool
+	contentType string // default application/x-tar
 }
 
 func (s *startWriter) Write(b []byte) (int, error) {
 	if !s.started {
 		s.started = true
-		s.rw.Header().Set("Content-Type", "application/x-tar")
+		ct := s.contentType
+		if ct == "" {
+			ct = "application/x-tar"
+		}
+		s.rw.Header().Set("Content-Type", ct)
 		s.rw.WriteHeader(http.StatusOK)
 	}
 	return s.rw.Write(b)

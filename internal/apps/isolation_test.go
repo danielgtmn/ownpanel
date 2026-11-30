@@ -234,6 +234,9 @@ func serve() {
 	// The app's data (#147): /data/put?name=&text=, /data/get?name=,
 	// /data/fill?mb= (writes until the limit stops it).
 	mux.HandleFunc("/data/", dataHandler)
+	// Databases it uses (#239): /pg?socket=&password=&q=, /pg/write.
+	mux.HandleFunc("/pg", pgHandler)
+	mux.HandleFunc("/pg/write", pgHandler)
 	mux.HandleFunc("/sick", func(w http.ResponseWriter, r *http.Request) {
 		os.WriteFile("/tmp/sick", nil, 0o644)
 	})

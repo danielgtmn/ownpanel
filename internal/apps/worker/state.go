@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
+	"github.com/danielgtmn/ownpanel/internal/dbengine"
 )
 
 // What should run is kept in state/apps.json on the app disk (mode 0600,
@@ -172,7 +174,17 @@ func writeSynced(path string, data []byte) error {
 func writeEnvFile(path string, spec apps.Spec) error {
 	var b bytes.Buffer
 	b.WriteString("# Written by the ownpanel app service.\n")
-	for _, vars := range []map[string]string{spec.Env, spec.Secrets} {
+	all := []map[string]string{spec.Env, spec.Secrets}
+	if e, ok := dbengine.Get(spec.Engine); ok {
+		// The engine's fixed variables, and its password under every name
+		// it is needed (Spec.Validate refused these names in the spec).
+		fixed := maps.Clone(e.Env)
+		for _, name := range e.Password[1:] {
+			fixed[name] = spec.Secrets[e.Password[0]]
+		}
+		all = append(all, fixed)
+	}
+	for _, vars := range all {
 		names := make([]string, 0, len(vars))
 		for name := range vars {
 			names = append(names, name)

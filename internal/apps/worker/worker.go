@@ -439,6 +439,8 @@ func (w *Worker) startLocked(v *version) Start {
 		IDBase: 1 + int64(slot)*IDsPerApp, Limits: v.spec.Limits, Resolvers: append([]netip.Addr(nil), w.resolv...),
 		LogPath: w.rawLogPath(v.app, v.version), EnvFile: w.envPath(v.app, v.version),
 		DataDir: w.dataMountFiles(v.app),
+		Engine:  v.spec.Engine,
+		Sockets: w.socketsLocked(v),
 		Spec:    w.wantedHashLocked(v),
 	}
 }
@@ -818,6 +820,11 @@ func (w *Worker) reconcileOne(ctx context.Context, v *version, have map[string]C
 		if wait {
 			return
 		}
+		// A database starts only once no other version of it has a
+		// container left: two servers must never share its files.
+		if v.spec.Engine != "" && otherContainerOf(have, v.app, v.version) {
+			return
+		}
 		w.start(ctx, v)
 	}
 }
@@ -908,6 +915,9 @@ func (w *Worker) start(ctx context.Context, v *version) {
 	}
 	if err == nil {
 		err = w.ensureDataDir(ctx, v.app, slot, limit)
+	}
+	if err == nil {
+		err = w.ensureSockets(ctx, v)
 	}
 	if err == nil {
 		err = writeEnvFile(s.EnvFile, spec)

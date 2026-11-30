@@ -103,3 +103,11 @@ func (p *Podman) RepairData(context.Context, string, int64) error { return errNo
 func (p *Podman) DropData(context.Context, string) error { return errNotLinux }
 
 func checkDataMountPoint(string, string) error { return errNotLinux }
+
+// PrepareSocket implements Runtime.
+func (p *Podman) PrepareSocket(context.Context, string, int64) error { return errNotLinux }
+
+// Exec implements Runtime.
+func (p *Podman) Exec(context.Context, string, string, string, io.Reader, io.Writer) (ExecResult, error) {
+	return ExecResult{}, errNotLinux
+}

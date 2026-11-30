@@ -54,6 +54,14 @@ type fakeRuntime struct {
 	// waits for it to close first.
 	dropped  []string
 	dropGate chan struct{}
+	// Databases (db_test.go): the owners socket folders were given to, the
+	// commands run (container op), the exit of Ready, the dump Dump writes
+	// and what Restore read.
+	socketOwners map[string]int64
+	execs        []string
+	readyExit    int
+	dump         []byte
+	restored     []byte
 }
 
 type fakeContainer struct {
