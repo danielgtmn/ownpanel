@@ -44,6 +44,8 @@ var Presets = []string{PresetAstro, PresetNextJS}
 const (
 	// RecipeDockerfile: the site's own Dockerfile (or Containerfile).
 	RecipeDockerfile = "dockerfile"
+	// RecipeImage: a ready-made image (Spec.From), fetched as it is.
+	RecipeImage = "image"
 )
 
 // ReasonImage: an app image could not be made from the source tree (no

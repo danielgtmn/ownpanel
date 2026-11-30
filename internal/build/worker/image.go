@@ -71,6 +71,9 @@ type ImageResult struct {
 	TooLarge   bool
 	// Refused says for people why a base image was not used.
 	Refused string
+	// BaseDigests are the digests the registries gave for Bases
+	// ("sha256:…"), by reference, as far as the runtime reports them.
+	BaseDigests map[string]string
 }
 
 func (w *Worker) imagePath(id uint64) string {
@@ -202,13 +205,29 @@ func (w *Worker) checkImage(j *job, res ImageResult) outcome {
 		w.log.Error("checking the image archive", "build", id, "err", err)
 		return failed(build.ReasonInternal, "the image could not be stored")
 	}
+	digest := ""
+	if j.spec.FromImage() {
+		// The digest that was pinned is the one the runtime checked;
+		// otherwise the one the registry gave for the tag.
+		digest = build.PinnedDigest(j.spec.From)
+		if digest == "" {
+			digest = res.BaseDigests[j.spec.From]
+		}
+		if !build.ImageIDRe.MatchString(digest) {
+			os.Remove(w.imagePath(id))
+			w.log.Error("a ready-made image without a digest", "build", id)
+			return failed(build.ReasonInternal, "the registry gave no digest for the image")
+		}
+	}
 	w.mu.Lock()
 	j.imageID, j.imageBytes, j.imageArchive, j.imagePorts = info.ID, res.ImageBytes, info.Bytes, info.Ports
+	j.fromDigest = digest
 	w.mu.Unlock()
 	return outcome{state: build.StateSucceeded}
 }
 
-// imageRecipe finds what the image is built from: the Dockerfile in the
+// imageRecipe finds what the image is built from: a ready-made image
+// (spec.From) as a Dockerfile of one FROM line, else the Dockerfile in the
 // site's folder (spec.Folder), else the one at the root of the tree,
 // checked, or the Dockerfile of a preset, written to the control folder.
 // The context is the whole tree in every case.
@@ -218,6 +237,20 @@ func (w *Worker) imageRecipe(ws, ctl string, spec build.Spec, base build.Image, 
 		return "", "", nil, err
 	}
 	defer root.Close()
+	if spec.From != "" {
+		// A ready-made image: a Dockerfile of one line, checked like any.
+		text := build.FromDockerfile(spec.From)
+		df, err := build.ParseDockerfile([]byte(text))
+		if err != nil {
+			return "", "", nil, err
+		}
+		path := filepath.Join(ctl, "Dockerfile")
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			return "", "", nil, err
+		}
+		logf.Note("Fetching the ready-made image " + spec.From + ".")
+		return path, build.RecipeImage, df.Bases, nil
+	}
 	// The runtime opens the file by its path: no folder on the way to it
 	// may be a link, so the path is the file that was checked.
 	type candidate struct{ dir, file string }

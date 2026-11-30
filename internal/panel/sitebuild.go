@@ -162,6 +162,9 @@ type BuildRequest struct {
 	// before one at the root, with the whole tree as context. buildCommit
 	// sets it; files use it through their output folder instead.
 	Folder string
+	// From, for an app site, fetches this ready-made image (#238,
+	// build.Spec.From) instead of building Tree, which is nil.
+	From string
 	// fromSource: Tree is a commit of the site's linked repository
 	// (buildCommit). Only then the Dockerfile chosen for an app applies:
 	// it is a path in that repository.
@@ -337,6 +340,9 @@ func (s *Service) BuildSite(ctx context.Context, a Actor, req BuildRequest) (Bui
 			req.App.Dockerfile = set.Dockerfile
 		}
 	}
+	if req.From != "" && req.App == nil {
+		return BuildResult{}, errorf(Invalid, "only apps run a ready-made image")
+	}
 	if req.App != nil {
 		if req.Untrusted {
 			// An image built from a source nobody of the site vouches
@@ -350,13 +356,29 @@ func (s *Service) BuildSite(ctx context.Context, a Actor, req BuildRequest) (Bui
 			return BuildResult{}, err
 		}
 		spec.Kind, spec.Preset, spec.Command, spec.Output = build.KindImage, req.App.Preset, "", ""
-		folder, err := build.CleanFolder(req.Folder)
-		if err != nil {
-			return BuildResult{}, errorf(Conflict, "the site's folder in its repository is not valid (%v); link the site again", err)
-		}
-		spec.Folder = folder
-		if spec.Dockerfile, err = build.CleanDockerfile(req.App.Dockerfile); err != nil {
-			return BuildResult{}, errorf(Invalid, "the Dockerfile chosen for the app is not valid (%v); choose it again", err)
+		if req.From != "" {
+			// A ready-made image: no source tree, preset, folder,
+			// Dockerfile or build variables. The build image is only
+			// named because every build names one.
+			if req.Tree != nil {
+				return BuildResult{}, errorf(Invalid, "a ready-made image is fetched, not built from a source")
+			}
+			if err := build.ValidFrom(req.From); err != nil {
+				return BuildResult{}, errorf(Invalid, "%v", err)
+			}
+			spec.From, spec.Preset, spec.Env, spec.Secrets = req.From, "", nil, nil
+			if spec.Image == "" {
+				spec.Image = build.Images[0].Name
+			}
+		} else {
+			folder, err := build.CleanFolder(req.Folder)
+			if err != nil {
+				return BuildResult{}, errorf(Conflict, "the site's folder in its repository is not valid (%v); link the site again", err)
+			}
+			spec.Folder = folder
+			if spec.Dockerfile, err = build.CleanDockerfile(req.App.Dockerfile); err != nil {
+				return BuildResult{}, errorf(Invalid, "the Dockerfile chosen for the app is not valid (%v); choose it again", err)
+			}
 		}
 	}
 	if err := spec.Validate(); err != nil {
@@ -472,17 +494,12 @@ func (r *buildRun) run(ctx context.Context, t *lineTicket) (BuildResult, error) 
 		return r.end(RunFailed, "", e.Error(), e)
 	}
 	r.created = true
-	if _, err := svc.Source(ctx, r.spec.ID, r.req.Tree, r.req.Strip); err != nil {
-		if ctx.Err() != nil {
-			return r.end(RunCancelled, "", "cancelled", errorf(Conflict, "the build was cancelled"))
+	// A ready-made image has no source tree (the service can start it at
+	// once).
+	if !r.spec.FromImage() {
+		if res, ok, err := r.sendSource(ctx); !ok {
+			return res, err
 		}
-		var be *build.Error
-		if errors.As(err, &be) && (be.Status == http.StatusBadRequest || be.Status == http.StatusRequestEntityTooLarge) {
-			e := serviceError(err)
-			return r.end(RunFailed, build.ReasonSource, be.Message, e)
-		}
-		e := serviceError(err)
-		return r.end(RunFailed, "", e.Error(), e)
 	}
 
 	switch err := r.s.build.line.wait(ctx, t); {
@@ -540,6 +557,25 @@ func (r *buildRun) run(ctx context.Context, t *lineTicket) (BuildResult, error) 
 		return r.withLog(r.handOver(ctx))
 	}
 	return r.withLog(r.publish(ctx))
+}
+
+// sendSource sends the build's source tree to the service; false with the
+// run's end when that failed.
+func (r *buildRun) sendSource(ctx context.Context) (BuildResult, bool, error) {
+	_, err := r.s.builds.Source(ctx, r.spec.ID, r.req.Tree, r.req.Strip)
+	if err == nil {
+		return BuildResult{}, true, nil
+	}
+	end := func(res BuildResult, err error) (BuildResult, bool, error) { return res, false, err }
+	if ctx.Err() != nil {
+		return end(r.end(RunCancelled, "", "cancelled", errorf(Conflict, "the build was cancelled")))
+	}
+	e := serviceError(err)
+	var be *build.Error
+	if errors.As(err, &be) && (be.Status == http.StatusBadRequest || be.Status == http.StatusRequestEntityTooLarge) {
+		return end(r.end(RunFailed, build.ReasonSource, be.Message, e))
+	}
+	return end(r.end(RunFailed, "", e.Error(), e))
 }
 
 // wait polls the build until it has ended.

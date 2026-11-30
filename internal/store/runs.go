@@ -107,11 +107,19 @@ func skipQueued(ctx context.Context, r repos, site, preview, keep, detail string
 // removes finished runs older than the newest keep of the site; queued and
 // running runs are never removed.
 func (s *Store) AddRun(ctx context.Context, r Run, supersededDetail string, keep int) (Run, error) {
-	if r.Site == "" || r.Trigger == "" || r.SourceKind == "" || r.Ref == "" {
-		return Run{}, invalidf("a run needs a site, a trigger, a source and a ref")
-	}
-	if !validCommitSHA(r.CommitSHA) {
-		return Run{}, invalidf("%q is not a full commit id", r.CommitSHA)
+	if r.SourceKind == SourceImage {
+		// A ready-made image (#238): Repository names it; no ref, no
+		// commit, never a pull request.
+		if r.Site == "" || r.Trigger == "" || r.Repository == "" || r.Ref != "" || r.CommitSHA != "" || r.PullRequest != 0 || r.Preview != "" {
+			return Run{}, invalidf("a run of a ready-made image needs a site, a trigger and the image, and nothing of a repository")
+		}
+	} else {
+		if r.Site == "" || r.Trigger == "" || r.SourceKind == "" || r.Ref == "" {
+			return Run{}, invalidf("a run needs a site, a trigger, a source and a ref")
+		}
+		if !validCommitSHA(r.CommitSHA) {
+			return Run{}, invalidf("%q is not a full commit id", r.CommitSHA)
+		}
 	}
 	if (r.Preview == "") != (r.PullRequest == 0) || r.PullRequest < 0 {
 		return Run{}, invalidf("a run of a pull request needs its number and a preview, and only it has them")

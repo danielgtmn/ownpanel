@@ -4,7 +4,7 @@ title: Build isolation
 description: Untrusted build code runs in rootless Podman under the ownpanel-build user, behind a narrow socket, a packet filter, a quota disk and a seccomp profile.
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/build
 tags: [builds, podman, isolation, security]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T18:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T02:00:00Z }
 sources:
   - id: wiki-install
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Installation.md
@@ -24,6 +24,9 @@ sources:
   - id: wiki-sites
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Sites-and-Publishing.md
     title: wiki/Sites-and-Publishing.md
+  - id: issue-238
+    resource: https://github.com/danielgtmn/ownpanel/issues/238
+    title: "Issue #238: ready-made images as the source of an app"
 ---
 
 # Design
@@ -78,6 +81,14 @@ tree's Dockerfile or a preset (Astro with the Node adapter, Next.js).[^pr-176]
   slot, the service's runtime folder, home and `/tmp` are empty, and
   `/proc` shows only the build's own processes. No root, no new setuid
   helper.
+* **Ready-made images (#238):** `Spec.From` names a registry image
+  (`build.ValidFrom`, the FROM-line check plus no `scratch`). The build
+  has no source tree (created with `HasSource`, `Source` refused), no
+  variables, no cache; the worker writes `FROM <From>` into the control
+  folder and the rest is the pipeline above (pull in the isolated view,
+  ONBUILD refused, `--pull=never`). `Build.FromDigest` is the pinned
+  digest, else the one `podman image inspect` reports for the pulled
+  base; without one the build fails. Recipe `image`.[^issue-238]
 * The image is handed to the app service as an OCI archive with
   uncompressed layers, so the 1 GB limit is also the unpacked size. The
   archive is checked (layout, SHA-256 of every file, diff IDs) on both
@@ -99,3 +110,4 @@ the disk, ignore time limits and outlive the service.[^wiki-dev]
 [^wiki-install]: wiki/Installation.md
 [^wiki-dev]: wiki/Development.md
 [^pr-176]: PR #176: feat(build): build app images from a repository
+[^issue-238]: Issue #238: ready-made images as the source of an app

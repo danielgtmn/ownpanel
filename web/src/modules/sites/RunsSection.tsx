@@ -33,10 +33,12 @@ import { runAuthor, runStatus, type Run } from './source.ts'
 
 const title = 'Builds'
 const description = 'Every push to the linked branch and every “Build now” builds and publishes the site; pull requests get a preview.'
+const descriptionImage = 'Every “Fetch again” fetches the image and makes it a new version once it answers.'
 const descriptionWaiting = 'Pushes to the linked branch are listed here and built once building on the server is available.'
 
-/** The commit's short id, a link to its page on GitHub when known. */
+/** The commit's short id, a link to its page on GitHub when known; the image for a run of a ready-made image. */
 export function CommitId({ run }: { run: Run }) {
+  if (run.image) return <code className="run-commit">{run.image}</code>
   const href = commitLink(run)
   const id = (
     <code className="run-commit" title={run.commit}>
@@ -79,7 +81,13 @@ function PreviewLink({ run }: { run: Run }) {
 }
 
 const fallbackMessage = (run: Run) =>
-  run.trigger === 'manual' ? 'Newest commit of the branch' : run.trigger === 'pull_request' ? 'No title' : 'No message'
+  run.image
+    ? 'Ready-made image'
+    : run.trigger === 'manual'
+      ? 'Newest commit of the branch'
+      : run.trigger === 'pull_request'
+        ? 'No title'
+        : 'No message'
 
 /** Time of a run as a <time> element. */
 function When({ value }: { value: string }) {
@@ -116,11 +124,11 @@ export function RunRow({ run, onOpen, onCancel }: RowProps) {
         <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
         <PreviewLink run={run} />
         <Button onClick={() => onOpen(run)}>
-          Details<span className="visually-hidden"> of the build of {run.short_commit}</span>
+          Details<span className="visually-hidden"> of the build of {run.image ?? run.short_commit}</span>
         </Button>
         {onCancel && runActive(run) ? (
           <Button pendingAnnouncement="Cancelling" onClick={() => onCancel(run)}>
-            Cancel<span className="visually-hidden"> the build of {run.short_commit}</span>
+            Cancel<span className="visually-hidden"> the build of {run.image ?? run.short_commit}</span>
           </Button>
         ) : null}
       </div>
@@ -232,7 +240,7 @@ export function RunDetails({ site, run, publishingAvailable }: { site: string; r
         {note ? <p className="run-note">{note}</p> : null}
       </div>
       <dl className="run-facts">
-        <Fact label="Commit">
+        <Fact label={run.image ? 'Image' : 'Commit'}>
           <CommitId run={run} />
         </Fact>
         <Fact label={run.trigger === 'pull_request' ? 'Title' : 'Message'}>
@@ -242,7 +250,7 @@ export function RunDetails({ site, run, publishingAvailable }: { site: string; r
         {run.trigger === 'push' && run.pusher && run.pusher !== run.author_login ? (
           <Fact label="Pushed by">{run.pusher}</Fact>
         ) : null}
-        <Fact label="Repository">{run.repository}</Fact>
+        {run.repository ? <Fact label="Repository">{run.repository}</Fact> : null}
         {run.fork ? (
           <Fact label="Comes from">
             {run.head_repository ? `The fork ${run.head_repository}` : 'A fork that no longer exists'}. Built without
@@ -296,6 +304,7 @@ export function RunDetails({ site, run, publishingAvailable }: { site: string; r
 }
 
 function runDescription(run: Run): string {
+  if (run.image) return `${runTrigger(run)}: fetches the ready-made image ${run.image}`
   if (run.trigger === 'pull_request') return `${runTrigger(run)} to ${run.repository}, built as a preview that is not live`
   const where = `${run.branch || run.ref} of ${run.repository}`
   return run.trigger === 'manual' ? `${runTrigger(run)}: the newest commit of ${where}` : `${runTrigger(run)} to ${where}`
@@ -322,7 +331,7 @@ function RunDialog({
       open={run !== null}
       onOpenChange={(open) => (open ? null : onClose())}
       size="wide"
-      title={shown ? `Build of ${shown.short_commit}` : 'Build'}
+      title={shown ? `Build of ${shown.image ?? shown.short_commit}` : 'Build'}
       description={shown ? runDescription(shown) : ''}
     >
       {shown ? <RunDetails site={site} run={shown} publishingAvailable={publishingAvailable} /> : null}
@@ -339,12 +348,29 @@ function RunDialog({
 }
 
 /** How the site is built, above the list; the settings themselves are under Settings. */
-function BuildSummary({ site, app, settings }: { site: string; app: boolean; settings?: BuildSettings }) {
+function BuildSummary({
+  site,
+  app,
+  image,
+  settings,
+}: {
+  site: string
+  app: boolean
+  image?: string
+  settings?: BuildSettings
+}) {
   const settingsLink = (
     <a className="inline-link" href={hrefFor(...tabSegments(site, 'settings'))}>
       {app ? 'App settings' : 'Build settings'}
     </a>
   )
+  if (app && image) {
+    return (
+      <p className="build-summary">
+        Fetched as the ready-made image <code>{image}</code>; every build fetches it again. {settingsLink}
+      </p>
+    )
+  }
   if (app) {
     return (
       <p className="build-summary">
@@ -360,7 +386,7 @@ function BuildSummary({ site, app, settings }: { site: string; app: boolean; set
   )
 }
 
-export function RunsSection({ site, app = false }: { site: string; app?: boolean }) {
+export function RunsSection({ site, app = false, image = '' }: { site: string; app?: boolean; image?: string }) {
   const runs = useQuery({
     queryKey: ['sites', site, 'runs'],
     queryFn: () => getSiteRuns(site),
@@ -393,7 +419,11 @@ export function RunsSection({ site, app = false }: { site: string; app?: boolean
 
   async function cancel(run: Run) {
     const next = await cancelBuild.mutateAsync(run.id).catch(() => undefined)
-    if (next) toast.success(next.status === 'cancelled' ? `The build of ${run.short_commit} is cancelled.` : 'Stopping the build…')
+    if (next) {
+      toast.success(
+        next.status === 'cancelled' ? `The build of ${run.image ?? run.short_commit} is cancelled.` : 'Stopping the build…',
+      )
+    }
   }
 
   if (runs.status === 'pending') {
@@ -417,15 +447,22 @@ export function RunsSection({ site, app = false }: { site: string; app?: boolean
   return (
     <Section
       title={title}
-      description={`${publishingAvailable ? description : descriptionWaiting} The newest ${kept} are kept.`}
+      description={`${image ? descriptionImage : publishingAvailable ? description : descriptionWaiting} The newest ${kept} are kept.`}
     >
       {publishingAvailable ? (
-        <BuildSummary site={site} app={app} settings={settings.status === 'success' ? settings.data : undefined} />
+        <BuildSummary
+          site={site}
+          app={app}
+          image={image}
+          settings={settings.status === 'success' ? settings.data : undefined}
+        />
       ) : null}
       {publishingAvailable && !app && settings.status === 'error' ? (
         <p className="form-error">Couldn't load the build settings: {errorMessage(settings.error)}</p>
       ) : null}
-      {list.length === 0 ? (
+      {list.length === 0 && image ? (
+        <p className="muted">No builds yet. “Fetch again” fetches the image and makes it a new version.</p>
+      ) : list.length === 0 ? (
         <p className="muted">
           No builds yet. Once the site is linked to a repository with publishing on push turned on, every push to its
           branch appears here, and so does every “Build now” and every pull request against the branch.

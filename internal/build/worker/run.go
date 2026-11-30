@@ -37,6 +37,9 @@ func (w *Worker) Source(ctx context.Context, id uint64, body io.Reader, strip in
 	}
 	w.mu.Lock()
 	j, err := w.get(id)
+	if err == nil && j.spec.FromImage() {
+		err = errorf(statusConflict, "build %d fetches a ready-made image and takes no source tree", id)
+	}
 	if err == nil && (j.state != build.StateCreated || j.hasSource || j.receiving) {
 		err = errorf(statusConflict, "build %d has its source tree already", id)
 	}
@@ -184,25 +187,12 @@ func (w *Worker) execute(ctx context.Context, j *job, logf *logFile) outcome {
 			return failed(build.ReasonInternal, "the build folder could not be prepared")
 		}
 	}
-	src, err := os.Open(w.sourcePath(spec.ID))
-	if err != nil {
-		return failed(build.ReasonInternal, "the source tree is gone")
-	}
-	err = unpackSource(ctx, ws, src, j.strip, defaultSourceLimits)
-	src.Close()
-	os.Remove(w.sourcePath(spec.ID))
-	switch {
-	case ctx.Err() != nil:
-		return w.killed(ctx, j, false)
-	case isTreeError(err):
-		reason := build.ReasonSource
-		if errors.Is(err, errNoRoom) {
-			reason = build.ReasonDisk
+	// A ready-made image has no source tree: its build context is the
+	// empty workspace.
+	if !spec.FromImage() {
+		if out, ok := w.unpack(ctx, j, ws); !ok {
+			return out
 		}
-		return failed(reason, "%v", err)
-	case err != nil:
-		w.log.Error("unpacking the source", "build", spec.ID, "err", err)
-		return failed(build.ReasonInternal, "the source tree could not be unpacked")
 	}
 	if spec.IsImage() {
 		return w.executeImage(ctx, j, ws, ctl, resolvers, img, logf)
@@ -243,6 +233,33 @@ func (w *Worker) execute(ctx context.Context, j *job, logf *logFile) outcome {
 			message: fmt.Sprintf("the build command failed with exit code %d", res.ExitCode)}
 	}
 	return w.collect(ctx, j, ws)
+}
+
+// unpack unpacks the build's source tree into ws; false with the outcome
+// when that failed.
+func (w *Worker) unpack(ctx context.Context, j *job, ws string) (outcome, bool) {
+	spec := j.spec
+	src, err := os.Open(w.sourcePath(spec.ID))
+	if err != nil {
+		return failed(build.ReasonInternal, "the source tree is gone"), false
+	}
+	err = unpackSource(ctx, ws, src, j.strip, defaultSourceLimits)
+	src.Close()
+	os.Remove(w.sourcePath(spec.ID))
+	switch {
+	case ctx.Err() != nil:
+		return w.killed(ctx, j, false), false
+	case isTreeError(err):
+		reason := build.ReasonSource
+		if errors.Is(err, errNoRoom) {
+			reason = build.ReasonDisk
+		}
+		return failed(reason, "%v", err), false
+	case err != nil:
+		w.log.Error("unpacking the source", "build", spec.ID, "err", err)
+		return failed(build.ReasonInternal, "the source tree could not be unpacked"), false
+	}
+	return outcome{}, true
 }
 
 // roomNeeded is the free space the build disk needs before a build in slot

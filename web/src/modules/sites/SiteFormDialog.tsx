@@ -6,6 +6,7 @@ import { Radio, RadioGroup, RadioIndicator } from '@ui-sdk/react/radio'
 import { Textarea } from '@ui-sdk/react/textarea'
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
+import { validateImage } from './appImage.ts'
 import { domainsToText, MAX_NAME_LENGTH, parseDomainInput, validateDomains, validateSiteName } from './validation.ts'
 
 type SiteFormDialogProps = {
@@ -17,15 +18,20 @@ type SiteFormDialogProps = {
   takenNames?: string[]
   /** When creating: the site can also be an app (the server can run apps). */
   offerApps?: boolean
-  onSubmit: (name: string, domains: string[], kind: SiteKind) => Promise<void>
+  /** image: the ready-made image a new app runs, '' when it is built from a repository. */
+  onSubmit: (name: string, domains: string[], kind: SiteKind, image: string) => Promise<void>
 }
 
 export type SiteKind = 'static' | 'app'
 
-type FormErrors = { name?: string; domains?: string; form?: string }
+/** Where a new app comes from. */
+type AppOrigin = 'repository' | 'image'
 
-function routeServerError(message: string): FormErrors {
+type FormErrors = { name?: string; domains?: string; image?: string; form?: string }
+
+function routeServerError(message: string, image: boolean): FormErrors {
   const text = message.toLowerCase()
+  if (image && (text.includes('image') || text.includes('registry'))) return { image: message }
   if (text.includes('domain') || text.includes('host')) return { domains: message }
   if (text.includes('name')) return { name: message }
   return { form: message }
@@ -41,6 +47,8 @@ function SiteForm({
 }: Omit<SiteFormDialogProps, 'open' | 'onOpenChange'>) {
   const [name, setName] = useState(initialName)
   const [kind, setKind] = useState<SiteKind>('static')
+  const [origin, setOrigin] = useState<AppOrigin>('repository')
+  const [image, setImage] = useState('')
   const [domainText, setDomainText] = useState(domainsToText(initialDomains))
   const [errors, setErrors] = useState<FormErrors>({})
   const [busy, setBusy] = useState(false)
@@ -57,16 +65,21 @@ function SiteForm({
     }
     const domainError = validateDomains(domains)
     if (domainError) next.domains = domainError
-    if (next.name || next.domains) {
+    const fromImage = creating && offerApps && kind === 'app' && origin === 'image'
+    if (fromImage) {
+      const imageError = validateImage(image)
+      if (imageError) next.image = imageError
+    }
+    if (next.name || next.domains || next.image) {
       setErrors(next)
       return
     }
     setErrors({})
     setBusy(true)
     try {
-      await onSubmit(name.trim(), domains, creating && offerApps ? kind : 'static')
+      await onSubmit(name.trim(), domains, creating && offerApps ? kind : 'static', fromImage ? image.trim() : '')
     } catch (error) {
-      setErrors(routeServerError(errorMessage(error)))
+      setErrors(routeServerError(errorMessage(error), fromImage))
       setBusy(false)
     }
   }
@@ -112,13 +125,62 @@ function SiteForm({
               <div className="choice-text">
                 <FieldLabel>An app</FieldLabel>
                 <FieldDescription>
-                  A program built from your source that keeps running and answers every visit. New versions go
-                  live only once they answer.
+                  A program that keeps running and answers every visit, built from your source or ready-made. New
+                  versions go live only once they answer.
                 </FieldDescription>
               </div>
             </Field>
           </RadioGroup>
           <FieldDescription>You can change this later in the site's settings.</FieldDescription>
+        </Field>
+      ) : null}
+      {creating && offerApps && kind === 'app' ? (
+        <Field>
+          <FieldLabel>Where does the app come from?</FieldLabel>
+          <RadioGroup value={origin} onValueChange={(value) => value && setOrigin(value as AppOrigin)}>
+            <Field>
+              <Radio value="repository">
+                <RadioIndicator />
+              </Radio>
+              <div className="choice-text">
+                <FieldLabel>From a repository</FieldLabel>
+                <FieldDescription>Built on this server from your code. You link the repository next.</FieldDescription>
+              </div>
+            </Field>
+            <Field>
+              <Radio value="image">
+                <RadioIndicator />
+              </Radio>
+              <div className="choice-text">
+                <FieldLabel>From a ready-made image</FieldLabel>
+                <FieldDescription>
+                  An app someone else publishes, like a web server or a tool you host yourself. It is fetched and
+                  started as it is.
+                </FieldDescription>
+              </div>
+            </Field>
+          </RadioGroup>
+        </Field>
+      ) : null}
+      {creating && offerApps && kind === 'app' && origin === 'image' ? (
+        <Field name="image" invalid={errors.image ? true : undefined}>
+          <FieldLabel>Image</FieldLabel>
+          <Input
+            value={image}
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder="nginx:1.27"
+            onValueChange={(value) => {
+              setImage(value)
+              setErrors((current) => ({ ...current, image: undefined, form: undefined }))
+            }}
+          />
+          <FieldDescription>
+            The name of a public image with its tag, like nginx:1.27 or ghcr.io/acme/app:1.2. Every new build fetches
+            the tag again.
+          </FieldDescription>
+          {errors.image ? <FieldError match>{errors.image}</FieldError> : null}
         </Field>
       ) : null}
       <Field name="domains" invalid={errors.domains ? true : undefined}>

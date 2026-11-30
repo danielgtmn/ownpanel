@@ -13,6 +13,8 @@ export type AppSettings = {
   dockerfile?: string
   /** The port the app listens on; 0 or missing: the one the app declares. */
   port?: number
+  /** The ready-made image the app runs instead of being built from a repository; missing when it is built. */
+  image?: string
   /** What the running app gets as its environment. Only in answers; secret values are never sent. */
   variables?: AppVariable[]
   /** The stored variables can't be read (the server's key changed): they must be entered again. */
@@ -34,6 +36,9 @@ export type AppVersionState = {
   /** Removed to make room for newer versions: needs a new build to go live. */
   image_gone?: boolean
   recipe?: string
+  /** The ready-made image the version was fetched from, and the digest the registry gave for it. */
+  from?: string
+  from_digest?: string
 }
 
 export type Site = {

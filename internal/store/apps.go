@@ -29,7 +29,10 @@ type SiteApp struct {
 	// Dockerfile is the path in the repository of the Dockerfile the app
 	// is built from ("" to look in the site's folder, then at the root).
 	Dockerfile string
-	UpdatedAt  time.Time
+	// Image is the ready-made image the app runs (#238), "" when it is
+	// built from its source.
+	Image     string
+	UpdatedAt time.Time
 	// CreatedAt is when the app site was made; zero if not known.
 	CreatedAt time.Time
 }
@@ -64,6 +67,10 @@ type AppVersion struct {
 	ImageGone bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// From and FromDigest: the ready-made image it was fetched from and
+	// the digest the registry gave (#238); "" when built from a source.
+	From       string
+	FromDigest string
 }
 
 var errNoSiteApp = notFoundf("the site does not run as an app")
@@ -100,7 +107,32 @@ func (s *Store) SiteApps(ctx context.Context, sites []string) (map[string]SiteAp
 
 func siteAppOf(row siteAppRow) SiteApp {
 	return SiteApp{ID: row.ID, Site: row.SiteName, HealthPath: row.HealthPath, HealthTimeoutSeconds: row.HealthTimeoutSeconds,
-		Preset: row.Preset, Dockerfile: row.Dockerfile, UpdatedAt: row.UpdatedAt, CreatedAt: row.CreatedAt}
+		Preset: row.Preset, Dockerfile: row.Dockerfile, Image: row.Image, UpdatedAt: row.UpdatedAt, CreatedAt: row.CreatedAt}
+}
+
+// SetSiteAppImage sets the ready-made image of an app site ("" to build it
+// from its source again); ErrNotFound for sites that are no app,
+// ErrConflict while a source is linked (an app site has one or the other).
+func (s *Store) SetSiteAppImage(ctx context.Context, site, image string) (SiteApp, error) {
+	err := s.tx(ctx, func(r repos) error {
+		have, err := r.siteApps.First(ctx, ablage.Query{Where: ablage.Eq("site_name", site)})
+		if err != nil {
+			return missing(err, errNoSiteApp)
+		}
+		if image != "" {
+			if _, err := sourceRowOf(ctx, r, site); err == nil {
+				return conflictf("the site is built from its linked repository; unlink it before running a ready-made image")
+			} else if !errors.Is(err, ErrNotFound) {
+				return err
+			}
+		}
+		have.Image, have.UpdatedAt = image, s.now()
+		return r.siteApps.Replace(ctx, &have)
+	})
+	if err != nil {
+		return SiteApp{}, err
+	}
+	return s.SiteApp(ctx, site)
 }
 
 // PutSiteApp replaces the settings of an app site.
@@ -165,7 +197,7 @@ func (s *Store) AppVersion(ctx context.Context, site, version string) (AppVersio
 func appVersionOf(row appVersionRow) AppVersion {
 	return AppVersion{Site: row.SiteName, Version: row.Version, Image: row.Image, Port: row.Port, Recipe: row.Recipe,
 		Upstream: row.Upstream, State: row.State, Message: row.Message, ImageGone: row.ImageGone,
-		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}
+		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, From: row.From, FromDigest: row.FromDigest}
 }
 
 // AddAppVersion records a new version of an app site.
@@ -173,7 +205,7 @@ func (s *Store) AddAppVersion(ctx context.Context, v AppVersion) error {
 	now := s.now()
 	err := s.r.appVersions.Create(ctx, &appVersionRow{ID: appVersionID(v.Site, v.Version), SiteName: v.Site, Version: v.Version,
 		Image: v.Image, Port: v.Port, Recipe: v.Recipe, Upstream: v.Upstream, State: v.State, Message: v.Message,
-		ImageGone: v.ImageGone, CreatedAt: now, UpdatedAt: now})
+		ImageGone: v.ImageGone, CreatedAt: now, UpdatedAt: now, From: v.From, FromDigest: v.FromDigest})
 	if errors.Is(err, ablage.ErrReference) {
 		return errSiteNotFound
 	}

@@ -364,3 +364,89 @@ func TestImageDockerfileInFolderRefused(t *testing.T) {
 		t.Error("a refused build ran")
 	}
 }
+
+func TestImageFromReadyMadeImage(t *testing.T) {
+	e := newEnv(t, 1)
+	archive, id := appimagetest.Archive(appimagetest.Image{Ports: []int{80}})
+	digest := "sha256:" + strings.Repeat("cd", 32)
+	const ref = "ghcr.io/acme/web:1.2"
+	e.rt.buildImage = func(_ context.Context, r ImageRun) (ImageResult, error) {
+		data, err := os.ReadFile(r.Dockerfile)
+		if err != nil || string(data) != "FROM "+ref+"\n" {
+			t.Errorf("dockerfile %q %v", data, err)
+		}
+		if !strings.HasPrefix(r.Dockerfile, filepath.Join(e.w.slotDir(0), "control")) {
+			t.Errorf("the Dockerfile is in %s", r.Dockerfile)
+		}
+		if strings.Join(r.Bases, ",") != ref || len(r.Secrets) != 0 {
+			t.Errorf("bases %v secrets %v", r.Bases, r.Secrets)
+		}
+		// No source tree: the context is the empty workspace.
+		if entries, err := os.ReadDir(r.Context); err != nil || len(entries) != 0 {
+			t.Errorf("context %v %v", entries, err)
+		}
+		return ImageResult{ImageID: id, BaseDigests: map[string]string{ref: digest}}, os.WriteFile(r.Archive, archive, 0o600)
+	}
+	s := imageSpec("acme-web")
+	s.From = ref
+	b, err := e.w.Create(s)
+	if err != nil || !b.HasSource || b.From != ref {
+		t.Fatalf("%+v %v", b, err)
+	}
+	if _, err := e.w.Source(context.Background(), s.ID, bytes.NewReader(srcTar(t, map[string]string{"a": "b"})), 0); err == nil {
+		t.Error("a ready-made image took a source tree")
+	}
+	if _, err := e.w.Start(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	b = e.wait(t, s.ID)
+	if b.State != build.StateSucceeded || b.Recipe != build.RecipeImage || b.FromDigest != digest || b.ImageID != id {
+		t.Fatalf("%+v\n%s", b, e.log(t, s.ID))
+	}
+	if log := e.log(t, s.ID); !strings.Contains(log, "ready-made image "+ref) {
+		t.Errorf("log %q", log)
+	}
+}
+
+func TestImageFromPinnedImage(t *testing.T) {
+	e := newEnv(t, 1)
+	archive, id := appimagetest.Archive(appimagetest.Image{})
+	pinned := "sha256:" + strings.Repeat("ef", 32)
+	ref := "busybox@" + pinned
+	e.rt.buildImage = func(_ context.Context, r ImageRun) (ImageResult, error) {
+		// The runtime reports another digest (that of the platform's
+		// image); the pinned one is what was asked for and checked.
+		return ImageResult{ImageID: id, BaseDigests: map[string]string{ref: "sha256:" + strings.Repeat("01", 32)}}, os.WriteFile(r.Archive, archive, 0o600)
+	}
+	s := imageSpec("acme-pinned")
+	s.From = ref
+	if _, err := e.w.Create(s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.w.Start(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	if b := e.wait(t, s.ID); b.State != build.StateSucceeded || b.FromDigest != pinned {
+		t.Fatalf("%+v", b)
+	}
+
+	// Without a digest from the runtime the build fails: the version must
+	// name what it runs.
+	e.rt.buildImage = func(_ context.Context, r ImageRun) (ImageResult, error) {
+		return ImageResult{ImageID: id}, os.WriteFile(r.Archive, archive, 0o600)
+	}
+	s = imageSpec("acme-nodigest")
+	s.From = "nginx:1"
+	if _, err := e.w.Create(s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.w.Start(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	if b := e.wait(t, s.ID); b.State != build.StateFailed || b.FromDigest != "" {
+		t.Fatalf("%+v", b)
+	}
+	if _, err := os.Stat(e.w.imagePath(s.ID)); !os.IsNotExist(err) {
+		t.Error("the archive of a failed build stayed")
+	}
+}

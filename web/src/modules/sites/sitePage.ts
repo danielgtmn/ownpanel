@@ -58,10 +58,12 @@ export function tabSegments(site: string, tab: SiteTab): string[] {
  * now. setup-build: choose how the site is built first. link-source: link
  * the repository an app comes from.
  */
-export type SiteAction = 'upload' | 'build' | 'setup-build' | 'link-source'
+export type SiteAction = 'upload' | 'build' | 'setup-build' | 'link-source' | 'fetch'
 
 export type ActionInput = {
   app: boolean
+  /** The app runs a ready-made image (fetch: fetch it again). */
+  image?: boolean
   source: SourceKnown
   /** Pushes are built on this server. Unknown while the source loads. */
   publishingAvailable?: boolean
@@ -70,10 +72,11 @@ export type ActionInput = {
 }
 
 /** The one action the overview leads with, and the rarer ones in its "More" menu. */
-export function siteActions({ app, source, publishingAvailable, buildSettings }: ActionInput): {
+export function siteActions({ app, image, source, publishingAvailable, buildSettings }: ActionInput): {
   primary: SiteAction | null
   more: SiteAction[]
 } {
+  if (app && image) return { primary: publishingAvailable === false ? null : 'fetch', more: [] }
   if (app) {
     if (source === 'none') return { primary: 'link-source', more: [] }
     if (source === 'repository' && publishingAvailable) return { primary: 'build', more: [] }
@@ -91,10 +94,10 @@ export function siteActions({ app, source, publishingAvailable, buildSettings }:
 /**
  * The first step of a site that has no version yet: upload or link a
  * repository for a site of files, link the source for an app. null once
- * there is a version or a source.
+ * there is a version, a source or a ready-made image.
  */
 export function firstStep(site: Site, source: SourceKnown): 'upload-or-link' | 'link-source' | null {
-  if ((site.versions ?? site.releases).length > 0 || source !== 'none') return null
+  if ((site.versions ?? site.releases).length > 0 || source !== 'none' || site.app?.image) return null
   return isApp(site) ? 'link-source' : 'upload-or-link'
 }
 

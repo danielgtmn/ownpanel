@@ -71,10 +71,13 @@ type Run struct {
 	Status       string `json:"status"`
 	Repository   string `json:"repository"`
 	RepositoryID int64  `json:"-"`
-	Ref          string `json:"ref"`
-	Branch       string `json:"branch,omitempty"`
-	Commit       string `json:"commit"`
-	ShortCommit  string `json:"short_commit"`
+	// Image is the ready-made image a run fetches (#238); such a run has
+	// no repository, branch or commit.
+	Image       string `json:"image,omitempty"`
+	Ref         string `json:"ref"`
+	Branch      string `json:"branch,omitempty"`
+	Commit      string `json:"commit"`
+	ShortCommit string `json:"short_commit"`
 	// CommitURL is the commit's page on GitHub, "" if the repository's
 	// name is not a plain owner/name.
 	CommitURL   string `json:"commit_url,omitempty"`
@@ -141,6 +144,9 @@ func runView(r store.Run) Run {
 	v.ShortCommit = r.CommitSHA
 	if len(v.ShortCommit) > 7 {
 		v.ShortCommit = v.ShortCommit[:7]
+	}
+	if r.SourceKind == store.SourceImage {
+		v.Image, v.Repository = r.Repository, ""
 	}
 	return v
 }

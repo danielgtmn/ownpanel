@@ -57,6 +57,8 @@ export type Run = {
   trigger: string
   status: RunStatus
   repository: string
+  /** The ready-made image a run fetches; such a run has no repository, branch or commit. */
+  image?: string
   ref: string
   branch?: string
   commit: string

@@ -38,6 +38,9 @@ type Result struct {
 	Image   []byte
 	ImageID string
 	Recipe  string
+	// FromDigest is the digest of a ready-made image (Spec.From) after
+	// success; empty gives a fixed one.
+	FromDigest string
 	// Log is the build's log. With Hold, Running is what the log holds
 	// while the build runs; Log follows it once the build ended.
 	Log     string
@@ -46,6 +49,10 @@ type Result struct {
 	// build is cancelled).
 	Hold chan struct{}
 }
+
+// FromDigest is the digest a fake build of a ready-made image reports
+// unless its Result names one.
+const FromDigest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 
 // Fake is the fake service.
 type Fake struct {
@@ -215,7 +222,8 @@ func (f *Fake) handler() http.Handler {
 		}
 		f.specs = append(f.specs, spec)
 		fb := &fakeBuild{spec: spec, stop: make(chan struct{}),
-			b: build.Build{ID: spec.ID, Site: spec.Site, Image: spec.Image, State: build.StateCreated, CreatedAt: now()}}
+			b: build.Build{ID: spec.ID, Site: spec.Site, Image: spec.Image, State: build.StateCreated, CreatedAt: now(),
+				HasSource: spec.FromImage(), From: spec.From}}
 		f.builds[spec.ID] = fb
 		reply(w, fb.b)
 	})
@@ -229,6 +237,10 @@ func (f *Fake) handler() http.Handler {
 		}
 		if err != nil {
 			fail(w, http.StatusBadRequest, "the source could not be read")
+			return
+		}
+		if fb.spec.FromImage() {
+			fail(w, http.StatusConflict, "a ready-made image takes no source tree")
 			return
 		}
 		if len(data) < 2 || data[0] != 0x1f || data[1] != 0x8b {
@@ -395,6 +407,15 @@ func (f *Fake) finish(fb *fakeBuild) {
 		fb.b.Kind = build.KindImage
 		if res.State == build.StateSucceeded {
 			fb.b.ImageID, fb.b.ImageArchiveBytes, fb.b.Recipe = res.ImageID, int64(len(res.Image)), res.Recipe
+			if fb.spec.FromImage() {
+				fb.b.FromDigest = res.FromDigest
+				if fb.b.FromDigest == "" {
+					fb.b.FromDigest = FromDigest
+				}
+				if fb.b.Recipe == "" {
+					fb.b.Recipe = build.RecipeImage
+				}
+			}
 		}
 	}
 }

@@ -2,6 +2,8 @@ package build
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"net"
 	"regexp"
 	"slices"
@@ -540,3 +542,42 @@ func (s *stages) checkRefs(text string, line int) error {
 }
 
 var stageRe = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,127}$`)
+
+// MaxFromBytes bounds a ready-made image's reference (Spec.From).
+const MaxFromBytes = 512
+
+// ValidFrom checks a ready-made image (Spec.From) as a FROM line's image
+// is checked: a reference to an image in a registry on the Internet,
+// "name[:tag][@sha256:<64 hex>]", without a variable, a local transport
+// (oci-archive:, containers-storage:, …), localhost or an IP address.
+// Short names mean Docker Hub. "scratch" is no image to run.
+func ValidFrom(ref string) error {
+	switch {
+	case ref == "":
+		return errors.New("the image is missing")
+	case len(ref) > MaxFromBytes:
+		return fmt.Errorf("the name of the image is longer than %d characters", MaxFromBytes)
+	case ref == "scratch":
+		return errors.New("the image must name an image in a registry (such as nginx:1.27 or ghcr.io/acme/app:1)")
+	}
+	if err := checkImageRef(ref, 0, "the image"); err != nil {
+		// The same words, without the Dockerfile.
+		return errors.New(err.Error())
+	}
+	// The worker writes it as a Dockerfile: it must pass that check too.
+	if _, err := ParseDockerfile([]byte(FromDockerfile(ref))); err != nil {
+		return errors.New("the image must name an image in a registry (such as nginx:1.27 or ghcr.io/acme/app:1)")
+	}
+	return nil
+}
+
+// FromDockerfile is the Dockerfile of a build of a ready-made image.
+func FromDockerfile(ref string) string { return "FROM " + ref + "\n" }
+
+// PinnedDigest returns the digest a reference pins ("sha256:…"), or "".
+func PinnedDigest(ref string) string {
+	if _, d, ok := strings.Cut(ref, "@"); ok && ImageIDRe.MatchString(d) {
+		return d
+	}
+	return ""
+}

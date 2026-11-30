@@ -71,8 +71,8 @@ export function SitesList() {
   const domain = prefilledDomain(query)
   usePageTitle(AREA.sites)
   const createSite = useMutation({
-    mutationFn: ({ name, domains, kind }: { name: string; domains: string[]; kind: SiteKind }) =>
-      kind === 'app' ? createAppSite(name, domains, DEFAULT_APP_SETTINGS) : saveSite(name, domains),
+    mutationFn: ({ name, domains, kind, image }: { name: string; domains: string[]; kind: SiteKind; image: string }) =>
+      kind === 'app' ? createAppSite(name, domains, { ...DEFAULT_APP_SETTINGS, image }) : saveSite(name, domains),
   })
 
   const newSiteButton = (
@@ -81,9 +81,9 @@ export function SitesList() {
     </Button>
   )
 
-  async function create(name: string, domains: string[], kind: SiteKind) {
+  async function create(name: string, domains: string[], kind: SiteKind, image: string) {
     try {
-      await createSite.mutateAsync({ name, domains, kind })
+      await createSite.mutateAsync({ name, domains, kind, image })
     } catch (error) {
       if (!isSavedButNotApplied(error)) throw error
       toast.warning(errorMessage(error))

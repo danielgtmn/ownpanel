@@ -74,7 +74,12 @@ type siteAppRow struct {
 	// Dockerfile is the path of the Dockerfile the app is built from, ""
 	// to look for one (build.CleanDockerfile).
 	Dockerfile string
-	UpdatedAt  time.Time
+	// Image is the ready-made image the app runs (#238), as the person
+	// entered it ("name[:tag][@sha256:…]", build.ValidFrom); "" = the
+	// site is built from its source. An app site has either a linked
+	// source or an image.
+	Image     string
+	UpdatedAt time.Time
 	// CreatedAt is when the app site was made (#147: data without a key
 	// that is older is an earlier site's); zero for sites from before.
 	CreatedAt time.Time
@@ -96,6 +101,11 @@ type appVersionRow struct {
 	ImageGone bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// From and FromDigest: the ready-made image the version was fetched
+	// from and the digest the registry gave for it (#238); "" for
+	// versions built from a source.
+	From       string
+	FromDigest string
 }
 
 // siteDomainRow: the id is the domain.
