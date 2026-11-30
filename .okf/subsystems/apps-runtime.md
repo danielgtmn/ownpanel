@@ -5,11 +5,7 @@ description: Sites that run as a server process; each app version runs isolated 
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/apps
 tags: [apps, podman, isolation]
 status: draft
-<<<<<<< HEAD
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-01T00:10:00Z }
-=======
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:59:00Z }
->>>>>>> a6e3a927 (docs: the app disk is hidden from the panel, Caddy, mail and backups (#249))
 stale_after: 2027-01-31
 sources:
   - id: issue-32
