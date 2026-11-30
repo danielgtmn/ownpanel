@@ -36,6 +36,14 @@ export function describeZones(list: ZoneList): ZonesView {
   return { rows, notices }
 }
 
+// What the list of domains shows. Only domains in connected accounts are listed, so without one it says what
+// connecting brings instead of promising the domains the sites and e-mail use.
+export function zonesDescription(hasAccounts: boolean): string {
+  return hasAccounts
+    ? 'The domains in your connected accounts that you manage here or that your sites, redirects or e-mail use. Pick one to see and change its DNS records.'
+    : 'Your domains show up here once you connect the account at the company that manages them.'
+}
+
 export function findZone(list: ZoneList, connectionId: string, name: string): Zone | undefined {
   return list.zones.find((zone) => zone.connection_id === connectionId && zone.name === name)
 }

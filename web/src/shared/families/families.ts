@@ -119,9 +119,13 @@ export function buildFamilies(sources: DomainSources): Family[] {
     .sort((a, b) => a.domain.localeCompare(b.domain))
 }
 
+// The family a domain belongs to: its own, or for a subdomain (like a mail domain mail.example.com) the family of the
+// domain it is under.
 export function findFamily(families: Family[], domain: string): Family | undefined {
   const wanted = normalizeHost(domain)
-  return families.find((family) => family.domain === wanted)
+  if (!wanted) return undefined
+  const parent = registrableDomain(wanted)
+  return families.find((family) => family.domain === wanted) ?? families.find((family) => family.domain === parent)
 }
 
 export function familyStatus(family: Family, states: PointStates): FamilyStatus {

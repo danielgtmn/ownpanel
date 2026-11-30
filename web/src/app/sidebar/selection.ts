@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react'
 import type { PanelModule } from '../../modules/types.ts'
-import { normalizeHost, startsWith, type Family, type FamilyRow } from '../../shared/families/index.ts'
+import { findFamily, normalizeHost, startsWith, type Family, type FamilyRow } from '../../shared/families/index.ts'
 import { hrefFor, type Route } from '../../shared/routing/index.ts'
 import { OverviewIcon } from '../../shared/ui/index.ts'
 
@@ -46,7 +46,7 @@ export function overviewRows(modules: PanelModule[], counts: (module: PanelModul
   })
 }
 
-// Which rail tile a route belongs to. A family page names its tile, the start page is "All"; any other page goes to the
+// Which rail tile a route belongs to. A family page names its tile (a subdomain the tile of its family), the start page is "All"; any other page goes to the
 // family that has a row for it, preferring the one already open, else to "All". Pages no column
 // lists, like Settings, keep the open tile.
 export function selectTile(
@@ -57,7 +57,7 @@ export function selectTile(
   previous: string,
 ): string {
   const named = familyFromRoute(route)
-  if (named) return named
+  if (named) return findFamily(families, named)?.domain ?? named
   if (route.segments.length === 0) return ALL
   const owns = (family: Family) => rowsOf(family).some((row) => row.isCurrent(route))
   const kept = families.find((family) => family.domain === previous)
