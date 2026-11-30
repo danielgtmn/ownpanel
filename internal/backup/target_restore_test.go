@@ -100,18 +100,15 @@ func backupTo(t *testing.T, parts []repo.Part) (*repo.Repo, string) {
 
 // restoreFrom restores the snapshot id of r as ownpaneld restore does: the
 // listing and the content come as streams (from the backup user's process
-// there), mail left out of both with NoMail.
-func restoreFrom(t *testing.T, r *repo.Repo, id string, l Layout, o TargetRestoreOptions) (TargetRestoreReport, error) {
+// there), the parts in leave left out of both.
+func restoreFrom(t *testing.T, r *repo.Repo, id string, l Layout, o TargetRestoreOptions, leave ...string) (TargetRestoreReport, error) {
 	t.Helper()
 	ctx := context.Background()
 	s, err := r.Snapshot(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var filter func(string) bool
-	if o.NoMail {
-		filter = Without(MailDir)
-	}
+	filter := Without(leave...)
 	var listing, content bytes.Buffer
 	if err := WriteListing(ctx, &listing, s, filter); err != nil {
 		t.Fatal(err)
@@ -126,7 +123,6 @@ func testLayout(t *testing.T) Layout {
 	base := t.TempDir()
 	return Layout{
 		Data:         filepath.Join(base, "data"),
-		Mail:         filepath.Join(base, "mail"),
 		CaddyStorage: filepath.Join(base, "caddy", "storage"),
 	}
 }
@@ -156,11 +152,7 @@ func TestRestoreTargetIntoEmptyLayout(t *testing.T) {
 		filepath.Join(l.Data, "ownpanel.db"):                   "panel database",
 		filepath.Join(l.Data, "secret.key"):                    "secret",
 		filepath.Join(l.Data, "sites/blog/current/index.html"): "<h1>blog</h1>",
-		filepath.Join(l.Data, "mail-tls/cert.pem"):             "mail cert",
 		filepath.Join(l.CaddyStorage, "certificates/a.crt"):    "cert",
-		filepath.Join(l.Mail, "mail.db"):                       "mail index",
-		filepath.Join(l.Mail, "messages/1/m.eml"):              "Subject: hi",
-		filepath.Join(l.Mail, RestoredMarker):                  "",
 	} {
 		if got := readBody(t, p); got != want {
 			t.Errorf("%s = %q, want %q", p, got, want)
@@ -169,7 +161,17 @@ func TestRestoreTargetIntoEmptyLayout(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(l.Data, "ownpanel.db-wal")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("stale -wal still there: %v", err)
 	}
-	if rep.Links != 1 || rep.Files != 7 {
+	// The mail parts of a backup from a version with e-mail are left out.
+	if _, err := os.Lstat(filepath.Join(l.Data, MailTLSDir)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("mail-tls restored: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(l.Data, MailDir)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("mail restored: %v", err)
+	}
+	if !slices.Equal(rep.Skipped, []string{MailTLSDir, MailDir}) {
+		t.Errorf("skipped %v", rep.Skipped)
+	}
+	if rep.Links != 1 || rep.Files != 4 {
 		t.Errorf("summary %+v", rep.RestoreSummary)
 	}
 	if len(rep.Removed) != 1 || len(rep.Moved) != 0 {
@@ -178,10 +180,7 @@ func TestRestoreTargetIntoEmptyLayout(t *testing.T) {
 	if fi, _ := os.Stat(filepath.Join(l.Data, "sites/blog")); fi.Mode().Perm() != 0o750 {
 		t.Errorf("folder mode %v", fi.Mode())
 	}
-	if fi, _ := os.Stat(filepath.Join(l.Mail)); fi.Mode().Perm() != 0o700 {
-		t.Errorf("new mail directory mode %v", fi.Mode())
-	}
-	want := []string{DBFile, SecretKeyFile, SitesDir, MailTLSDir, CaddyDir, MailDir}
+	want := []string{DBFile, SecretKeyFile, SitesDir, CaddyDir}
 	slices.Sort(want)
 	got := slices.Sorted(slices.Values(rep.Parts))
 	if !slices.Equal(got, want) {
@@ -192,18 +191,18 @@ func TestRestoreTargetIntoEmptyLayout(t *testing.T) {
 func TestRestoreTargetRefusesDataInTheWay(t *testing.T) {
 	r, id := backupTo(t, serverParts())
 	l := testLayout(t)
-	os.MkdirAll(l.Mail, 0o700)
-	os.WriteFile(filepath.Join(l.Mail, "mail.db"), []byte("new server"), 0o600)
+	os.MkdirAll(l.CaddyStorage, 0o700)
+	os.WriteFile(filepath.Join(l.CaddyStorage, "certificates"), []byte("new server"), 0o600)
 	_, err := restoreFrom(t, r, id, l, TargetRestoreOptions{})
-	if !errors.Is(err, ErrInTheWay) || !strings.Contains(err.Error(), filepath.Join(l.Mail, "mail.db")) {
+	if !errors.Is(err, ErrInTheWay) || !strings.Contains(err.Error(), filepath.Join(l.CaddyStorage, "certificates")) {
 		t.Fatalf("err = %v", err)
 	}
 	// Nothing was written.
 	if _, err := os.Lstat(l.Data); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("data directory was created: %v", err)
 	}
-	if got := readBody(t, filepath.Join(l.Mail, "mail.db")); got != "new server" {
-		t.Errorf("mail.db = %q", got)
+	if got := readBody(t, filepath.Join(l.CaddyStorage, "certificates")); got != "new server" {
+		t.Errorf("certificates = %q", got)
 	}
 }
 
@@ -214,8 +213,6 @@ func TestRestoreTargetMovesAside(t *testing.T) {
 	os.WriteFile(filepath.Join(l.Data, "ownpanel.db"), []byte("fresh"), 0o600)
 	os.WriteFile(filepath.Join(l.Data, "ownpanel.db-wal"), []byte("fresh wal"), 0o600)
 	os.WriteFile(filepath.Join(l.Data, "setup-code"), []byte("x"), 0o600)
-	os.MkdirAll(l.Mail, 0o700)
-	os.WriteFile(filepath.Join(l.Mail, RestoredMarker), nil, 0o600)
 	now := func() time.Time { return time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC) }
 	rep, err := restoreFrom(t, r, id, l, TargetRestoreOptions{MoveAside: true, Now: now})
 	if err != nil {
@@ -242,7 +239,7 @@ func TestRestoreTargetMovesAside(t *testing.T) {
 	if got := readBody(t, filepath.Join(l.Data, "setup-code")); got != "x" {
 		t.Errorf("setup-code = %q", got)
 	}
-	if len(rep.Moved) != 4 {
+	if len(rep.Moved) != 3 {
 		t.Errorf("moved %v", rep.Moved)
 	}
 }
@@ -261,18 +258,20 @@ func TestRestoreTargetRejectsLinksOutside(t *testing.T) {
 	}
 }
 
-func TestRestoreTargetNoMail(t *testing.T) {
+// ownpaneld restore leaves the mail parts of an old backup out of the
+// streams too, so they are not even read from the target.
+func TestRestoreTargetMailLeftOutOfStreams(t *testing.T) {
 	r, id := backupTo(t, serverParts())
 	l := testLayout(t)
-	rep, err := restoreFrom(t, r, id, l, TargetRestoreOptions{NoMail: true})
+	rep, err := restoreFrom(t, r, id, l, TargetRestoreOptions{}, MailDir, MailTLSDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Lstat(l.Mail); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("mail restored: %v", err)
+	if _, err := os.Lstat(filepath.Join(l.Data, MailTLSDir)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("mail-tls restored: %v", err)
 	}
-	if !slices.Equal(rep.Skipped, []string{MailDir}) {
-		t.Errorf("skipped %v", rep.Skipped)
+	if !slices.Equal(rep.Skipped, []string{MailTLSDir, MailDir}) || rep.Files != 4 {
+		t.Errorf("skipped %v, %+v", rep.Skipped, rep.RestoreSummary)
 	}
 }
 
@@ -517,25 +516,16 @@ func TestRestoreTargetLinksInOpenDestination(t *testing.T) {
 // replace stay; a backup cannot bring journals of its own.
 func TestRestoreTargetKeepsJournalsOfOtherDatabase(t *testing.T) {
 	l := testLayout(t)
-	os.MkdirAll(l.Mail, 0o700)
-	os.WriteFile(filepath.Join(l.Mail, "mail.db"), []byte("live"), 0o600)
-	os.WriteFile(filepath.Join(l.Mail, "mail.db-wal"), []byte("live wal"), 0o600)
-	rep, err := restoreStreams(t, l, []string{MailDir},
-		tfile{name: "mail", dir: true}, tfile{name: "mail/messages", dir: true})
+	os.MkdirAll(l.Data, 0o700)
+	os.WriteFile(filepath.Join(l.Data, DBFile), []byte("live"), 0o600)
+	os.WriteFile(filepath.Join(l.Data, DBFile+"-wal"), []byte("live wal"), 0o600)
+	rep, err := restoreStreams(t, l, []string{SitesDir},
+		tfile{name: "sites", dir: true}, tfile{name: "sites/a", dir: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := readBody(t, filepath.Join(l.Mail, "mail.db-wal")); got != "live wal" || len(rep.Removed) != 0 {
+	if got := readBody(t, filepath.Join(l.Data, DBFile+"-wal")); got != "live wal" || len(rep.Removed) != 0 {
 		t.Errorf("-wal %q, removed %v", got, rep.Removed)
-	}
-	for _, j := range dbJournals {
-		for _, name := range []string{"mail.db" + j, strings.ToUpper("mail.db" + j)} {
-			_, err := restoreStreams(t, testLayout(t), []string{MailDir},
-				tfile{name: "mail", dir: true}, tfile{name: "mail/" + name, body: "x"})
-			if err == nil || !strings.Contains(err.Error(), "journal") {
-				t.Errorf("%s: err = %v", name, err)
-			}
-		}
 	}
 }
 
@@ -543,8 +533,8 @@ func TestRestoreTargetKeepsJournalsOfOtherDatabase(t *testing.T) {
 // same name are refused: the checks above compare names as they are.
 func TestRestoreTargetTopNamesThatMayBeSame(t *testing.T) {
 	for _, pair := range [][2]string{{"Messages", "messages"}, {"e\u0301", "\u00e9"}} {
-		_, err := restoreStreams(t, testLayout(t), []string{MailDir},
-			tfile{name: "mail", dir: true}, tfile{name: "mail/" + pair[0], dir: true}, tfile{name: "mail/" + pair[1], body: "x"})
+		_, err := restoreStreams(t, testLayout(t), []string{CaddyDir},
+			tfile{name: "caddy", dir: true}, tfile{name: "caddy/" + pair[0], dir: true}, tfile{name: "caddy/" + pair[1], body: "x"})
 		if err == nil || !strings.Contains(err.Error(), "same name") {
 			t.Errorf("%q: err = %v", pair, err)
 		}

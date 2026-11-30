@@ -43,7 +43,7 @@ func TestDomains(t *testing.T) {
 			t.Fatalf("unknown: %v", err)
 		}
 		// Deleting a user forgets their domains.
-		if err := s.DeleteUser(ctx, bob.ID); err != nil {
+		if err := s.DeleteUser(ctx, bob.ID, ""); err != nil {
 			t.Fatal(err)
 		}
 		if list, err := s.Domains(ctx, bob.ID); err != nil || len(list) != 0 {

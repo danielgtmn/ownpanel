@@ -65,13 +65,10 @@ type BackupRun struct {
 	Skipped        int64
 	SkippedPaths   []string
 	SkippedReasons []string
-	// MailPending: the admins are still to be told about the run by mail.
-	MailPending bool
-	// Parts are the sizes of the parts backed up; ExcludedSites and
-	// ExcludedMailboxes how many sites and mailboxes were left out.
-	Parts             []BackupRunPart
-	ExcludedSites     int
-	ExcludedMailboxes int
+	// Parts are the sizes of the parts backed up; ExcludedSites how many
+	// sites were left out.
+	Parts         []BackupRunPart
+	ExcludedSites int
 }
 
 // BackupRunPart is the size of one part of a backup run.
@@ -95,11 +92,15 @@ func backupTargetOf(r backupTargetRow, names map[string]string) BackupTarget {
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Parts: derefParts(r.Parts)}
 }
 
+// retiredPartMail is the mail part targets of versions with e-mail may
+// still name (worker.DropRetiredParts); it is dropped when read.
+const retiredPartMail = "mail"
+
 func derefParts(p *[]string) []string {
 	if p == nil {
 		return nil
 	}
-	return slices.Clone(*p)
+	return slices.DeleteFunc(slices.Clone(*p), func(s string) bool { return s == retiredPartMail })
 }
 
 func partsPtr(p []string) *[]string {
@@ -114,8 +115,7 @@ func backupRunOf(r backupRunRow) BackupRun {
 	return BackupRun{ID: r.ID, TargetID: r.TargetID, Trigger: r.Trigger, Status: r.Status, StartedAt: r.StartedAt,
 		FinishedAt: r.FinishedAt, SnapshotID: r.SnapshotID, Files: r.Files, Bytes: r.Bytes, NewBytes: r.NewBytes,
 		Uploaded: r.Uploaded, Pruned: r.Pruned, Error: r.Error, Skipped: r.Skipped, SkippedPaths: r.SkippedPaths,
-		SkippedReasons: r.SkippedReasons, MailPending: r.MailPending, Parts: r.Parts,
-		ExcludedSites: r.ExcludedSites, ExcludedMailboxes: r.ExcludedMailboxes}
+		SkippedReasons: r.SkippedReasons, Parts: r.Parts, ExcludedSites: r.ExcludedSites}
 }
 
 // BackupTargets returns every backup target, sorted by name.
@@ -214,8 +214,8 @@ func (s *Store) AddBackupRun(ctx context.Context, run BackupRun, keep int) (adde
 	row := backupRunRow{ID: run.ID, TargetID: run.TargetID, Trigger: run.Trigger, Status: run.Status,
 		StartedAt: seconds(run.StartedAt), FinishedAt: seconds(run.FinishedAt), SnapshotID: run.SnapshotID,
 		Files: run.Files, Bytes: run.Bytes, NewBytes: run.NewBytes, Uploaded: run.Uploaded, Pruned: run.Pruned, Error: run.Error,
-		Skipped: run.Skipped, SkippedPaths: run.SkippedPaths, SkippedReasons: run.SkippedReasons, MailPending: run.MailPending,
-		Parts: run.Parts, ExcludedSites: run.ExcludedSites, ExcludedMailboxes: run.ExcludedMailboxes}
+		Skipped: run.Skipped, SkippedPaths: run.SkippedPaths, SkippedReasons: run.SkippedReasons,
+		Parts: run.Parts, ExcludedSites: run.ExcludedSites}
 	err = s.tx(ctx, func(r repos) error {
 		if ok, err := r.backupRuns.Exists(ctx, run.ID); err != nil || ok {
 			return err
@@ -257,34 +257,6 @@ func (s *Store) BackupRuns(ctx context.Context, targetID string, limit int) ([]B
 		out = append(out, backupRunOf(r))
 	}
 	return out, nil
-}
-
-// PendingBackupMails returns the runs whose mail to the admins was not
-// sent yet, oldest first.
-func (s *Store) PendingBackupMails(ctx context.Context) ([]BackupRun, error) {
-	rows, err := s.r.backupRuns.Find(ctx, ablage.Query{Where: ablage.Eq("mail_pending", true),
-		OrderBy: []ablage.Order{ablage.Asc("finished_at"), ablage.Asc("id")}})
-	if err != nil {
-		return nil, err
-	}
-	out := make([]BackupRun, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, backupRunOf(r))
-	}
-	return out, nil
-}
-
-// BackupMailDone records that the mail about a run was dealt with. A run
-// that is gone (removed with its target, or by age) is no error.
-func (s *Store) BackupMailDone(ctx context.Context, id string) error {
-	_, err := s.r.backupRuns.Update(ctx, id, func(row *backupRunRow) error {
-		row.MailPending = false
-		return nil
-	})
-	if errors.Is(err, ablage.ErrNotFound) {
-		return nil
-	}
-	return err
 }
 
 // LastBackupRuns returns for each of the targets its newest run and its

@@ -14,10 +14,9 @@ import (
 // The sign-in users of ../store/testdata/sesam_v1.sql, written by sesam
 // v1.0.0 at sesamV1Time.
 const (
-	sesamV1Root         = "v1-signin-root"
-	sesamV1Bob          = "v1-signin-bob"
-	sesamV1RootCookie   = "B7ljy4WKTe3_NpTkn7uvXCP0kYLeRoKptLY2irdt6-k"
-	sesamV1BobResetLink = "0pGy5dJb-B1S1TDJQXUz8QD1NEeBGD49-_fknAJ3LR4"
+	sesamV1Root       = "v1-signin-root"
+	sesamV1Bob        = "v1-signin-bob"
+	sesamV1RootCookie = "B7ljy4WKTe3_NpTkn7uvXCP0kYLeRoKptLY2irdt6-k"
 )
 
 var sesamV1Time = time.Date(2026, 11, 20, 10, 0, 0, 123456000, time.UTC)
@@ -25,7 +24,8 @@ var sesamV1Time = time.Date(2026, 11, 20, 10, 0, 0, 123456000, time.UTC)
 // TestSignInFromSesamV1: the auth_* tables as sesam 1.x (the panel's
 // sign-in before sesam v2) left them keep working as they are: the
 // session stays signed in, passwords sign in, failed attempts keep
-// counting, a reset link works once.
+// counting. (The dump also holds a reset link; the panel no longer
+// resets passwords by e-mail, so it is not used.)
 func TestSignInFromSesamV1(t *testing.T) {
 	ctx := context.Background()
 	svc, _, _ := newEmptyServiceOn(t, func(t *testing.T, dir string) *store.Store {
@@ -74,14 +74,10 @@ func TestSignInFromSesamV1(t *testing.T) {
 	}
 	_, _, err = svc.Login(ctx, Credentials{Name: "bob", Password: "bob-password-1", ClientIP: "198.51.100.1"})
 	wantKind(t, err, Throttled)
-	// The reset link sesam v1 sent works, once, and the new password
-	// signs in once the window is over.
-	if err := svc.ResetPassword(ctx, sesamV1BobResetLink, "bob-password-2"); err != nil {
-		t.Fatal(err)
-	}
-	wantKind(t, svc.ResetPassword(ctx, sesamV1BobResetLink, "bob-password-3"), Invalid)
+	// bob's own password signs in once the window is over, also with
+	// his e-mail address.
 	clk.advance(loginWindow)
-	if _, _, err := svc.Login(ctx, Credentials{Name: "bob@example.org", Password: "bob-password-2"}); err != nil {
+	if _, _, err := svc.Login(ctx, Credentials{Name: "bob@example.org", Password: "bob-password-1"}); err != nil {
 		t.Fatal(err)
 	}
 	// Signing out ends the session from sesam v1.

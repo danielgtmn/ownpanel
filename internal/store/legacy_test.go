@@ -221,74 +221,41 @@ func TestConvertLegacy(t *testing.T) {
 		t.Fatalf("redirects\n got %+v\nwant %+v", reds, wantReds)
 	}
 
-	// Mail.
-	md, _ := s.MailDomains(ctx)
-	wantMD := []MailDomain{
-		{Domain: "bob.example.com", OwnerID: "10", Owner: "bob", Active: true, ActivatedAt: atPtr(1700001210), CheckedAt: atPtr(1700001200),
-			CreatedAt: at(1700001150), Mailboxes: 2, Aliases: 2, OrganisationID: "org-1a2b", OrganisationName: "Bob & Co", OrganisationOwnerID: "10"},
-		{Domain: "example.net", OwnerID: "9", Owner: "root", CheckError: "no MX record", CreatedAt: at(1700001151)},
+	// Mail (left from versions with e-mail): converted and kept as it was,
+	// though nothing reads it any more.
+	md, _ := s.r.mailDomains.Find(ctx, ablage.Query{})
+	if len(md) != 2 || md[0].ID != "bob.example.com" || md[0].OwnerID != "10" || !md[0].Active || !md[0].ActivatedAt.Equal(at(1700001210)) ||
+		md[0].OrganisationID == nil || *md[0].OrganisationID != "org-1a2b" || md[1].ID != "example.net" || md[1].CheckError != "no MX record" {
+		t.Fatalf("mail domains %+v", md)
 	}
-	if !reflect.DeepEqual(md, wantMD) {
-		t.Fatalf("mail domains\n got %+v\nwant %+v", md, wantMD)
-	}
-	keys, _ := s.DKIMKeys(ctx, "bob.example.com")
-	if len(keys) != 2 || keys[0].Selector != "s1" || keys[1].State != DKIMActive || !reflect.DeepEqual(keys[0].PrivateKey, []byte{0, 1, 2, 3, 4}) ||
-		!keys[1].CreatedAt.Equal(at(1700001300)) {
+	keys, _ := s.r.dkimKeys.Find(ctx, ablage.Query{Where: ablage.Eq("domain", "bob.example.com")})
+	if len(keys) != 2 || !reflect.DeepEqual(keys[0].PrivateKey, []byte{0, 1, 2, 3, 4}) {
 		t.Fatalf("keys %+v", keys)
 	}
-	// One active key per domain still holds.
-	if err := s.r.dkimKeys.Create(ctx, &dkimKeyRow{Domain: "bob.example.com", Selector: "s3", State: DKIMActive, ActiveDomain: ptr("bob.example.com")}); !errors.Is(err, ablage.ErrDuplicate) {
-		t.Fatalf("second active key: %v", err)
-	}
-	boxes, _ := s.Mailboxes(ctx, "bob.example.com")
-	wantBoxes := []Mailbox{
-		{ID: "9", StorageID: "storage09", Domain: "bob.example.com", LocalPart: "info", PasswordHash: "$argon2id$box", SendPerHour: 100, SendPerDay: 1000,
-			CreatedAt: at(1700001400), OwnerID: "10", Owner: "bob", DisplayName: "Bob Ünïcode", AppPasswordsOnly: true, Revision: 42,
-			AdminDisplayNameAt: at(1700001500), Kind: "personal"},
-		{ID: "10", StorageID: "storage10", Domain: "bob.example.com", LocalPart: "team", QuotaBytes: 5368709120,
-			CreatedAt: at(1700001400), OwnerID: "10", Owner: "bob", AdminPasswordAt: at(1700001600), AdminAppPasswordsOnlyAt: at(1700001601),
-			Kind: "shared", KeepSentCopy: true, AdminGrantsAt: at(1700001602)},
-	}
-	if len(boxes) != 2 {
+	boxes, _ := s.r.mailboxes.Find(ctx, ablage.Query{Where: ablage.Eq("domain", "bob.example.com"), OrderBy: []ablage.Order{{Field: "local_part"}}})
+	if len(boxes) != 2 || boxes[0].StorageID != "storage09" || boxes[0].PasswordHash != "$argon2id$box" || boxes[0].DisplayName != "Bob Ünïcode" ||
+		!boxes[0].AdminPasswordAt.IsZero() || boxes[1].Kind != "shared" || boxes[1].QuotaBytes != 5368709120 || !boxes[1].AdminGrantsAt.Equal(at(1700001602)) {
 		t.Fatalf("mailboxes %+v", boxes)
 	}
-	for i := range boxes {
-		if !sameMailbox(boxes[i], wantBoxes[i]) {
-			t.Fatalf("mailbox %d\n got %+v\nwant %+v", i, boxes[i], wantBoxes[i])
+	for _, c := range []struct {
+		name string
+		n    func() (int64, error)
+		want int64
+	}{
+		{"aliases", func() (int64, error) { return s.r.aliases.Count(ctx, ablage.All) }, 2},
+		{"pending deletes", func() (int64, error) { return s.r.pending.Count(ctx, ablage.All) }, 1},
+		{"app passwords", func() (int64, error) { return s.r.appPasswords.Count(ctx, ablage.All) }, 2},
+		{"grants", func() (int64, error) { return s.r.grants.Count(ctx, ablage.All) }, 1},
+		{"no forwarding", func() (int64, error) { return s.r.noForwarding.Count(ctx, ablage.All) }, 1},
+		{"organisations", func() (int64, error) { return s.r.orgs.Count(ctx, ablage.All) }, 1},
+	} {
+		if n, err := c.n(); err != nil || n != c.want {
+			t.Fatalf("%s: %d %v, want %d", c.name, n, err, c.want)
 		}
-	}
-	if !boxes[0].AdminPasswordAt.IsZero() || !boxes[0].AdminGrantsAt.IsZero() {
-		t.Fatalf("0 must stay never: %+v", boxes[0])
-	}
-	aliases, _ := s.MailAliases(ctx, "")
-	if len(aliases) != 2 || aliases[0].LocalPart != "*" || !reflect.DeepEqual(aliases[1].Targets, []string{"info@bob.example.com", "extern@example.org"}) ||
-		aliases[1].SenderPolicy != "members" || !aliases[1].HideFromDirectory || aliases[1].ID != "6" || aliases[1].Owner != "bob" {
-		t.Fatalf("aliases %+v", aliases)
-	}
-	if p, _ := s.PendingMailDeletes(ctx); !reflect.DeepEqual(p, []string{"gone01"}) {
-		t.Fatalf("pending %v", p)
-	}
-	aps, _ := s.AppPasswords(ctx, "9")
-	if len(aps) != 2 || aps[0].LastUsedAt != nil || aps[1].Name != "Phone 📱" || !aps[1].LastUsedAt.Equal(at(1700002000)) || aps[1].LastUsedNet != "203.0.113.0/24" {
-		t.Fatalf("app passwords %+v", aps)
-	}
-	grants, _ := s.MailboxGrants(ctx, "10", "")
-	if len(grants) != 1 || grants[0].GranteeID != "9" || !reflect.DeepEqual(grants[0].Rights, []string{"read", "send_as"}) || grants[0].GranteeAddress != "info@bob.example.com" {
-		t.Fatalf("grants %+v", grants)
-	}
-	if existed, err := s.SetMailboxGrant(ctx, "10", "9", []string{"read"}, 0); err != nil || !existed {
-		t.Fatalf("grant must still be known: %v %v", existed, err)
-	}
-	if nf, _ := s.MailboxesNoForwarding(ctx); !reflect.DeepEqual(nf, map[string]bool{"10": true}) {
-		t.Fatalf("no forwarding %v", nf)
-	}
-	orgs, _ := s.Organisations(ctx)
-	if len(orgs) != 1 || orgs[0].Owner != "bob" || !reflect.DeepEqual(orgs[0].Domains, []string{"bob.example.com"}) {
-		t.Fatalf("organisations %+v", orgs)
 	}
 
 	// References still hold: deleting bob is refused while he owns sites.
-	if err := s.DeleteUser(ctx, "10"); !errors.Is(err, ErrConflict) {
+	if err := s.DeleteUser(ctx, "10", "9"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("delete owner: %v", err)
 	}
 	// New rows get ablage ids next to the converted ones.
@@ -309,17 +276,6 @@ func TestConvertLegacy(t *testing.T) {
 	if again, _ := s.Users(ctx); len(again) != 4 {
 		t.Fatalf("users after reopen %+v", again)
 	}
-}
-
-func sameMailbox(a, b Mailbox) bool {
-	for _, p := range [][2]*time.Time{{&a.AdminPasswordAt, &b.AdminPasswordAt}, {&a.AdminDisplayNameAt, &b.AdminDisplayNameAt},
-		{&a.AdminAppPasswordsOnlyAt, &b.AdminAppPasswordsOnlyAt}, {&a.AdminGrantsAt, &b.AdminGrantsAt}, {&a.CreatedAt, &b.CreatedAt}} {
-		if !p[0].Equal(*p[1]) {
-			return false
-		}
-		*p[0], *p[1] = time.Time{}, time.Time{}
-	}
-	return reflect.DeepEqual(a, b)
 }
 
 func contains(list []string, v string) bool {

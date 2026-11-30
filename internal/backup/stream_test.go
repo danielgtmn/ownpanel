@@ -9,14 +9,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/danielgtmn/depot/local"
 	"github.com/danielgtmn/ownpanel/internal/backup/repo"
-	"github.com/danielgtmn/ownpanel/internal/store"
 )
 
 // streamEntry is one header of a stream: its name, what it holds and,
@@ -225,85 +223,4 @@ func cmpTree(a, b string) int {
 		return cmp.Compare(x, y)
 	}
 	return cmp.Compare(len(a), len(b))
-}
-
-// WriteMail writes tree order, the index copy and the marker among the
-// rest, so the backup keeps only one page in memory.
-func TestWriteMailTreeOrder(t *testing.T) {
-	mail := t.TempDir()
-	st, err := store.Open(filepath.Join(mail, mailDB))
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-	for _, p := range []string{"attachments/x", "messages/a/1.eml", "messages/a-b/2.eml", "zzz/f", "mail.dc"} {
-		os.MkdirAll(filepath.Dir(filepath.Join(mail, p)), 0o700)
-		os.WriteFile(filepath.Join(mail, p), []byte(p), 0o600)
-	}
-	os.Symlink("x", filepath.Join(mail, "attachments", "link"))
-	var buf bytes.Buffer
-	if err := WriteMail(&buf, mail); err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	reports := 0
-	for _, e := range readStream(t, buf.Bytes()) {
-		if e.skipped != "" {
-			reports++
-			continue
-		}
-		names = append(names, strings.TrimSuffix(e.name, "/"))
-	}
-	if !slices.IsSortedFunc(names, cmpTree) || !slices.Contains(names, "mail/mail.db") || !slices.Contains(names, "mail/restored") || reports != 1 {
-		t.Fatalf("names %v, %d reports", names, reports)
-	}
-	if sum := backupStream(t, "mail", buf.Bytes()); sum.Skipped != 1 || sum.SkippedFirst[0] != (repo.SkippedEntry{Path: "mail/attachments/link", Reason: skipSpecial}) {
-		t.Fatalf("%+v", sum)
-	}
-}
-
-// The archive of `ownpaneld backup` does not unpack reports as files.
-func TestArchiveDropsReports(t *testing.T) {
-	var tw bytes.Buffer
-	w := tar.NewWriter(&tw)
-	src := func(out io.Writer) error {
-		mw := tar.NewWriter(out)
-		mw.WriteHeader(&tar.Header{Name: "mail/", Typeflag: tar.TypeDir, Mode: 0o700})
-		writeSkipped(mw, "mail/gone.eml", skipVanished)
-		return mw.Close()
-	}
-	if err := embedMail(w, src); err != nil {
-		t.Fatal(err)
-	}
-	w.Close()
-	got := readStream(t, tw.Bytes())
-	if len(got) != 1 || got[0].name != "mail/" {
-		t.Fatalf("%+v", got)
-	}
-}
-
-// The archive is strict: a mail file that could not be read, or one
-// withdrawn after it was copied (padded with zeros), fails it instead of
-// leaving the file out or keeping the padded copy.
-func TestArchiveFailsOnUnreadOrWithdrawnMail(t *testing.T) {
-	for name, write := range map[string]func(mw *tar.Writer){
-		"unread": func(mw *tar.Writer) { writeSkipped(mw, "mail/locked.eml", skipUnread) },
-		"withdrawn": func(mw *tar.Writer) {
-			mw.WriteHeader(&tar.Header{Name: "mail/shrank.eml", Typeflag: tar.TypeReg, Mode: 0o600, Size: 4})
-			mw.Write([]byte("ab\x00\x00"))
-			writeSkipped(mw, "mail/shrank.eml", skipChanged)
-		},
-	} {
-		var out bytes.Buffer
-		w := tar.NewWriter(&out)
-		src := func(o io.Writer) error {
-			mw := tar.NewWriter(o)
-			mw.WriteHeader(&tar.Header{Name: "mail/", Typeflag: tar.TypeDir, Mode: 0o700})
-			write(mw)
-			return mw.Close()
-		}
-		if err := embedMail(w, src); err == nil {
-			t.Errorf("%s: archive accepted it", name)
-		}
-	}
 }

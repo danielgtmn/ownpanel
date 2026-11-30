@@ -48,7 +48,7 @@ func TestCodeFor(t *testing.T) {
 		{fmt.Errorf("open: %w", backuprepo.ErrFormat), CodeDamaged},
 		{fmt.Errorf("restore: %w", backuprepo.ErrNothingSelected), CodeNotFound},
 		{backuprepo.ErrSnapshotNotFound, CodeNotFound},
-		{fmt.Errorf("wrapped: %w", &TargetError{Code: CodeNoMail, Msg: "x"}), CodeNoMail},
+		{fmt.Errorf("wrapped: %w", &TargetError{Code: CodeTooLarge, Msg: "x"}), CodeTooLarge},
 		{errors.New("something else"), ""},
 		{&TargetError{Code: CodeLocked, Msg: "x"}, CodeLocked},
 	} {

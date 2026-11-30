@@ -24,7 +24,7 @@ import (
 )
 
 // services are the units that must not run while a restore writes their data.
-var services = []string{"ownpaneld", "ownpanel-mail", "ownpanel-caddy"}
+var services = []string{"ownpaneld", "ownpanel-caddy"}
 
 const restoreUsage = `usage: ownpaneld restore -list [flags]
        ownpaneld restore -snapshot <id|latest> [flags]
@@ -33,7 +33,11 @@ Restores a whole server from a backup target, described as for
 "ownpaneld backup-target" (-target). Asks for the recovery key (or reads it
 from -recovery-key-file, from ` + recoveryKeyEnv + `, or from standard input
 when that is not a terminal). The services must be stopped:
-  systemctl stop ownpaneld ownpanel-mail ownpanel-caddy
+  systemctl stop ownpaneld ownpanel-caddy
+
+Backups from versions with e-mail also hold the stored mail. E-mail moved
+to OwnMail (https://github.com/danielgtmn/ownmail): a restore leaves it
+out, and the backup keeps it.
 
 As root, downloading and decrypting happen in a process running as the
 user ` + backupUser + `; root only writes what it passes on, below the
@@ -49,11 +53,11 @@ func runRestore(args []string) error {
 	snapshot := fs.String("snapshot", "", "the backup to restore: its id (see -list) or latest")
 	keyFile := fs.String("recovery-key-file", "", "read the recovery key from this file instead of asking for it")
 	dataDir := fs.String("data", "/var/lib/ownpanel", "data directory of the daemon")
-	mailData := fs.String("mail-data", "/var/lib/ownpanel-mail", "data directory of the mail service")
 	caddyStorage := fs.String("caddy-storage", defaultCaddyStorage, "Caddy's certificate storage; if its parent does not exist, caddy in the data directory")
-	noMail := fs.Bool("no-mail", false, "leave the mail data out")
 	moveAside := fs.Bool("move-aside", false, "rename data that is in the way to <name>.before-restore-<UTC time> instead of stopping")
+	retiredMailFlags(fs, []string{"mail-data"}, []string{"no-mail"})
 	fs.Parse(args)
+	warnRetiredFlags(fs)
 	if fs.NArg() > 0 {
 		return fmt.Errorf("restore: unexpected argument %q", fs.Arg(0))
 	}
@@ -95,8 +99,8 @@ func runRestore(args []string) error {
 	}
 
 	layout := backup.Layout{
-		Data: *dataDir, Mail: *mailData, CaddyStorage: *caddyStorage,
-		DataUser: "ownpanel", MailUser: "ownpanel-mail", CaddyUser: "caddy",
+		Data: *dataDir, CaddyStorage: *caddyStorage,
+		DataUser: "ownpanel", CaddyUser: "caddy",
 	}
 	if _, err := os.Stat(filepath.Dir(*caddyStorage)); err != nil {
 		// As in the backup: without Caddy's directory, its storage is in the
@@ -106,16 +110,13 @@ func runRestore(args []string) error {
 	}
 	req.Op, req.Snapshot = "restore", *snapshot
 	// The apps' data goes back app by app once the apps run again (from
-	// the panel, or ownpaneld restore-app-data).
-	req.Exclude = []string{backup.AppDataDir, backup.DatabasesDir}
-	if *noMail {
-		req.Exclude = append(req.Exclude, backup.MailDir)
-	}
+	// the panel, or ownpaneld restore-app-data). The mail of backups from
+	// versions with e-mail is not even read.
+	req.Exclude = []string{backup.AppDataDir, backup.DatabasesDir, backup.MailDir, backup.MailTLSDir}
 	start := time.Now()
 	last := start
 	opts := backup.TargetRestoreOptions{
 		MoveAside: *moveAside,
-		NoMail:    *noMail,
 		Chown:     os.Geteuid() == 0,
 		Progress: func(p backuprepo.RestoreProgress) {
 			if now := time.Now(); now.Sub(last) >= 2*time.Second {
@@ -160,9 +161,15 @@ func runRestore(args []string) error {
 		}
 		return err
 	}
-	if len(rep.Skipped) > 0 {
-		fmt.Fprintf(os.Stderr, "Not restored: %s\n", clean(strings.Join(rep.Skipped, ", ")))
+	// The mail parts are excluded above, so they are not in rep.Skipped;
+	// the snapshot's own list tells whether it had them.
+	skipped := rep.Skipped
+	for _, p := range []string{backup.MailDir, backup.MailTLSDir} {
+		if slices.Contains(parts, p) && !slices.Contains(skipped, p) {
+			skipped = append(skipped, p)
+		}
 	}
+	printSkippedParts(os.Stderr, skipped)
 	if slices.Contains(parts, backup.AppDataDir) {
 		fmt.Fprintln(os.Stderr, "The data of the apps is restored app by app once the apps run again: on each app's page (Stored data → Restore from a backup).")
 	}
@@ -173,6 +180,30 @@ func runRestore(args []string) error {
 		strings.Join(rep.Parts, ", "), rep.Files, rep.Dirs, rep.Links, size(rep.Bytes), time.Since(start).Round(time.Second))
 	fmt.Fprintf(os.Stderr, "Start the services: systemctl start %s\n", strings.Join(reversed(services), " "))
 	return nil
+}
+
+// mailLeftOut says why the mail parts of a backup from a version with
+// e-mail are not restored.
+const mailLeftOut = "E-mail moved to OwnMail; the stored mail in this backup is left out (the backup keeps it)."
+
+// printSkippedParts prints the parts of the backup that were not restored. The
+// names come from the backup.
+func printSkippedParts(w io.Writer, skipped []string) {
+	var other []string
+	mail := false
+	for _, p := range skipped {
+		if p == backup.MailDir || p == backup.MailTLSDir {
+			mail = true
+			continue
+		}
+		other = append(other, p)
+	}
+	if len(other) > 0 {
+		fmt.Fprintf(w, "Not restored: %s\n", clean(strings.Join(other, ", ")))
+	}
+	if mail {
+		fmt.Fprintln(w, mailLeftOut)
+	}
 }
 
 // printChanged prints what the restore moved aside or removed. The names

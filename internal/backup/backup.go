@@ -26,24 +26,23 @@ import (
 // DBFile is the database's name inside the data directory.
 const DBFile = "ownpanel.db"
 
-// dirs are copied as they are (site releases, Caddy's certificates, the
-// mail host's certificate and ACME account). CaddyDir may come from
-// elsewhere (Sources.CaddyStorage); it is stored under this name.
-var dirs = []string{"sites", CaddyDir, "mail-tls"}
+// dirs are copied as they are (site releases, Caddy's certificates).
+// CaddyDir may come from elsewhere (Sources.CaddyStorage); it is stored
+// under this name.
+var dirs = []string{"sites", CaddyDir}
 
 // CaddyDir is the folder of the archive that holds Caddy's certificate
 // storage.
 const CaddyDir = "caddy"
 
-// MailDir is the folder of the archive that holds the mail service's data.
-const MailDir = "mail"
-
-// mailDB is the mail service's index inside its data directory.
-const mailDB = "mail.db"
-
-// RestoredMarker is the file the mail service looks for at start to learn
-// that its data was restored (see internal/mail/storage).
-const RestoredMarker = "restored"
+// MailDir and MailTLSDir are parts that backups from versions with e-mail
+// hold (the mail service's data, the mail host's certificates). E-mail
+// moved to OwnMail: new backups do not have them, and a restore leaves
+// them out.
+const (
+	MailDir    = "mail"
+	MailTLSDir = "mail-tls"
+)
 
 // files are copied as they are if they exist: the key for the secrets in
 // the database (without it, DNS connections cannot be used after a restore).
@@ -57,14 +56,7 @@ const sqliteHeader = "SQLite format 3\x00"
 
 // Create writes a tar.gz of dataDir to out (mode 0600, must not exist). It
 // is safe while the daemon runs: the database is copied with VACUUM INTO.
-func Create(dataDir, out string) error { return CreateWithMail(dataDir, out, nil) }
-
-// CreateWithMail is Create plus the mail service's data: mail writes it as
-// a tar stream (WriteMail), which is checked and stored under MailDir. nil
-// means no mail.
-func CreateWithMail(dataDir, out string, mail MailSource) error {
-	return CreateFrom(dataDir, out, Sources{Mail: mail})
-}
+func Create(dataDir, out string) error { return CreateFrom(dataDir, out, Sources{}) }
 
 // Sources says where the parts of a backup come from that are not simply
 // read from the data directory.
@@ -74,8 +66,6 @@ type Sources struct {
 	// child running as that user copy the database, so root never opens it
 	// and never leaves files of its own there.
 	DB DBSource
-	// Mail writes the mail service's data (see WriteMail); nil means none.
-	Mail MailSource
 	// CaddyStorage is Caddy's certificate storage; "" means CaddyDir in the
 	// data directory.
 	CaddyStorage string
@@ -136,11 +126,6 @@ func CreateFrom(dataDir, out string, src Sources) (err error) {
 		}
 		if err := addTree(tw, root, dir, false); err != nil {
 			return err
-		}
-	}
-	if src.Mail != nil {
-		if err := embedMail(tw, src.Mail); err != nil {
-			return fmt.Errorf("mail: %w", err)
 		}
 	}
 	if src.AppData != nil {
@@ -219,8 +204,8 @@ func addFile(tw *tar.Writer, path, name string) error {
 }
 
 // WriteTree writes the directory root to w as an uncompressed tar stream
-// with every entry under the name dir (the sites, Caddy's storage, the mail
-// server's certificates), as the archive holds it, in tree order. Every
+// with every entry under the name dir (the sites, Caddy's storage), as the
+// archive holds it, in tree order. Every
 // file carries its change time and inode (repo.IdentityRecords) for the
 // backup cache. Files are opened without following links and copied up to
 // the size they had when opened. A file that cannot be read, disappears,

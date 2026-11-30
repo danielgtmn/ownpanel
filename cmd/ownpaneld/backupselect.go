@@ -9,30 +9,22 @@ import (
 )
 
 // partSelection is what a backup to a target holds (#179): the parts
-// (worker.Part*, nil: every part) and the sites and mailboxes left out.
+// (worker.Part*, nil: every part) and the sites left out.
 type partSelection struct {
-	parts            []string
-	excludeSites     []string
-	excludeMailboxes []string
+	parts        []string
+	excludeSites []string
 }
 
 // has tells whether the selection holds the part.
 func (s partSelection) has(part string) bool { return worker.HasPart(s.parts, part) }
 
-// excludedSites and excludedMailboxes are how many sites and mailboxes the
-// backup leaves out: none when it holds no sites or mail at all.
+// excludedSites is how many sites the backup leaves out: none when it holds
+// no sites at all.
 func (s partSelection) excludedSites() int {
 	if !s.has(worker.PartSites) {
 		return 0
 	}
 	return len(s.excludeSites)
-}
-
-func (s partSelection) excludedMailboxes() int {
-	if !s.has(worker.PartMail) {
-		return 0
-	}
-	return len(s.excludeMailboxes)
 }
 
 // checkedList collects the values of a flag given several times or with
@@ -67,15 +59,12 @@ func (l *checkedList) Set(v string) error {
 }
 
 // selectionOf makes the selection of the flags of "backup-target run".
-func selectionOf(parts []string, noMail bool, sites, mailboxes []string) (partSelection, error) {
+func selectionOf(parts, sites []string) (partSelection, error) {
 	p, err := worker.NormalizeParts(parts)
 	if err != nil {
 		return partSelection{}, err
 	}
-	if noMail {
-		p = slices.DeleteFunc(p, func(s string) bool { return s == worker.PartMail })
-	}
-	return partSelection{parts: p, excludeSites: sites, excludeMailboxes: mailboxes}, nil
+	return partSelection{parts: p, excludeSites: sites}, nil
 }
 
 // checkExcept checks the names a reading child is told to leave out.

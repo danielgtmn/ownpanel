@@ -402,7 +402,7 @@ func TestDNSTemplateRoutes(t *testing.T) {
 	if len(list) < 2 {
 		t.Fatalf("%s", rec.Body)
 	}
-	wantKeys(t, list[0], "id", "title", "description", "params", "own_mail")
+	wantKeys(t, list[0], "id", "title", "description", "params")
 
 	path := fmt.Sprintf("/api/dns/connections/%s/zones/example.com/templates/", id)
 	rec = d.root("POST", path+"domain-verification", `{"params":{"value":"verify=1"}}`)

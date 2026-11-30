@@ -83,11 +83,8 @@ type Error struct {
 
 // Error codes (Error.Code).
 const (
-	// CodeHandWrittenFilters: the mailbox's filters were written in a mail
-	// program; the change replaces them only with "replace".
-	CodeHandWrittenFilters = "hand_written_filters"
 	// CodeNotApplied: answered with every NotSynced error, so programs can
-	// tell "saved, the web or mail server catches up" from an outside service
+	// tell "saved, the web server catches up" from an outside service
 	// that failed (Unavailable), which shares the HTTP status 502.
 	CodeNotApplied = "not_applied"
 	// CodeInUse: a domain can't be deleted or taken out of the panel while
@@ -160,9 +157,8 @@ var targetProblems = map[string]struct {
 	"locked":          {Conflict, "a backup or clean-up is using the target right now; try again later"},
 	"damaged":         {Unavailable, "data on the target is damaged or was not written by ownpanel"},
 	"not_found":       {NotFound, "that backup or version is no longer on the target"},
-	"no_mail":         {NotFound, "this backup holds no mail of this mailbox"},
 	"server_full":     {NoSpace, "there is not enough free space on this server's disk for the restore"},
-	"too_large":       {TooLarge, "the mail of this mailbox is larger than one restore can take"},
+	"too_large":       {TooLarge, "what is to be restored is larger than one restore can take"},
 	"objects_removed": {Conflict, "a clean-up removed data while the backup ran; nothing was saved, the next backup tries again"},
 	"unreachable":     {Unavailable, "the address of the target cannot be reached; check the host name or address and the port"},
 	"timeout":         {Unavailable, "the target did not answer in time"},

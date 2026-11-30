@@ -12,7 +12,6 @@
 # Groups:
 #   panel-1 … panel-N  internal/panel, its top-level tests split into N
 #                      shards (it is by far the slowest package)
-#   mail               internal/mail/...
 #   rest               every other package of `go list ./...`, so a new
 #                      package is never left out
 #
@@ -34,14 +33,11 @@ panel_shards=5
 # room for compiling.
 test_timeout=10m
 # The slowest tests of internal/panel, slowest first, as measured on the
-# GitHub runners (race detector): about 55, 55, 45, 43, 30, 14 and 10 s.
+# GitHub runners (race detector): about 45, 43, 30 and 10 s.
 panel_slow=(
-	TestMailPermissionMatrix
-	TestMailTransferPermissions
 	TestRedirectPermissionMatrix
 	TestDNSPermissionMatrix
 	TestPermissionMatrix
-	TestMailRulesPermissions
 	TestPreviewPermissions
 )
 module="$(go list -m)"
@@ -50,12 +46,10 @@ panel="$module/internal/panel"
 groups() {
 	local i
 	for ((i = 1; i <= panel_shards; i++)); do echo "panel-$i"; done
-	echo mail
 	echo rest
 }
 
 all_packages() { go list ./...; }
-mail_packages() { go list ./internal/mail/...; }
 
 # The top-level tests, examples and fuzz targets of internal/panel, sorted.
 panel_tests() {
@@ -80,7 +74,7 @@ panel_shard() {
 }
 
 rest_packages() {
-	all_packages | grep -vxF -e "$panel" -f <(mail_packages)
+	all_packages | grep -vxF -e "$panel"
 }
 
 # list <group>: one line per package, and for panel shards one line
@@ -95,7 +89,6 @@ list() {
 		fi
 		panel_shard "$n" | sed "s|^|$panel |"
 		;;
-	mail) mail_packages ;;
 	rest) rest_packages ;;
 	*)
 		echo "unknown group: $1" >&2

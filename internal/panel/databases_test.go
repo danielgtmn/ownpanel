@@ -456,7 +456,7 @@ func TestDatabasePermissions(t *testing.T) {
 	users, _ := svc.store.Users(ctx)
 	for _, u := range users {
 		if u.Name == "bob" {
-			if err := svc.store.DeleteUser(ctx, u.ID); err == nil {
+			if err := svc.store.DeleteUser(ctx, u.ID, ""); err == nil {
 				t.Error("deleted a user who owns a database")
 			}
 		}

@@ -62,7 +62,7 @@ func TestTemplateInstalls(t *testing.T) {
 	if _, err := s.StartTemplateInstall(ctx, in); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeleteUser(ctx, u.ID); err != nil {
+	if err := s.DeleteUser(ctx, u.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.TemplateInstall(ctx, "notes"); !errors.Is(err, ErrNotFound) {

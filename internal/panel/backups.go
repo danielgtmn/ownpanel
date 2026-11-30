@@ -20,7 +20,6 @@ import (
 	backuprepo "github.com/danielgtmn/ownpanel/internal/backup/repo"
 	"github.com/danielgtmn/ownpanel/internal/backup/target"
 	"github.com/danielgtmn/ownpanel/internal/backup/worker"
-	"github.com/danielgtmn/ownpanel/internal/mail/config"
 	"github.com/danielgtmn/ownpanel/internal/store"
 )
 
@@ -34,7 +33,7 @@ import (
 //     key, sealed with secret.key; rewritten on every change;
 //   - request.json for "back up now";
 //   - status.json comes back with the run under way and the results, which
-//     the panel records (runs, activity log) and mails admins about.
+//     the panel records (runs, activity log).
 //
 // Setting a target up, testing it and listing its backups need a
 // connection to the target; the panel does that through the same process
@@ -57,8 +56,8 @@ const (
 	backupKeepRuns = 100
 	// backupDefaultTime is when new targets are backed up.
 	backupDefaultTime = "03:00"
-	// backupDefaultAlertDays: mail the admins after this many days without
-	// a backup that worked.
+	// backupDefaultAlertDays: a target counts as overdue after this many
+	// days without a backup that worked.
 	backupDefaultAlertDays = 3
 	backupMaxAlertDays     = 365
 	// backupRunningStale: a run reported as under way for longer than this
@@ -67,8 +66,6 @@ const (
 	// backupRequestStale: a "back up now" not taken up for this long,
 	// while no backup runs, is replaced by a new one.
 	backupRequestStale = 15 * time.Minute
-	// backupFailMailGap: at most one failure mail per target this often.
-	backupFailMailGap = 12 * time.Hour
 	// backupTimeout bounds what the panel does on a target itself.
 	backupTimeout     = 2 * time.Minute
 	backupListTimeout = 5 * time.Minute
@@ -123,17 +120,12 @@ type backups struct {
 	cfg BackupConfig
 	// mu serializes changes to targets, the recovery key and the job.
 	mu sync.Mutex
-	// recordMu serializes taking in results and the overdue check; no
-	// mail is sent while it is held.
+	// recordMu serializes taking in results and the overdue check.
 	recordMu sync.Mutex
-	// failMu guards failMailed, when the last failure mail per target
-	// went out.
-	failMu     sync.Mutex
-	failMailed map[string]time.Time
 }
 
 func newBackups(cfg BackupConfig) *backups {
-	return &backups{cfg: cfg, failMailed: map[string]time.Time{}}
+	return &backups{cfg: cfg}
 }
 
 // supported: the worker's directory exists (install.sh made it).
@@ -173,7 +165,8 @@ type BackupTargetSettings struct {
 
 // BackupSchedule is when a target is backed up: daily at Times (server
 // time, "03:00"; none: only when asked), and after how many days without a
-// backup that worked the admins get a mail (0: never).
+// backup that worked the target counts as overdue (0: never): shown on the
+// backup page and noted in the activity log.
 type BackupSchedule struct {
 	Times          []string `json:"times"`
 	AlertAfterDays int      `json:"alert_after_days"`
@@ -185,7 +178,7 @@ type BackupSchedule struct {
 type BackupRetention = worker.Retention
 
 // BackupTargetInput adds a target. Schedule, Retention and Parts are
-// optional (daily at 03:00, mail after 3 days; 7 daily, 4 weekly, 6
+// optional (daily at 03:00, overdue after 3 days; 7 daily, 4 weekly, 6
 // monthly; every part).
 type BackupTargetInput struct {
 	Name      string
@@ -232,11 +225,10 @@ type BackupRun struct {
 	Skipped      int64           `json:"skipped"`
 	SkippedFirst []BackupSkipped `json:"skipped_first"`
 	// Parts are the sizes of the parts it backed up (empty for a run that
-	// failed or is older than this record); ExcludedSites and
-	// ExcludedMailboxes how many sites and mailboxes were left out.
-	Parts             []BackupRunPart `json:"parts"`
-	ExcludedSites     int             `json:"excluded_sites"`
-	ExcludedMailboxes int             `json:"excluded_mailboxes"`
+	// failed or is older than this record); ExcludedSites how many sites
+	// were left out.
+	Parts         []BackupRunPart `json:"parts"`
+	ExcludedSites int             `json:"excluded_sites"`
 }
 
 // BackupSkipped is a file a backup left out, and why.
@@ -547,7 +539,7 @@ func backupSchedule(in BackupSchedule) (BackupSchedule, error) {
 		return BackupSchedule{}, errorf(Invalid, "%s", err)
 	}
 	if in.AlertAfterDays < 0 || in.AlertAfterDays > backupMaxAlertDays {
-		return BackupSchedule{}, errorf(Invalid, "the days without a backup before the admins are told must be between 0 (never) and %d", backupMaxAlertDays)
+		return BackupSchedule{}, errorf(Invalid, "the days without a backup before it counts as overdue must be between 0 (never) and %d", backupMaxAlertDays)
 	}
 	return BackupSchedule{Times: times, AlertAfterDays: in.AlertAfterDays}, nil
 }
@@ -614,7 +606,7 @@ func backupRunView(r *store.BackupRun) *BackupRun {
 	return &BackupRun{ID: r.ID, Trigger: r.Trigger, Status: r.Status, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
 		SnapshotID: r.SnapshotID, Files: r.Files, Bytes: r.Bytes, NewBytes: r.NewBytes, Uploaded: r.Uploaded,
 		Pruned: r.Pruned, Error: r.Error, Skipped: r.Skipped, SkippedFirst: skippedView(r),
-		Parts: parts, ExcludedSites: r.ExcludedSites, ExcludedMailboxes: r.ExcludedMailboxes}
+		Parts: parts, ExcludedSites: r.ExcludedSites}
 }
 
 // targetParts are the parts of a stored target: every part for one from
@@ -1223,7 +1215,7 @@ func (s *Service) SetBackupSchedule(ctx context.Context, a Actor, id string, in 
 		detail = "daily at " + strings.Join(sched.Times, ", ")
 	}
 	if sched.AlertAfterDays > 0 {
-		detail += fmt.Sprintf("; mail after %d days without a backup", sched.AlertAfterDays)
+		detail += fmt.Sprintf("; overdue after %d days without a backup", sched.AlertAfterDays)
 	}
 	s.record(ctx, a, "backup.schedule", t.Name, detail)
 	s.writeBackupJobLocked(ctx)
@@ -1458,7 +1450,7 @@ func (s *Service) backupJob(ctx context.Context) (worker.Job, error) {
 		return worker.Job{}, err
 	}
 	job := worker.Job{Version: worker.JobVersion, Targets: []worker.JobTarget{}}
-	if job.ExcludeSites, job.ExcludeMailboxes, err = s.store.BackupExclusions(ctx); err != nil {
+	if job.ExcludeSites, err = s.store.BackupExclusions(ctx); err != nil {
 		return worker.Job{}, err
 	}
 	if len(list) > 0 {
@@ -1518,7 +1510,7 @@ func (s *Service) backupJobFits(ctx context.Context, change func(*worker.Job)) e
 	// still be made smaller, so only a change that makes it larger is
 	// refused.
 	if len(sealed) > maxJobSize && len(sealed) > len(now) {
-		return errorf(Conflict, "the backup settings would grow too large for the backup service; leave fewer sites or mailboxes out of backups, or remove a backup target, first")
+		return errorf(Conflict, "the backup settings would grow too large for the backup service; leave fewer sites out of backups, or remove a backup target, first")
 	}
 	return nil
 }
@@ -1553,9 +1545,8 @@ func (s *Service) WatchBackups(ctx context.Context, every time.Duration) {
 }
 
 // RecordBackupResults takes the results the worker reported into the
-// database, once each: a run, an activity entry, and for a failure a mail
-// to the admins. Only WatchBackups calls it: the pages that show backups
-// take results in with takeBackupResults, which leaves the mails to it.
+// database, once each: a run and an activity entry. WatchBackups calls it;
+// the pages that show backups take results in with takeBackupResults.
 func (s *Service) RecordBackupResults(ctx context.Context) {
 	b := s.backups
 	if b.cfg.Dir == "" || s.store == nil || s.secrets == nil {
@@ -1564,14 +1555,12 @@ func (s *Service) RecordBackupResults(ctx context.Context) {
 	b.recordMu.Lock()
 	s.takeBackupResultsLocked(ctx)
 	b.recordMu.Unlock()
-	s.sendBackupFailureMails(ctx)
 }
 
-// takeBackupResults takes the worker's results into the database without
-// sending mails: a failed run is stored with MailPending, and
-// RecordBackupResults sends its mail. Reading the backup pages so never
-// sends mail. It goes on when the request that asked ends: the results
-// are taken off the worker's file only once.
+// takeBackupResults takes the worker's results into the database like
+// RecordBackupResults, for the pages that show backups. It goes on when
+// the request that asked ends: the results are taken off the worker's file
+// only once.
 func (s *Service) takeBackupResults(ctx context.Context) {
 	b := s.backups
 	if b.cfg.Dir == "" || s.store == nil || s.secrets == nil {
@@ -1615,8 +1604,7 @@ func (s *Service) takeBackupResultsLocked(ctx context.Context) {
 		run := store.BackupRun{ID: r.ID, TargetID: r.Target, Trigger: r.Trigger, Status: r.Status, StartedAt: r.StartedAt,
 			FinishedAt: r.FinishedAt, SnapshotID: scrubBackupError(r.SnapshotID, c, key), Files: r.Files, Bytes: r.Bytes,
 			NewBytes: r.NewBytes, Uploaded: r.Uploaded, Pruned: r.Pruned, Error: backupRunMessage(code, r.Cause),
-			Skipped: max(r.Skipped, 0), MailPending: r.Status == worker.Failed,
-			ExcludedSites: r.ExcludedSites, ExcludedMailboxes: r.ExcludedMailboxes}
+			Skipped: max(r.Skipped, 0), ExcludedSites: r.ExcludedSites}
 		for _, p := range r.Parts {
 			run.Parts = append(run.Parts, BackupRunPart{Name: p.Name, Files: p.Files, Bytes: p.Bytes, NewBytes: p.NewBytes})
 		}
@@ -1668,9 +1656,6 @@ func backupRunDetail(r store.BackupRun) string {
 	if r.ExcludedSites > 0 {
 		d += fmt.Sprintf("; %d sites left out by choice", r.ExcludedSites)
 	}
-	if r.ExcludedMailboxes > 0 {
-		d += fmt.Sprintf("; %d mailboxes left out by choice", r.ExcludedMailboxes)
-	}
 	if r.Error != "" {
 		d += "; " + r.Error
 	}
@@ -1690,15 +1675,15 @@ func byteSize(n int64) string {
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }
 
-// CheckBackupsOverdue mails the admins about targets without a backup
-// that worked for longer than their alert days: once, and again after as
-// many days if it stays so.
+// CheckBackupsOverdue notes targets without a backup that worked for
+// longer than their alert days in the activity log: once, and again after
+// as many days if it stays so. The backup page shows them as overdue.
 func (s *Service) CheckBackupsOverdue(ctx context.Context) {
 	if s.store == nil {
 		return
 	}
 	// Which targets are overdue is decided (and AlertedAt set) under
-	// recordMu; the mails go out after it is released.
+	// recordMu; the entries are written after it is released.
 	type alert struct {
 		name, what string
 		days       int
@@ -1749,149 +1734,6 @@ func (s *Service) CheckBackupsOverdue(ctx context.Context) {
 		}
 	}()
 	for _, a := range alerts {
-		detail := fmt.Sprintf("no backup worked for more than %d days (%s)", a.days, a.what)
-		text := fmt.Sprintf("No backup of %s to %q worked for more than %d days: %s.\n\n"+
-			"Check the target on the panel's backup page and the activity log.\n", s.backupServerName(), a.name, a.days, a.what)
-		if err := s.mailAdmins(ctx, "No recent backup of "+s.backupServerName(), text); err != nil {
-			detail += "; the admins could not be told by mail: " + err.Error()
-		} else {
-			detail += "; the admins were told by mail"
-		}
-		s.record(ctx, System, "backup.overdue", a.name, detail)
+		s.record(ctx, System, "backup.overdue", a.name, fmt.Sprintf("no backup worked for more than %d days (%s)", a.days, a.what))
 	}
 }
-
-// sendBackupFailureMails tells the admins about the failed runs whose mail
-// is pending in the database (so a restart of the panel loses none), at
-// most one mail per target every backupFailMailGap. No lock is held while
-// a mail goes out. A run's mail stays pending when the panel stops before
-// it went out.
-func (s *Service) sendBackupFailureMails(ctx context.Context) {
-	runs, err := s.store.PendingBackupMails(ctx)
-	if err != nil || len(runs) == 0 {
-		if err != nil {
-			slog.Warn("could not read the backup runs", "err", err)
-		}
-		return
-	}
-	list, err := s.store.BackupTargets(ctx)
-	if err != nil {
-		slog.Warn("could not read the backup targets", "err", err)
-		return
-	}
-	byID := map[string]store.BackupTarget{}
-	for _, t := range list {
-		byID[t.ID] = t
-	}
-	for _, r := range runs {
-		if ctx.Err() != nil {
-			return
-		}
-		if t, ok := byID[r.TargetID]; ok && s.claimFailMail(t.ID) {
-			if !s.mailBackupFailure(ctx, t, r) {
-				return
-			}
-		}
-		if err := s.store.BackupMailDone(ctx, r.ID); err != nil {
-			slog.Warn("could not record a backup mail", "err", err)
-		}
-	}
-}
-
-// claimFailMail: a failure mail for the target may go out now; it then
-// counts as sent.
-func (s *Service) claimFailMail(targetID string) bool {
-	b := s.backups
-	b.failMu.Lock()
-	defer b.failMu.Unlock()
-	now := s.now()
-	if last, ok := b.failMailed[targetID]; ok && now.Sub(last) < backupFailMailGap {
-		return false
-	}
-	b.failMailed[targetID] = now
-	return true
-}
-
-// mailBackupFailure tells the admins about a failed run. It returns false
-// only when the panel stops meanwhile: the mail then stays pending.
-func (s *Service) mailBackupFailure(ctx context.Context, t store.BackupTarget, r store.BackupRun) bool {
-	text := fmt.Sprintf("The backup of %s to %q that started at %s failed:\n\n    %s\n\n"+
-		"The next scheduled backup tries again. The panel's backup page and activity log tell more.\n",
-		s.backupServerName(), t.Name, r.StartedAt.UTC().Format("2006-01-02 15:04 UTC"), r.Error)
-	if err := s.mailAdmins(ctx, "Backup of "+s.backupServerName()+" failed", text); err != nil {
-		if ctx.Err() != nil {
-			b := s.backups
-			b.failMu.Lock()
-			delete(b.failMailed, t.ID)
-			b.failMu.Unlock()
-			return false
-		}
-		s.record(ctx, System, "backup.alert_failed", t.Name, "the admins could not be told about the failed backup by mail: "+err.Error())
-		return true
-	}
-	s.record(ctx, System, "backup.alert", t.Name, "the admins were told about the failed backup by mail")
-	return true
-}
-
-func (s *Service) backupServerName() string {
-	if d := s.PanelDomain(); d != "" {
-		return d
-	}
-	return "this server"
-}
-
-// mailAdmins sends a mail to every admin with an e-mail address, from the
-// address password reset mails come from (see resetSender). Its error is a
-// fixed plain reason, fit for the activity log; what went wrong in detail
-// (addresses, mail server answers) only goes to the server log.
-func (s *Service) mailAdmins(ctx context.Context, subject, text string) error {
-	from, ok := s.resetSender(ctx)
-	if !ok {
-		return errNoMailDomain
-	}
-	users, err := s.store.Users(ctx)
-	if err != nil {
-		slog.Warn("could not mail the admins", "subject", subject, "err", err)
-		return errMailNotSent
-	}
-	auth, err := s.authUsers(ctx)
-	if err != nil {
-		slog.Warn("could not mail the admins", "subject", subject, "err", err)
-		return errMailNotSent
-	}
-	var to []string
-	for _, u := range users {
-		if u.Role != store.RoleAdmin {
-			continue
-		}
-		if e := auth[u.AuthUserID].Email; e != "" && !slices.Contains(to, e) {
-			to = append(to, e)
-		}
-	}
-	if len(to) == 0 {
-		return errNoAdminMail
-	}
-	var errs []error
-	for _, addr := range to {
-		mctx, cancel := context.WithTimeout(ctx, mailTimeout)
-		err := s.mail.Send(mctx, config.OutgoingMail{From: from, FromName: "ownpanel", To: addr, Subject: subject, Text: text})
-		cancel()
-		if err != nil {
-			errs = append(errs, err)
-		}
-	}
-	if len(errs) > 0 {
-		slog.Warn("could not mail the admins", "subject", subject, "failed", len(errs), "of", len(to), "err", errors.Join(errs...))
-	}
-	if len(errs) == len(to) {
-		return errMailNotSent
-	}
-	return nil
-}
-
-// The reasons mailAdmins gives.
-var (
-	errNoMailDomain = errors.New("no mail domain to send from")
-	errNoAdminMail  = errors.New("no admin has an e-mail address")
-	errMailNotSent  = errors.New("the mail could not be sent")
-)

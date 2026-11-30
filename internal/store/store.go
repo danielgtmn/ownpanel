@@ -1,6 +1,7 @@
 // Package store keeps the panel's data: users, access tokens, sites with
-// their domains, redirects, DNS connections, mail domains with mailboxes and
-// aliases, GitHub connections, settings and the activity log. It knows
+// their domains, redirects, DNS connections, GitHub connections, apps,
+// databases, backups, settings and the activity log (and, untouched, the
+// mail data of versions with e-mail, see repos.go). It knows
 // nothing about permissions; internal/panel decides who may do what.
 //
 // The data lives in typed ablage repositories (github.com/danielgtmn/ablage):

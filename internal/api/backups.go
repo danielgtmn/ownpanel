@@ -108,7 +108,7 @@ func (s *Server) updateBackupTarget(w http.ResponseWriter, r *http.Request) {
 		Settings *panel.BackupTargetSettings `json:"settings"`
 		Parts    *[]string                   `json:"parts"`
 	}
-	if !decodeJSON(w, r, &body, `{"name": "Storage Box"} or {"settings": {"type": "sftp", "password": "…"}} or {"parts": ["panel", "mail"]}`) {
+	if !decodeJSON(w, r, &body, `{"name": "Storage Box"} or {"settings": {"type": "sftp", "password": "…"}} or {"parts": ["panel", "sites"]}`) {
 		return
 	}
 	v, err := s.Panel.UpdateBackupTarget(r.Context(), actorOf(r), r.PathValue("id"), panel.BackupTargetChange{

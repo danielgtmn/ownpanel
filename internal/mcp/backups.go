@@ -33,20 +33,19 @@ type backupRunInfo struct {
 	// SkippedFirst names the first few left-out files, with the reason.
 	SkippedFirst []string         `json:"skipped_first,omitempty" jsonschema:"the first few left-out files: path (reason)"`
 	Parts        []backupPartInfo `json:"parts" jsonschema:"size of each part it backed up (empty for a failed run)"`
-	// ExcludedSites and ExcludedMailboxes were left out by choice.
-	ExcludedSites     int `json:"excluded_sites" jsonschema:"sites left out of this backup because they are set to be left out of backups"`
-	ExcludedMailboxes int `json:"excluded_mailboxes" jsonschema:"mailboxes left out of this backup because they are set to be left out of backups"`
+	// ExcludedSites were left out by choice.
+	ExcludedSites int `json:"excluded_sites" jsonschema:"sites left out of this backup because they are set to be left out of backups"`
 }
 
 type backupPartInfo struct {
-	Name     string `json:"name" jsonschema:"panel (database and key), sites, mail or certificates"`
+	Name     string `json:"name" jsonschema:"panel (database and key), sites, app-data, databases or certificates"`
 	Files    int64  `json:"files"`
 	Bytes    int64  `json:"bytes" jsonschema:"size of its files"`
 	NewBytes int64  `json:"new_bytes" jsonschema:"bytes of it that were not on the target yet"`
 }
 
 type backupProgressInfo struct {
-	Part      string   `json:"part" jsonschema:"the part being backed up: panel, sites, mail or certificates"`
+	Part      string   `json:"part" jsonschema:"the part being backed up: panel, sites or certificates"`
 	Done      []string `json:"done" jsonschema:"the parts backed up already"`
 	Files     int64    `json:"files" jsonschema:"files read so far"`
 	Bytes     int64    `json:"bytes" jsonschema:"size of the files read so far"`
@@ -63,7 +62,7 @@ func backupRunInfoOf(r *panel.BackupRun) *backupRunInfo {
 		FinishedAt: backupTime(r.FinishedAt), SnapshotID: r.SnapshotID, Files: r.Files, Bytes: r.Bytes,
 		NewBytes: r.NewBytes, Uploaded: r.Uploaded, Pruned: r.Pruned, Error: r.Error, Skipped: r.Skipped,
 		SkippedFirst: skippedInfo(r.SkippedFirst), Parts: partsInfo(r.Parts),
-		ExcludedSites: r.ExcludedSites, ExcludedMailboxes: r.ExcludedMailboxes}
+		ExcludedSites: r.ExcludedSites}
 }
 
 func partsInfo(list []panel.BackupRunPart) []backupPartInfo {
@@ -96,7 +95,7 @@ type backupTargetInfo struct {
 	Description  string              `json:"description" jsonschema:"where the backups go, without credentials"`
 	Times        []string            `json:"times" jsonschema:"daily times of scheduled backups (server time); empty: only when asked"`
 	Retention    string              `json:"retention" jsonschema:"which backups are kept"`
-	Parts        []string            `json:"parts" jsonschema:"what is backed up: panel (database and key, always), sites, mail, certificates"`
+	Parts        []string            `json:"parts" jsonschema:"what is backed up: panel (database and key, always), sites (with the apps' data and the databases), certificates"`
 	NextRun      string              `json:"next_run,omitempty" jsonschema:"next scheduled backup, RFC 3339 (UTC)"`
 	LastRun      *backupRunInfo      `json:"last_run,omitempty" jsonschema:"the newest run"`
 	LastSuccess  *backupRunInfo      `json:"last_success,omitempty" jsonschema:"the newest run that worked"`
@@ -146,7 +145,7 @@ type backupSnapshotInfo struct {
 	ID    string   `json:"id" jsonschema:"id of the backup"`
 	Time  string   `json:"time" jsonschema:"when it was made, RFC 3339 (UTC)"`
 	Host  string   `json:"host" jsonschema:"server it was made on"`
-	Parts []string `json:"parts" jsonschema:"what it holds: the database, secret.key, sites, caddy, mail-tls, mail"`
+	Parts []string `json:"parts" jsonschema:"what it holds: the database, secret.key, sites, caddy, app-data, databases; backups from versions with e-mail also mail-tls and mail, which a restore leaves out"`
 	Files int64    `json:"files"`
 	Bytes int64    `json:"bytes" jsonschema:"size of all files"`
 	Error string   `json:"error,omitempty" jsonschema:"set when its list of files could not be read"`

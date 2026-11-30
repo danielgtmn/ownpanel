@@ -19,11 +19,11 @@ import (
 	"time"
 )
 
-// Part is one part of a backup, such as the database, the sites or the mail
-// data. Its Name is the top folder (or the single file) it has in a
-// snapshot, as in the archive of `ownpaneld backup`: "ownpanel.db",
-// "secret.key", "sites", "caddy", "mail-tls", "mail". Exactly one of Tar and
-// File is set.
+// Part is one part of a backup, such as the database or the sites. Its
+// Name is the top folder (or the single file) it has in a snapshot, as in
+// the archive of `ownpaneld backup`: "ownpanel.db", "secret.key", "sites",
+// "caddy", "app-data", "databases" (backups from versions with e-mail also
+// hold "mail-tls" and "mail"). Exactly one of Tar and File is set.
 //
 // The streams come from children that run as the owner of the data (see
 // cmd/ownpaneld) and are checked like untrusted input: a name outside Name
@@ -33,7 +33,7 @@ import (
 // reports with PAXSkipped are left out and reported in BackupSummary.
 type Part struct {
 	Name string
-	// Tar writes an uncompressed tar stream (backup.WriteMail,
+	// Tar writes an uncompressed tar stream (backup.WriteAppData,
 	// backup.WriteTree). Regular files that carry the PAX records
 	// PAXChangeTime and PAXInode may be taken from the local cache.
 	Tar func(w io.Writer) error
@@ -150,7 +150,7 @@ type uploadJob struct {
 }
 
 // partWriter cuts one part's entries into pages. Producers that write
-// their stream in tree order (WriteTree, WriteMail, a single file) have
+// their stream in tree order (WriteTree, WriteAppData, a single file) have
 // each entry put into the current page as it comes, so only one page is
 // held. At the first entry out of order, the part's pages so far are read
 // back and the entries are kept and sorted at the end instead.

@@ -180,6 +180,13 @@ type redirectRow struct {
 	CreatedAt    time.Time
 }
 
+// The mail tables below (organisations through noForwardingRow) are left
+// from versions with e-mail, which moved to OwnMail. Nothing reads or
+// writes them any more, except that deleting a user hands their mail
+// domains to an admin (handOverMailDomains). They stay declared so the
+// data of existing installations stays intact and the one-time conversion
+// of old databases (legacy.go) keeps copying it; never remove them.
+
 type organisationRow struct {
 	ID        string
 	OwnerID   string `db:",ref=users,cascade,index"`
@@ -187,8 +194,8 @@ type organisationRow struct {
 	CreatedAt time.Time
 }
 
-// mailDomainRow: the id is the domain. A user who owns mail domains cannot
-// be deleted (restrict).
+// mailDomainRow: the id is the domain. The owner reference restricts
+// deleting a user, so DeleteUser hands the domains over first.
 type mailDomainRow struct {
 	ID             string
 	OwnerID        string `db:",ref=users,index"`
@@ -502,8 +509,9 @@ type gitDeliveryRow struct {
 //
 // Schedule holds the daily times of backups ("03:00 15:30", "" for none),
 // in the server's time zone; Keep* is the retention rule applied after
-// each backup; AlertDays sends a mail to the admins when no backup worked
-// for that many days (0: never), AlertedAt is when that mail last went out.
+// each backup; AlertDays is after how many days without a backup that
+// worked the target counts as overdue (0: never), AlertedAt is when that
+// was last recorded in the activity log.
 // CheckedAt and CheckError are the result of the last connection test.
 // Parts are what is backed up (worker.Part*, in their order, always with
 // "panel"); nil, as for targets from before #179, is everything.
@@ -537,11 +545,10 @@ type backupTargetRow struct {
 // text only goes to the server log). Skipped counts the files the backup
 // left out, SkippedPaths and SkippedReasons name the first few. Parts are
 // the sizes of the parts backed up (nil for runs from before #179 and
-// failed runs); ExcludedSites and ExcludedMailboxes how many sites and
-// mailboxes were left out.
-// MailPending: the run failed and the admins' mail about it was not sent
-// yet (it survives a restart of the panel). Removed with its target; the
-// panel keeps the newest runs of each target.
+// failed runs); ExcludedSites how many sites were left out.
+// MailPending and ExcludedMailboxes are unused since e-mail moved to
+// OwnMail (the admins' mail about a failed run, the mailboxes left out).
+// Removed with its target; the panel keeps the newest runs of each target.
 type backupRunRow struct {
 	ID                string
 	TargetID          string `db:",ref=backup_targets,cascade"`

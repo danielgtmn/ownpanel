@@ -21,7 +21,7 @@ func TestPasswordRules(t *testing.T) {
 			t.Errorf("password of %d chars: %v", len(tc.pw), err)
 		}
 	}
-	// Mailbox passwords are still hashed here.
+	// The old format (tests make users from before sesam with it).
 	h, err := hashPassword("correct horse battery")
 	if err != nil || !regexp.MustCompile(`^\$argon2id\$v=19\$m=65536,t=2,p=2\$[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}$`).MatchString(h) {
 		t.Fatalf("encoding %q %v", h, err)
@@ -271,7 +271,6 @@ func TestPasswordChecksAreBounded(t *testing.T) {
 	wantKind(t, err, Throttled)
 	a := Actor{UserID: "2", Name: "alice", Via: ViaSession}
 	wantKind(t, svc.ChangePassword(ctx, a, "alice-password-1", "alice-password-2"), Throttled)
-	wantKind(t, svc.ResetPassword(ctx, "token", "alice-password-2"), Throttled)
 	<-svc.passwordChecks
 	if _, _, err := svc.Login(ctx, Credentials{Name: "alice", Password: "alice-password-1", ClientIP: "1.2.3.4"}); err != nil {
 		t.Fatal(err)

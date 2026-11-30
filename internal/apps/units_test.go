@@ -36,10 +36,10 @@ func unitValues(t *testing.T, name, key string) []string {
 // even visible to the services that never need it: they reach apps only
 // through the app service's socket (or, Caddy, over their ports). The
 // sockets of databases must be traversable for the apps' id ranges, so
-// only the units keep the panel's, the web server's and the mail
-// service's users away from them.
+// only the units keep the panel's and the web server's users away from
+// them.
 func TestUnitsHideTheAppDisk(t *testing.T) {
-	for _, unit := range []string{"ownpaneld.service", "ownpanel-caddy.service", "ownpanel-mail.service", "ownpanel-backup.service", "ownpanel-build.service"} {
+	for _, unit := range []string{"ownpaneld.service", "ownpanel-caddy.service", "ownpanel-backup.service", "ownpanel-build.service"} {
 		if paths := unitValues(t, unit, "InaccessiblePaths"); !slices.Contains(paths, "-/var/lib/ownpanel-apps") {
 			t.Errorf("%s does not hide /var/lib/ownpanel-apps: InaccessiblePaths=%s", unit, strings.Join(paths, " "))
 		}

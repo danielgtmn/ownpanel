@@ -27,7 +27,6 @@ const (
 	CodeNotFound     = "not_found" // no such backup, or not what was asked for in it
 
 	// Codes of a restore on this server.
-	CodeNoMail     = "no_mail"     // the backup holds no mail of the mailbox
 	CodeServerFull = "server_full" // not enough space on this server for the restore
 	CodeTooLarge   = "too_large"   // more than a restore can take
 

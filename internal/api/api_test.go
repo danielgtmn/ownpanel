@@ -260,7 +260,7 @@ func TestAuthenticationAndCSRF(t *testing.T) {
 func TestSessionLifecycleOverHTTP(t *testing.T) {
 	e := newEmptyEnv(t)
 	rec := e.do(req{method: "GET", path: "/api/session"})
-	if rec.Body.String() != `{"setup_required":true,"setup_complete":false,"user":null,"via":null,"password_reset":false}`+"\n" {
+	if rec.Body.String() != `{"setup_required":true,"setup_complete":false,"user":null,"via":null}`+"\n" {
 		t.Fatalf("before setup: %s", rec.Body)
 	}
 	rec = e.do(req{method: "POST", path: "/api/setup", body: `{"setup_code":"WRONG","name":"root","password":"root-password-1"}`})

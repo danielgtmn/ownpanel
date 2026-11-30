@@ -246,9 +246,9 @@ func TestApplyDNSTemplate(t *testing.T) {
 		t.Fatalf("%+v %v", res, srv.Writes())
 	}
 
-	// E-mail on this server is set up elsewhere.
+	// E-mail moved to OwnMail: there is no template for it here.
 	_, err = d.svc.ApplyDNSTemplate(ctx, bob, d.bobConn, "example.com", "own-mail", nil, false)
-	wantKind(t, err, Invalid)
+	wantKind(t, err, NotFound)
 	_, err = d.svc.ApplyDNSTemplate(ctx, bob, d.bobConn, "example.com", "nope", nil, false)
 	wantKind(t, err, NotFound)
 

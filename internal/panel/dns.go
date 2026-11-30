@@ -163,7 +163,7 @@ type DNSZone struct {
 	// Adopted: the person chose to manage the zone in the panel.
 	Adopted bool `json:"adopted"`
 	// UsedBy describes what uses a domain in the zone (sites, redirects,
-	// e-mail, the panel itself); such a zone is in the panel without being
+	// the panel itself); such a zone is in the panel without being
 	// adopted, and stays while it is used.
 	UsedBy []string `json:"used_by"`
 	// Uses is the same as a list for programs.
@@ -585,7 +585,7 @@ func (s *Service) zoneIn(ctx context.Context, c store.DNSConnection, zone string
 
 // DNSZones lists the zones that are in the panel: of the actor's own
 // connections, those the actor adopted and those the actor's own things use
-// (a site, a redirect, e-mail, or the panel itself for administrators).
+// (a site, a redirect, or the panel itself for administrators).
 // Another person's site on a subdomain does not bring a zone in. A connection that fails is reported
 // in Problems; the others are still listed.
 func (s *Service) DNSZones(ctx context.Context, a Actor) (DNSZones, error) {

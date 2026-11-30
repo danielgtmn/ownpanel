@@ -16,7 +16,7 @@ type Domain struct {
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"created_at"`
 	// UsedBy describes what of the actor's own uses a name in the domain
-	// (sites, redirects, e-mail; for administrators the panel itself). Such
+	// (sites, redirects; for administrators the panel itself). Such
 	// a domain stays in the panel through that use even without the entry.
 	UsedBy []string `json:"used_by"`
 	// Uses is the same as a list for programs.

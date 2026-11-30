@@ -11,7 +11,7 @@ import (
 	"github.com/danielgtmn/ownpanel/internal/backup/repo"
 )
 
-// Why the producers of the offsite backup's streams (WriteTree, WriteMail)
+// Why the producers of the offsite backup's streams (WriteTree, WriteAppData)
 // left an entry out (repo.PAXSkipped). They are shown to the admin.
 const (
 	skipVanished = "it disappeared while the backup ran"

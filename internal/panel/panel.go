@@ -30,7 +30,6 @@ import (
 	"github.com/danielgtmn/ownpanel/internal/dns"
 	"github.com/danielgtmn/ownpanel/internal/github"
 	"github.com/danielgtmn/ownpanel/internal/gitsource"
-	"github.com/danielgtmn/ownpanel/internal/mail/config"
 	"github.com/danielgtmn/ownpanel/internal/store"
 	"github.com/danielgtmn/ownpanel/templates"
 	"github.com/danielgtmn/panzerschrank"
@@ -91,16 +90,6 @@ type Config struct {
 	// requests, and how the panel connects to backup targets (backups.go).
 	Backups BackupConfig
 
-	// Mail is the mail service's admin socket (-mail-admin); nil means no
-	// mail service is set up: mail domains, mailboxes and aliases are still
-	// stored, but nothing is pushed. *config.Client satisfies it.
-	Mail MailService
-	// MailHost, when set, comes from -mail-host: it overrides (and locks)
-	// the setting.
-	MailHost string
-	// MailTLSDir keeps the ACME account and the certificates of the mail
-	// host; "" means none are obtained (tests).
-	MailTLSDir string
 	// Builds is the build service's socket (-build-worker); nil means
 	// builds are not set up for this panel. *build.Client satisfies it.
 	Builds BuildService
@@ -119,11 +108,6 @@ type Config struct {
 	// BuildsStateFile is install.sh's record of the build environment
 	// (build.StateFile); "" means there is none.
 	BuildsStateFile string
-	// MXResolver looks up MX records to activate mail domains; nil means
-	// Resolver if it can, else (only when Resolver is nil too) asking the
-	// authoritative nameservers.
-	MXResolver dns.MXResolver
-
 	// GitHub is where GitHub connections are made (github.go); nil means
 	// github.com. Tests pass a client for a fake.
 	GitHub *github.Client
@@ -188,43 +172,10 @@ type Service struct {
 	updates *updater
 	backups *backups
 
-	mail         MailService
-	mailHostFlag string
-	mx           dns.MXResolver
-	certs        *mailCerts
-	// mailSyncMu serializes mailSync, independent of syncMu.
-	mailSyncMu sync.Mutex
-	// mailEventsMu serializes recordMailEvents (the background loop and
-	// an admin's change that catches up first).
-	mailEventsMu sync.Mutex
-	// failAccountEvent, when set (tests), makes recording an account event
-	// fail.
-	failAccountEvent func(config.Event) error
-	// mailLeftOut is what buildMailConfig last left out, so it is logged
-	// once (mailsync.go).
-	mailLeftOutMu sync.Mutex
-	mailLeftOut   string
-	// mailHealth caches the outbound port check of MailHealth.
-	mailHealth mailHealthState
-	// setupHosts knows which names for setting up mail programs point
-	// here (mailsetup.go).
-	setupHosts setupHostsState
-	// importRate limits imports per person (mailtransfer.go).
-	importRate importRate
-	// mailRestores are the restores of mailboxes from backups
-	// (mailrestore.go).
-	mailRestores mailRestores
-	// mailboxBackupLists keep each mailbox's list of backups for a moment
-	mailboxBackupLists mailboxBackupLists
 	// previewSecret derives the addresses and keys of previews
 	// (previews.go). Set once in New.
 	previewSecret []byte
-	// appKeyMu guards appKey, the app password key once read or made
-	// (mailaccounts.go).
-	appKeyMu sync.Mutex
-	appKey   string
-
-	appSites appSites
+	appSites      appSites
 	// dbWork tracks databases being created (#241).
 	dbWork databaseWork
 	// installs are the installs of templates that run (#260);
@@ -300,15 +251,12 @@ func New(cfg Config) (*Service, error) {
 		certAddr:        cfg.CertCheckAddr,
 		updates:         newUpdater(cfg.Updates),
 		backups:         newBackups(cfg.Backups),
-		mail:            cfg.Mail,
 		builds:          cfg.Builds,
 		buildsStateFile: cfg.BuildsStateFile,
 		apps:            cfg.Apps,
 		appsStateFile:   cfg.AppsStateFile,
 		build:           newBuildConfig(cfg.Runs, cfg.Sources, time.Now()),
 		runner:          newBuildRunner(),
-		mx:              cfg.MXResolver,
-		certs:           newMailCerts(cfg.MailTLSDir, cfg.Caddy.TLSMode),
 		github:          cfg.GitHub,
 	}
 	if s.github == nil {
@@ -331,13 +279,6 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Sources == nil {
 		s.build.sources = siteSources{s}
 	}
-	if cfg.MailHost != "" {
-		d, err := store.NormalizeDomain(cfg.MailHost)
-		if err != nil {
-			return nil, fmt.Errorf("mail host: %w", err)
-		}
-		s.mailHostFlag = d
-	}
 	if s.interfaces == nil {
 		s.interfaces = DetectAddresses
 	}
@@ -347,13 +288,6 @@ func New(cfg Config) (*Service, error) {
 	if s.resolver == nil {
 		s.resolver = dns.NewAuthoritative(net.DefaultResolver)
 	}
-	if s.mx == nil {
-		if mx, ok := s.resolver.(dns.MXResolver); ok {
-			s.mx = mx
-		} else {
-			s.mx = noMX{}
-		}
-	}
 	if d := cfg.Caddy.PanelDomain; d != "" && s.store != nil {
 		sites, err := s.store.Sites(context.Background())
 		if err != nil {
@@ -362,17 +296,6 @@ func New(cfg Config) (*Service, error) {
 		for _, site := range sites {
 			if slices.Contains(site.Domains, d) {
 				return nil, fmt.Errorf("panel domain %s is already used by site %q", d, site.Name)
-			}
-		}
-	}
-	if d := s.mailHostFlag; d != "" && s.store != nil {
-		sites, err := s.store.Sites(context.Background())
-		if err != nil {
-			return nil, err
-		}
-		for _, site := range sites {
-			if slices.Contains(site.Domains, d) {
-				return nil, fmt.Errorf("mail host %s is already used by site %q", d, site.Name)
 			}
 		}
 	}
@@ -554,9 +477,6 @@ func (s *Service) saveSite(ctx context.Context, a Actor, name string, domains []
 	if d := s.PanelDomain(); d != "" && slices.Contains(clean, d) {
 		return Site{}, errorf(Invalid, "domain %q is the address of the panel itself", d)
 	}
-	if d := s.MailHost(); d != "" && slices.Contains(clean, d) {
-		return Site{}, errorf(Invalid, "domain %q is the name of the mail server", d)
-	}
 	for _, d := range clean {
 		if s.underPreviewDomain(d) {
 			return Site{}, errUnderPreviewDomain(d, s.PreviewDomain())
@@ -575,9 +495,6 @@ func (s *Service) saveSite(ctx context.Context, a Actor, name string, domains []
 		if err := needWrite(a); err != nil {
 			return Site{}, err
 		}
-		if err := s.othersMailDomainName(ctx, a, clean, existing.Domains); err != nil {
-			return Site{}, err
-		}
 		site, err = s.store.SetDomains(ctx, name, clean)
 	case errors.Is(err, store.ErrNotFound):
 		if err := needWrite(a); err != nil {
@@ -588,9 +505,6 @@ func (s *Service) saveSite(ctx context.Context, a Actor, name string, domains []
 		}
 		if a.Via == ViaSystem {
 			return Site{}, errorf(Forbidden, "sites must be created by a user")
-		}
-		if err := s.othersMailDomainName(ctx, a, clean, nil); err != nil {
-			return Site{}, err
 		}
 		if err := store.ValidateName(name); err != nil {
 			return Site{}, storeError(err)
@@ -898,9 +812,6 @@ func (s *Service) syncLocked(ctx context.Context) error {
 		return err
 	}
 	opts := s.caddyOptions()
-	if err := s.mailSetupCaddy(ctx, &opts, all); err != nil {
-		return err
-	}
 	cfg, err := caddy.Build(opts, sites, redirects...)
 	if err != nil {
 		return err
@@ -954,7 +865,6 @@ func (s *Service) syncSaved(ctx context.Context) error {
 
 // Run syncs once, then every interval until ctx is done, so drift (e.g. a
 // restarted Caddy) heals by itself. While out of sync it retries sooner.
-// The mail service is kept in sync next to it, independently (runMail).
 //
 // At startup the web server may not be listening yet: systemd starts Caddy
 // first, but Caddy opens its admin socket a moment after it counts as
@@ -962,7 +872,6 @@ func (s *Service) syncSaved(ctx context.Context) error {
 // retries often and quietly; only then does it warn.
 func (s *Service) Run(ctx context.Context, interval time.Duration) {
 	s.runCtx.Store(&ctx)
-	go s.runMail(ctx, interval)
 	go s.runApps(ctx)
 	go s.cleanUpAuth(ctx)
 	go s.resumeTemplateInstalls(ctx)

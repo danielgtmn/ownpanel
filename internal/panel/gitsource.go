@@ -828,3 +828,11 @@ func (s *Service) startGitBuild(ctx context.Context, a Actor, src store.SiteSour
 	s.wakeRunner()
 	return s.viewRun(r), nil
 }
+
+// nonNil is v, or an empty list for nil (so JSON shows [] and not null).
+func nonNil(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
+}

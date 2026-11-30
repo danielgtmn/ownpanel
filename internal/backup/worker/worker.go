@@ -119,10 +119,11 @@ type Job struct {
 	Key     string `json:"key"`
 	// Targets are backed up on their schedule or when asked.
 	Targets []JobTarget `json:"targets"`
-	// ExcludeSites are the names of the sites left out of every backup,
-	// ExcludeMailboxes the storage ids of the mailboxes left out.
-	ExcludeSites     []string `json:"exclude_sites,omitempty"`
-	ExcludeMailboxes []string `json:"exclude_mailboxes,omitempty"`
+	// ExcludeSites are the names of the sites left out of every backup.
+	ExcludeSites []string `json:"exclude_sites,omitempty"`
+	// RetiredExcludeMailboxes is in jobs of versions with e-mail (the
+	// mailboxes left out); OpenJob accepts and drops it, nothing writes it.
+	RetiredExcludeMailboxes []string `json:"exclude_mailboxes,omitempty"`
 }
 
 // JobVersion is the version of Job written here.
@@ -165,7 +166,7 @@ func (j Job) Validate() error {
 			return errors.New("backup job: the recovery key is not valid")
 		}
 	}
-	if !validExclusions(j.ExcludeSites, ValidSiteName) || !validExclusions(j.ExcludeMailboxes, ValidStorageID) {
+	if !validExclusions(j.ExcludeSites, ValidSiteName) || len(j.RetiredExcludeMailboxes) > 0 {
 		return errExclusions
 	}
 	seen := map[string]bool{}
@@ -227,6 +228,12 @@ func OpenJob(box *panzerschrank.Box, sealed []byte) (Job, error) {
 	}
 	if dec.More() {
 		return Job{}, errors.New("backup job: unexpected data after it")
+	}
+	// A job written by a version with e-mail: the mail part and the
+	// mailboxes left out are no more.
+	j.RetiredExcludeMailboxes = nil
+	for i := range j.Targets {
+		j.Targets[i].Parts = DropRetiredParts(j.Targets[i].Parts)
 	}
 	if err := j.Validate(); err != nil {
 		return Job{}, err
@@ -309,11 +316,9 @@ type Result struct {
 	Skipped      int64         `json:"skipped,omitempty"`
 	SkippedFirst []SkippedFile `json:"skipped_first,omitempty"`
 	// Parts are the sizes of the parts backed up, in the order of
-	// ResultParts; ExcludedSites and ExcludedMailboxes how many sites and
-	// mailboxes were left out of it.
-	Parts             []PartResult `json:"parts,omitempty"`
-	ExcludedSites     int          `json:"excluded_sites,omitempty"`
-	ExcludedMailboxes int          `json:"excluded_mailboxes,omitempty"`
+	// ResultParts; ExcludedSites how many sites were left out of it.
+	Parts         []PartResult `json:"parts,omitempty"`
+	ExcludedSites int          `json:"excluded_sites,omitempty"`
 }
 
 // SkippedFile is a file a backup left out. Path is cut to MaxSkippedPath
@@ -369,14 +374,13 @@ func ParseStatus(r io.Reader) (Status, error) {
 	st.Runs = slices.DeleteFunc(st.Runs, func(r Result) bool { return !r.Valid() })
 	for i := range st.Runs {
 		r := &st.Runs[i]
+		// Runs of versions with e-mail have the size of the mail part.
+		r.Parts = slices.DeleteFunc(r.Parts, func(p PartResult) bool { return p.Name == retiredPartMail })
 		if !validPartResults(r.Parts) {
 			r.Parts = nil
 		}
 		if r.ExcludedSites < 0 || r.ExcludedSites > MaxExcluded {
 			r.ExcludedSites = 0
-		}
-		if r.ExcludedMailboxes < 0 || r.ExcludedMailboxes > MaxExcluded {
-			r.ExcludedMailboxes = 0
 		}
 	}
 	if r := st.Running; r != nil {

@@ -76,11 +76,6 @@ var routeGroups = []func(*Server, *http.ServeMux){
 	(*Server).redirectRoutes,
 	(*Server).updateRoutes,
 	(*Server).backupRoutes,
-	(*Server).mailRoutes,
-	(*Server).mailTransferRoutes,
-	(*Server).mailRestoreRoutes,
-	(*Server).mailAccountRoutes,
-	(*Server).mailRulesRoutes,
 	(*Server).githubRoutes,
 	(*Server).sourceRoutes,
 	(*Server).siteBuildRoutes,
@@ -336,7 +331,7 @@ func writeFailure(w http.ResponseWriter, err error) {
 }
 
 // errorCode is the "code" answered with err: its own, or not_applied for a
-// change that is saved while the web or mail server catches up (502, like an
+// change that is saved while the web server catches up (502, like an
 // outside service that failed, which has no code).
 func errorCode(err error) string {
 	if code := panel.CodeOf(err); code != "" {
@@ -374,4 +369,14 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 		msg = strings.ToUpper(msg[:1]) + msg[1:]
 	}
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// answer writes v with status, or the failure (a change that was saved but
+// not applied yet is a NotSynced failure, 502, like in the other areas).
+func answer(w http.ResponseWriter, status int, v any, err error) {
+	if err != nil {
+		writeFailure(w, err)
+		return
+	}
+	writeJSON(w, status, v)
 }

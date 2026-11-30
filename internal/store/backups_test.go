@@ -115,3 +115,23 @@ func TestBackupTargetsRunsAndKey(t *testing.T) {
 		}
 	})
 }
+
+// A target of a version with e-mail may still name the mail part: it is
+// dropped when read, the rest stays.
+func TestBackupTargetRetiredMailPart(t *testing.T) {
+	eachStore(t, func(t *testing.T, s *Store) {
+		a, err := s.AddBackupTarget(ctx, BackupTarget{Name: "S3", Kind: "s3", RepositoryID: "r1",
+			Parts: []string{"panel", "sites", "mail", "certificates"}}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.BackupTarget(ctx, a.ID)
+		if err != nil || fmt.Sprint(got.Parts) != "[panel sites certificates]" {
+			t.Fatalf("%v %v", got.Parts, err)
+		}
+		row, err := s.r.backupTgts.Get(ctx, a.ID)
+		if err != nil || row.Parts == nil || len(*row.Parts) != 4 {
+			t.Fatalf("the stored row changed: %v %v", row.Parts, err)
+		}
+	})
+}

@@ -31,9 +31,7 @@ const instructions = "ownpanel is a hosting panel for static web sites: each sit
 	"Every publish creates a new version of the site and makes it live; older versions are kept and " +
 	"can be made live again with make_version_live. With live false a version is only added, so it can " +
 	"be checked at its preview address before it goes live. Use publish_files for small sites you write " +
-	"yourself and create_upload_link for large archives. It also hosts e-mail: mail domains, " +
-	"mailboxes and aliases (mailbox passwords are only set in the web interface, never through " +
-	"these tools). GitHub connections can be looked at here but are made in the web interface. " +
+	"yourself and create_upload_link for large archives. It does not host e-mail. GitHub connections can be looked at here but are made in the web interface. " +
 	"Destructive tools such as delete_site require an explicit confirmation."
 
 type config struct {
@@ -88,14 +86,8 @@ func Handler(p *panel.Service, version string, opts ...Option) http.Handler {
 	srv := newServer(p, version)
 	addRedirectTools(srv, p)
 	addBackupTools(srv, p)
-	addMailTools(srv, p)
-	addMailRestoreTools(srv, p)
-	addMailAccountTools(srv, p)
-	addSharingTools(srv, p)
 	addBackupExclusionTools(srv, p)
 	addSiteKindTools(srv, p)
-	addMailRulesTools(srv, p)
-	addMailAIAccessTools(srv, p)
 	addDNSTools(srv, p)
 	addDomainTools(srv, p)
 	addGitHubTools(srv, p)

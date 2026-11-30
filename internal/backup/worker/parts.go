@@ -17,25 +17,36 @@ const (
 	PartPanel = "panel"
 	// PartSites is the files of the sites and the data of the apps.
 	PartSites = "sites"
-	// PartMail is the mail service's data (messages, calendars, contacts).
-	PartMail = "mail"
-	// PartCertificates is Caddy's certificate storage and mail-tls.
+	// PartCertificates is Caddy's certificate storage.
 	PartCertificates = "certificates"
 )
 
+// retiredPartMail is the part of the mail service's data in versions with
+// e-mail, which moved to OwnMail. Stored choices and results of those
+// versions may still name it; DropRetiredParts and ParseStatus drop it.
+const retiredPartMail = "mail"
+
 // AllParts are the parts in their order.
-var AllParts = []string{PartPanel, PartSites, PartMail, PartCertificates}
+var AllParts = []string{PartPanel, PartSites, PartCertificates}
+
+// DropRetiredParts returns parts without the parts that no longer exist
+// (the mail part of versions with e-mail), for choices stored by those
+// versions. nil stays nil (every part).
+func DropRetiredParts(parts []string) []string {
+	if parts == nil || !slices.Contains(parts, retiredPartMail) {
+		return parts
+	}
+	return slices.DeleteFunc(slices.Clone(parts), func(p string) bool { return p == retiredPartMail })
+}
 
 // Names of the parts of a snapshot (those of internal/backup; repeated
 // here so this package does not depend on it, and checked by a test of
 // cmd/ownpaneld).
 const (
-	RepoDB      = "ownpanel.db"
-	RepoKey     = "secret.key"
-	RepoSites   = "sites"
-	RepoCaddy   = "caddy"
-	RepoMailTLS = "mail-tls"
-	RepoMail    = "mail"
+	RepoDB    = "ownpanel.db"
+	RepoKey   = "secret.key"
+	RepoSites = "sites"
+	RepoCaddy = "caddy"
 	// RepoAppData is the data of the apps (#147), backed up with the
 	// sites.
 	RepoAppData = "app-data"
@@ -48,15 +59,14 @@ const (
 var RepoParts = map[string][]string{
 	PartPanel:        {RepoDB, RepoKey},
 	PartSites:        {RepoSites, RepoAppData, RepoDatabases},
-	PartMail:         {RepoMail},
-	PartCertificates: {RepoCaddy, RepoMailTLS},
+	PartCertificates: {RepoCaddy},
 }
 
 // ResultParts are the names of the sizes of a finished run (PartResult),
 // in their order: the parts, with the data of the apps and the databases
 // apart from the sites they are backed up with, so people see what takes
 // the room.
-var ResultParts = []string{PartPanel, PartSites, RepoAppData, RepoDatabases, PartMail, PartCertificates}
+var ResultParts = []string{PartPanel, PartSites, RepoAppData, RepoDatabases, PartCertificates}
 
 // ResultPartOf returns the name a part of a snapshot is counted under in
 // a run's sizes ("" if none).
@@ -85,15 +95,10 @@ const (
 var (
 	// siteNameRe is a site name (store.ValidateName).
 	siteNameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
-	// storageIDRe is a mailbox's storage id (mail/config.ValidStorageID).
-	storageIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
 )
 
 // ValidSiteName tells whether name has the form of a site name.
 func ValidSiteName(name string) bool { return siteNameRe.MatchString(name) }
-
-// ValidStorageID tells whether id has the form of a mailbox's storage id.
-func ValidStorageID(id string) bool { return storageIDRe.MatchString(id) }
 
 // NormalizeParts checks a choice of parts and returns it in order with
 // PartPanel added. nil (no choice made) means every part; an empty choice
@@ -138,8 +143,8 @@ func truncateText(s string, n int) string {
 	return strings.ToValidUTF8(s, "")
 }
 
-// validExclusions checks the excluded site names or storage ids: well
-// formed, no repeats, not too many.
+// validExclusions checks the excluded site names: well formed, no
+// repeats, not too many.
 func validExclusions(list []string, valid func(string) bool) bool {
 	if len(list) > MaxExcluded {
 		return false
@@ -206,4 +211,4 @@ func validPartResults(list []PartResult) bool {
 }
 
 // errExclusions is returned by Job.Validate for bad exclusions.
-var errExclusions = errors.New("backup job: the sites or mailboxes left out are not valid")
+var errExclusions = errors.New("backup job: the sites left out are not valid")

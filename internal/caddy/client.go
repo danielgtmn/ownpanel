@@ -93,8 +93,8 @@ func (c *Client) Load(ctx context.Context, cfg any) error {
 	return nil
 }
 
-// redactKeys keeps private keys (the mail host's certificate is loaded as
-// PEM, see MailWeb) out of error messages, should Caddy ever quote them.
+// redactKeys keeps private keys out of error messages, should Caddy ever
+// quote them.
 func redactKeys(msg string) string {
 	if strings.Contains(msg, "PRIVATE KEY") {
 		return "the configuration was refused (details withheld: they contain a private key)"

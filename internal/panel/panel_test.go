@@ -22,6 +22,7 @@ import (
 
 	"github.com/danielgtmn/ownpanel/internal/caddy"
 	"github.com/danielgtmn/ownpanel/internal/deploy"
+	"github.com/danielgtmn/ownpanel/internal/passwd"
 	"github.com/danielgtmn/ownpanel/internal/store"
 )
 
@@ -121,7 +122,7 @@ func userHash(t *testing.T, pw string) string {
 	if h, ok := userHashes.Load(pw); ok {
 		return h.(string)
 	}
-	h, err := mailboxHashSlots.Hash(pw)
+	h, err := testHashSlots.Hash(pw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -679,3 +680,10 @@ func releaseIDAt(t *testing.T, at time.Time) string {
 	t.Helper()
 	return at.UTC().Format("20060102T150405.000Z") + "-abcdef"
 }
+
+// testHashSlots hash passwords in the argon2id format the panel stored
+// before sign-in moved to sesam.
+var testHashSlots = passwd.NewSlots(4)
+
+func hashPassword(pw string) (string, error) { return testHashSlots.Hash(pw) }
+func strp(s string) *string                  { return &s }

@@ -103,7 +103,7 @@ func TestDNSConnectionsCRUD(t *testing.T) {
 		}
 
 		// Deleting a user removes their connections.
-		if err := s.DeleteUser(ctx, bob.ID); err != nil {
+		if err := s.DeleteUser(ctx, bob.ID, ""); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.DNSConnection(ctx, b1.ID); !errors.Is(err, ErrNotFound) {

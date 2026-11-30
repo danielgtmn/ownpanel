@@ -93,21 +93,18 @@ func runBackupTarget(args []string) error {
 	}
 	cacheDir := fl.String("cache", defCache, "local cache that saves reading unchanged files again (\"\": none)")
 	var (
-		mailData, caddyStorage   *string
-		noMail, dryRun, readData *bool
-		policy                   backuprepo.Policy
-		parts                    = checkedList{valid: func(s string) bool { return slices.Contains(worker.AllParts, s) }, what: "a part (" + strings.Join(worker.AllParts, ", ") + ")"}
-		excludeSites             = checkedList{valid: worker.ValidSiteName, what: "a site name"}
-		excludeMailboxes         = checkedList{valid: worker.ValidStorageID, what: "a mailbox's storage id (32 hex digits)"}
+		caddyStorage     *string
+		dryRun, readData *bool
+		policy           backuprepo.Policy
+		parts            = checkedList{valid: func(s string) bool { return slices.Contains(worker.AllParts, s) }, what: "a part (" + strings.Join(worker.AllParts, ", ") + ")"}
+		excludeSites     = checkedList{valid: worker.ValidSiteName, what: "a site name"}
 	)
 	switch op {
 	case "run":
-		mailData = fl.String("mail-data", "/var/lib/ownpanel-mail", "data directory of the mail service (skipped if it does not exist)")
 		caddyStorage = fl.String("caddy-storage", defaultCaddyStorage, "Caddy's certificate storage; if it does not exist, caddy in the data directory")
-		noMail = fl.Bool("no-mail", false, "leave the stored mail out")
 		fl.Var(&parts, "parts", "what to back up, separated by commas: "+strings.Join(worker.AllParts, ", ")+" (default: all; panel is always backed up)")
 		fl.Var(&excludeSites, "exclude-site", "leave this site's files out (repeat it, or separate names by commas)")
-		fl.Var(&excludeMailboxes, "exclude-mailbox", "leave the messages, calendars and contacts of the mailbox with this storage id out (repeat it, or separate ids by commas)")
+		retiredMailFlags(fl, []string{"mail-data", "exclude-mailbox"}, []string{"no-mail"})
 	case "prune":
 		fl.IntVar(&policy.Last, "keep-last", 0, "keep the newest n backups")
 		fl.IntVar(&policy.Daily, "keep-daily", 7, "keep the newest backup of each of the last n days")
@@ -118,6 +115,7 @@ func runBackupTarget(args []string) error {
 		readData = fl.Bool("read-data", false, "download and verify every piece (slow, reads the whole target)")
 	}
 	fl.Parse(args)
+	warnRetiredFlags(fl)
 	var forgetID string
 	if op == "forget" {
 		if fl.NArg() != 1 {
@@ -156,11 +154,11 @@ func runBackupTarget(args []string) error {
 	var src []sourcePart
 	switch op {
 	case "run":
-		sel, err := selectionOf(parts.values, *noMail, excludeSites.values, excludeMailboxes.values)
+		sel, err := selectionOf(parts.values, excludeSites.values)
 		if err != nil {
 			return err
 		}
-		if src, err = backupParts(ctx, *dataDir, *mailData, *caddyStorage, sel); err != nil {
+		if src, err = backupParts(ctx, *dataDir, *caddyStorage, sel); err != nil {
 			return err
 		}
 		for _, p := range src {
@@ -332,13 +330,10 @@ type sourcePart struct {
 
 // backupParts returns the parts `ownpaneld backup` would archive, as far as
 // sel holds them (the database and secret.key always), each read as the
-// owner of its data when we run as root. The sites and mailboxes sel
-// leaves out are left out by the children that read them.
-func backupParts(ctx context.Context, dataDir, mailData, caddyStorage string, sel partSelection) ([]sourcePart, error) {
+// owner of its data when we run as root. The sites sel leaves out are left
+// out by the children that read them.
+func backupParts(ctx context.Context, dataDir, caddyStorage string, sel partSelection) ([]sourcePart, error) {
 	if err := checkExcept(sel.excludeSites, worker.ValidSiteName, "site name"); err != nil {
-		return nil, err
-	}
-	if err := checkExcept(sel.excludeMailboxes, worker.ValidStorageID, "mailbox storage id"); err != nil {
 		return nil, err
 	}
 	var parts []sourcePart
@@ -367,7 +362,6 @@ func backupParts(ctx context.Context, dataDir, mailData, caddyStorage string, se
 	}{
 		{"sites", filepath.Join(dataDir, "sites"), worker.PartSites, sel.excludeSites},
 		{backup.CaddyDir, caddyDir, worker.PartCertificates, nil},
-		{"mail-tls", filepath.Join(dataDir, "mail-tls"), worker.PartCertificates, nil},
 	}
 	for _, t := range trees {
 		if !sel.has(t.part) {
@@ -397,15 +391,6 @@ func backupParts(ctx context.Context, dataDir, mailData, caddyStorage string, se
 			fmt.Fprintf(os.Stderr, "Warning: %v\n", err)
 		case dbs != nil:
 			parts = append(parts, databasesPart(ctx, dbs))
-		}
-	}
-	if sel.has(worker.PartMail) {
-		mail, err := mailSource(ctx, mailData, sel.excludeMailboxes)
-		if err != nil {
-			return nil, err
-		}
-		if mail != nil {
-			parts = append(parts, sourcePart{name: backup.MailDir, write: mail})
 		}
 	}
 	return parts, nil

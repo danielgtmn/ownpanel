@@ -48,33 +48,6 @@ type Options struct {
 	// instead of serving the panel (once set up with a domain).
 	IPRedirect bool
 
-	// MailHost, when set, is the mail server's name: plain HTTP requests
-	// for it below /.well-known/acme-challenge/ are passed to the panel,
-	// which obtains the mail server's certificate itself. The route goes
-	// into the server on the HTTP port only, never into a host matcher on
-	// the HTTPS port, so Caddy does not request a certificate for it.
-	MailHost string
-
-	// MailWeb, when its Host is set, serves the mail host on the HTTPS
-	// port for the people who read mail: see MailWeb.
-	MailWeb MailWeb
-	// MailWebSocket is the absolute path of the mail service's web socket
-	// (ownpaneld mail -web); "" when the mail service has none. Build does
-	// not use it: the panel copies it into MailWeb.Socket.
-	MailWebSocket string
-
-	// MailSetupHosts are names like autoconfig.<domain> and
-	// autodiscover.<domain> that point to this server: the paths where
-	// mail programs look for their settings (MailSetupPaths) are passed to
-	// the panel, everything else answers 404. They get certificates like
-	// sites, so only names known to point here belong in it. They are
-	// matched before domain redirects and sites.
-	MailSetupHosts []string
-	// MailAutoconfigDomains are the active mail domains: when one of them
-	// is a site's domain, MailAutoconfigWellKnown is passed to the panel
-	// before the site's files.
-	MailAutoconfigDomains []string
-
 	// PreviewDomain, when set, serves the Previews of sites on
 	// <label>.<PreviewDomain> (see Preview). One wildcard route takes all
 	// names below it; names that are no preview answer 404. With TLS their
@@ -88,69 +61,6 @@ type Options struct {
 	// answer but 2xx refuses. Required with TLS when PreviewDomain is set.
 	PreviewPermission string
 }
-
-// MailWeb is the site of the mail host (wiki/Groupware-Architecture.md,
-// "G0"). The self-service API, calendars and contacts go to the mail
-// service's web socket; everything else goes to the panel, which serves
-// only the self-service web app on this name. The panel's own API and MCP
-// are never routed here.
-//
-// Caddy does not obtain a certificate for Host: the panel already has one
-// (it answers the ACME challenges for the name on the HTTP port) and
-// Certificates are loaded as they are. Without certificates (none issued
-// yet) the site is left out, except with TLSOff.
-type MailWeb struct {
-	Host         string
-	Socket       string
-	Certificates []Certificate
-}
-
-// Certificate is a PEM certificate chain and its private key. The key only
-// travels to Caddy through the admin API; it is never logged.
-type Certificate struct {
-	CertPEM string
-	KeyPEM  string
-}
-
-// Paths of the mail host passed to the mail service's web socket: the
-// self-service API, calendars and contacts, and connecting AI programs by
-// address (the authorization server of /mcp and its discovery documents).
-var MailWebServicePaths = []string{"/dav", "/dav/*", "/.well-known/caldav", "/.well-known/carddav", "/account/api/*",
-	"/oauth/*", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/*",
-	"/.well-known/oauth-authorization-server"}
-
-// MailWebMCPPaths are passed to the web socket too, with a body limit of
-// their own (MailWebMCPMaxBody): the mailbox's endpoint for AI programs.
-// The panel's own /mcp stays on the panel domain.
-var MailWebMCPPaths = []string{"/mcp"}
-
-// Paths of the mail host that never reach anything (the panel's API).
-var MailWebBlockedPaths = []string{"/api", "/api/*", "/mcp/*"}
-
-// Request size limits on the mail host: uploads of calendar entries and
-// contacts, requests of AI programs, and the plain page requests of the
-// web app.
-const (
-	MailWebMaxBody    = 16 << 20
-	MailWebMCPMaxBody = 32 << 20
-	MailWebAppMaxBody = 64 << 10
-)
-
-// mailWebTag marks the loaded certificates of the mail host.
-const mailWebTag = "ownpanel-mail-host"
-
-// acmeChallengePath is where ACME HTTP-01 challenges are answered.
-const acmeChallengePath = "/.well-known/acme-challenge/*"
-
-// Where mail programs look for their settings.
-const (
-	MailAutoconfigPath      = "/mail/config-v1.1.xml"
-	MailAutoconfigWellKnown = "/.well-known/autoconfig/mail/config-v1.1.xml"
-	MailAutodiscoverPath    = "/autodiscover/autodiscover.xml"
-)
-
-// MailSetupPaths are the paths of MailSetupHosts passed to the panel.
-var MailSetupPaths = []string{MailAutoconfigPath, MailAutoconfigWellKnown, MailAutodiscoverPath}
 
 // Site is what the web server needs to know about one site.
 type Site struct {
@@ -280,31 +190,6 @@ func Build(opts Options, sites []Site, redirects ...Redirect) (obj, error) {
 			"terminal": true,
 		})
 	}
-	mailWeb, err := opts.mailWebRoute()
-	if err != nil {
-		return nil, err
-	}
-	if mailWeb != nil {
-		routes = append(routes, mailWeb)
-	}
-	// The setup names come before domain redirects and sites: the panel
-	// lists only names that nobody but the mail domain's owner claimed,
-	// so another person's redirect or site must not answer them.
-	if len(opts.MailSetupHosts) > 0 {
-		if opts.PanelUpstream == "" {
-			return nil, fmt.Errorf("names for setting up mail programs need the panel's address")
-		}
-		hosts := append([]string(nil), opts.MailSetupHosts...)
-		sort.Strings(hosts)
-		routes = append(routes, obj{
-			"match": []obj{{"host": hosts}},
-			"handle": []obj{{"handler": "subroute", "routes": []obj{
-				{"match": []obj{{"path": MailSetupPaths}}, "handle": []obj{proxyTo(opts.PanelUpstream)}},
-				{"handle": []obj{{"handler": "static_response", "status_code": 404, "body": "Not found.\n"}}},
-			}}},
-			"terminal": true,
-		})
-	}
 	previewRoute, err := buildPreviews(opts, sorted)
 	if err != nil {
 		return nil, err
@@ -313,30 +198,9 @@ func Build(opts Options, sites []Site, redirects ...Redirect) (obj, error) {
 		routes = append(routes, previewRoute)
 	}
 	routes = append(routes, domainRedirects...)
-	mailDomains := map[string]bool{}
-	for _, d := range opts.MailAutoconfigDomains {
-		mailDomains[d] = true
-	}
 	for _, s := range sorted {
 		if len(s.Domains) == 0 {
 			continue
-		}
-		var siteRoutes []obj
-		var autoconfig []string
-		for _, d := range s.Domains {
-			if mailDomains[d] {
-				autoconfig = append(autoconfig, d)
-			}
-		}
-		if len(autoconfig) > 0 {
-			if opts.PanelUpstream == "" {
-				return nil, fmt.Errorf("settings for mail programs need the panel's address")
-			}
-			siteRoutes = append(siteRoutes, obj{
-				"match":    []obj{{"host": autoconfig, "path": []string{MailAutoconfigWellKnown}}},
-				"handle":   []obj{proxyTo(opts.PanelUpstream)},
-				"terminal": true,
-			})
 		}
 		var handlers []obj
 		switch {
@@ -369,7 +233,7 @@ func Build(opts Options, sites []Site, redirects ...Redirect) (obj, error) {
 		}
 		routes = append(routes, obj{
 			"match":    []obj{{"host": s.Domains}},
-			"handle":   []obj{{"handler": "subroute", "routes": append(append(siteRoutes, sitePathRedirects(pathRedirects, s.Domains)...), obj{"handle": handlers})}},
+			"handle":   []obj{{"handler": "subroute", "routes": append(sitePathRedirects(pathRedirects, s.Domains), obj{"handle": handlers})}},
 			"terminal": true,
 		})
 	}
@@ -378,26 +242,11 @@ func Build(opts Options, sites []Site, redirects ...Redirect) (obj, error) {
 		"handle": []obj{{"handler": "static_response", "status_code": 404, "body": "Unknown site.\n"}},
 	})
 
-	var mailRoute obj
-	if opts.MailHost != "" {
-		if opts.PanelUpstream == "" {
-			return nil, fmt.Errorf("mail host %s needs the panel's address", opts.MailHost)
-		}
-		mailRoute = obj{
-			"match":    []obj{{"host": []string{opts.MailHost}, "path": []string{acmeChallengePath}}},
-			"handle":   []obj{proxyTo(opts.PanelUpstream)},
-			"terminal": true,
-		}
-	}
-
 	server := withTimeouts(obj{"routes": routes})
 	servers := obj{"sites": server}
 	if opts.TLSMode == TLSOff {
 		server["listen"] = []string{fmt.Sprintf(":%d", opts.HTTPPort)}
 		server["automatic_https"] = obj{"disable": true}
-		if mailRoute != nil {
-			server["routes"] = append([]obj{mailRoute}, routes...)
-		}
 	} else {
 		server["listen"] = []string{fmt.Sprintf(":%d", opts.HTTPSPort)}
 		if len(ips) > 0 {
@@ -419,16 +268,6 @@ func Build(opts Options, sites []Site, redirects ...Redirect) (obj, error) {
 				})
 			}
 			servers["ip_http"] = withTimeouts(obj{"listen": []string{fmt.Sprintf(":%d", opts.HTTPPort)}, "routes": redirects})
-		}
-		// One server on the HTTP port: the mail host's challenges go first
-		// into the existing one, or into one of their own. Caddy adds its
-		// HTTP->HTTPS redirects (and answers its own challenges) there too.
-		if mailRoute != nil {
-			if httpServer, ok := servers["ip_http"].(obj); ok {
-				httpServer["routes"] = append([]obj{mailRoute}, httpServer["routes"].([]obj)...)
-			} else {
-				servers["mail_http"] = withTimeouts(obj{"listen": []string{fmt.Sprintf(":%d", opts.HTTPPort)}, "routes": []obj{mailRoute}})
-			}
 		}
 	}
 
@@ -478,16 +317,6 @@ func Build(opts Options, sites []Site, redirects ...Redirect) (obj, error) {
 	}
 	if len(automation) > 0 {
 		tlsApp["automation"] = automation
-	}
-	if mailWeb != nil && opts.TLSMode != TLSOff {
-		// The panel's certificate for the mail host, and no certificate
-		// management of Caddy's own for it.
-		var pems []obj
-		for _, c := range opts.MailWeb.Certificates {
-			pems = append(pems, obj{"certificate": c.CertPEM, "key": c.KeyPEM, "tags": []string{mailWebTag}})
-		}
-		tlsApp["certificates"] = obj{"load_pem": pems}
-		skip = append(skip, opts.MailWeb.Host)
 	}
 	if len(skip) > 0 {
 		server["automatic_https"] = obj{"skip_certificates": skip}
@@ -704,53 +533,6 @@ func ValidAppUpstream(s string) bool {
 	return int(ap.Port()) >= AppFirstPort && ap.String() == s
 }
 
-// mailWebRoute is the route of the mail host's site, or nil when there is
-// none (see MailWeb).
-func (o Options) mailWebRoute() (obj, error) {
-	w := o.MailWeb
-	if w.Host == "" || w.Socket == "" {
-		return nil, nil
-	}
-	if w.Host == o.PanelDomain {
-		// The panel domain is the panel; a mail host of the same name gets
-		// no self-service site (the panel's mail health says so).
-		return nil, nil
-	}
-	if o.TLSMode != TLSOff && len(w.Certificates) == 0 {
-		return nil, nil
-	}
-	if o.PanelUpstream == "" {
-		return nil, fmt.Errorf("mail host %s needs the panel's address", w.Host)
-	}
-	if !filepath.IsAbs(w.Socket) || filepath.Clean(w.Socket) != w.Socket {
-		return nil, fmt.Errorf("the mail service's web socket %q is not an absolute path", w.Socket)
-	}
-	service := proxyTo("unix/" + w.Socket)
-	service["transport"].(obj)["response_header_timeout"] = MailWebResponseHeaderTimeout
-	return obj{
-		"match": []obj{{"host": []string{w.Host}}},
-		"handle": []obj{{"handler": "subroute", "routes": []obj{
-			{
-				"match":    []obj{{"path": MailWebServicePaths}},
-				"handle":   []obj{{"handler": "request_body", "max_size": MailWebMaxBody}, service},
-				"terminal": true,
-			},
-			{
-				"match":    []obj{{"path": MailWebMCPPaths}},
-				"handle":   []obj{{"handler": "request_body", "max_size": MailWebMCPMaxBody}, service},
-				"terminal": true,
-			},
-			{
-				"match":    []obj{{"path": MailWebBlockedPaths}},
-				"handle":   []obj{{"handler": "static_response", "status_code": 404, "body": "Not found.\n"}},
-				"terminal": true,
-			},
-			{"handle": []obj{{"handler": "request_body", "max_size": MailWebAppMaxBody}, proxyTo(o.PanelUpstream)}},
-		}}},
-		"terminal": true,
-	}, nil
-}
-
 // validHost: a lowercase host name with a dot and no wildcard.
 func validHost(h string) bool {
 	if len(h) > 253 || !strings.Contains(h, ".") {
@@ -786,8 +568,6 @@ const (
 	// including its body, has been passed on: the panel needs it to unpack
 	// and publish an archive.
 	ProxyResponseHeaderTimeout = "10m"
-	// MailWebResponseHeaderTimeout bounds the mail service's answers.
-	MailWebResponseHeaderTimeout = "2m"
 )
 
 func withTimeouts(server obj) obj {

@@ -112,7 +112,7 @@ func TestSiteSources(t *testing.T) {
 		}
 
 		// The user who linked it may go; so may the installation.
-		if err := s.DeleteUser(ctx, bob.ID); err != nil {
+		if err := s.DeleteUser(ctx, bob.ID, ""); err != nil {
 			t.Fatal(err)
 		}
 		if got, _ := s.SiteSource(ctx, "docs"); got.CreatedBy != "" {

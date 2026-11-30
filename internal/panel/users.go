@@ -185,7 +185,9 @@ func (s *Service) DeleteUser(ctx context.Context, a Actor, userID string) error 
 	if err != nil {
 		return storeError(err)
 	}
-	if err := s.store.DeleteUser(ctx, id); err != nil {
+	// Mail domains left from versions with e-mail go to the admin who
+	// deletes the user (store.DeleteUser).
+	if err := s.store.DeleteUser(ctx, id, a.UserID); err != nil {
 		return storeError(err)
 	}
 	// With the panel user gone its sign-in no longer opens the panel; the

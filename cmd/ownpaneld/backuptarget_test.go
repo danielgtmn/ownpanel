@@ -20,7 +20,6 @@ import (
 	"github.com/danielgtmn/ownpanel/internal/backup"
 	backuprepo "github.com/danielgtmn/ownpanel/internal/backup/repo"
 	"github.com/danielgtmn/ownpanel/internal/backup/target"
-	"github.com/danielgtmn/ownpanel/internal/mail/storage"
 	"github.com/danielgtmn/ownpanel/internal/store"
 	"github.com/danielgtmn/panzerschrank"
 )
@@ -99,7 +98,7 @@ var recoveryKeyPattern = regexp.MustCompile(`[A-Z2-7]{5}(-[A-Z2-7]{1,5}){10}`)
 // restores to what was on the server.
 func TestBackupTargetCommandLine(t *testing.T) {
 	ctx := context.Background()
-	data, mailDir, caddyDir, targetDir, etc := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	data, caddyDir, targetDir, etc := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 
 	st, err := store.Open(filepath.Join(data, backup.DBFile))
 	if err != nil {
@@ -115,22 +114,16 @@ func TestBackupTargetCommandLine(t *testing.T) {
 	if err := os.Symlink("releases/1", filepath.Join(data, "sites", "blog", "current")); err != nil {
 		t.Fatal(err)
 	}
+	// Left from a version with e-mail: never backed up.
 	writeFile(t, filepath.Join(data, "mail-tls", "cert.pem"), "CERT")
 	writeFile(t, filepath.Join(caddyDir, "certificates", "a.crt"), "CADDY CERT")
-	ms, err := storage.Open(mailDir, storage.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ms.Append(ctx, "0123456789abcdef0123456789abcdef", storage.Inbox, strings.NewReader("Subject: hi\r\n\r\nbody\r\n"), storage.AppendOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	ms.Close()
+	writeFile(t, filepath.Join(caddyDir, "certificates", "b.crt"), "CADDY CERT 2")
 
 	// Older than the cache's racy window, so the second run may use it: the
 	// modification time is set back, the change time (which Chtimes sets to
 	// now) has to age.
 	old := time.Now().Add(-time.Hour)
-	for _, dir := range []string{data, mailDir, caddyDir} {
+	for _, dir := range []string{data, caddyDir} {
 		filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 			if err == nil && d.Type().IsRegular() {
 				os.Chtimes(p, old, old)
@@ -150,7 +143,7 @@ func TestBackupTargetCommandLine(t *testing.T) {
 	cmd := func(op string, extra ...string) []string {
 		return append(append([]string{"backup-target", op}, common...), extra...)
 	}
-	runFlags := []string{"-mail-data", mailDir, "-caddy-storage", caddyDir, "-cache", filepath.Join(etc, "cache")}
+	runFlags := []string{"-caddy-storage", caddyDir, "-cache", filepath.Join(etc, "cache")}
 
 	out, _ := c.must(cmd("init")...)
 	printed := recoveryKeyPattern.FindString(out)
@@ -187,15 +180,15 @@ func TestBackupTargetCommandLine(t *testing.T) {
 			t.Fatal("the recovery key appears in the output of run")
 		}
 	}
-	// Every file of the folders and the mail carries the identity records
-	// the cache needs: the page, the two certificates and the message.
-	if m := regexp.MustCompile(`(\d+) files unchanged since the last run`).FindStringSubmatch(err2); m == nil || m[1] != "4" {
+	// Every file of the folders carries the identity records the cache
+	// needs: the page and the two certificates.
+	if m := regexp.MustCompile(`(\d+) files unchanged since the last run`).FindStringSubmatch(err2); m == nil || m[1] != "3" {
 		t.Errorf("second run did not use the cache for every unchanged file:\n%s", err2)
 	}
 	id1, id2 := strings.TrimSpace(out1), strings.TrimSpace(out2)
 
 	list, _ := c.must(cmd("list")...)
-	if !strings.Contains(list, id1) || !strings.Contains(list, id2) || !strings.Contains(list, "mail") {
+	if !strings.Contains(list, id1) || !strings.Contains(list, id2) || strings.Contains(list, "mail") {
 		t.Errorf("list:\n%s", list)
 	}
 	c.must(cmd("check")...)
@@ -218,7 +211,6 @@ func TestBackupTargetCommandLine(t *testing.T) {
 	for name, want := range map[string]string{
 		"sites/blog/releases/1/index.html": "<h1>blog</h1>",
 		"sites/blog/current":               "-> releases/1",
-		"mail-tls/cert.pem":                "CERT",
 		"caddy/certificates/a.crt":         "CADDY CERT",
 		"secret.key":                       string(panelKey),
 	} {
@@ -229,15 +221,18 @@ func TestBackupTargetCommandLine(t *testing.T) {
 	if !strings.HasPrefix(got[backup.DBFile], "SQLite format 3\x00") {
 		t.Error("no database in the backup")
 	}
-	if _, ok := got["mail/mail.db"]; !ok {
-		t.Errorf("no mail index in the backup: %v", keys(got))
+	for name := range got {
+		if strings.HasPrefix(name, "mail") {
+			t.Errorf("mail in the backup: %s", name)
+		}
 	}
 
-	// -no-mail leaves the mail out. A special file is left out and named.
+	// The flags of versions with e-mail are still taken (and ignored). A
+	// special file is left out and named.
 	if err := syscall.Mkfifo(filepath.Join(release, "pipe"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out3, err3 := c.must(cmd("run", append(runFlags, "-no-mail")...)...)
+	out3, err3 := c.must(cmd("run", append(runFlags, "-no-mail", "-mail-data", etc)...)...)
 	if !strings.Contains(err3, "Left out 1 files") || !strings.Contains(err3, `"sites/blog/releases/1/pipe"`) {
 		t.Errorf("skipped file not reported:\n%s", err3)
 	}
@@ -245,33 +240,27 @@ func TestBackupTargetCommandLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(strings.Join(snap.Parts, " "), "mail ") || strings.HasSuffix(strings.Join(snap.Parts, " "), " mail") {
+	if got := strings.Join(snap.Parts, " "); got != "ownpanel.db secret.key sites caddy" {
 		t.Errorf("parts with -no-mail: %v", snap.Parts)
 	}
+	if !strings.Contains(err3, "e-mail moved to OwnMail") {
+		t.Errorf("no warning about the ignored flags:\n%s", err3)
+	}
 
-	// Only some parts, one site and one mailbox left out: neither is in
-	// the backup, nor reported as left out.
+	// Only some parts, one site left out: it is not in the backup, nor
+	// reported as left out.
 	os.Remove(filepath.Join(release, "pipe"))
 	writeFile(t, filepath.Join(data, "sites", "shop", "releases", "1", "index.html"), "<h1>shop</h1>")
-	out4, err4 := c.must(cmd("run", append(runFlags, "-parts", "mail", "-exclude-site", "blog", "-exclude-mailbox", "0123456789abcdef0123456789abcdef")...)...)
+	out4, err4 := c.must(cmd("run", append(runFlags, "-parts", "certificates", "-exclude-site", "blog")...)...)
 	if strings.Contains(err4, "Left out") {
-		t.Errorf("left-out site or mailbox reported:\n%s", err4)
+		t.Errorf("left-out site reported:\n%s", err4)
 	}
 	snap, err = r.Snapshot(ctx, strings.TrimSpace(out4))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(snap.Parts, " "); got != "ownpanel.db secret.key mail" {
-		t.Errorf("parts with -parts mail: %s", got)
-	}
-	tarOut.Reset()
-	if _, err := r.RestoreTar(ctx, snap.ID, &tarOut, backuprepo.RestoreOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	for name := range readTar(t, &tarOut) {
-		if strings.Contains(name, "0123456789abcdef0123456789abcdef") {
-			t.Errorf("left-out mailbox in the backup: %s", name)
-		}
+	if got := strings.Join(snap.Parts, " "); got != "ownpanel.db secret.key caddy" {
+		t.Errorf("parts with -parts certificates: %s", got)
 	}
 	out5, _ := c.must(cmd("run", append(runFlags, "-exclude-site", "blog,nope")...)...)
 	tarOut.Reset()
@@ -287,7 +276,7 @@ func TestBackupTargetCommandLine(t *testing.T) {
 			t.Errorf("left-out site in the backup: %s", name)
 		}
 	}
-	for _, bad := range [][]string{{"-parts", "photos"}, {"-exclude-site", "../etc"}, {"-exclude-mailbox", "nope"}} {
+	for _, bad := range [][]string{{"-parts", "photos"}, {"-parts", "mail"}, {"-exclude-site", "../etc"}} {
 		if _, errOut, err := c.run(cmd("run", append(runFlags, bad...)...)...); err == nil {
 			t.Errorf("%v accepted:\n%s", bad, errOut)
 		}

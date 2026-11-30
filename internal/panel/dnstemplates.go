@@ -21,11 +21,6 @@ import (
 //     values they had.
 //   - A CNAME next to other records at the same name is reported, never
 //     written.
-//
-// The records of e-mail on this server are not a template here: they
-// depend on the mail domain's keys and settings and are set up with
-// SetUpMailRecords (the e-mail page of the domain); the catalogue lists an
-// entry with OwnMail that points there.
 
 // Actions of a planned template change.
 const (
@@ -50,9 +45,6 @@ type DNSTemplate struct {
 	Title       string             `json:"title"`
 	Description string             `json:"description"`
 	Params      []DNSTemplateParam `json:"params"`
-	// OwnMail: e-mail on this server. It has no records here; they are set
-	// up with the mail domain (SetUpMailRecords).
-	OwnMail bool `json:"own_mail"`
 
 	build func(zone string, params map[string]string) ([]templateRecord, error)
 }
@@ -197,12 +189,6 @@ var dnsTemplates = []DNSTemplate{
 			), nil
 		},
 	},
-	{
-		ID:          "own-mail",
-		Title:       "E-mail on this server",
-		Description: "Leads to the domain's e-mail page, which sets up these records.",
-		OwnMail:     true,
-	},
 }
 
 // DNSTemplates lists the catalogue. Everyone who may use DNS records may
@@ -259,9 +245,6 @@ func (s *Service) ApplyDNSTemplate(ctx context.Context, a Actor, connID, zone, t
 	t, err := dnsTemplate(templateID)
 	if err != nil {
 		return DNSTemplateResult{}, err
-	}
-	if t.OwnMail {
-		return DNSTemplateResult{}, errorf(Invalid, "the records for e-mail on this server are set up with the domain's e-mail settings (the e-mail page of the domain, or set_up_mail_records)")
 	}
 	recs, err := t.build(z.Name, params)
 	if err != nil {
@@ -495,4 +478,29 @@ func mergeSPFTerm(existing, term string) (merged, note string, ok bool) {
 		return existing, fmt.Sprintf("With the new provider added, mail receivers would have to look up %d names to check the list of servers allowed to send mail; they allow at most %d. Shorten it by hand first.", lookups+1, maxSPFLookups), false
 	}
 	return strings.Join(append([]string{"v=spf1", term}, terms[1:]...), " "), "", true
+}
+
+// maxSPFLookups is RFC 7208's limit of mechanisms that need a lookup.
+const maxSPFLookups = 10
+
+// normalValues normalizes record values for comparison like they would be
+// written; values that do not parse stay as they are.
+func normalValues(typ string, values []string) []string {
+	out := []string{}
+	for _, v := range values {
+		if typ != "TXT" {
+			if n, err := recordValue(typ, v); err == nil {
+				v = n
+			}
+		}
+		if !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func isSPF(v string) bool {
+	l := strings.ToLower(strings.TrimSpace(v))
+	return l == "v=spf1" || strings.HasPrefix(l, "v=spf1 ")
 }
