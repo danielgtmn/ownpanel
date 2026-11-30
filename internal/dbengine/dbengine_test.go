@@ -3,6 +3,7 @@ package dbengine
 import (
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -126,5 +127,90 @@ func TestPasswordInput(t *testing.T) {
 func TestPostgresDumpHasNoPasswords(t *testing.T) {
 	if !strings.Contains(strings.Join(Postgres.Dump, " "), "--no-role-passwords") {
 		t.Errorf("dump %v carries the passwords of roles", Postgres.Dump)
+	}
+}
+
+func TestMongoDBListensOnlyOnItsSocket(t *testing.T) {
+	e := MongoDB
+	local := strings.Join(e.ServerArgs(512<<20, false), " ") + " "
+	for _, want := range []string{"--auth ", "--bind_ip " + e.Socket + "/" + e.SocketName + " ", "--filePermissions 0777 ", "--dbpath " + e.DataDir + " ", "--wiredTigerCacheSizeGB 0.25 "} {
+		if !strings.Contains(local, want) {
+			t.Errorf("args %q lack %q", local, want)
+		}
+	}
+	if strings.Contains(local, "tls") || strings.Contains(local, "0.0.0.0") || strings.Contains(local, "bind_ip_all") {
+		t.Errorf("not only the socket: %q", local)
+	}
+	if img, ok := e.Image("8.0"); !ok || !strings.Contains(img, "mongo:8.0@sha256:") {
+		t.Errorf("image of 8.0: %q", img)
+	}
+	// The password only from the container's variables, never as text
+	// of a command.
+	for _, cmd := range [][]string{e.Ready, e.Dump, e.Restore} {
+		s := strings.Join(cmd, " ")
+		if !strings.Contains(s, "$MONGO_INITDB_ROOT_PASSWORD") && !strings.Contains(s, "process.env.MONGO_INITDB_ROOT_PASSWORD") {
+			t.Errorf("%q does not read the password from the environment", s)
+		}
+		if strings.Contains(s, "--password") || strings.Contains(s, "-p ") {
+			t.Errorf("%q has a password option", s)
+		}
+	}
+	if !strings.Contains(e.Restore[2], "--archive --drop") || !strings.Contains(e.Dump[2], "mongodump --config") {
+		t.Error("dump or restore is not of a whole archive")
+	}
+	if e.Env["MONGO_INITDB_ROOT_USERNAME"] != "root" || e.Password[0] != "MONGO_INITDB_ROOT_PASSWORD" {
+		t.Error("the root user is not made by the image")
+	}
+}
+
+func TestMongoDBPublicRequiresTLS(t *testing.T) {
+	e := MongoDB
+	if e.Port != 27017 || !e.KeyWithCert || !e.SocketTLS || !slices.Equal(e.TLSFiles(), []string{"server.pem"}) {
+		t.Fatalf("incomplete: %+v", e)
+	}
+	pub := e.ServerArgs(512<<20, true)
+	args := strings.Join(pub, " ") + " "
+	for _, want := range []string{
+		"--tlsMode requireTLS ", "--tlsCertificateKeyFile " + e.TLS + "/" + e.KeyFile + " ",
+		"--bind_ip " + e.Socket + "/" + e.SocketName + ",0.0.0.0 ", "--tlsDisabledProtocols TLS1_0,TLS1_1 ",
+	} {
+		if !strings.Contains(args, want) {
+			t.Errorf("public args %q lack %q", args, want)
+		}
+	}
+	if n := slices.Index(pub, "--bind_ip"); n < 0 || slices.Index(pub[n+1:], "--bind_ip") >= 0 {
+		t.Errorf("--bind_ip not exactly once: %q", args)
+	}
+	// The scripts' socket URL is the same the apps get.
+	if !strings.Contains(e.Ready[2], "'mongodb://"+url.PathEscape(e.Socket+"/"+e.SocketName)+"/?authSource=admin'") {
+		t.Errorf("the scripts connect elsewhere: %s", e.Ready[2])
+	}
+	if !strings.Contains(e.Ready[2], "[ -e "+e.TLS+"/"+e.KeyFile+" ]") {
+		t.Error("the scripts do not use TLS while the database is exposed")
+	}
+}
+
+func TestMongoDBURL(t *testing.T) {
+	raw := MongoDB.URL("/run/ownpanel/db/shop-db", "shop", "shop", "p@ss/w:rd?&")
+	want := "mongodb://shop:p%40ss%2Fw%3Ard%3F&@%2Frun%2Fownpanel%2Fdb%2Fshop-db%2Fmongodb-27017.sock/shop?authSource=admin"
+	if raw != want {
+		t.Fatalf("\n got %s\nwant %s", raw, want)
+	}
+	if pub := MongoDB.PublicURL("/run/ownpanel/db/shop-db", "shop", "shop", "pw"); !strings.HasSuffix(pub, "/shop?authSource=admin&tls=true&tlsInsecure=true") {
+		t.Errorf("public: %s", pub)
+	}
+	if Postgres.PublicURL("/s", "d", "u", "p") != Postgres.URL("/s", "d", "u", "p") {
+		t.Error("postgres' URL changes when exposed")
+	}
+}
+
+func TestCacheSize(t *testing.T) {
+	for mem, want := range map[int64]string{256 << 20: "0.25", 1 << 30: "0.25", 1536 << 20: "0.25", 2 << 30: "0.5", 3 << 30: "1", 8 << 30: "3.5", 1792 << 20: "0.375"} {
+		if got := cacheSizeGB(mem); got != want {
+			t.Errorf("%d MiB: %s, want %s", mem>>20, got, want)
+		}
+	}
+	if Postgres.CacheArg != "" || len(Postgres.ServerArgs(1<<30, false)) != len(Postgres.Args) {
+		t.Error("postgres got a cache size")
 	}
 }

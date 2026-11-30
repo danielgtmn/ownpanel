@@ -237,6 +237,8 @@ func serve() {
 	// Databases it uses (#239): /pg?socket=&password=&q=, /pg/write.
 	mux.HandleFunc("/pg", pgHandler)
 	mux.HandleFunc("/pg/write", pgHandler)
+	// MongoDB (#242): /mongo?socket=&password=&op=&tls=.
+	mux.HandleFunc("/mongo", mongoHandler)
 	// /dial?addr=: one TCP connection from inside the app (#240).
 	mux.HandleFunc("/dial", func(w http.ResponseWriter, r *http.Request) {
 		c, err := net.DialTimeout("tcp", r.URL.Query().Get("addr"), 3*time.Second)

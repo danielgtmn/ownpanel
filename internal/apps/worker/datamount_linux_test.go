@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/danielgtmn/ownpanel/internal/apps"
 	"github.com/danielgtmn/ownpanel/internal/dbengine"
 )
 
@@ -103,23 +104,42 @@ func TestMountsOK(t *testing.T) {
 
 func TestEngineOK(t *testing.T) {
 	pg := dbengine.Postgres
-	if !engineOK("", nil, "", false) || !engineOK("1000", []string{"x"}, "", false) {
+	st := func(engine string, public bool) Start {
+		s := Start{Engine: engine, Limits: apps.Limits{MemoryBytes: 512 << 20}}
+		if public {
+			s.Public = &PublicStart{Port: 15432, TLS: "/m/tls/db"}
+		}
+		return s
+	}
+	if !engineOK("", nil, st("", false)) || !engineOK("1000", []string{"x"}, st("", false)) {
 		t.Error("an app was refused")
 	}
-	if !engineOK("999:999", pg.Args, "postgres", false) {
+	if !engineOK("999:999", pg.Args, st("postgres", false)) {
 		t.Error("postgres was refused")
 	}
 	exposed := append(slices.Clone(pg.Args), pg.PublicArgs...)
-	if !engineOK("999:999", exposed, "postgres", true) {
+	if !engineOK("999:999", exposed, st("postgres", true)) {
 		t.Error("an exposed postgres was refused")
 	}
-	if engineOK("", pg.Args, "postgres", false) || engineOK("999:999", []string{"postgres"}, "postgres", false) || engineOK("999:999", pg.Args, "nope", false) {
+	if engineOK("", pg.Args, st("postgres", false)) || engineOK("999:999", []string{"postgres"}, st("postgres", false)) || engineOK("999:999", pg.Args, st("nope", false)) {
 		t.Error("accepted")
 	}
 	// An exposed database without TLS, a database with TLS arguments it
 	// should not have, an app that is "exposed".
-	if engineOK("999:999", pg.Args, "postgres", true) || engineOK("999:999", exposed, "postgres", false) || engineOK("", nil, "", true) {
+	if engineOK("999:999", pg.Args, st("postgres", true)) || engineOK("999:999", exposed, st("postgres", false)) || engineOK("", nil, st("", true)) {
 		t.Error("accepted other arguments")
+	}
+	// MongoDB: its cache follows the memory limit, so another limit is
+	// another command.
+	m := dbengine.MongoDB
+	local := m.ServerArgs(512<<20, false)
+	if !engineOK("999:999", local, st("mongodb", false)) || !engineOK("999:999", m.ServerArgs(512<<20, true), st("mongodb", true)) {
+		t.Error("mongodb was refused")
+	}
+	other := st("mongodb", false)
+	other.Limits.MemoryBytes = 4 << 30
+	if engineOK("999:999", local, other) || engineOK("999:999", m.Args, st("mongodb", false)) || engineOK("999:999", local, st("mongodb", true)) {
+		t.Error("mongodb with other arguments was accepted")
 	}
 }
 

@@ -22,9 +22,11 @@ import (
 // container with TLS required (dbengine.Engine.PublicArgs), its
 // certificate and key in a folder of its own on the app disk:
 //
-//	tls/A/   cert.pem, key.pem and pg_hba.conf of database A, owned by
-//	         the engine's user of A's range (key 0600, folder 0700),
-//	         mounted read-only at the engine's TLS folder
+//	tls/A/   the engine's TLS files of database A (PostgreSQL: cert.pem,
+//	         key.pem, pg_hba.conf; MongoDB: server.pem, key and
+//	         certificate), owned by the engine's user of A's range (key
+//	         0600, folder 0700), mounted read-only at the engine's TLS
+//	         folder
 //
 // Root's packet filter lets connections to a public port reach only a
 // socket of the runtime's control group, only from the networks the
@@ -176,14 +178,21 @@ func (w *Worker) ensureTLS(ctx context.Context, v *version) error {
 	if err := w.cfg.Disk.SetProject(tmp, uint32(projectDataBase+slot)); err != nil {
 		return err
 	}
+	key := v.spec.Public.Key
+	if e.KeyWithCert {
+		key = strings.TrimRight(key, "\n") + "\n" + v.spec.Public.Cert
+	}
 	for _, f := range []struct {
 		name, content string
 		mode          os.FileMode
 	}{
 		{e.CertFile, v.spec.Public.Cert, 0o644},
-		{e.KeyFile, v.spec.Public.Key, 0o600},
+		{e.KeyFile, key, 0o600},
 		{e.HBAFile, e.HBA, 0o644},
 	} {
+		if f.name == "" {
+			continue
+		}
 		if err := writeSynced(filepath.Join(tmp, f.name), []byte(f.content)); err != nil {
 			return fmt.Errorf("writing the TLS files of the database: %w", err)
 		}

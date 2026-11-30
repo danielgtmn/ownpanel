@@ -9,7 +9,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -50,9 +52,9 @@ func (a *Agent) dbRoutes(mux *http.ServeMux) {
 }
 
 // handleTLS gives the new TLS folder tls/A.new of a database (made by the
-// app service: cert.pem, key.pem, pg_hba.conf and nothing else) to the
-// id N of the app user's namespace (#240). Nothing is followed: chown
-// changes the folder and the three names in it, never what a link
+// app service: its engine's TLS files and nothing else) to the id N of
+// the app user's namespace (#240). Nothing is followed: chown changes the
+// folder and the engines' file names that are in it, never what a link
 // points to.
 func (a *Agent) handleTLS(rw http.ResponseWriter, r *http.Request) {
 	app := r.URL.Query().Get("app")
@@ -65,7 +67,9 @@ func (a *Agent) handleTLS(rw http.ResponseWriter, r *http.Request) {
 	id := strconv.FormatInt(owner, 10)
 	args := []string{"unshare", "chown", "--no-dereference", id + ":" + id, "--", dir}
 	for _, f := range tlsFiles() {
-		args = append(args, filepath.Join(dir, f))
+		if _, err := os.Lstat(filepath.Join(dir, f)); err == nil {
+			args = append(args, filepath.Join(dir, f))
+		}
 	}
 	if _, err := a.Podman.Run(r.Context(), time.Minute, args...); err != nil {
 		writeError(rw, errorf(statusUnavailable, "%v", err))
@@ -74,11 +78,19 @@ func (a *Agent) handleTLS(rw http.ResponseWriter, r *http.Request) {
 	writeJSON(rw, struct{}{})
 }
 
-// tlsFiles are the names of the files in a TLS folder (the same for every
-// engine so far).
+// tlsFiles are the names the files of a TLS folder may have: those of
+// every engine (the request does not name the engine).
 func tlsFiles() []string {
-	e := dbengine.Postgres
-	return []string{e.CertFile, e.KeyFile, e.HBAFile}
+	var out []string
+	for _, name := range dbengine.Names() {
+		e, _ := dbengine.Get(name)
+		for _, f := range e.TLSFiles() {
+			if !slices.Contains(out, f) {
+				out = append(out, f)
+			}
+		}
+	}
+	return out
 }
 
 func (a *Agent) handleSocket(rw http.ResponseWriter, r *http.Request) {
