@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { databaseState, describeVars, engineNote, formatSize, linkVars, nameError, parseNetworks } from './rules.ts'
+import { databaseState, describeVars, engineNote, formatSize, linkVars, nameError, opensToEveryone, parseNetworks } from './rules.ts'
 import type { Database } from './types.ts'
 
 const base: Database = {
@@ -63,6 +63,13 @@ describe('networks allowed from outside', () => {
       '2001:db8::/32',
     ])
     expect(parseNetworks('  \n ')).toEqual([])
+  })
+
+  it('knows which networks let everyone try', () => {
+    expect(opensToEveryone([])).toBe(true)
+    expect(opensToEveryone(['0.0.0.0/0'])).toBe(true)
+    expect(opensToEveryone(['203.0.113.0/24', '::/0'])).toBe(true)
+    expect(opensToEveryone(['203.0.113.0/24'])).toBe(false)
   })
 
   it('notes what MongoDB needs of the server', () => {

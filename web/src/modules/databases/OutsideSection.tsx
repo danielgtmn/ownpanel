@@ -9,7 +9,7 @@ import { errorMessage } from '../../shared/api/index.ts'
 import { useMutation } from '../../shared/query/index.ts'
 import { copyText, Section } from '../../shared/ui/index.ts'
 import { databaseCAHref, exposeDatabase } from './api.ts'
-import { MAX_ALLOWED_NETWORKS, parseNetworks } from './rules.ts'
+import { MAX_ALLOWED_NETWORKS, opensToEveryone, parseNetworks } from './rules.ts'
 import type { Database } from './types.ts'
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
@@ -46,15 +46,17 @@ export function OutsideSection({ db }: { db: Database }) {
     return (
       <Section title="Reachable from outside">
         <p className="muted">
-          This server keeps databases to itself: only its own apps reach them. Its administrator can allow reaching databases
-          from elsewhere when setting up the server.
+          {db.public_unknown
+            ? "Can't tell right now whether this server lets programs elsewhere reach its databases. Try again in a moment."
+            : 'This server keeps databases to itself: only its own apps reach them. Its administrator can allow reaching databases from elsewhere when setting up the server.'}
         </p>
       </Section>
     )
   }
 
   const list = parseNetworks(networks)
-  const everyone = enabled && list.length === 0
+  const everyone = enabled && opensToEveryone(list)
+  const wasEveryone = Boolean(outside) && opensToEveryone(outside?.allow ?? [])
   const changed = enabled !== Boolean(outside) || (enabled && list.join(',') !== (outside?.allow ?? []).join(','))
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -62,6 +64,16 @@ export function OutsideSection({ db }: { db: Database }) {
     if (enabled && list.length > MAX_ALLOWED_NETWORKS) return setError(`Enter at most ${MAX_ALLOWED_NETWORKS} networks.`)
     if (!changed) return setError('Nothing was changed.')
     const turning = Boolean(outside) !== enabled
+    if (!turning && enabled && everyone && !wasEveryone) {
+      const yes = await confirm({
+        title: `Let everyone try to connect to ${db.name}?`,
+        description:
+          'Everyone on the internet can then try to connect, not only the networks named so far; only the password keeps them out.',
+        confirmLabel: 'Let everyone try',
+        cancelLabel: 'Cancel',
+      })
+      if (!yes) return
+    }
     if (turning) {
       const yes = await confirm({
         title: enabled ? `Make ${db.name} reachable from outside?` : `Close ${db.name} to the outside?`,
@@ -98,14 +110,31 @@ export function OutsideSection({ db }: { db: Database }) {
     >
       {outside ? (
         <>
+          {outside.problem ? (
+            <p className="database-warning" role="status">
+              {outside.problem}
+            </p>
+          ) : null}
+          {outside.ca_notice ? (
+            <p className="database-warning" role="status">
+              {outside.ca_notice}
+            </p>
+          ) : null}
           <dl className="database-facts">
-            <CopyValue label="Server" value={outside.host || 'the address of your server'} />
+            {outside.host ? (
+              <CopyValue label="Server" value={outside.host} />
+            ) : (
+              <Fact label="Server">
+                <span>Not known: give the panel a domain in the settings, or use your server&apos;s address.</span>
+              </Fact>
+            )}
             <Fact label="Port">{outside.port}</Fact>
             <CopyValue label="Connection address" value={outside.url} />
             <Fact label="Allowed networks">
               {outside.allow.length === 0 ? <span>Everyone</span> : <span className="database-value">{outside.allow.join(', ')}</span>}
             </Fact>
           </dl>
+          {outside.host ? null : <p className="muted">In the connection address, put your server&apos;s address in place of SERVER.</p>}
           <div className="database-row">
             <p className="muted">
               The connection address checks that it really reaches this server. Save the certificate authority as
@@ -157,8 +186,10 @@ export function OutsideSection({ db }: { db: Database }) {
           ) : null}
           {everyone ? (
             <p className="database-warning" role="status">
-              With no networks named, everyone on the internet can try to connect, and only the password keeps them out. Name
-              the networks you connect from if you can.
+              {list.length === 0
+                ? 'With no networks named, everyone on the internet can try to connect, and only the password keeps them out.'
+                : '0.0.0.0/0 and ::/0 stand for every address: everyone on the internet can try to connect, and only the password keeps them out.'}{' '}
+              Name the networks you connect from if you can.
             </p>
           ) : null}
           {error ? (

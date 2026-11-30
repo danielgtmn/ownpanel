@@ -71,6 +71,12 @@ describe('a database', () => {
     expect(reader).not.toContain('Reachable from outside')
   })
 
+  it("says it can't tell when the server didn't answer", () => {
+    const html = render(<DatabaseDetail name="shop-db" />, [[databaseKey('shop-db'), { ...db, public_unknown: true }]])
+    expect(html).toContain('t tell right now')
+    expect(html).not.toContain('keeps databases to itself')
+  })
+
   it('shows how to connect from outside, with the networks and the certificate authority', () => {
     const exposed: Database = {
       ...db,
@@ -98,6 +104,28 @@ describe('a database', () => {
     ])
     expect(everyone).toContain('Everyone')
     expect(everyone).toContain('everyone on the internet can try to connect')
+    const all = render(<DatabaseDetail name="shop-db" />, [
+      [databaseKey('shop-db'), { ...exposed, connection: { ...exposed.connection, outside: { ...exposed.connection.outside!, allow: ['0.0.0.0/0'] } } }],
+    ])
+    expect(all).toContain('stand for every address')
+    const odd: Database = {
+      ...exposed,
+      connection: {
+        ...exposed.connection,
+        outside: {
+          ...exposed.connection.outside!,
+          host: '',
+          url: 'postgresql://postgres@SERVER:15432/postgres',
+          problem: 'This server no longer makes databases reachable from outside.',
+          ca_notice: 'The certificate authority was replaced on 1 December 2026.',
+        },
+      },
+    }
+    const unknownHost = render(<DatabaseDetail name="shop-db" />, [[databaseKey('shop-db'), odd]])
+    expect(unknownHost).toContain('Not known')
+    expect(unknownHost).toContain('in place of SERVER')
+    expect(unknownHost).toContain('no longer makes databases reachable')
+    expect(unknownHost).toContain('was replaced on')
     for (const word of ['TLS', 'SSL', 'firewall rule', 'nftables', 'container']) expect(html).not.toContain(word)
   })
 

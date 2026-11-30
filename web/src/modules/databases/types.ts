@@ -29,6 +29,10 @@ export type DatabaseOutside = {
   // Empty: everyone may connect.
   allow: string[]
   ca?: string
+  // Asks to download the certificate authority again (it is renewed or was replaced).
+  ca_notice?: string
+  // Why it can't be reached from outside right now (the server no longer offers it).
+  problem?: string
 }
 
 export type DatabaseConnection = {
@@ -61,6 +65,8 @@ export type Database = {
   can_set_limits: boolean
   // This server can make databases reachable from outside.
   public_offered: boolean
+  // Whether it can is not known right now (the server didn't answer).
+  public_unknown?: boolean
   created_at: string
 }
 
