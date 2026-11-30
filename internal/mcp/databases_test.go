@@ -11,6 +11,7 @@ var _ = expectTools(map[string]toolWant{
 	"link_database":           {},
 	"unlink_database":         {destructive: true, idempotent: true},
 	"reset_database_password": {destructive: true},
+	"expose_database":         {idempotent: true},
 })
 
 func TestDatabaseTools(t *testing.T) {
@@ -26,4 +27,6 @@ func TestDatabaseTools(t *testing.T) {
 	refused(t, call_(t, cs, "delete_database", map[string]any{"database": "none", "confirm_name": "nope", "delete_data": true}), "does not match")
 	refused(t, call_(t, cs, "delete_database", map[string]any{"database": "none", "confirm_name": "none", "delete_data": true}), "not found")
 	refused(t, call_(t, e.connect(t, e.read), "reset_database_password", map[string]any{"database": "none"}), "not found")
+	refused(t, call_(t, cs, "expose_database", map[string]any{"database": "none", "enabled": true}), "not found")
+	refused(t, call_(t, cs, "expose_database", map[string]any{"database": "none", "enabled": true, "allow": []string{"10.0.0.1/8"}}), "not found")
 }

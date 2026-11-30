@@ -94,3 +94,28 @@ export function describeVars(vars: Record<string, string>): string[] {
     .sort()
     .map((name) => `${name}: ${fieldLabel(vars[name])}`)
 }
+
+// How many networks may be allowed to reach a database from outside (as the panel takes).
+export const MAX_ALLOWED_NETWORKS = 64
+
+/** The networks of the "allowed networks" field: one per line (commas and spaces work too). */
+export function parseNetworks(text: string): string[] {
+  const out: string[] = []
+  for (const part of text.split(/[\s,]+/)) {
+    const v = part.trim()
+    if (v && !out.includes(v)) out.push(v)
+  }
+  return out
+}
+
+/** Whether the allowed networks let everyone on the internet try to connect: none named, or all addresses of a kind. */
+export function opensToEveryone(networks: string[]): boolean {
+  return networks.length === 0 || networks.some((n) => n === '0.0.0.0/0' || n === '::/0')
+}
+
+/** A note for a database whose engine needs something of the server, or null. */
+export function engineNote(engine: string): string | null {
+  return engine === 'mongodb'
+    ? "MongoDB doesn't start on Intel or AMD servers with an older processor: it needs one with AVX, which most made since about 2011 have. Your hosting provider can tell you which processor your server has."
+    : null
+}

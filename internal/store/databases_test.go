@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 // A change that names the database's id does not reach another database
@@ -44,5 +45,39 @@ func TestUpdateDatabaseByID(t *testing.T) {
 	}
 	if _, err := s.UpdateDatabase(ctx, "db", DatabaseChange{ID: cur.ID, State: &ready}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The authority of databases is made once and replaced only in place of
+// the one the caller read.
+func TestDatabaseCA(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	if _, err := s.DatabaseCA(ctx); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("none: %v", err)
+	}
+	if err := s.ReplaceDatabaseCA(ctx, "a", DatabaseCA{Cert: "b"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("replace none: %v", err)
+	}
+	if err := s.PutDatabaseCA(ctx, DatabaseCA{Cert: "a", Key: []byte("ka")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutDatabaseCA(ctx, DatabaseCA{Cert: "x"}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("twice: %v", err)
+	}
+	when := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+	next := DatabaseCA{Cert: "a", Key: []byte("ka"), Next: "b", NextKey: []byte("kb"), ChangedAt: when}
+	if err := s.ReplaceDatabaseCA(ctx, "a", next); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.DatabaseCA(ctx)
+	if err != nil || got.Cert != "a" || got.Next != "b" || string(got.NextKey) != "kb" || !got.ChangedAt.Equal(when) {
+		t.Fatalf("got %+v %v", got, err)
+	}
+	if err := s.ReplaceDatabaseCA(ctx, "old", DatabaseCA{Cert: "c"}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale: %v", err)
+	}
+	if got, _ := s.DatabaseCA(ctx); got.Cert != "a" {
+		t.Error("a stale replacement was stored")
 	}
 }

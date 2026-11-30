@@ -273,9 +273,11 @@ func (s *Service) detected() []netip.Addr {
 	}
 	addrs, err := s.interfaces()
 	if err != nil {
-		slog.Warn("could not list the network addresses", "err", err)
+		// Once: the reconcile loop asks every few seconds.
+		s.warnOnce("#interfaces", "list", "could not list the network addresses", "err", err)
 		return nil
 	}
+	s.warnOnce("#interfaces", "", "")
 	var out []netip.Addr
 	for _, a := range addrs {
 		a = a.Unmap().WithZone("")

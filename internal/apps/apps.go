@@ -607,6 +607,9 @@ type Instance struct {
 	Version string `json:"version"`
 	Image   string `json:"image"`
 	Port    int    `json:"port"`
+	// PublicPort is the public port it runs with (Spec.Public), 0 when it
+	// is not exposed.
+	PublicPort int `json:"public_port,omitempty"`
 	// Upstream is where the web server reaches the app while it runs (empty
 	// otherwise): an address on this server's loopback that only the web
 	// server's user may connect to and only the app may answer on.
@@ -687,6 +690,10 @@ type Status struct {
 	AppImagesBytes int64 `json:"app_images_bytes,omitempty"`
 	DiskBytes      int64 `json:"disk_bytes"`
 	FreeBytes      int64 `json:"free_bytes"`
+	// PublicFirst and PublicLast are the ports databases can be exposed
+	// on (Spec.Public); both 0 when this server does not expose databases.
+	PublicFirst int `json:"public_first,omitempty"`
+	PublicLast  int `json:"public_last,omitempty"`
 }
 
 // MaxPanelVariables is how many variables the panel lets one app have

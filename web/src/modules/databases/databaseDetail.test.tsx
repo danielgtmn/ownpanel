@@ -25,6 +25,7 @@ const db: Database = {
   },
   can_change: true,
   can_set_limits: false,
+  public_offered: false,
   created_at: '2026-11-30T10:00:00Z',
 }
 
@@ -56,6 +57,82 @@ describe('a database', () => {
     expect(html).not.toContain('Make a new password')
     expect(html).not.toContain('Delete database')
     expect(html).not.toContain('Unlink')
+  })
+
+  it('offers reaching it from outside only where the server allows it', () => {
+    const off = render(<DatabaseDetail name="shop-db" />, [[databaseKey('shop-db'), db]])
+    expect(off).toContain('Reachable from outside')
+    expect(off).toContain('keeps databases to itself')
+    expect(off).not.toContain('Allowed networks')
+    const offered = render(<DatabaseDetail name="shop-db" />, [[databaseKey('shop-db'), { ...db, public_offered: true }]])
+    expect(offered).toContain('role="switch"')
+    expect(offered).not.toContain('keeps databases to itself')
+    const reader = render(<DatabaseDetail name="shop-db" />, [[databaseKey('shop-db'), { ...db, can_change: false }]])
+    expect(reader).not.toContain('Reachable from outside')
+  })
+
+  it("says it can't tell when the server didn't answer", () => {
+    const html = render(<DatabaseDetail name="shop-db" />, [[databaseKey('shop-db'), { ...db, public_unknown: true }]])
+    expect(html).toContain('t tell right now')
+    expect(html).not.toContain('keeps databases to itself')
+  })
+
+  it('shows how to connect from outside, with the networks and the certificate authority', () => {
+    const exposed: Database = {
+      ...db,
+      public_offered: true,
+      connection: {
+        ...db.connection,
+        outside: {
+          host: 'panel.example.com',
+          port: 15432,
+          url: 'postgresql://postgres@panel.example.com:15432/postgres?sslmode=verify-full&sslrootcert=ownpanel-ca.pem',
+          allow: ['203.0.113.0/24'],
+          ca: '-----BEGIN CERTIFICATE-----',
+        },
+      },
+    }
+    const html = render(<DatabaseDetail name="shop-db" />, [[databaseKey('shop-db'), exposed]])
+    expect(html).toContain('panel.example.com:15432')
+    expect(html).toContain('203.0.113.0/24')
+    expect(html).toContain('href="/api/databases/shop-db/ca.pem"')
+    expect(html).toContain('Download certificate authority')
+    expect(html).toContain('open port 15432 there')
+    expect(html).not.toContain('everyone on the internet can try')
+    const everyone = render(<DatabaseDetail name="shop-db" />, [
+      [databaseKey('shop-db'), { ...exposed, connection: { ...exposed.connection, outside: { ...exposed.connection.outside!, allow: [] } } }],
+    ])
+    expect(everyone).toContain('Everyone')
+    expect(everyone).toContain('everyone on the internet can try to connect')
+    const all = render(<DatabaseDetail name="shop-db" />, [
+      [databaseKey('shop-db'), { ...exposed, connection: { ...exposed.connection, outside: { ...exposed.connection.outside!, allow: ['0.0.0.0/0'] } } }],
+    ])
+    expect(all).toContain('stand for every address')
+    const odd: Database = {
+      ...exposed,
+      connection: {
+        ...exposed.connection,
+        outside: {
+          ...exposed.connection.outside!,
+          host: '',
+          url: 'postgresql://postgres@SERVER:15432/postgres',
+          problem: 'This server no longer makes databases reachable from outside.',
+          ca_notice: 'The certificate authority was replaced on 1 December 2026.',
+        },
+      },
+    }
+    const unknownHost = render(<DatabaseDetail name="shop-db" />, [[databaseKey('shop-db'), odd]])
+    expect(unknownHost).toContain('Not known')
+    expect(unknownHost).toContain('in place of SERVER')
+    expect(unknownHost).toContain('no longer makes databases reachable')
+    expect(unknownHost).toContain('was replaced on')
+    for (const word of ['TLS', 'SSL', 'firewall rule', 'nftables', 'container']) expect(html).not.toContain(word)
+  })
+
+  it('notes what MongoDB needs of the server', () => {
+    const html = render(<DatabaseDetail name="shop-db" />, [[databaseKey('shop-db'), { ...db, engine: 'mongodb', engine_label: 'MongoDB', major: '8.0' }]])
+    expect(html).toContain('MongoDB 8.0')
+    expect(html).toContain('AVX')
   })
 
   it('lists the databases with their state', () => {

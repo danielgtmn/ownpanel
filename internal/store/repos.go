@@ -621,6 +621,7 @@ type repos struct {
 	appEnvs      *ablage.Repository[appEnvRow]
 	databases    *ablage.Repository[databaseRow]
 	dbLinks      *ablage.Repository[databaseLinkRow]
+	databaseCA   *ablage.Repository[databaseCARow]
 	format       *ablage.Repository[formatRow]
 }
 
@@ -707,6 +708,8 @@ func newRepos(st ablage.Store) (repos, error) {
 	add(err)
 	r.dbLinks, err = ablage.NewRepository[databaseLinkRow](st, "database_links")
 	add(err)
+	r.databaseCA, err = ablage.NewRepository[databaseCARow](st, "database_ca")
+	add(err)
 	r.format, err = ablage.NewRepository[formatRow](st, "store_format")
 	add(err)
 	return r, errors.Join(errs...)
@@ -752,6 +755,7 @@ func (r repos) with(tx ablage.Store) repos {
 		appEnvs:      r.appEnvs.With(tx),
 		databases:    r.databases.With(tx),
 		dbLinks:      r.dbLinks.With(tx),
+		databaseCA:   r.databaseCA.With(tx),
 		format:       r.format.With(tx),
 	}
 }

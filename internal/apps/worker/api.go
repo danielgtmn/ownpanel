@@ -51,6 +51,8 @@ func (w *Worker) Status() apps.Status {
 		ImagesBytes:    w.cfg.ImagesBytes,
 		AppImagesBytes: w.cfg.AppImagesBytes,
 		DataBytes:      w.cfg.DataBytes,
+		PublicFirst:    w.cfg.FirstPublic,
+		PublicLast:     w.cfg.LastPublic,
 	}
 	st.DataAssignedBytes = w.dataAssignedLocked("")
 	for _, v := range w.versions {
@@ -83,6 +85,9 @@ func (w *Worker) view(v *version) apps.Instance {
 		Limits: v.spec.Limits,
 		Health: v.health.state, HealthSince: stamp(v.health.since), HealthFailures: v.health.failures, HealthMessage: v.health.message,
 		LongUnhealthy: v.health.state == apps.HealthUnhealthy && w.cfg.Now().Sub(v.health.since) >= apps.UnhealthyLong,
+	}
+	if v.spec.Public != nil {
+		in.PublicPort = v.spec.Public.Port
 	}
 	if v.state == apps.StateRunning {
 		in.Usage = w.usageOf(v.app, v.version)

@@ -93,7 +93,7 @@ func (s *Store) AppEnvs(ctx context.Context, sites []string) (map[string]AppEnv,
 		env := out[site]
 		for _, l := range list {
 			env.Links = append(env.Links, AppLink{Database: l.Database, Engine: l.db.Engine, Major: l.db.Major, Vars: l.Vars,
-				Password: l.db.Password, Runs: l.db.Image != "" && l.db.State == DatabaseReady})
+				Password: l.db.Password, Runs: l.db.Image != "" && l.db.State == DatabaseReady, Exposed: l.db.PublicPort != 0})
 		}
 		out[site] = env
 	}

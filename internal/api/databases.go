@@ -21,6 +21,8 @@ func (s *Server) databaseRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/databases/{name}/password", s.resetDatabasePassword)
 	mux.HandleFunc("GET /api/databases/{name}/backups", s.databaseBackups)
 	mux.HandleFunc("POST /api/databases/{name}/restore", s.restoreDatabase)
+	mux.HandleFunc("PUT /api/databases/{name}/public", s.exposeDatabase)
+	mux.HandleFunc("GET /api/databases/{name}/ca.pem", s.databaseCA)
 }
 
 func (s *Server) listDatabases(w http.ResponseWriter, r *http.Request) {
@@ -104,4 +106,29 @@ func (s *Server) restoreDatabase(w http.ResponseWriter, r *http.Request) {
 	timeouts.Extend(w)
 	v, err := s.Panel.RestoreDatabase(r.Context(), actorOf(r), r.PathValue("name"), body)
 	answer(w, http.StatusOK, v, err)
+}
+
+func (s *Server) exposeDatabase(w http.ResponseWriter, r *http.Request) {
+	var body panel.ExposeRequest
+	if !decodeJSON(w, r, &body, `{"enabled": true, "allow": ["203.0.113.0/24"]}`) {
+		return
+	}
+	timeouts.Extend(w) // the database (and for MongoDB its apps) start again
+	v, err := s.Panel.ExposeDatabase(r.Context(), actorOf(r), r.PathValue("name"), body)
+	answer(w, http.StatusOK, v, err)
+}
+
+// databaseCA serves the certificate of the authority that signs the
+// certificates of exposed databases, as a file to keep (public data).
+func (s *Server) databaseCA(w http.ResponseWriter, r *http.Request) {
+	pem, err := s.Panel.DatabaseCA(r.Context(), actorOf(r), r.PathValue("name"))
+	if err != nil {
+		answer(w, 0, nil, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-pem-file")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+panel.DatabaseCAFile+`"`)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write([]byte(pem))
 }

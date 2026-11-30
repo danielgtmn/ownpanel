@@ -60,7 +60,16 @@ func (r *dbRunner) Run(ctx context.Context, app, version string, spec apps.Spec)
 		delete(r.fakeRunner.instances, app+"/"+version)
 		r.fakeRunner.mu.Unlock()
 	}
-	return r.dataRunner.Run(ctx, app, version, spec)
+	in, err := r.dataRunner.Run(ctx, app, version, spec)
+	if err == nil && spec.Public != nil {
+		in.PublicPort = spec.Public.Port
+		r.fakeRunner.mu.Lock()
+		if p := r.fakeRunner.instances[app+"/"+version]; p != nil {
+			p.PublicPort = spec.Public.Port
+		}
+		r.fakeRunner.mu.Unlock()
+	}
+	return in, err
 }
 
 func (r *dbRunner) runsDatabase(db string) bool {

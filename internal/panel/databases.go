@@ -52,8 +52,9 @@ import (
 // through the app service), runs the database with it, then restarts the
 // linked apps with the new variables.
 //
-// Exposing a database on a public port (#240) builds on this: the
-// connection then gets an outside address next to the inside one.
+// A database can also be reached from outside on a public port of the
+// server, with TLS (#240, databaseexpose.go): the connection then gets an
+// outside address next to the inside one.
 
 // databasePasswordPurpose is the purpose of a sealed database password.
 // It is part of the stored format: never change it.
@@ -162,8 +163,16 @@ type Database struct {
 	// MemoryBytes is its memory limit in force (0 when not known).
 	MemoryBytes int64          `json:"memory_bytes"`
 	Links       []DatabaseLink `json:"links"`
-	// Connection is how linked apps reach it, without the password.
+	// Connection is how linked apps reach it, and while it is reachable
+	// from outside also how others do (Connection.Outside), without the
+	// password.
 	Connection DatabaseConnection `json:"connection"`
+	// PublicOffered: this server can make databases reachable from outside
+	// (only known to who may change the database; false when unknown).
+	PublicOffered bool `json:"public_offered"`
+	// PublicUnknown: whether it can is not known right now (the service
+	// that runs apps did not answer); only for who may change it.
+	PublicUnknown bool `json:"public_unknown,omitempty"`
 	// Password is the superuser's password: only in the answer that
 	// created the database or reset the password, never again.
 	Password string `json:"password,omitempty"`
@@ -224,6 +233,9 @@ type DatabaseConnection struct {
 	User     string `json:"user"`
 	Password string `json:"password,omitempty"`
 	Database string `json:"database"`
+	// Outside is how clients elsewhere connect while the database is
+	// reachable from outside (#240); nil otherwise.
+	Outside *DatabaseOutside `json:"outside,omitempty"`
 }
 
 // String keeps the password out of logs.
@@ -252,20 +264,29 @@ func (c DatabaseConnection) field(f string) string {
 }
 
 // databaseConnection is the connection to the database name of engine,
-// with pw ("" leaves the password out, also of the URL).
-func databaseConnection(name, engine, pw string) DatabaseConnection {
+// with pw ("" leaves the password out, also of the URL). exposed: the
+// database is reachable from outside, which changes the URL of engines
+// that then want TLS on the socket too (dbengine.Engine.SocketTLS).
+func databaseConnection(name, engine, pw string, exposed bool) DatabaseConnection {
 	e, _ := dbengine.Get(engine)
 	host := apps.SocketsPath + "/" + name
 	// Who apps connect as and to: the engine's superuser and database
 	// (#241 gives every database one of each).
 	user, db := e.Superuser, e.Database
 	u := e.URL(host, db, user, pw)
+	if exposed {
+		u = e.PublicURL(host, db, user, pw)
+	}
 	if pw == "" {
-		// user:@host means an empty password; the URL without one names
-		// only the user.
-		u = strings.Replace(u, user+":@", user+"@", 1)
+		u = withoutEmptyPassword(u, user)
 	}
 	return DatabaseConnection{URL: u, Host: host, Port: databasePort(engine), User: user, Password: pw, Database: db}
+}
+
+// withoutEmptyPassword: user:@host means an empty password; the URL
+// without one names only the user.
+func withoutEmptyPassword(u, user string) string {
+	return strings.Replace(u, user+":@", user+"@", 1)
 }
 
 // DatabaseEngine is an engine people can choose.
@@ -394,8 +415,9 @@ func (s *Service) openDatabasePassword(sealed []byte) (string, error) {
 	return string(raw), nil
 }
 
-// databaseSpec is the one place that says how a database runs.
-func databaseSpec(d store.Database, pw string) apps.Spec {
+// databaseSpec is the one place that says how a database runs; pub is its
+// exposure (databasePublic).
+func databaseSpec(d store.Database, pw string, pub *apps.Public) apps.Spec {
 	e, _ := dbengine.Get(d.Engine)
 	secret := ""
 	if len(e.Password) > 0 {
@@ -409,6 +431,7 @@ func databaseSpec(d store.Database, pw string) apps.Spec {
 		DataKey:   d.ID,
 		DataSince: unixOrZero(d.CreatedAt),
 		Limits:    apps.Limits{MemoryBytes: d.MemoryBytes},
+		Public:    pub,
 	}
 }
 
@@ -551,12 +574,18 @@ func (s *Service) databaseViews(ctx context.Context, a Actor, list []store.Datab
 				}
 			}
 		}
-		if a.administers() {
+		changes := slices.ContainsFunc(list, a.canChangeDatabase)
+		if a.administers() || changes {
 			if st, err := r.Status(qctx); err == nil {
 				status = &st
 			}
 		}
 		cancel()
+	}
+	// The authority, once, when one of them is exposed.
+	var ca store.DatabaseCA
+	if slices.ContainsFunc(list, func(d store.Database) bool { return d.PublicPort != 0 }) {
+		ca, _ = s.store.DatabaseCA(ctx)
 	}
 	// Links show only sites the actor sees.
 	var linked []string
@@ -571,8 +600,16 @@ func (s *Service) databaseViews(ctx context.Context, a Actor, list []store.Datab
 	}
 	for _, d := range list {
 		v := Database{Name: d.Name, Engine: d.Engine, EngineLabel: databaseEngineLabel(d.Engine), Major: d.Major, Owner: d.OwnerName,
-			State: d.State, Message: d.Message, Links: []DatabaseLink{}, Connection: databaseConnection(d.Name, d.Engine, ""),
+			State: d.State, Message: d.Message, Links: []DatabaseLink{}, Connection: databaseConnection(d.Name, d.Engine, "", d.PublicPort != 0),
 			CanChange: a.canChangeDatabase(d), CanSetLimits: a.administers(), CreatedAt: d.CreatedAt}
+		v.PublicOffered = v.CanChange && status != nil && status.PublicFirst != 0
+		v.PublicUnknown = v.CanChange && status == nil
+		if d.PublicPort != 0 {
+			v.Connection.Outside = s.databaseOutside(ctx, d, "", &ca)
+			if status != nil && (d.PublicPort < status.PublicFirst || d.PublicPort > status.PublicLast) {
+				v.Connection.Outside.Problem = errPublicGone
+			}
+		}
 		for _, l := range links[d.Name] {
 			if seen[l.Site] {
 				v.Links = append(v.Links, DatabaseLink{Site: l.Site, Vars: maps.Clone(l.Vars), CreatedAt: l.CreatedAt})
@@ -592,7 +629,7 @@ func (s *Service) databaseViews(ctx context.Context, a Actor, list []store.Datab
 		}
 		if dd, ok := data[d.Name]; ok && dd.Key == d.ID {
 			v.Data = &DatabaseData{UsedBytes: dd.UsedBytes, LimitBytes: dd.LimitBytes}
-			if status != nil {
+			if status != nil && a.administers() {
 				v.Data.MaxLimitBytes = max(status.DataBytes-status.DataAssignedBytes+dd.LimitBytes, dd.LimitBytes)
 			}
 		}
@@ -686,7 +723,7 @@ func (s *Service) CreateDatabase(ctx context.Context, a Actor, in DatabaseInput)
 	s.startCreating(d.Name)
 	view := s.databaseViews(ctx, a, []store.Database{d})[0]
 	view.Password = pw
-	view.Connection = databaseConnection(d.Name, d.Engine, pw)
+	view.Connection = databaseConnection(d.Name, d.Engine, pw, false)
 	return view, nil
 }
 
@@ -853,7 +890,11 @@ func (s *Service) fetchDatabaseImage(ctx context.Context, d store.Database, ref 
 func (s *Service) runDatabase(ctx context.Context, r AppRunner, d store.Database, pw string) (apps.Instance, error) {
 	ctx, cancel := context.WithTimeout(ctx, databaseStartWait+time.Minute)
 	defer cancel()
-	in, err := r.Run(ctx, d.Name, d.Version, databaseSpec(d, pw))
+	pub, err := s.databasePublic(d)
+	if err != nil {
+		return apps.Instance{}, err
+	}
+	in, err := r.Run(ctx, d.Name, d.Version, databaseSpec(d, pw, pub))
 	if err != nil {
 		return apps.Instance{}, appError(err)
 	}
@@ -883,8 +924,11 @@ func (s *Service) runDatabase(ctx context.Context, r AppRunner, d store.Database
 // reconcileDatabases runs the databases the app service lost (after a
 // restart of the server), like the live versions of app sites, and goes
 // on with creations a restart of the panel interrupted. byApp is what the
-// app service runs.
+// app service runs. An exposed database runs exposed while the server
+// offers its port, without it while it does not (Database shows why), and
+// exposed again once it does.
 func (s *Service) reconcileDatabases(ctx context.Context, r AppRunner, dbs []store.Database, byApp map[string]map[string]apps.Instance) {
+	rng := publicRangeOf(ctx, r, dbs)
 	for _, d := range dbs {
 		switch {
 		case d.State == store.DatabaseCreating:
@@ -892,37 +936,15 @@ func (s *Service) reconcileDatabases(ctx context.Context, r AppRunner, dbs []sto
 				s.startCreating(d.Name)
 			}
 		case d.State == store.DatabaseReady && d.Image != "":
-			if _, ok := byApp[d.Name][d.Version]; ok {
+			in, ok := byApp[d.Name][d.Version]
+			if ok && (!rng.known || in.PublicPort == wantPublicPort(d, rng)) {
 				s.warnOnce(d.Name, "", "")
-				continue
-			}
-			pw, err := s.openDatabasePassword(d.Password)
-			if err != nil {
-				s.warnOnce(d.Name, "unreadable password", "a database cannot run again until its password is reset", "database", d.Name)
-				continue
-			}
-			unlock := s.appLock(d.Name)
-			_, err = r.Run(ctx, d.Name, d.Version, databaseSpec(d, pw))
-			switch {
-			case apps.IsNotFound(err):
-				// The service holds no image for it (its state was lost, or
-				// the server was restored onto another machine): it is
-				// created again from the engine's image, with the same id,
-				// so its data and backups stay its own.
-				st := store.DatabaseCreating
-				if _, uerr := s.store.UpdateDatabase(ctx, d.Name, store.DatabaseChange{ID: d.ID, State: &st}); uerr != nil {
-					slog.Warn("marking a database to be created again", "database", d.Name, "err", uerr)
-				} else {
-					slog.Info("the program of a database is fetched again", "database", d.Name)
-					s.warnOnce(d.Name, "", "")
-					s.startCreating(d.Name)
+				if in.PublicPort != 0 || !rng.known {
+					s.renewDatabaseCert(ctx, r, d)
 				}
-			case err != nil:
-				s.warnOnce(d.Name, "run", "running a database again", "database", d.Name, "err", err)
-			default:
-				slog.Info("running a database again", "database", d.Name)
+				continue
 			}
-			unlock()
+			s.runDatabaseAgain(ctx, r, d, rng)
 		}
 		// Versions of the database other than its own go (there are none
 		// unless something went wrong).
@@ -933,6 +955,83 @@ func (s *Service) reconcileDatabases(ctx context.Context, r AppRunner, dbs []sto
 				}
 			}
 		}
+	}
+}
+
+// wantPublicPort is the public port d should run with: its own while the
+// server offers it, else none.
+func wantPublicPort(d store.Database, rng publicRange) int {
+	if d.PublicPort != 0 && rng.offers(d.PublicPort) {
+		return d.PublicPort
+	}
+	return 0
+}
+
+// runDatabaseAgain runs a database the app service lost, or one whose
+// exposure differs from what the server offers now. It reads the database
+// again under its lock, so a change made meanwhile is not undone.
+func (s *Service) runDatabaseAgain(ctx context.Context, r AppRunner, d store.Database, rng publicRange) {
+	unlock := s.appLock(d.Name)
+	defer unlock()
+	d, err := s.sameDatabase(ctx, d)
+	if err != nil || d.State != store.DatabaseReady || d.Image == "" || s.siteJobs.running(databaseRestoreJob(d.Name)) {
+		return
+	}
+	pw, err := s.openDatabasePassword(d.Password)
+	if err != nil {
+		s.warnOnce(d.Name, "unreadable password", "a database cannot run again until its password is reset", "database", d.Name)
+		return
+	}
+	if wantPublicPort(d, rng) != 0 {
+		// Exposed: with a current certificate (a new one when its own
+		// cannot be read or is due), stored once it runs.
+		t, fresh, err := s.databaseCertFor(ctx, d, time.Now(), caCreate)
+		if err != nil {
+			s.warnOnce(d.Name, "certificate", "an exposed database cannot run again without a certificate", "database", d.Name, "err", err)
+			return
+		}
+		if fresh {
+			err = s.runExposedWith(ctx, r, d, t)
+		} else {
+			var pub *apps.Public
+			if pub, err = databasePublicWith(d, t); err == nil {
+				_, err = r.Run(ctx, d.Name, d.Version, databaseSpec(d, pw, pub))
+			}
+		}
+		s.ranAgain(ctx, d, err)
+		return
+	}
+	if d.PublicPort != 0 {
+		s.warnOnce(d.Name+"#public", "gone", "an exposed database runs without being reachable from outside: the server no longer offers its port", "database", d.Name, "port", d.PublicPort)
+	} else {
+		s.warnOnce(d.Name+"#public", "", "")
+	}
+	_, err = r.Run(ctx, d.Name, d.Version, databaseSpec(d, pw, nil))
+	s.ranAgain(ctx, d, err)
+}
+
+// ranAgain handles the answer to running d again. The caller holds its
+// lock.
+func (s *Service) ranAgain(ctx context.Context, d store.Database, err error) {
+	switch {
+	case apps.IsNotFound(err):
+		// The service holds no image for it (its state was lost, or
+		// the server was restored onto another machine): it is
+		// created again from the engine's image, with the same id,
+		// so its data and backups stay its own.
+		st := store.DatabaseCreating
+		if _, uerr := s.store.UpdateDatabase(ctx, d.Name, store.DatabaseChange{ID: d.ID, State: &st}); uerr != nil {
+			slog.Warn("marking a database to be created again", "database", d.Name, "err", uerr)
+		} else {
+			slog.Info("the program of a database is fetched again", "database", d.Name)
+			s.warnOnce(d.Name, "", "")
+			s.startCreating(d.Name)
+		}
+	case err != nil:
+		s.warnOnce(d.Name, "run", "running a database again", "database", d.Name, "err", err)
+	default:
+		s.warnOnce(d.Name, "", "")
+		slog.Info("running a database again", "database", d.Name)
 	}
 }
 
@@ -948,8 +1047,8 @@ type appLink struct {
 }
 
 // appLinkOf makes the variables of a link from the database's password.
-func appLinkOf(db, engine, pw string, vars map[string]string) appLink {
-	c := databaseConnection(db, engine, pw)
+func appLinkOf(db, engine, pw string, exposed bool, vars map[string]string) appLink {
+	c := databaseConnection(db, engine, pw, exposed)
 	l := appLink{Database: db, Vars: map[string]string{}, Secret: map[string]bool{}}
 	for name, f := range vars {
 		l.Vars[name] = c.field(f)
@@ -971,7 +1070,7 @@ func (s *Service) appLinksOf(links []store.AppLink) ([]appLink, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, appLinkOf(l.Database, l.Engine, pw, l.Vars))
+		out = append(out, appLinkOf(l.Database, l.Engine, pw, l.Exposed, l.Vars))
 	}
 	return out, nil
 }
@@ -1050,7 +1149,7 @@ func (s *Service) LinkDatabase(ctx context.Context, a Actor, db, site string, va
 	if err != nil {
 		return Database{}, err
 	}
-	link := appLinkOf(d.Name, d.Engine, pw, clean)
+	link := appLinkOf(d.Name, d.Engine, pw, d.PublicPort != 0, clean)
 	change := &store.DatabaseLinkChange{Database: d.Name, Vars: clean}
 	undo := &store.DatabaseLinkChange{Database: d.Name}
 	names := slices.Sorted(maps.Keys(clean))
@@ -1137,7 +1236,9 @@ func (s *Service) DatabaseConnection(ctx context.Context, a Actor, name string) 
 	if err != nil {
 		return DatabaseConnection{}, err
 	}
-	return databaseConnection(d.Name, d.Engine, ""), nil
+	c := databaseConnection(d.Name, d.Engine, "", d.PublicPort != 0)
+	c.Outside = s.databaseOutside(ctx, d, "", nil)
+	return c, nil
 }
 
 // ---- password ----
@@ -1224,7 +1325,12 @@ func (s *Service) ResetDatabasePassword(ctx context.Context, a Actor, name strin
 		return Database{}, err
 	}
 	view.Password = pw
-	view.Connection = databaseConnection(d.Name, d.Engine, pw)
+	shown := view.Connection.Outside
+	view.Connection = databaseConnection(d.Name, d.Engine, pw, nd.PublicPort != 0)
+	view.Connection.Outside = s.databaseOutside(ctx, nd, pw, nil)
+	if shown != nil && view.Connection.Outside != nil {
+		view.Connection.Outside.Problem = shown.Problem
+	}
 	view.Problems = problems
 	return view, nil
 }

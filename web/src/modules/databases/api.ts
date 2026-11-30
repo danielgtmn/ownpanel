@@ -45,6 +45,13 @@ export function restoreDatabase(name: string, b: DatabaseBackup): Promise<Databa
   return request<Database>(`/databases/${encodeSegment(name)}/restore`, { method: 'POST', body: { target: b.target, backup: b.backup } })
 }
 
+export function exposeDatabase(name: string, enabled: boolean, allow: string[]): Promise<Database> {
+  return request<Database>(`/databases/${encodeSegment(name)}/public`, { method: 'PUT', body: { enabled, allow } })
+}
+
+// The certificate authority clients check the database against, as a file.
+export const databaseCAHref = (name: string) => `/api/databases/${encodeSegment(name)}/ca.pem`
+
 type SiteRow = { name: string; kind?: string }
 
 // The sites that run as an app, which a database can be linked to.

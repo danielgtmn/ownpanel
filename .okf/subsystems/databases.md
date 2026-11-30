@@ -1,11 +1,11 @@
 ---
 type: Subsystem
 title: Databases
-description: PostgreSQL databases as a resource of the panel next to sites, run by the app service, linked to app sites over a socket folder and variables, backed up as dumps.
+description: PostgreSQL and MongoDB databases as a resource of the panel next to sites, run by the app service, linked to app sites over a socket folder and variables, backed up as dumps.
 resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/databases.go
 tags: [apps, databases, postgres, backup]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:30:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:59:30Z }
 stale_after: 2027-01-31
 sources:
   - id: issue-237
@@ -20,6 +20,15 @@ sources:
   - id: databases-go
     resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/databases.go
     title: internal/panel/databases.go
+  - id: databaseexpose-go
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/databaseexpose.go
+    title: internal/panel/databaseexpose.go
+  - id: databasetls-go
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/databasetls.go
+    title: internal/panel/databasetls.go
+  - id: issue-240
+    resource: https://github.com/danielgtmn/ownpanel/issues/240
+    title: "Issue #240: exposing a database on a public port (contract and design notes)"
   - id: databasebackups-go
     resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/databasebackups.go
     title: internal/panel/databasebackups.go
@@ -116,15 +125,76 @@ again on every path (also when the restore failed; a failure to set it is
 in the error or `Problems`) and starts the apps. A whole-server
 restore leaves the part out.[^backup-databases-go] [^databasebackups-go]
 
-# Not yet
+# Engines and users
 
-Exposing a database on a public port with TLS (#240) adds `ExposeDatabase`,
-an outside connection string and its UI on top of this. MongoDB (#242).
+PostgreSQL: user `postgres`, database `postgres`. MongoDB: user `root` (made
+by the image) and database `app`, `authSource=admin`. The engine says so
+(`dbengine.Engine.Superuser`, `Database`); `databaseConnection` and the
+outside URL use it.[^dbengine-go]
+
+# Reached from outside
+
+`ExposeDatabase(actor, name, ExposeRequest{Enabled, Allow})` (who may change
+the database; not while a restore runs) makes a ready database reachable on
+a port of the app service's public range (`apps.Status.PublicFirst/Last`;
+0 means the server's administrator left exposing off: Conflict). The port
+is the one it has while in range, else the lowest no other database has,
+chosen under `s.dbPorts`. Allowed networks: single addresses or networks at
+their start (`netip`), canonical, at most `apps.MaxPublicAllow`; empty means
+everyone. The row keeps `PublicPort`, `PublicAllow` and `TLS` (sealed
+certificate and key); `databaseSpec` turns them into `apps.Spec.Public` on
+every run, so creation, reset, limits and the reconcile loop keep the
+exposure. The change is stored first; if the database does not start with
+it, the old values go back and it runs as before. Changing only the
+networks keeps the container (#240's service side); turning it on or off
+restarts the database, and for engines with `SocketTLS` (MongoDB) the
+linked apps restart with `force`, since their URL (`Engine.PublicURL`)
+gains `tls=true&tlsInsecure=true`. `store.AppLink.Exposed` carries that to
+`appLinksOf`.[^databaseexpose-go] [^issue-240]
+
+**Certificates** (`databasetls.go`): one authority per panel (ECDSA P-256,
+20 years, made on first use under `s.dbCA`, row `database_ca` with the key
+sealed under `ownpanel database ca`) and per exposed database a server
+certificate (one year) for the panel's domain, the configured server
+addresses and those found on the interfaces, sealed under
+`ownpanel database tls` (both purposes are stored format). The reconcile
+loop (`renewDatabaseCert`) makes a new one 30 days before the end, when the
+authority changed, or when the domain or configured addresses are missing
+from it; addresses found on the interfaces alone never trigger it
+(temporary IPv6 addresses would restart the database again and again).
+A renewed certificate is stored only after `r.Run` with it succeeded
+(`runExposedWith`), so a failed run is retried on the next pass. The
+unsealed authority is cached in memory (`dbCACache`, keyed by the stored
+row) and the interfaces are listed only when a certificate is issued. The
+authority is renewed ahead of its end: `databaseCANext` (2 years) before,
+a successor goes into `database_ca.Next` and the download/`Outside.CA` is
+the bundle of both; `databaseCASwitch` (1 year) before, the successor
+signs (`ChangedAt` set) and every database is re-issued. A certificate
+that is not current right after issuing is refused (no loop at the end of
+an authority); one with no names at all is refused too. An authority whose
+key cannot be unsealed is replaced only by `ExposeDatabase` with
+`Enabled` (`caReplace`), never by the reconcile loop; the answer's
+`Problems` and `Outside.CANotice` say the file must be downloaded again.
+
+The reconcile loop asks the service for its public range when a database
+is exposed (`publicRangeOf`) and compares `apps.Instance.PublicPort` with
+what the database should run with: exposed while the range offers its
+port, without exposure otherwise (the stored exposure stays and
+`Outside.Problem` says why), and exposed again when the range returns. A
+database is run again (`runDatabaseAgain`) only after it was read again
+under its lock, so a change made meanwhile is not undone.
+`DatabaseConnection.Outside` gives host (domain, else an address), port,
+the URL (`sslmode=verify-full&sslrootcert=ownpanel-ca.pem`, or
+`tls=true&tlsCAFile=ownpanel-ca.pem`), the networks and the authority's
+certificate, which `GET /api/databases/{name}/ca.pem` also serves.[^databasetls-go]
 
 [^issue-237]: Issue #237: databases and app templates (epic, design)
 [^issue-241]: Issue #241: databases in the panel (contract and update)
 [^databases-go]: internal/panel/databases.go
 [^databasebackups-go]: internal/panel/databasebackups.go
+[^databaseexpose-go]: internal/panel/databaseexpose.go
+[^databasetls-go]: internal/panel/databasetls.go
+[^issue-240]: Issue #240: exposing a database on a public port (contract and design notes)
 [^store-databases-go]: internal/store/databases.go
 [^backup-databases-go]: internal/backup/databases.go
 [^dbengine-go]: internal/dbengine/dbengine.go
