@@ -44,7 +44,7 @@ The installer never asks questions, except to confirm `--uninstall --purge`.
 | `--channel stable\|nightly` | Release channel, see below. Default `stable`; upgrades keep the channel you chose. |
 | `--version vX.Y.Z` | Install exactly this release. Wins over `--channel`. |
 | `--panel-domain HOST` | Serve the panel on `https://HOST`. Sets `-panel-domain`. |
-| `--server-ip ADDR` | Public IPv4/IPv6 address domains should point at. Repeat it or separate with commas. Sets `-server-ip`. |
+| `--server-ip ADDR` | Public IPv4/IPv6 address domains should point at. Repeat it or separate with commas. Sets `-server-ip`. Checked like `-server-ip` before anything is written: a private, local or documentation address stops the installer with an error and changes nothing (unless the stored flags use `-tls internal` or `off`). |
 | `--acme-email ADDR` | Contact address for the certificate authority. Sets `-acme-email`. |
 | `--from-dir DIR` | Install from an unpacked release directory instead of downloading, e.g. on a server without Internet access. |
 | `--no-builds` | Do not set up building sites on this server; upgrades keep it off. Stops the build service if it runs. |

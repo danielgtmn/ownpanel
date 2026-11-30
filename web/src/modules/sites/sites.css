@@ -570,6 +570,11 @@
   }
 }
 
+.version-output {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
 .version-actions {
   display: flex;
   flex-wrap: wrap;

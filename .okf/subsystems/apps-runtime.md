@@ -5,7 +5,7 @@ description: Sites that run as a server process; each app version runs isolated 
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/apps
 tags: [apps, podman, isolation]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:45:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:55:00Z }
 stale_after: 2027-01-31
 sources:
   - id: issue-32
@@ -96,6 +96,15 @@ Marked `draft` because the epic is still in progress.[^issue-32]
   image it already holds (limits, environment, port), stop, status, logs. The
   panel can never pass paths, mounts, Podman options, capabilities, networks
   or image references.[^wiki-security]
+* A version let go (`Forget`) while it is not up (not running healthy:
+  the panel's failed make-live) keeps the end of its log in
+  `state/failed-logs/<app>_<version>.log`: one per app, 64 KB, 32
+  together (the state area has 64 MB). The version's log route answers
+  with it once the version is gone; `Remove` (release gone, site deleted)
+  drops it. The panel reads it for a release row in state `failed`
+  (`SiteAppLog`), the web app as **Show output** under Versions. A
+  failed change of settings keeps it too, under the copy's name, but the
+  panel does not offer it.
 * Containers run under a separate `ownpanel-apps-runtime.service` that holds
   the delegated cgroup, so restarting or updating the app service does not stop
   running apps; on start the service adopts matching containers.[^deploy-dir] [^wiki-security]

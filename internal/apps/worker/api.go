@@ -565,6 +565,8 @@ func (w *Worker) removeVersion(ctx context.Context, app, ver string, keepImage b
 	}
 	var kept string
 	if !keepImage {
+		// For good: the log kept of it when it failed goes too.
+		w.dropFailedLog(app, ver)
 		var err error
 		if kept, err = w.releaseImage(app, ver); err != nil {
 			return err
@@ -582,6 +584,10 @@ func (w *Worker) removeVersion(ctx context.Context, app, ver string, keepImage b
 		}
 		return err
 	}
+	// A version let go while it is not up failed: the end of its log is
+	// kept, so why can still be read (failedlogs.go).
+	src := logSource{k: key{app, ver}, secrets: secretValues(v.spec), logBytes: v.spec.Limits.LogBytes}
+	failed := keepImage && !(v.state == apps.StateRunning && v.health.state == apps.HealthHealthy)
 	v.gone, v.desired, v.retryAt = true, apps.DesiredStopped, time.Time{}
 	if err := w.saveLocked(); err != nil {
 		w.mu.Unlock()
@@ -610,6 +616,9 @@ func (w *Worker) removeVersion(ctx context.Context, app, ver string, keepImage b
 		case <-ctx.Done():
 		case <-time.After(time.Second):
 		}
+	}
+	if failed {
+		w.keepFailedLog(src)
 	}
 	w.removeLogs(app, ver)
 	w.pruneImage(ctx, v.spec.Image)

@@ -301,3 +301,39 @@ func TestUncompressManyLayers(t *testing.T) {
 		t.Error("a bad configuration digest passed")
 	}
 }
+
+// An image in Docker's format is saved with its configuration rewritten
+// for the OCI format: the same image, another ID.
+func TestSameConfig(t *testing.T) {
+	img := appimagetest.Image{Layers: [][]byte{[]byte("a"), []byte("b")}, Ports: []int{8080}}
+	archive, id := appimagetest.Archive(img)
+	info, err := appimage.Copy(io.Discard, bytes.NewReader(archive), lim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	docker, dockerID := appimagetest.DockerConfig(img)
+	if dockerID == id {
+		t.Fatal("the test needs two IDs")
+	}
+	if !appimage.SameConfig(info.Config, docker) || !appimage.SameConfig(info.Config, info.Config) {
+		t.Error("the same image was not recognised")
+	}
+	other := func(i appimagetest.Image) []byte { c, _ := appimagetest.DockerConfig(i); return c }
+	for name, built := range map[string][]byte{
+		"other layers": other(appimagetest.Image{Layers: [][]byte{[]byte("a"), []byte("c")}, Ports: []int{8080}}),
+		"other ports":  other(appimagetest.Image{Layers: img.Layers, Ports: []int{9090}}),
+		"other cmd":    bytes.Replace(docker, []byte("/bin/acme"), []byte("/bin/evil"), 1),
+		"other time":   bytes.Replace(docker, []byte("04:04:05.000+01:00"), []byte("04:04:06.000+01:00"), 1),
+		"other arch":   other(appimagetest.Image{Layers: img.Layers, Ports: []int{8080}, Architecture: "s390x"}),
+		"not json":     []byte("{"),
+	} {
+		if appimage.SameConfig(info.Config, built) {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// The archive's configuration may hold nothing the OCI format lacks.
+	extra := bytes.Replace(info.Config, []byte(`"os":`), []byte(`"Healthcheck":{"Test":["x"]},"os":`), 1)
+	if appimage.SameConfig(extra, docker) {
+		t.Error("a configuration with more than the OCI format was accepted")
+	}
+}

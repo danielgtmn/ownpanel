@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
+	"github.com/danielgtmn/ownpanel/internal/store"
 )
 
 // fakeAppControl is an app service with versions in memory.
@@ -412,4 +413,41 @@ func (b *blockingFollow) FollowLog(ctx context.Context, _, _ string, _ int, _ fu
 	close(b.opened)
 	<-ctx.Done()
 	return nil
+}
+
+// The output of a version that could not be made live is read from what
+// the app service kept of it, also when the app runs no version at all.
+func TestSiteAppLogOfFailedVersion(t *testing.T) {
+	w, fa := appWorld(t)
+	ctx := context.Background()
+	for name, owner := range map[string]string{"bobapp": bob.UserID, "rootapp": admin.UserID} {
+		if _, err := w.svc.store.CreateAppSite(ctx, name, nil, owner, store.SiteApp{}, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, v := range []store.AppVersion{
+		{Site: "rootapp", Version: "v-failed", State: store.AppVersionFailed},
+		{Site: "bobapp", Version: "v-failed", State: store.AppVersionFailed},
+		{Site: "bobapp", Version: "v-ready", State: store.AppVersionReady},
+	} {
+		if err := w.svc.store.AddAppVersion(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fa.log = "2026-11-28T12:00:00Z cannot open the database\n"
+	log, err := w.svc.SiteAppLog(ctx, bobRead, "bobapp", "v-failed", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if log.Site != "bobapp" || log.Version != "v-failed" || len(log.Lines) != 1 || log.Lines[0].Text != "cannot open the database" {
+		t.Errorf("%+v", log)
+	}
+	for _, c := range []struct {
+		a       Actor
+		site, v string
+	}{{bob, "bobapp", "v-ready"}, {bob, "bobapp", "v-missing"}, {bob, "bobapp", ""}, {bob, "rootapp", "v-failed"}} {
+		if _, err := w.svc.SiteAppLog(ctx, c.a, c.site, c.v, 0); KindOf(err) != NotFound {
+			t.Errorf("%s %s: %v", c.site, c.v, err)
+		}
+	}
 }

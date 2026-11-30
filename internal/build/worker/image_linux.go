@@ -226,6 +226,12 @@ func (p *Podman) BuildImage(ctx context.Context, r ImageRun) (ImageResult, error
 	if !build.ImageIDRe.MatchString(res.ImageID) {
 		return res, errors.New("the build named no valid image")
 	}
+	// Its configuration as the runtime holds it: saving an image in
+	// Docker's format rewrites it for the OCI format, under another ID
+	// (checkImage compares the two).
+	if res.ImageConfig, err = imageConfig(store.Storage, res.ImageID); err != nil {
+		return res, fmt.Errorf("the configuration of the image: %w", err)
+	}
 
 	// Its size, then the archive.
 	out, err := p.outputInGroup(ctx, "image inspect", isolated("image", "inspect", "--format", "{{.Size}}", res.ImageID), store, procs)

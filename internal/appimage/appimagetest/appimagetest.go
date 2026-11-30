@@ -37,6 +37,49 @@ func digest(b []byte) string {
 	return "sha256:" + hex.EncodeToString(s[:])
 }
 
+func config(arch string, ports map[string]struct{}, diffs []string) map[string]any {
+	return map[string]any{
+		"created": "2026-01-02T03:04:05Z",
+		"os":      "linux", "architecture": arch,
+		"config":  map[string]any{"ExposedPorts": ports, "Env": []string{"PATH=/bin"}, "Cmd": []string{"/bin/acme"}},
+		"rootfs":  map[string]any{"type": "layers", "diff_ids": diffs},
+		"history": []map[string]any{{"created": "2026-01-02T03:04:05Z", "created_by": "ADD acme /"}},
+	}
+}
+
+// DockerConfig returns the configuration of the image Archive(img) holds
+// as the runtime keeps it for an image in Docker's format, and its ID:
+// with the fields only Docker's format has, written differently. Saving
+// such an image as an OCI archive writes the configuration Archive holds,
+// under another ID.
+func DockerConfig(img Image) ([]byte, string) {
+	if len(img.Layers) == 0 {
+		img.Layers = [][]byte{[]byte("layer of acme")}
+	}
+	if img.Architecture == "" {
+		img.Architecture = runtime.GOARCH
+	}
+	diffs := img.DiffIDs
+	if diffs == nil {
+		for _, l := range img.Layers {
+			diffs = append(diffs, digest(l))
+		}
+	}
+	ports := map[string]struct{}{}
+	for _, p := range img.Ports {
+		ports[fmt.Sprintf("%d/tcp", p)] = struct{}{}
+	}
+	c := config(img.Architecture, ports, diffs)
+	c["created"] = "2026-01-02T04:04:05.000+01:00"
+	c["docker_version"] = "27.0.0"
+	c["container"] = "0123abcd"
+	c["container_config"] = map[string]any{"Hostname": "0123abcd", "Cmd": []string{"/bin/sh"}}
+	inner := c["config"].(map[string]any)
+	inner["Hostname"], inner["AttachStdout"], inner["Volumes"], inner["OnBuild"] = "", false, nil, nil
+	data, _ := json.MarshalIndent(c, "", "   ")
+	return data, digest(data)
+}
+
 // Archive returns the archive and the image's ID.
 func Archive(img Image) ([]byte, string) {
 	if len(img.Layers) == 0 {
@@ -79,11 +122,7 @@ func Archive(img Image) ([]byte, string) {
 	for _, p := range img.Ports {
 		ports[fmt.Sprintf("%d/tcp", p)] = struct{}{}
 	}
-	cfg, _ := json.Marshal(map[string]any{
-		"os": "linux", "architecture": img.Architecture,
-		"config": map[string]any{"ExposedPorts": ports},
-		"rootfs": map[string]any{"type": "layers", "diff_ids": diffs},
-	})
+	cfg, _ := json.Marshal(config(img.Architecture, ports, diffs))
 	cd := add(cfg)
 	man, _ := json.Marshal(map[string]any{
 		"schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
