@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
+	"github.com/danielgtmn/ownpanel/internal/backup"
 	"github.com/danielgtmn/ownpanel/internal/dbengine"
 )
 
@@ -33,7 +35,7 @@ func (f *fakeRuntime) Exec(_ context.Context, name, engine, op string, in io.Rea
 	f.mu.Lock()
 	f.execs = append(f.execs, name+" "+op)
 	c := f.containers[name]
-	exit, dump := f.readyExit, f.dump
+	exit, dump, dumpExit := f.readyExit, f.dump, f.dumpExit
 	f.mu.Unlock()
 	if c == nil || !c.running || c.start.Engine != engine {
 		return ExecResult{Exit: 125}, nil
@@ -43,7 +45,7 @@ func (f *fakeRuntime) Exec(_ context.Context, name, engine, op string, in io.Rea
 		return ExecResult{Exit: exit}, nil
 	case ExecDump:
 		_, err := out.Write(dump)
-		return ExecResult{}, err
+		return ExecResult{Exit: dumpExit}, err
 	case ExecRestore:
 		data, err := io.ReadAll(in)
 		if err != nil {
@@ -435,6 +437,41 @@ func TestClientDumpRestore(t *testing.T) {
 	}
 	if _, err := c.Dump(ctx, "../x"); err == nil {
 		t.Error("the client sent an invalid name")
+	}
+
+	// A dump that fails after its first bytes went out is cut off: the
+	// client reads an error, never a short dump that ends well, and a
+	// backup of it has no size entry (it is never restored).
+	rt.mu.Lock()
+	rt.dump = bytes.Repeat([]byte("x"), 1<<20)
+	rt.dumpExit = 1
+	rt.mu.Unlock()
+	rc, err = c.Dump(ctx, "db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err = io.ReadAll(rc)
+	rc.Close()
+	if err == nil {
+		t.Fatalf("a broken-off dump read as whole (%d bytes)", len(data))
+	}
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	st, err := backup.WriteDatabases(ctx, tw, backup.DatabaseSource{
+		List: func(context.Context) ([]backup.DatabaseInfo, error) {
+			return []backup.DatabaseInfo{{Name: "db", Engine: "postgres", Key: "key1"}}, nil
+		},
+		Dump: c.Dump,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tw.Close()
+	if st.Databases != 0 || len(st.Failed) != 1 {
+		t.Fatalf("a broken-off dump was backed up as whole: %+v", st)
+	}
+	if _, err := backup.ReadDump(tar.NewReader(&buf), "db", io.Discard); err == nil {
+		t.Fatal("a broken-off dump restores")
 	}
 }
 

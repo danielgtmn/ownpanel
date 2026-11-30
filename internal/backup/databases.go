@@ -163,7 +163,7 @@ func writeDump(ctx context.Context, tw *tar.Writer, src DatabaseSource, d Databa
 	}
 	var readErr error
 	for i := 0; ; i++ {
-		n, err := io.ReadFull(rc, buf)
+		n, err := fillPiece(rc, buf)
 		if n > 0 {
 			if err := start(); err != nil {
 				return total, err
@@ -175,7 +175,7 @@ func writeDump(ctx context.Context, tw *tar.Writer, src DatabaseSource, d Databa
 			}
 			total += int64(n)
 		}
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
+		if err == io.EOF {
 			break
 		}
 		if err != nil {
@@ -203,6 +203,28 @@ func writeDump(ctx context.Context, tw *tar.Writer, src DatabaseSource, d Databa
 		return total, err
 	}
 	return total, nil
+}
+
+// fillPiece reads r until buf is full (nil error) or r fails. Only io.EOF
+// of r itself ends a dump: io.ReadFull would turn an early io.EOF into
+// io.ErrUnexpectedEOF and pass r's own io.ErrUnexpectedEOF on unchanged,
+// and the latter is what the HTTP client answers when the app service cuts
+// a dump that broke off. A broken-off dump must never look complete.
+func fillPiece(r io.Reader, buf []byte) (int, error) {
+	n, empty := 0, 0
+	for n < len(buf) {
+		m, err := r.Read(buf[n:])
+		n += m
+		if err != nil {
+			return n, err
+		}
+		if m > 0 {
+			empty = 0
+		} else if empty++; empty >= 100 {
+			return n, io.ErrNoProgress
+		}
+	}
+	return n, nil
 }
 
 // DatabaseDump describes the dump of one database in a backup, as its

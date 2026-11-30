@@ -62,6 +62,7 @@ type fakeRuntime struct {
 	execs        []string
 	readyExit    int
 	dump         []byte
+	dumpExit     int
 	restored     []byte
 	// passwordInput is the input of the last ExecPassword.
 	passwordInput string

@@ -157,3 +157,51 @@ func TestReadDumpRefuses(t *testing.T) {
 		t.Errorf("%q %v", out.String(), err)
 	}
 }
+
+// A dump the app service broke off reaches the backup as
+// io.ErrUnexpectedEOF from the HTTP client: it must never get a size
+// entry, also when it breaks off exactly at the end of a piece.
+func TestWriteDumpUnexpectedEOF(t *testing.T) {
+	for name, data := range map[string][]byte{
+		"mid piece":    []byte("-- half a dump"),
+		"piece border": bytes.Repeat([]byte("y"), DumpPieceBytes),
+	} {
+		src := dbSource(map[string]io.Reader{"cut": &brokenReader{data: data, err: io.ErrUnexpectedEOF}},
+			DatabaseInfo{Name: "cut", Engine: "postgres", Key: "key1"})
+		var buf bytes.Buffer
+		tw := tar.NewWriter(&buf)
+		st, err := WriteDatabases(context.Background(), tw, src, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tw.Close()
+		if st.Databases != 0 || len(st.Failed) != 1 || !errors.Is(st.FailedErr, io.ErrUnexpectedEOF) {
+			t.Fatalf("%s: %+v", name, st)
+		}
+		for _, e := range entries(t, buf.Bytes()) {
+			if strings.Contains(e, "/size-") {
+				t.Fatalf("%s: a cut dump has a size entry: %s", name, e)
+			}
+		}
+		if d, err := ReadDump(tar.NewReader(bytes.NewReader(buf.Bytes())), "cut", io.Discard); err == nil || d.Complete {
+			t.Fatalf("%s: a cut dump restores: %+v", name, d)
+		}
+	}
+}
+
+// A backup stream cut in the middle of a piece is not restored.
+func TestReadDumpCutStream(t *testing.T) {
+	src := dbSource(map[string]io.Reader{"db": strings.NewReader(strings.Repeat("z", 5000))},
+		DatabaseInfo{Name: "db", Engine: "postgres", Key: "key1"})
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	if _, err := WriteDatabases(context.Background(), tw, src, nil); err != nil {
+		t.Fatal(err)
+	}
+	tw.Close()
+	for _, at := range []int{600, 2048, 3000} {
+		if _, err := ReadDump(tar.NewReader(bytes.NewReader(buf.Bytes()[:at])), "db", io.Discard); err == nil {
+			t.Errorf("cut at %d: restored", at)
+		}
+	}
+}
