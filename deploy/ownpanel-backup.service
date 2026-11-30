@@ -47,3 +47,7 @@ RestrictNamespaces=true
 LockPersonality=true
 SystemCallArchitectures=native
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# The apps' disk is not even visible to the backup: the data of apps and
+# the dumps of databases come from the app service, through its socket in
+# /run/ownpanel-apps, read there as the app user.
+InaccessiblePaths=-/var/lib/ownpanel-apps

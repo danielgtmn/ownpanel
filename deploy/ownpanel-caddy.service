@@ -35,6 +35,9 @@ LimitNOFILE=1048576
 PrivateTmp=true
 ProtectSystem=full
 ProtectHome=true
+# The apps' disk (their files, their data and the sockets of databases) is
+# not even visible to the web server: it reaches apps only over their ports.
+InaccessiblePaths=-/var/lib/ownpanel-apps
 
 [Install]
 WantedBy=multi-user.target

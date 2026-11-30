@@ -1709,7 +1709,11 @@ setup_apps() {
     return 0
   fi
   add_subids "$APPS_USER" $((APPS_MAX_LIMIT * 65536))
-  install -d -m 0755 -o root -g root "$APPS_BASE"
+  # 0711: the apps' id ranges must pass through it (their data and the
+  # sockets of databases are mounted into containers from below it), but
+  # nobody needs to list it. The panel, Caddy, the mail service and the
+  # backup do not even see it (InaccessiblePaths= in their units).
+  install -d -m 0711 -o root -g root "$APPS_BASE"
   install -d -m 0700 -o "$APPS_USER" -g "$APPS_USER" "$APPS_HOME"
   if [ "$(getent passwd "$APPS_USER" | cut -d: -f6)" != "$APPS_HOME" ]; then
     usermod -d "$APPS_HOME" "$APPS_USER"
