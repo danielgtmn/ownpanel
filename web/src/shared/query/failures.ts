@@ -51,7 +51,11 @@ export function showFailure(error: unknown, errorToast: ErrorToast | undefined) 
   const own = errorToast === true ? undefined : errorToast(error)
   if (own === null) return
   const message = own ?? errorMessage(error)
-  const id = isSavedButNotApplied(error) ? toast.warning(message) : toast.error(message)
+  // A toast that closes by itself (its time ran out, the person closed it) is no longer on screen.
+  const onDismiss = () => {
+    if (typeof id === 'string') shownFailures.delete(id)
+  }
+  const id = isSavedButNotApplied(error) ? toast.warning(message, { onDismiss }) : toast.error(message, { onDismiss })
   if (typeof window === 'undefined' || typeof id !== 'string') return
   watchPages()
   shownFailures.set(id, pageOf(window.location.hash))

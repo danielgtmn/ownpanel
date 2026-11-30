@@ -22,18 +22,18 @@ async function fail(error: unknown, errorToast?: ErrorToast) {
 describe('failed changes', () => {
   it("show the server's message as an error toast when they ask for it", async () => {
     expect(await fail(new ApiError(409, 'That name is taken.'), true)).toBe(false)
-    expect(toast.error).toHaveBeenCalledWith('That name is taken.')
+    expect(toast.error).toHaveBeenCalledWith('That name is taken.', expect.anything())
   })
 
   it('show "saved, but not applied" as a warning', async () => {
     await fail(new ApiError(502, 'Saved, but the web server was not updated.', 'not_applied'), true)
-    expect(toast.warning).toHaveBeenCalledWith('Saved, but the web server was not updated.')
+    expect(toast.warning).toHaveBeenCalledWith('Saved, but the web server was not updated.', expect.anything())
     expect(toast.error).not.toHaveBeenCalled()
   })
 
   it('show any other 502 as an error (an outside service failed, nothing changed)', async () => {
     await fail(new ApiError(502, "The DNS provider couldn't be reached."), true)
-    expect(toast.error).toHaveBeenCalledWith("The DNS provider couldn't be reached.")
+    expect(toast.error).toHaveBeenCalledWith("The DNS provider couldn't be reached.", expect.anything())
     expect(toast.warning).not.toHaveBeenCalled()
   })
 
@@ -41,7 +41,7 @@ describe('failed changes', () => {
     const own = (error: unknown) => (error instanceof ApiError && error.status === 409 ? 'Already running.' : undefined)
     await fail(new ApiError(409, 'conflict'), own)
     await fail(new ApiError(500, 'Something broke.'), own)
-    expect(vi.mocked(toast.error).mock.calls).toEqual([['Already running.'], ['Something broke.']])
+    expect(vi.mocked(toast.error).mock.calls.map((c) => c[0])).toEqual(['Already running.', 'Something broke.'])
   })
 
   it('show nothing when their own message says so', async () => {
@@ -70,6 +70,17 @@ describe('failures and pages', () => {
     expect(toast.dismiss).not.toHaveBeenCalled()
     dropFailuresOfOtherPages('#/databases')
     expect(toast.dismiss).toHaveBeenCalledWith('t1')
+    vi.unstubAllGlobals()
+  })
+
+  it('are forgotten once they close by themselves', () => {
+    vi.stubGlobal('window', { location: { hash: '#/sites/shop' }, addEventListener: vi.fn() })
+    vi.mocked(toast.error).mockReturnValue('t2')
+    showFailure(new ApiError(409, 'The app could not start.'), true)
+    const options = vi.mocked(toast.error).mock.calls[0][1] as { onDismiss: () => void }
+    options.onDismiss()
+    dropFailuresOfOtherPages('#/databases')
+    expect(toast.dismiss).not.toHaveBeenCalled()
     vi.unstubAllGlobals()
   })
 })

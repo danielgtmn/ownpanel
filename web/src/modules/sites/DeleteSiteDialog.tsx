@@ -59,12 +59,8 @@ export function DeleteForm({ databases, pending, onDelete }: Pick<Props, 'databa
           ))}
         </fieldset>
       ) : null}
-      {kept.length > 0 ? (
-        <p className="muted">
-          {kept.map((d) => d.name).join(', ')} {kept.length === 1 ? 'stays' : 'stay'}:{' '}
-          {kept.some((d) => !d.only) ? 'other apps use it too.' : "you can't delete it."}
-        </p>
-      ) : null}
+      {keptText(kept.filter((d) => !d.only), 'other apps use it too.', 'other apps use them too.')}
+      {keptText(kept.filter((d) => d.only), "you can't delete it.", "you can't delete them.")}
       <div className="form-actions">
         <DialogClose disabled={pending}>Cancel</DialogClose>
         <Button type="submit" data-variant="destructive" disabled={pending}>
@@ -72,5 +68,17 @@ export function DeleteForm({ databases, pending, onDelete }: Pick<Props, 'databa
         </Button>
       </div>
     </form>
+  )
+}
+
+// The databases that stay for one reason: "a and b stay: other apps use them too."
+function keptText(databases: SiteDatabase[], one: string, more: string) {
+  if (databases.length === 0) return null
+  const names = databases.map((d) => d.name)
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+  return (
+    <p className="muted">
+      {list} {names.length === 1 ? `stays: ${one}` : `stay: ${more}`}
+    </p>
   )
 }

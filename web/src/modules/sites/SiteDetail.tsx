@@ -26,6 +26,7 @@ import {
 } from '../../shared/ui/index.ts'
 import { deleteSite, getSite, getSiteDatabases, saveSite, type SiteDatabase } from './api.ts'
 import { DeleteSiteDialog } from './DeleteSiteDialog.tsx'
+import { deleteFailure } from './siteDeletion.ts'
 import { AppImageSection } from './AppImageSection.tsx'
 import { siteImage } from './appImage.ts'
 import { AppOutputSection, AppOverview } from './AppSection.tsx'
@@ -115,13 +116,18 @@ function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
   const saveSiteDomains = useMutation({ mutationFn: (domains: string[]) => saveSite(site.name, domains) })
   const buildSite = useMutation({ mutationFn: () => startBuild(site.name), meta: { errorToast: true } })
   // Leaves the page as soon as the site is gone, before the refresh after the change would load it again
-  // and find nothing. Saved but not applied yet: the site is gone anyway.
+  // and find nothing. A failure after the site went (saved but not applied yet, a database that was kept)
+  // leaves it too, and says what is left on the list of sites.
   const removeSite = useMutation({
     mutationFn: (databases: string[]) => deleteSite(site.name, databases),
-    meta: { errorToast: true },
+    meta: { errorToast: (error) => (deleteFailure(error).gone ? null : undefined) },
     onSuccess: () => navigate('sites'),
     onError: (error) => {
-      if (isSavedButNotApplied(error)) navigate('sites')
+      const { gone, warning } = deleteFailure(error)
+      if (!gone) return
+      setDeleting(null)
+      navigate('sites')
+      if (warning) toast.warning(warning)
     },
   })
 
