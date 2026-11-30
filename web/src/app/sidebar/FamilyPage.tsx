@@ -31,7 +31,6 @@ import {
   connectAccountHref,
   hrefFor,
   navigate,
-  newMailHref,
   newRedirectHref,
   newSiteHref,
 } from '../../shared/routing/index.ts'
@@ -191,28 +190,6 @@ function FamilyContent({ family, sources, states, allHref }: ContentProps) {
           </ul>
         )}
       </Section>
-      <Section title="E-mail" description={`Mailboxes and forwarding for addresses on ${family.domain} and its subdomains.`}>
-        {family.mailDomains.length === 0 ? (
-          <p className="muted">
-            E-mail is not turned on for this domain. <a href={newMailHref(family.domain)}>Turn on e-mail</a>
-          </p>
-        ) : (
-          <ul className="record-list" aria-label={`E-mail on ${family.domain}`}>
-            {family.mailDomains.map((mail) => (
-              <li className="record-row family-row" key={mail.domain}>
-                <div className="family-row-head">
-                  <a className="family-row-name" href={hrefFor('mail', mail.domain)}>
-                    E-mail for {mail.domain}
-                  </a>
-                  <StatusBadge tone={mail.active ? 'positive' : 'warning'}>
-                    {mail.active ? 'Receives mail' : 'Waiting for its mail records'}
-                  </StatusBadge>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
       <Section title="DNS" description="Where the records of this domain are managed.">
         {family.zones.length === 0 ? (
           <DnsOffer domain={family.domain} />
@@ -258,7 +235,7 @@ export function FamilyPage({ domain, data, allHref }: { domain: string; data: Do
     return (
       <EmptyState
         title="Domain not found"
-        description={`None of your sites, redirects or mail domains uses ${domain}, and it isn't managed here.`}
+        description={`None of your sites or redirects uses ${domain}, and it isn't managed here.`}
         action={<a href={allHref}>Show all domains</a>}
       />
     )

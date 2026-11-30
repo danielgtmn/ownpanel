@@ -12,7 +12,6 @@ export {
   ExternalIcon,
   GlobeIcon,
   KeyIcon,
-  MailIcon,
   MenuIcon,
   OverviewIcon,
   PanelCollapseIcon,

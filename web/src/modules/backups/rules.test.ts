@@ -59,9 +59,7 @@ describe('words', () => {
   })
 
   it('names the parts of a backup in plain words', () => {
-    expect(partsText(['ownpanel.db', 'secret.key', 'sites', 'caddy', 'mail-tls', 'mail'])).toBe(
-      'Holds panel settings, sites, certificates and e-mail',
-    )
+    expect(partsText(['ownpanel.db', 'secret.key', 'sites', 'caddy'])).toBe('Holds panel settings, sites and certificates')
     expect(partsText(['sites', 'app-data', 'databases'])).toBe('Holds sites, data of apps and databases')
   })
 
@@ -225,7 +223,7 @@ describe('changing a place', () => {
     expect(targetChange(target, 'Offsite', settings, false, all)).toEqual({ name: 'Offsite' })
     expect(targetChange(target, target.name, settings, true, all)).toEqual({ settings })
     expect(targetChange(target, 'Offsite', settings, true, all)).toEqual({ name: 'Offsite', settings })
-    expect(targetChange(target, target.name, settings, false, ['mail', 'panel'])).toEqual({ parts: ['panel', 'mail'] })
+    expect(targetChange(target, target.name, settings, false, ['certificates', 'panel'])).toEqual({ parts: ['panel', 'certificates'] })
     // Nothing but the panel settings is an explicit choice, never left out.
     expect(targetChange(target, target.name, settings, false, [])).toEqual({ parts: ['panel'] })
     expect(targetChange(targetFixture({ parts: ['panel'] }), target.name, settings, false, ['panel'])).toBeNull()
@@ -236,13 +234,13 @@ describe('changing a place', () => {
     expect(initialParts(newer)).toEqual(['panel', 'sites'])
     expect(targetChange(newer, newer.name, settings, false, ['panel', 'sites'])).toBeNull()
     expect(targetChange(newer, newer.name, settings, false, ['panel'])).toEqual({ parts: ['panel', 'calendars'] })
-    expect(targetChange(newer, newer.name, settings, false, ['panel', 'sites', 'mail'])).toEqual({
-      parts: ['panel', 'sites', 'mail', 'calendars'],
+    expect(targetChange(newer, newer.name, settings, false, ['panel', 'sites', 'certificates'])).toEqual({
+      parts: ['panel', 'sites', 'certificates', 'calendars'],
     })
   })
 
   it('starts a new place with every part, a changed one with its own', () => {
-    expect(initialParts(null)).toEqual(['panel', 'sites', 'mail', 'certificates'])
+    expect(initialParts(null)).toEqual(['panel', 'sites', 'certificates'])
     expect(initialParts(targetFixture({ parts: [] }))).toEqual(['panel'])
   })
 
@@ -254,8 +252,8 @@ describe('changing a place', () => {
 })
 
 const progress: BackupProgress = {
-  part: 'mail',
-  done: ['panel', 'sites'],
+  part: 'sites',
+  done: ['panel'],
   files: 1500,
   bytes: 30_000_000,
   new_bytes: 2_500_000,
@@ -267,31 +265,26 @@ describe('parts', () => {
   it('always include the panel settings, in the usual order', () => {
     expect(normalParts([])).toEqual(['panel'])
     expect(normalParts(['certificates', 'sites'])).toEqual(['panel', 'sites', 'certificates'])
-    expect(normalParts(['mail', 'unknown'])).toEqual(['panel', 'mail'])
+    expect(normalParts(['sites', 'unknown'])).toEqual(['panel', 'sites'])
   })
 
   it('are named in plain words', () => {
-    expect(chosenPartsText(['panel', 'sites', 'mail', 'certificates'])).toBe('Everything')
-    expect(chosenPartsText(['panel', 'mail'])).toBe('Panel settings and e-mail')
+    expect(chosenPartsText(['panel', 'sites', 'certificates'])).toBe('Everything')
+    expect(chosenPartsText(['panel', 'sites'])).toBe('Panel settings and sites')
     expect(chosenPartsText(['panel'])).toBe('Panel settings')
   })
 })
 
 describe('progress', () => {
   it('shows the parts as steps', () => {
-    expect(progressSteps(['panel', 'sites', 'mail', 'certificates'], progress)).toEqual([
+    expect(progressSteps(['panel', 'sites', 'certificates'], progress)).toEqual([
       { part: 'panel', state: 'done' },
-      { part: 'sites', state: 'done' },
-      { part: 'mail', state: 'running' },
+      { part: 'sites', state: 'running' },
       { part: 'certificates', state: 'waiting' },
     ])
-    expect(progressSteps(['panel', 'mail'], null).map((s) => s.state)).toEqual(['waiting', 'waiting'])
+    expect(progressSteps(['panel', 'certificates'], null).map((s) => s.state)).toEqual(['waiting', 'waiting'])
     // A part the target no longer backs up but the backup under way does.
-    expect(progressSteps(['panel', 'mail'], { ...progress, done: ['panel'], part: 'sites' }).map((s) => s.part)).toEqual([
-      'panel',
-      'sites',
-      'mail',
-    ])
+    expect(progressSteps(['panel', 'certificates'], progress).map((s) => s.part)).toEqual(['panel', 'sites', 'certificates'])
   })
 
   it('estimates how far it is from the last backup, never finished', () => {
@@ -319,20 +312,18 @@ describe('progress', () => {
 })
 
 describe('history', () => {
-  const run = { excluded_sites: 0, excluded_mailboxes: 0 } as BackupRun
+  const run = { excluded_sites: 0 } as BackupRun
 
-  it('says how many sites and mailboxes were left out', () => {
+  it('says how many sites were left out', () => {
     expect(excludedText(run)).toBeNull()
-    expect(excludedText({ ...run, excluded_sites: 2, excluded_mailboxes: 1 })).toBe(
-      '2 sites and 1 mailbox not backed up, as set on their pages.',
-    )
-    expect(excludedText({ ...run, excluded_mailboxes: 1 })).toBe('1 mailbox not backed up, as set on its page.')
+    expect(excludedText({ ...run, excluded_sites: 2 })).toBe('2 sites not backed up, as set on their pages.')
+    expect(excludedText({ ...run, excluded_sites: 1 })).toBe('1 site not backed up, as set on its page.')
     expect(excludedText({} as BackupRun)).toBeNull()
   })
 
   it('gives the size of a part', () => {
     expect(runPartText({ name: 'sites', files: 1200, bytes: 45_000_000, new_bytes: 0 })).toBe('1,200 files, 45 MB, nothing new')
-    expect(runPartText({ name: 'mail', files: 1, bytes: 2000, new_bytes: 2000 })).toBe('1 file, 2.0 KB, 2.0 KB new')
+    expect(runPartText({ name: 'certificates', files: 1, bytes: 2000, new_bytes: 2000 })).toBe('1 file, 2.0 KB, 2.0 KB new')
   })
 })
 

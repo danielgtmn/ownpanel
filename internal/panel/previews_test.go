@@ -234,9 +234,6 @@ func TestPreviewDomainRules(t *testing.T) {
 	if _, err := svc.UpdateSettings(ctx, admin, SettingsUpdate{PanelDomain: str("p.preview.example.com")}); KindOf(err) != Invalid {
 		t.Errorf("panel below the preview domain: %v", err)
 	}
-	if _, err := svc.UpdateSettings(ctx, admin, SettingsUpdate{MailHost: str("mail.preview.example.com")}); KindOf(err) != Invalid {
-		t.Errorf("mail host below the preview domain: %v", err)
-	}
 	if _, err := svc.CreateRedirect(ctx, admin, RedirectInput{SourceDomain: "r.preview.example.com", Target: "https://example.net", Code: 301}); KindOf(err) != Invalid {
 		t.Errorf("redirect below the preview domain: %v", err)
 	}

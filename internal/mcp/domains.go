@@ -12,7 +12,7 @@ import (
 type ownDomainInfo struct {
 	Domain    string   `json:"domain" jsonschema:"the domain, e.g. example.com"`
 	CreatedAt string   `json:"created_at" jsonschema:"when it was added (RFC 3339)"`
-	UsedBy    []string `json:"used_by" jsonschema:"what of yours uses a name in it (your sites, redirects, e-mail; for administrators the panel itself)"`
+	UsedBy    []string `json:"used_by" jsonschema:"what of yours uses a name in it (your sites and redirects; for administrators the panel itself)"`
 }
 
 func ownDomainInfoOf(d panel.Domain) ownDomainInfo {
@@ -61,7 +61,7 @@ func addDomainTools(s *sdk.Server, p *panel.Service) {
 		Name:  "add_domain",
 		Title: "Add a domain with DNS elsewhere",
 		Description: "Add a domain whose DNS is managed elsewhere to the panel, so it shows up as a domain of its own, " +
-			"for example to create a site, a redirect or e-mail for it later. Nothing changes at any DNS provider; " +
+			"for example to create a site or a redirect for it later. Nothing changes at any DNS provider; " +
 			"its records are set wherever the domain is managed. Safe to repeat.",
 		Annotations: annotations("Add a domain with DNS elsewhere", false, false, true),
 	}, func(ctx context.Context, c call, in domainNameInput) (ownDomainOutput, error) {
@@ -73,7 +73,7 @@ func addDomainTools(s *sdk.Server, p *panel.Service) {
 		Name:  "remove_domain",
 		Title: "Remove a domain with DNS elsewhere",
 		Description: "Remove a domain added with add_domain from the panel. Only the entry goes; nothing changes at any " +
-			"DNS provider, and sites, redirects and e-mail stay. If something of yours still uses a name in the " +
+			"DNS provider, and sites and redirects stay. If something of yours still uses a name in the " +
 			"domain, it stays in the panel through that use; still_used_by says what.",
 		Annotations: annotations("Remove a domain with DNS elsewhere", false, false, false),
 	}, func(ctx context.Context, c call, in domainNameInput) (removedDomainOutput, error) {

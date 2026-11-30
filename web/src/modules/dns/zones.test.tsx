@@ -29,8 +29,8 @@ const list: ZoneList = {
 
 describe('zone list', () => {
   it('promises the domains in use only when an account is connected', () => {
-    expect(zonesDescription(true)).toMatch(/connected accounts .* sites, redirects or e-mail use/)
-    expect(zonesDescription(false)).not.toMatch(/sites|e-mail/)
+    expect(zonesDescription(true)).toMatch(/connected accounts .* sites or redirects use/)
+    expect(zonesDescription(false)).not.toMatch(/sites|redirects/)
     expect(zonesDescription(false)).toMatch(/once you connect the account/)
   })
 
@@ -195,7 +195,7 @@ describe('adding and deleting domains', () => {
     expect(deleteBlocked({ read_only: false, uses: [] }, account)).toBeNull()
     expect(deleteBlocked({ read_only: true, uses: [] }, account)).toBe("It is read only at Hetzner, so it can't be deleted here.")
     expect(deleteBlocked({ read_only: false, uses: [] }, { ...account, canWrite: false })).toContain('may only read')
-    expect(deleteBlocked({ read_only: false, uses: [{ kind: 'mail', name: 'example.com', domains: ['example.com'] }] }, account)).toContain('Remove what uses it first')
+    expect(deleteBlocked({ read_only: false, uses: [{ kind: 'redirect', name: 'go.example.com', domains: ['go.example.com'] }] }, account)).toContain('Remove what uses it first')
     // Not checked yet: the server decides.
     expect(deleteBlocked({ read_only: false, uses: [] }, { ...account, canWrite: null })).toBeNull()
   })

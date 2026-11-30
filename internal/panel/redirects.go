@@ -257,9 +257,6 @@ func (s *Service) validRedirect(in RedirectInput) (store.Redirect, error) {
 	if pd := s.PanelDomain(); pd != "" && d == pd {
 		return store.Redirect{}, errorf(Invalid, "the domain %s is the address of the panel itself", d)
 	}
-	if mh := s.MailHost(); mh != "" && d == mh {
-		return store.Redirect{}, errorf(Invalid, "the domain %s is the name of the mail server", d)
-	}
 	if s.underPreviewDomain(d) {
 		return store.Redirect{}, errUnderPreviewDomain(d, s.PreviewDomain())
 	}
@@ -422,9 +419,6 @@ func (s *Service) CreateRedirect(ctx context.Context, a Actor, in RedirectInput)
 	if err := s.placeRedirect(a, &r, sites, a.UserID); err != nil {
 		return Redirect{}, err
 	}
-	if err := s.othersMailDomainName(ctx, a, []string{r.SourceDomain}, nil); err != nil {
-		return Redirect{}, err
-	}
 	saved, err := s.store.CreateRedirect(ctx, r, MaxRedirectsPerUser)
 	if err != nil {
 		return Redirect{}, s.redirectStoreError(a, err, sites)
@@ -455,9 +449,6 @@ func (s *Service) UpdateRedirect(ctx context.Context, a Actor, id string, in Red
 		owner = cur.OwnerID // an admin's change keeps the owner
 	}
 	if err := s.placeRedirect(a, &r, sites, owner); err != nil {
-		return Redirect{}, err
-	}
-	if err := s.othersMailDomainName(ctx, a, []string{r.SourceDomain}, []string{cur.SourceDomain}); err != nil {
 		return Redirect{}, err
 	}
 	r.ID = cur.ID

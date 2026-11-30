@@ -4,13 +4,8 @@ import { checksFixture, json, mockFetch, settingsFixture } from '../../shared/se
 import {
   canContinue,
   canSkip,
-  checkMailStep,
   checkPanelStep,
-  followSuggestions,
-  mailDraft,
-  mailHostToCheck,
   skipNote,
-  suggestedMailHost,
   continueHint,
   finishOutcome,
   finishQuestion,
@@ -26,22 +21,19 @@ afterEach(() => {
 })
 
 describe('steps', () => {
-  it('counts six steps', () => {
+  it('counts five steps', () => {
     expect(stepNumber('addresses')).toBe(2)
-    expect(stepNumber('mail')).toBe(4)
-    expect(stepNumber('server')).toBe(5)
-    expect(stepNumber('done')).toBe(6)
+    expect(stepNumber('server')).toBe(4)
+    expect(stepNumber('done')).toBe(5)
   })
 
   it('moves forward and back, never back to the finished account step', () => {
     expect(nextStep('addresses')).toBe('panel')
-    expect(nextStep('panel')).toBe('mail')
-    expect(nextStep('mail')).toBe('server')
+    expect(nextStep('panel')).toBe('server')
     expect(nextStep('server')).toBe('done')
     expect(nextStep('done')).toBe('done')
     expect(previousStep('done')).toBe('server')
-    expect(previousStep('server')).toBe('mail')
-    expect(previousStep('mail')).toBe('panel')
+    expect(previousStep('server')).toBe('panel')
     expect(previousStep('panel')).toBe('addresses')
     expect(previousStep('addresses')).toBe('addresses')
   })
@@ -70,8 +62,7 @@ describe('can continue', () => {
     expect(continueHint('panel', base)).toBeNull()
   })
 
-  it('always lets the e-mail and server steps go on', () => {
-    expect(canContinue('mail', base)).toBe(true)
+  it('always lets the server step go on', () => {
     expect(canContinue('server', base)).toBe(true)
   })
 
@@ -136,64 +127,11 @@ describe('skipping the panel address', () => {
   })
 })
 
-describe('the e-mail step', () => {
-  const withDomain = settingsFixture({ panel_domain: 'panel.example.co.uk', acme_email: 'me@example.com' })
-
-  it('suggests mail. on the domain of the panel address', () => {
-    expect(suggestedMailHost('panel.example.com')).toBe('mail.example.com')
-    expect(suggestedMailHost('Panel.Example.co.uk.')).toBe('mail.example.co.uk')
-    expect(suggestedMailHost('example.com')).toBe('mail.example.com')
-    expect(suggestedMailHost('')).toBe('')
-  })
-
-  it('starts with the saved values, else the suggestions', () => {
-    expect(mailDraft(withDomain)).toEqual({ host: 'mail.example.co.uk', postmaster: 'me@example.com' })
-    expect(mailDraft(settingsFixture())).toEqual({ host: '', postmaster: '' })
-    const saved = settingsFixture({ ...withDomain, mail_host: 'mx.example.org', postmaster_address: 'ops@example.org' })
-    expect(mailDraft(saved)).toEqual({ host: 'mx.example.org', postmaster: 'ops@example.org' })
-  })
-
-  it('follows a new panel domain, but keeps what was typed', () => {
-    const before = settingsFixture()
-    expect(followSuggestions(mailDraft(before), before, withDomain)).toEqual(mailDraft(withDomain))
-    const typed = { host: 'mx.example.org', postmaster: '' }
-    expect(followSuggestions(typed, before, withDomain)).toEqual({ host: 'mx.example.org', postmaster: 'me@example.com' })
-  })
-
-  it('needs a name, or Skip', () => {
-    expect(checkMailStep(settingsFixture(), { host: '', postmaster: '' }).hostError).toMatch(/skip this step/)
-    expect(checkMailStep(settingsFixture(), { host: '203.0.113.5', postmaster: '' }).hostError).toMatch(/not an IP address/)
-    expect(checkMailStep(settingsFixture(), { host: 'mail.example.com', postmaster: 'nope' }).postmasterError).toMatch(
-      /e-mail address/,
-    )
-  })
-
-  it('saves the cleaned-up values that changed', () => {
-    expect(checkMailStep(withDomain, { host: ' Mail.Example.co.uk ', postmaster: ' Me@Example.com ' })).toEqual({
-      hostError: null,
-      postmasterError: null,
-      change: { mail_host: 'mail.example.co.uk', postmaster_address: 'me@example.com' },
-    })
-    const saved = settingsFixture({ mail_host: 'mail.example.com', postmaster_address: 'me@example.com' })
-    expect(checkMailStep(saved, { host: 'mail.example.com', postmaster: 'me@example.com' }).change).toEqual({})
-  })
-
-  it('keeps a locked name', () => {
-    const locked = settingsFixture({ mail_host: 'mail.example.com', mail_host_locked: true })
-    expect(checkMailStep(locked, { host: '', postmaster: '' })).toEqual({ hostError: null, postmasterError: null, change: {} })
-    expect(mailHostToCheck(locked, { host: 'other.example.com', postmaster: '' })).toBe('mail.example.com')
-  })
-
-  it('checks only a name that could be saved', () => {
-    expect(mailHostToCheck(settingsFixture(), { host: 'Mail.Example.com', postmaster: '' })).toBe('mail.example.com')
-    expect(mailHostToCheck(settingsFixture(), { host: 'mail', postmaster: '' })).toBe('')
-    expect(mailHostToCheck(settingsFixture(), { host: '', postmaster: '' })).toBe('')
-  })
-
-  it('can always be skipped', () => {
-    expect(canSkip('mail', withDomain)).toBe(true)
-    expect(skipNote('mail')).toMatch(/later under Settings/)
-    expect(canSkip('server', withDomain)).toBe(false)
+describe('skipping', () => {
+  it('skips only the panel step without a domain', () => {
+    expect(canSkip('panel', settingsFixture())).toBe(true)
+    expect(skipNote('panel')).toMatch(/later under Settings/)
+    expect(canSkip('server', settingsFixture({ panel_domain: 'panel.example.com' }))).toBe(false)
   })
 })
 

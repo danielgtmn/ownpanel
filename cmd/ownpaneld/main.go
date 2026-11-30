@@ -2,13 +2,13 @@
 // reconciles a separately running Caddy to it through Caddy's admin API.
 //
 //	ownpaneld [serve] [flags]                    run the daemon
-//	ownpaneld backup -data <dir> -out <file>     write a backup archive (with -mail-data, -no-mail)
+//	ownpaneld backup -data <dir> -out <file>     write a backup archive
 //	ownpaneld backup-target init|run|list|prune|check|forget [flags]
 //	                                             back up to S3, SFTP or a directory
 //	ownpaneld backup-worker [flags]              scheduled backups set in the panel (root, run by systemd)
 //	ownpaneld restore -target <t> -snapshot <id> restore a server from a backup target (or -list)
+//	ownpaneld set-password -data <dir> -user <n> a new password for a person (on the server, as root)
 //	ownpaneld restore-app-data -archive F -app A the data of one app from an archive of ownpaneld backup
-//	ownpaneld mail [flags]                       run the mail service
 //	ownpaneld build-worker [flags]               run the build service
 //	ownpaneld app-service [flags]                run the app service
 //	ownpaneld apps-data-quotas [flags]           the limits of the apps' data for setquota (root)
@@ -42,7 +42,6 @@ import (
 	"github.com/danielgtmn/ownpanel/internal/deploy"
 	"github.com/danielgtmn/ownpanel/internal/github"
 	"github.com/danielgtmn/ownpanel/internal/gitsource"
-	mailconfig "github.com/danielgtmn/ownpanel/internal/mail/config"
 	"github.com/danielgtmn/ownpanel/internal/mcp"
 	"github.com/danielgtmn/ownpanel/internal/panel"
 	"github.com/danielgtmn/ownpanel/internal/store"
@@ -88,12 +87,12 @@ func main() {
 		err = runBackupRead(args)
 	case "restore":
 		err = runRestore(args)
-	case backupMailCommand:
-		err = runBackupMail(args)
+	case "set-password":
+		err = runSetPassword(args)
+	case setPasswordChildCommand:
+		err = runSetPasswordChild(args)
 	case backupDBCommand:
 		err = runBackupDB(args)
-	case "mail":
-		err = runMail(args)
 	case "build-worker":
 		err = runBuildWorker(args)
 	case worker.IsolateCommand:
@@ -115,7 +114,7 @@ func main() {
 	case "version":
 		fmt.Println(version)
 	default:
-		err = fmt.Errorf("unknown command %q (use serve, backup, backup-target, backup-worker, restore, mail, build-worker, app-service or version)", cmd)
+		err = fmt.Errorf("unknown command %q (use serve, backup, backup-target, backup-worker, restore, set-password, build-worker, app-service or version)", cmd)
 	}
 	if err != nil {
 		slog.Error("fatal", "err", err)
@@ -126,13 +125,13 @@ func main() {
 func runBackup(args []string) error {
 	fs := flag.NewFlagSet("backup", flag.ExitOnError)
 	dataDir := fs.String("data", "./data", "data directory of the daemon")
-	mailData := fs.String("mail-data", "/var/lib/ownpanel-mail", "data directory of the mail service (skipped if it does not exist)")
 	caddyStorage := fs.String("caddy-storage", defaultCaddyStorage, "Caddy's certificate storage; if it does not exist, caddy in the data directory")
-	noMail := fs.Bool("no-mail", false, "leave the stored mail out of the archive")
 	noAppData := fs.Bool("no-app-data", false, "leave the data of the apps out of the archive")
 	appService := fs.String("app-service", apps.DefaultSocket, "socket of the app service (the apps' data comes from it)")
 	out := fs.String("out", "", "archive to write (.tar.gz); must not exist")
+	retiredMailFlags(fs, []string{"mail-data"}, []string{"no-mail"})
 	fs.Parse(args)
+	warnRetiredFlags(fs)
 	if *out == "" {
 		return errors.New("backup needs -out <file.tar.gz>")
 	}
@@ -145,11 +144,6 @@ func runBackup(args []string) error {
 	var err error
 	if src.DB, err = dbSource(ctx, *dataDir); err != nil {
 		return err
-	}
-	if !*noMail {
-		if src.Mail, err = mailSource(ctx, *mailData, nil); err != nil {
-			return err
-		}
 	}
 	// The apps' data that could not be had does not cost the rest of the
 	// backup: the archive is written, and the command ends with an error.
@@ -202,17 +196,16 @@ func serve(args []string) error {
 		panelDomain = fs.String("panel-domain", "", "serve the panel itself through Caddy on this domain (optional; overrides the panel settings)")
 		interval    = fs.Duration("reconcile-interval", 30*time.Second, "how often the web server is re-synced in the background")
 		releasesAPI = fs.String("releases-api", "https://api.github.com", "GitHub API address used to look for new releases (change it only for testing)")
-		mailAdmin   = fs.String("mail-admin", "", "admin socket of the mail service as unix:///absolute/path.sock (optional; without it e-mail is only stored, not served)")
 		buildWorker = fs.String("build-worker", "", "socket of the build service as unix:///absolute/path.sock (optional; without it sites cannot be built on this server)")
 		appService  = fs.String("app-service", "", "socket of the app service as unix:///absolute/path.sock (optional; without it apps cannot run on this server)")
-		mailHost    = fs.String("mail-host", "", "name of the mail server, e.g. mail.example.com (optional; overrides the panel settings)")
-		mailWeb     = fs.String("mail-web", "", "web socket of the mail service as unix:///absolute/path.sock (optional; without it mailbox users have no sign-in page on the mail server's name)")
 		githubURL   = fs.String("github-url", github.DefaultURL, "address of GitHub for connecting repositories (change it only for testing; http only on a loopback address)")
 		gitPrivate  = fs.Bool("git-private-hosts", false, "let repository addresses point at loopback and private networks (only for testing, with -tls internal: it lets anyone who may link a site reach the server's own network)")
 	)
 	var serverIPFlags listFlag
 	fs.Var(&serverIPFlags, "server-ip", "public IPv4/IPv6 address of this server that domains should point at (repeatable or comma-separated; overrides the panel settings)")
+	retiredMailFlags(fs, []string{"mail-admin", "mail-host", "mail-web"}, nil)
 	fs.Parse(args)
+	warnRetiredFlags(fs)
 
 	data, err := filepath.Abs(*dataDir)
 	if err != nil {
@@ -241,21 +234,6 @@ func serve(args []string) error {
 		opts.PanelDomain = d
 	}
 
-	var mailService panel.MailService
-	if *mailAdmin != "" {
-		path, ok := strings.CutPrefix(*mailAdmin, "unix://")
-		if !ok || !filepath.IsAbs(path) || filepath.Clean(path) != path {
-			return fmt.Errorf("-mail-admin: %q must be unix:///absolute/path/to.sock", *mailAdmin)
-		}
-		mailService = mailconfig.NewClient(path)
-	}
-	if *mailWeb != "" {
-		path, ok := strings.CutPrefix(*mailWeb, "unix://")
-		if !ok || !filepath.IsAbs(path) || filepath.Clean(path) != path {
-			return fmt.Errorf("-mail-web: %q must be unix:///absolute/path/to.sock", *mailWeb)
-		}
-		opts.MailWebSocket = path
-	}
 	var buildService panel.BuildService
 	if *buildWorker != "" {
 		path, ok := strings.CutPrefix(*buildWorker, "unix://")
@@ -271,11 +249,6 @@ func serve(args []string) error {
 			return fmt.Errorf("-app-service: %q must be unix:///absolute/path/to.sock", *appService)
 		}
 		appSvc = apps.NewClient(path)
-	}
-	if *mailHost != "" {
-		if _, err := store.NormalizeDomain(*mailHost); err != nil {
-			return fmt.Errorf("-mail-host: %w", err)
-		}
 	}
 
 	if *gitPrivate {
@@ -344,13 +317,10 @@ func serve(args []string) error {
 			Dir:         orDefault(*updateDir, filepath.Join(data, "update")),
 		},
 		Backups:         panel.BackupConfig{Dir: *backupDir, Targets: childTargets{}},
-		Mail:            mailService,
 		Builds:          buildService,
 		BuildsStateFile: build.StateFile,
 		Apps:            appSvc,
 		AppsStateFile:   apps.StateFile,
-		MailHost:        *mailHost,
-		MailTLSDir:      filepath.Join(data, "mail-tls"),
 		GitHub:          githubClient,
 		TempDir:         tempDir,
 	})
@@ -380,8 +350,7 @@ func serve(args []string) error {
 
 	app := webui.FS()
 	apiServer := &api.Server{Panel: svc, Build: webui.Build(app)}
-	panelHandler := apiServer.MailSetupHandler(compose(apiServer.Handler(), webui.Handler(app), mcp.Handler(svc, version, mcp.WithPanelDomainFunc(svc.PanelDomain)), apiServer.WellKnownHandler()))
-	srv := timeouts.Server(*listen, svc.MailChallengeHandler(svc.MailHostHandler(webui.AccountHandler(app, svc.MailHost), panelHandler)))
+	srv := timeouts.Server(*listen, compose(apiServer.Handler(), webui.Handler(app), mcp.Handler(svc, version, mcp.WithPanelDomainFunc(svc.PanelDomain)), apiServer.WellKnownHandler()))
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -389,8 +358,7 @@ func serve(args []string) error {
 		_ = srv.Shutdown(shutdown)
 	}()
 
-	slog.Info("ownpaneld started", "listen", *listen, "data", data, "tls", *tlsMode, "panel_domain", svc.PanelDomain(),
-		"mail_service", *mailAdmin != "", "mail_host", svc.MailHost())
+	slog.Info("ownpaneld started", "listen", *listen, "data", data, "tls", *tlsMode, "panel_domain", svc.PanelDomain())
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

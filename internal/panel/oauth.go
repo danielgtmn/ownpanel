@@ -37,7 +37,7 @@ import (
 // leave programs unable to change anything.
 const OAuthScope = "ownpanel"
 
-const oauthScopeText = "See and change your sites, domains, e-mail and settings, with the same rights as you"
+const oauthScopeText = "See and change your sites, domains and settings, with the same rights as you"
 
 // OAuth paths of the web app: sesam sends people to them.
 const (

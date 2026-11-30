@@ -17,4 +17,4 @@ body:
     id: area
     attributes:
       label: Area
-      options: [Web / sites, E-mail, DNS, Apps, Installer and updates, Security, MCP / API, Docs, Other]
+      options: [Web / sites, DNS, Apps, Installer and updates, Security, MCP / API, Docs, Other]

@@ -66,13 +66,9 @@ type targetRequest struct {
 	ReadData bool              `json:"read_data,omitempty"`
 	ID       string            `json:"id,omitempty"`
 	// Snapshot (an id or "latest") and Exclude (parts to leave out) are
-	// for "restore"; Snapshot, StorageID, Folder and WorkDir for the
-	// "mailbox" operation (backupmailbox.go).
-	Snapshot  string   `json:"snapshot,omitempty"`
-	Exclude   []string `json:"exclude,omitempty"`
-	StorageID string   `json:"storage_id,omitempty"`
-	Folder    string   `json:"folder,omitempty"`
-	WorkDir   string   `json:"work_dir,omitempty"`
+	// for "restore".
+	Snapshot string   `json:"snapshot,omitempty"`
+	Exclude  []string `json:"exclude,omitempty"`
 	// Site, Snapshot and Release choose the version of a site that
 	// "site-versions" looks for and "restore-site-version" restores.
 	Site    string `json:"site,omitempty"`
@@ -125,7 +121,6 @@ type targetResponse struct {
 	Check          *backuprepo.CheckResult    `json:"check,omitempty"`
 	Restore        *backuprepo.RestoreSummary `json:"restore,omitempty"`
 	Forgot         string                     `json:"forgot,omitempty"`
-	Mailbox        *mailboxArchive            `json:"mailbox,omitempty"`
 	// SiteVersions: what "site-versions" found, one row per version and
 	// backup that holds it.
 	SiteVersions []siteVersionRow `json:"site_versions,omitempty"`
@@ -650,12 +645,6 @@ func serveTargetRequest(ctx context.Context, in io.Reader, out, progress io.Writ
 			return resp, err
 		}
 		resp.Forgot = req.ID
-	case "mailbox":
-		res, err := serveMailbox(ctx, r, req, progress)
-		if err != nil {
-			return resp, err
-		}
-		resp.Mailbox = res
 	case "site-versions":
 		scan, err := siteVersions(ctx, r, req.Site)
 		if err != nil {

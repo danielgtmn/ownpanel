@@ -26,25 +26,21 @@ import (
 const (
 	SecretKeyFile = "secret.key"
 	SitesDir      = "sites"
-	MailTLSDir    = "mail-tls"
 )
 
 // Layout says where the parts of a snapshot go and who owns them.
 type Layout struct {
-	// Data is the daemon's data directory: ownpanel.db, secret.key, sites
-	// and mail-tls go there.
+	// Data is the daemon's data directory: ownpanel.db, secret.key and
+	// sites go there.
 	Data string
-	// Mail is the mail service's data directory (the part "mail" without
-	// its top folder).
-	Mail string
 	// CaddyStorage is Caddy's certificate storage (the part "caddy"
 	// without its top folder).
 	CaddyStorage string
 
-	// DataUser, MailUser and CaddyUser own what is restored into a
-	// directory that does not exist yet (as root only; an existing
-	// directory's owner owns what is restored into it).
-	DataUser, MailUser, CaddyUser string
+	// DataUser and CaddyUser own what is restored into a directory that
+	// does not exist yet (as root only; an existing directory's owner owns
+	// what is restored into it).
+	DataUser, CaddyUser string
 }
 
 // RestoreSource is a snapshot as RestoreTarget reads it: its parts, a
@@ -64,8 +60,6 @@ type TargetRestoreOptions struct {
 	// MoveAside renames files and folders that are in the way to
 	// "<name>.before-restore-<UTC time>" instead of refusing.
 	MoveAside bool
-	// NoMail leaves the mail data out.
-	NoMail bool
 	// Chown gives restored files the owner of the directory they go into
 	// (needs root).
 	Chown bool
@@ -166,16 +160,17 @@ func Without(parts ...string) func(string) bool {
 }
 
 // RestoreTarget restores a snapshot into the directories of l: the
-// database, secret.key, sites, Caddy's storage, mail-tls and the mail data,
-// with the owners of those directories. From the listing it checks first
-// that nothing is in the way (or moves it aside) and that the snapshot's
+// database, secret.key, sites and Caddy's storage, with the owners of
+// those directories. The mail parts of backups from versions with e-mail
+// (MailDir, MailTLSDir) are left out and reported in Skipped. From the
+// listing it checks first that nothing is in the way (or moves it aside) and that the snapshot's
 // links stay inside their part; then it writes the content below an
 // os.Root per directory, checking every entry again, and never overwrites.
-// It removes journals of a former database next to a restored one and
-// leaves the mail service's restored marker. The services must not run.
+// It removes journals of a former database next to a restored one. The
+// services must not run.
 func RestoreTarget(ctx context.Context, src RestoreSource, l Layout, o TargetRestoreOptions) (TargetRestoreReport, error) {
 	var rep TargetRestoreReport
-	dests, skipped, listed, err := plan(src.Parts, src.Listing, l, o.NoMail)
+	dests, skipped, listed, err := plan(src.Parts, src.Listing, l)
 	if err != nil {
 		return rep, err
 	}
@@ -318,31 +313,28 @@ func checkEntry(hdr *tar.Header, part, rest string) error {
 
 // plan decides which parts go where, from the parts and the listing, and
 // checks the snapshot's shape, including where its links lead.
-func plan(parts []string, listing io.Reader, l Layout, noMail bool) (dests []destination, skipped []string, listed int64, err error) {
+func plan(parts []string, listing io.Reader, l Layout) (dests []destination, skipped []string, listed int64, err error) {
 	data := destination{dir: l.Data, user: l.DataUser, database: DBFile}
 	caddy := destination{dir: l.CaddyStorage, user: l.CaddyUser, strip: CaddyDir, parts: []string{CaddyDir}}
-	mail := destination{dir: l.Mail, user: l.MailUser, strip: MailDir, parts: []string{MailDir}, database: mailDB}
 	for i, p := range parts {
 		if slices.Contains(parts[:i], p) {
 			return nil, nil, 0, fmt.Errorf("restore: the backup names the part %q twice", p)
 		}
 		switch p {
-		case DBFile, SecretKeyFile, SitesDir, MailTLSDir:
+		case DBFile, SecretKeyFile, SitesDir:
 			data.parts = append(data.parts, p)
 			if err := data.addTop(p); err != nil {
 				return nil, nil, 0, err
 			}
 		case CaddyDir:
-		case MailDir:
-			if noMail {
-				skipped = append(skipped, p)
-			}
 		default:
+			// Also the mail parts (MailDir, MailTLSDir) of backups from
+			// versions with e-mail.
 			skipped = append(skipped, p)
 		}
 	}
 	has := func(p string) bool { return slices.Contains(parts, p) && !slices.Contains(skipped, p) }
-	trees := map[*destination]*tree{&data: newTree(false), &caddy: newTree(true), &mail: newTree(true)}
+	trees := map[*destination]*tree{&data: newTree(false), &caddy: newTree(true)}
 	tr := tar.NewReader(listing)
 	for {
 		hdr, err := tr.Next()
@@ -367,8 +359,6 @@ func plan(parts []string, listing io.Reader, l Layout, noMail bool) (dests []des
 		switch part {
 		case CaddyDir:
 			d, name = &caddy, rest
-		case MailDir:
-			d, name = &mail, rest
 		}
 		if name == "" {
 			continue // the top folder of a part: the directory itself
@@ -395,17 +385,7 @@ func plan(parts []string, listing io.Reader, l Layout, noMail bool) (dests []des
 		}
 		dests = append(dests, caddy)
 	}
-	if has(MailDir) {
-		if l.Mail == "" {
-			return nil, nil, 0, errors.New("restore: no mail data directory given")
-		}
-		// The marker is written below, but must not be in the way either.
-		if err := mail.addTop(RestoredMarker); err != nil {
-			return nil, nil, 0, err
-		}
-		dests = append(dests, mail)
-	}
-	for _, d := range []*destination{&data, &caddy, &mail} {
+	for _, d := range []*destination{&data, &caddy} {
 		if err := trees[d].checkLinks(d.topSet); err != nil {
 			return nil, nil, 0, fmt.Errorf("restore: %w", err)
 		}
@@ -483,7 +463,7 @@ func linkInside(p, link string) bool {
 // to follow a link as the file system will, through the other links.
 type tree struct {
 	root node
-	// open is true when the destination is a part itself (caddy, mail): its
+	// open is true when the destination is a part itself (caddy): its
 	// directory exists and holds more than the backup; only the names the
 	// restore creates there (top) are known. Otherwise the parts are in the
 	// root and a link must stay inside its part (sites, say).
@@ -772,8 +752,7 @@ func (d *extractDest) writeFile(r io.Reader, name string, mode fs.FileMode, mtim
 	return err
 }
 
-// finish creates the links, gives the new folders their mode and time and
-// leaves the mail service's marker.
+// finish creates the links and gives the new folders their mode and time.
 func (d *extractDest) finish(sum *repo.RestoreSummary) error {
 	if err := d.tree.checkLinks(d.topSet); err != nil {
 		return err
@@ -797,20 +776,6 @@ func (d *extractDest) finish(sum *repo.RestoreSummary) error {
 		if err := d.root.Chtimes(m.name, m.mtime, m.mtime); err != nil {
 			return err
 		}
-	}
-	if d.strip == MailDir {
-		// The backup has the marker; a snapshot without it still must not
-		// make mail programs show messages that are not there any more.
-		f, err := d.root.OpenFile(RestoredMarker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err == nil {
-			err = f.Close()
-		} else if errors.Is(err, fs.ErrExist) {
-			err = nil
-		}
-		if err != nil {
-			return err
-		}
-		return d.chown(RestoredMarker)
 	}
 	return nil
 }

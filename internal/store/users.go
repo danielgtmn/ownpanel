@@ -152,9 +152,11 @@ func (s *Store) SetRole(ctx context.Context, id, role string) error {
 }
 
 // DeleteUser removes a user with their sessions, tokens and DNS
-// connections. It refuses while the user owns sites, domain redirects or
-// mail domains, and for the last admin.
-func (s *Store) DeleteUser(ctx context.Context, id string) error {
+// connections. It refuses while the user owns sites, databases or domain
+// redirects, and for the last admin. Mail domains and organisations left
+// from before e-mail moved to OwnMail are handed to heir (the admin deleting the user; another
+// admin when heir is empty or the user itself), so their rows stay intact.
+func (s *Store) DeleteUser(ctx context.Context, id, heir string) error {
 	return s.tx(ctx, func(r repos) error {
 		u, err := getUser(ctx, r, id)
 		if err != nil {
@@ -180,7 +182,7 @@ func (s *Store) DeleteUser(ctx context.Context, id string) error {
 		if err := ownsNoDomainRedirects(ctx, r, id, u.Name); err != nil {
 			return err
 		}
-		if err := ownsNoMailDomains(ctx, r, id, u.Name); err != nil {
+		if err := handOverMailDomains(ctx, r, id, heir); err != nil {
 			return err
 		}
 		return r.users.Delete(ctx, id)
@@ -196,4 +198,36 @@ func ensureOtherAdmin(ctx context.Context, r repos, id, msg string) error {
 		return conflictf("%s", msg)
 	}
 	return nil
+}
+
+// handOverMailDomains gives the mail domains and organisations of userID to
+// heir (see
+// DeleteUser). Mail domains are left from versions with e-mail: nothing
+// else reads them, but their owner references users and must not dangle.
+func handOverMailDomains(ctx context.Context, r repos, userID, heir string) error {
+	n, err := r.mailDomains.Count(ctx, ablage.Eq("owner_id", userID))
+	if err != nil {
+		return err
+	}
+	orgs, err := r.orgs.Count(ctx, ablage.Eq("owner_id", userID))
+	if err != nil || n+orgs == 0 {
+		return err
+	}
+	if heir == "" || heir == userID {
+		admins, err := r.users.Find(ctx, ablage.Query{Where: ablage.And(ablage.Eq("role", RoleAdmin), ablage.Ne("id", userID)), Limit: 1})
+		if err != nil {
+			return err
+		}
+		if len(admins) == 0 {
+			return conflictf("the last admin cannot be deleted")
+		}
+		heir = admins[0].ID
+	}
+	// Organisations too: they would go with the user (cascade) and leave
+	// their mail domains without one.
+	if _, err := r.orgs.UpdateWhere(ctx, ablage.Eq("owner_id", userID), ablage.Row{"owner_id": heir}); err != nil {
+		return err
+	}
+	_, err = r.mailDomains.UpdateWhere(ctx, ablage.Eq("owner_id", userID), ablage.Row{"owner_id": heir})
+	return err
 }

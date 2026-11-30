@@ -5,7 +5,6 @@ export const AREA = {
   dns: 'Domains & DNS',
   redirects: 'Redirects',
   databases: 'Databases',
-  mail: 'E-mail',
   settings: 'Settings',
   people: 'People',
   backups: 'Backups',
@@ -19,15 +18,13 @@ export const AREA = {
 // The row of one domain's DNS in its sidebar column: within a domain, the area is just its DNS.
 export const DOMAIN_DNS = 'DNS'
 
-// What the Add menu and the header buttons of the lists say. "Add …" creates something; e-mail is
-// turned on for a domain that already exists.
+// What the Add menu and the header buttons of the lists say. "Add …" creates something.
 export const ADD = {
   site: 'Add site',
   template: 'Add app from a template',
   domain: 'Add domain',
   redirect: 'Add redirect',
   database: 'Add database',
-  mail: 'Turn on e-mail',
   token: 'Add token',
   person: 'Add person',
 } as const

@@ -57,14 +57,15 @@ func runBackupWorker(args []string) error {
 	fl := flag.NewFlagSet(backupWorkerCommand, flag.ExitOnError)
 	dataDir := fl.String("data", "/var/lib/ownpanel", "data directory of the daemon")
 	dir := fl.String("dir", defaultBackupWorkerDir, "the worker's directory: requests (shared with the panel) and state (its own)")
-	mailData := fl.String("mail-data", "/var/lib/ownpanel-mail", "data directory of the mail service (skipped if it does not exist)")
 	caddyStorage := fl.String("caddy-storage", defaultCaddyStorage, "Caddy's certificate storage; if it does not exist, caddy in the data directory")
 	defCache := ""
 	if os.Geteuid() == 0 {
 		defCache = defaultBackupCache
 	}
 	cacheDir := fl.String("cache", defCache, "local cache that saves reading unchanged files again (\"\": none)")
+	retiredMailFlags(fl, []string{"mail-data"}, nil)
 	fl.Parse(args)
+	warnRetiredFlags(fl)
 	if fl.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", fl.Arg(0))
 	}
@@ -74,7 +75,7 @@ func runBackupWorker(args []string) error {
 		dataDir: *dataDir, requests: filepath.Join(*dir, "requests"), state: filepath.Join(*dir, "state"),
 		cacheDir: *cacheDir, now: time.Now, runChild: runTargetChildProgress,
 		parts: func(ctx context.Context, sel partSelection) ([]sourcePart, error) {
-			return backupParts(ctx, *dataDir, *mailData, *caddyStorage, sel)
+			return backupParts(ctx, *dataDir, *caddyStorage, sel)
 		},
 	}
 	if err := w.check(*dir); err != nil {
@@ -253,7 +254,7 @@ func (w *backupWorker) backUp(ctx context.Context, job worker.Job, it workItem, 
 		}
 		return res
 	}
-	sel := partSelection{parts: it.t.Parts, excludeSites: job.ExcludeSites, excludeMailboxes: job.ExcludeMailboxes}
+	sel := partSelection{parts: it.t.Parts, excludeSites: job.ExcludeSites}
 	parts, err := w.parts(ctx, sel)
 	if err != nil {
 		// Reading this server's data is never the target's fault, even
@@ -291,7 +292,7 @@ func (w *backupWorker) backUp(ctx context.Context, job worker.Job, it workItem, 
 	res.Files, res.Bytes, res.NewBytes, res.Uploaded = s.Files, s.Bytes, s.NewBytes, s.Uploaded
 	res.Skipped, res.SkippedFirst = s.Skipped, worker.SkippedOf(s.SkippedFirst)
 	res.Parts = partResults(s.Parts, names)
-	res.ExcludedSites, res.ExcludedMailboxes = sel.excludedSites(), sel.excludedMailboxes()
+	res.ExcludedSites = sel.excludedSites()
 	if resp.TargetID != it.t.RepositoryID {
 		// Not this target's backups: its retention rule is not applied
 		// to them, and the run counts as failed, so the admins hear of it.

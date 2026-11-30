@@ -83,9 +83,9 @@ describe('request', () => {
   })
 
   it('carries the machine-readable code when the server gives one', async () => {
-    mockFetch(json({ error: 'Written in a mail program', code: 'hand_written_filters' }, 409))
+    mockFetch(json({ error: 'Already in use', code: 'in_use' }, 409))
     const error = (await request('/x').catch((caught: unknown) => caught)) as ApiError
-    expect(error.code).toBe('hand_written_filters')
+    expect(error.code).toBe('in_use')
     mockFetch(json({ error: 'plain' }, 409))
     const plain = (await request('/x').catch((caught: unknown) => caught)) as ApiError
     expect(plain.code).toBe('')

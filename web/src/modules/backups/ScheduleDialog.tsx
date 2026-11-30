@@ -149,12 +149,12 @@ function ScheduleForm({ target, onSubmit }: { target: BackupTarget; onSubmit: (c
       </fieldset>
 
       <Count
-        label="Warn the administrators by e-mail after this many days without a backup"
+        label="Warn after this many days without a backup"
         visibleLabel
         unit={['day', 'days']}
         value={alertDays}
         max={MAX_ALERT_DAYS}
-        description="0 turns the warning off. Failed backups are always reported."
+        description="After this many days without a backup that worked, this place is shown as overdue here and noted in the activity log. 0 turns the warning off."
         onChange={(days) => {
           setAlertDays(days)
           setError(null)

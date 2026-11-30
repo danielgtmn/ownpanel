@@ -4,7 +4,7 @@ title: Install, updates and root workers
 description: install.sh and update.sh do everything that needs root; the unprivileged panel only drops validated request files for root workers.
 resource: https://github.com/danielgtmn/ownpanel/blob/main/update.sh
 tags: [install, update, systemd, privileges]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T21:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:55:00Z }
 sources:
   - id: wiki-security
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Security.md
@@ -52,9 +52,20 @@ cannot trick root into changing ownership of arbitrary paths via symlinks.[^wiki
 
 # Units
 
-`ownpaneld`, `ownpanel-caddy`, `ownpanel-mail`, `ownpanel-build(-setup,
--resolvers)`, `ownpanel-apps(-runtime, -setup, -resolvers)`,
-`ownpanel-backup(.path, .timer)`, `ownpanel-update(.path, .timer)`.
+`ownpaneld`, `ownpanel-caddy`, `ownpanel-build(-setup, -resolvers)`,
+`ownpanel-apps(-runtime, -setup, -resolvers)`, `ownpanel-backup(.path,
+.timer)`, `ownpanel-update(.path, .timer)`.
+
+`ownpanel-mail` is gone: e-mail moved to OwnMail. An update stops and
+disables it and removes its unit, but keeps `/var/lib/ownpanel-mail` and the
+`ownpanel-mail` user and prints a notice; it also drops the old mail flags
+from `OWNPANELD_ARGS` in `/etc/ownpanel/ownpaneld.env`, which `ownpaneld`
+still accepts and ignores meanwhile. Releases keep a placeholder
+`deploy/ownpanel-mail.service` without `ExecStart`, because the updaters of
+versions with e-mail check for the file (`RELEASE_FILES`) and refuse a
+release without it; a downgrade to a release with a real unit keeps its mail
+service (`after_install_mail`, `scripts/mail-retire_test.sh`). See
+[E-mail moved to OwnMail](/decisions/email-moved-to-ownmail.md).
 
 Install and update changes are tested in a systemd container (fresh install,
 upgrade from the current nightly, uninstall).

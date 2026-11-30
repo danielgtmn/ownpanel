@@ -6,7 +6,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { useMutation, useQuery } from '../../shared/query/index.ts'
-import { hrefFor, newMailHref } from '../../shared/routing/index.ts'
 import { ErrorState, FormDialog, LoadingState, StatusBadge } from '../../shared/ui/index.ts'
 import { applyTemplate, listTemplates } from './api.ts'
 import { fullName } from './records.ts'
@@ -116,29 +115,12 @@ function Preview({
   )
 }
 
-function OwnMail({ zone }: { zone: string }) {
-  return (
-    <div className="form">
-      <p className="dialog-text">
-        The records for e-mail on this server depend on the domain's e-mail settings. Once e-mail is turned on for{' '}
-        {zone}, its e-mail page sets them up for you and shows what changes.
-      </p>
-      <p className="dialog-text template-links">
-        <a href={hrefFor('mail', zone)}>Open the e-mail page of {zone}</a>
-        <a href={newMailHref(zone)}>Turn on e-mail for {zone}</a>
-      </p>
-    </div>
-  )
-}
-
 function Choose({
   templates,
-  zone,
   initial,
   onPreview,
 }: {
   templates: RecordTemplate[]
-  zone: string
   initial: { id: string; values: Record<string, string> }
   onPreview: (template: RecordTemplate, values: Record<string, string>) => Promise<void>
 }) {
@@ -150,7 +132,7 @@ function Choose({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!template || template.own_mail) return
+    if (!template) return
     const found = missingParams(template, values)
     if (Object.keys(found).length > 0) {
       setErrors(found)
@@ -192,9 +174,7 @@ function Choose({
         {template ? <FieldDescription>{template.description}</FieldDescription> : null}
       </Field>
 
-      {template?.own_mail ? <OwnMail zone={zone} /> : null}
-
-      {template && !template.own_mail
+      {template
         ? template.params.map((param, index) => (
             <Field key={`${template.id}:${param.id}`} name={param.id} invalid={errors[param.id] ? true : undefined}>
               <FieldLabel>
@@ -225,8 +205,8 @@ function Choose({
         </p>
       ) : null}
       <div className="form-actions">
-        <DialogClose disabled={busy}>{template?.own_mail ? 'Close' : 'Cancel'}</DialogClose>
-        {template && !template.own_mail ? (
+        <DialogClose disabled={busy}>Cancel</DialogClose>
+        {template ? (
           <Button type="submit" data-variant="solid" disabled={busy}>
             {busy ? 'Checking…' : 'Show what changes'}
           </Button>
@@ -275,7 +255,6 @@ function TemplateFlow({
   return (
     <Choose
       templates={templates.data}
-      zone={zone}
       initial={chosen}
       onPreview={async (template, values) => {
         const params = cleanParams(template, values)

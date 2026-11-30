@@ -75,8 +75,7 @@ type Credentials struct {
 
 // clientKey is the unit the panel's own attempt limits count per client in:
 // the address for IPv4, the /48 for IPv6 (one customer often gets a whole
-// /48, and a /64 is cheap to vary), like the mail service's sign-in
-// throttle. Anything that is not an address is used as it is. (Sign-in
+// /48, and a /64 is cheap to vary). Anything that is not an address is used as it is. (Sign-in
 // itself is limited by sesam, per address as given.)
 func clientKey(ip string) string {
 	a, err := netip.ParseAddr(ip)

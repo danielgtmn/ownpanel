@@ -27,7 +27,7 @@ import { TargetCard } from './TargetCard.tsx'
 import { TargetDialog, type SaveRequest } from './TargetDialog.tsx'
 
 const TITLE = AREA.backups
-const DESCRIPTION = 'Copies of your sites, e-mail and settings, kept somewhere other than this server.'
+const DESCRIPTION = 'Copies of your sites, databases and settings, kept somewhere other than this server.'
 const POLL_BUSY = 3000
 
 type Dialog = { kind: 'add' } | { kind: 'edit'; target: BackupTarget; atParts?: boolean } | null
@@ -263,7 +263,7 @@ export function BackupsPage() {
           ) : (
             <EmptyState
               title="No backups leave this server yet"
-              description="If this server breaks or is lost, everything on it is gone with it. A copy somewhere else, made every night, lets you bring your sites and e-mail back."
+              description="If this server breaks or is lost, everything on it is gone with it. A copy somewhere else, made every night, lets you bring your sites and data back."
               action={
                 canAdd ? (
                   <Button data-variant="solid" onClick={() => openDialog({ kind: 'add' })}>

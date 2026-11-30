@@ -2,32 +2,13 @@ import { Button } from '@ui-sdk/react/button'
 import { Field, FieldDescription, FieldError, FieldLabel } from '@ui-sdk/react/field'
 import { Input } from '@ui-sdk/react/input'
 import { useState, type FormEvent } from 'react'
-import { ApiError, errorMessage } from '../shared/api/index.ts'
+import { ApiError } from '../shared/api/index.ts'
 import { usePageTitle } from '../shared/hooks/index.ts'
 import { useMutation } from '../shared/query/index.ts'
-import { hrefFor } from '../shared/routing/index.ts'
-import {
-  codeErrorMessage,
-  requestPasswordReset,
-  signIn,
-  signInErrorMessage,
-  validateEmail,
-  verifySignIn,
-} from '../shared/session/index.ts'
+import { codeErrorMessage, signIn, signInErrorMessage, verifySignIn } from '../shared/session/index.ts'
 import { PasswordField } from '../shared/ui/index.ts'
-import { FORGOT_PATH } from './screen.ts'
 
-type SignInScreenProps = {
-  notice: string | null
-  passwordReset: boolean
-  forgot: boolean
-}
-
-export function SignInScreen({ notice, passwordReset, forgot }: SignInScreenProps) {
-  return forgot ? <ForgotPasswordForm /> : <SignInForm notice={notice} passwordReset={passwordReset} />
-}
-
-function SignInForm({ notice, passwordReset }: { notice: string | null; passwordReset: boolean }) {
+export function SignInScreen({ notice }: { notice: string | null }) {
   // Set once the password was right and a code is needed next.
   const [codeNeeded, setCodeNeeded] = useState(false)
   const [expired, setExpired] = useState<string | null>(null)
@@ -45,7 +26,6 @@ function SignInForm({ notice, passwordReset }: { notice: string | null; password
   return (
     <PasswordForm
       notice={expired ?? notice}
-      passwordReset={passwordReset}
       onCodeNeeded={() => {
         setExpired(null)
         setCodeNeeded(true)
@@ -56,11 +36,10 @@ function SignInForm({ notice, passwordReset }: { notice: string | null; password
 
 type PasswordFormProps = {
   notice: string | null
-  passwordReset: boolean
   onCodeNeeded: () => void
 }
 
-function PasswordForm({ notice, passwordReset, onCodeNeeded }: PasswordFormProps) {
+function PasswordForm({ notice, onCodeNeeded }: PasswordFormProps) {
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -131,11 +110,6 @@ function PasswordForm({ notice, passwordReset, onCodeNeeded }: PasswordFormProps
         <Button type="submit" data-variant="solid" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </Button>
-        {passwordReset ? (
-          <p className="gate-foot">
-            <a href={hrefFor(FORGOT_PATH)}>Forgot your password?</a>
-          </p>
-        ) : null}
       </form>
     </div>
   )
@@ -205,83 +179,6 @@ function CodeForm({ onExpired, onBack }: CodeFormProps) {
           <button type="button" className="link-button" onClick={onBack}>
             Back to sign in
           </button>
-        </p>
-      </form>
-    </div>
-  )
-}
-
-function ForgotPasswordForm() {
-  const [email, setEmail] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const sendReset = useMutation({ mutationFn: requestPasswordReset })
-  const [sent, setSent] = useState(false)
-  usePageTitle('Forgot your password?')
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const invalid = validateEmail(email)
-    if (invalid) {
-      setError(invalid)
-      return
-    }
-    setError(null)
-    try {
-      await sendReset.mutateAsync(email.trim())
-      setSent(true)
-    } catch (caught) {
-      setError(errorMessage(caught))
-    }
-  }
-
-  if (sent) {
-    return (
-      <div className="gate">
-        <div className="gate-card">
-          <div className="gate-head">
-            <span className="brand">ownpanel</span>
-            <h1>Check your e-mail</h1>
-            <p role="status">
-              If this address belongs to an account, we sent a link to choose a new password. It works for one hour.
-            </p>
-          </div>
-          <p className="gate-foot">
-            <a href={hrefFor()}>Back to sign in</a>
-          </p>
-        </div>
-      </div>
-    )
-  }
-
-  return (
-    <div className="gate">
-      <form className="gate-card" onSubmit={submit} noValidate>
-        <div className="gate-head">
-          <span className="brand">ownpanel</span>
-          <h1>Forgot your password?</h1>
-          <p className="muted">Enter the e-mail address of your account. We'll send you a link to choose a new password.</p>
-        </div>
-        <Field name="email" invalid={error ? true : undefined}>
-          <FieldLabel>E-mail address</FieldLabel>
-          <Input
-            type="email"
-            value={email}
-            autoComplete="email"
-            autoCapitalize="none"
-            spellCheck={false}
-            autoFocus
-            onValueChange={(value) => {
-              setEmail(value)
-              setError(null)
-            }}
-          />
-          {error ? <FieldError match>{error}</FieldError> : null}
-        </Field>
-        <Button type="submit" data-variant="solid" disabled={sendReset.isPending}>
-          {sendReset.isPending ? 'Sending…' : 'Send link'}
-        </Button>
-        <p className="gate-foot">
-          <a href={hrefFor()}>Back to sign in</a>
         </p>
       </form>
     </div>

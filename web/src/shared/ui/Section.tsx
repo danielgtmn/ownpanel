@@ -11,7 +11,7 @@ type SectionProps = {
   children: ReactNode
 }
 
-// Sections inside a group with its own heading (like the groups of the mailbox page) get the next heading level.
+// Sections inside a group with its own heading get the next heading level.
 export function SectionLevel({ level, children }: { level: 2 | 3; children: ReactNode }) {
   return <Level.Provider value={level}>{children}</Level.Provider>
 }

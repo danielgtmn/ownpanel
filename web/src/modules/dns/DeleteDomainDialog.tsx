@@ -83,7 +83,7 @@ export function DeleteDomainDialog({ open, onOpenChange, zone, connectionName, o
       open={open}
       onOpenChange={onOpenChange}
       title={`Delete ${zone}?`}
-      description={`The domain and all its DNS records are deleted at ${connectionName}. Websites and email on it stop working. This can't be undone.`}
+      description={`The domain and all its DNS records are deleted at ${connectionName}. Websites and anything else on it stop working. This can't be undone.`}
     >
       <DeleteDomainForm zone={zone} onDelete={onDelete} />
     </FormDialog>

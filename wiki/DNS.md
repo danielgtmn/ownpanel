@@ -54,21 +54,21 @@ The **Domains & DNS** page and the sidebar list the domains that are **in the pa
 
 - domains you chose to manage here (**DNS → Add domain**, or **Manage DNS here** on a domain's page),
 - domains you added whose DNS is managed elsewhere (below), and
-- every zone of your own connections that something of yours uses: a domain of your sites, of your whole-domain redirects or your mail domains, and for administrators the panel's own domain (a name below the zone counts too, like `shop.example.com` for `example.com`). Those are in the panel automatically and stay while they are used. Another person's site on a name in your zone does not bring it into your panel, but it still keeps the zone from being deleted at Hetzner (below).
+- every zone of your own connections that something of yours uses: a domain of your sites, of your whole-domain redirects, and for administrators the panel's own domain (a name below the zone counts too, like `shop.example.com` for `example.com`). Those are in the panel automatically and stay while they are used. Another person's site on a name in your zone does not bring it into your panel, but it still keeps the zone from being deleted at Hetzner (below).
 
 **Add domain** offers three ways:
 
 - **Choose one from your accounts**: a list of the zones of your connected accounts that are not in the panel yet, grouped by account when you have several. Choosing one changes nothing at Hetzner.
 - **Create a new one** at Hetzner (below). A created domain is in the panel right away.
-- **Use a domain whose DNS is managed elsewhere**: for a domain whose records you keep at another provider or the registrar. The panel only remembers the domain (a registrable domain like `example.com`, no subdomains or IP addresses; non-ASCII names in their `xn--` form), so it shows up in the sidebar as a domain of its own, ready for a site, a redirect or e-mail. Nothing is created or changed at any provider. This is also the only way while you have no connected account.
+- **Use a domain whose DNS is managed elsewhere**: for a domain whose records you keep at another provider or the registrar. The panel only remembers the domain (a registrable domain like `example.com`, no subdomains or IP addresses; non-ASCII names in their `xn--` form), so it shows up in the sidebar as a domain of its own, ready for a site or a redirect. Nothing is created or changed at any provider. This is also the only way while you have no connected account.
 
-The page of a domain (**`#/d/<domain>`**) offers **Manage DNS here** when one of your accounts has its zone, or a link to create it when none has (or to connect an account when you have none). For a domain with nothing on it yet, it links to creating a site, a redirect or e-mail for it.
+The page of a domain (**`#/d/<domain>`**) offers **Manage DNS here** when one of your accounts has its zone, or a link to create it when none has (or to connect an account when you have none). For a domain with nothing on it yet, it links to creating a site or a redirect for it.
 
-A domain you added whose DNS is managed elsewhere has **Remove from the panel** on its page. That removes only the entry; nothing changes at any provider, and sites, redirects and e-mail stay. While something of yours still uses a name in the domain, it stays in the sidebar through that use, and the panel says so. These entries are per person: nobody else sees yours, administrators included. Once you manage its DNS here instead (choosing its zone from your accounts, **Manage DNS here**, or creating it at Hetzner), the entry is removed on its own, so the domain is not listed twice.
+A domain you added whose DNS is managed elsewhere has **Remove from the panel** on its page. That removes only the entry; nothing changes at any provider, and sites and redirects stay. While something of yours still uses a name in the domain, it stays in the sidebar through that use, and the panel says so. These entries are per person: nobody else sees yours, administrators included. Once you manage its DNS here instead (choosing its zone from your accounts, **Manage DNS here**, or creating it at Hetzner), the entry is removed on its own, so the domain is not listed twice.
 
 **Stop managing here** on a zone's page takes a chosen domain out of the panel. The zone and its records stay at Hetzner unchanged, and you can add it again any time. A domain that something of yours uses cannot be taken out; the page says what uses it.
 
-**What uses a domain** is linked wherever it shows: each row of the **Domains & DNS** page names the sites, redirects, e-mail and the panel address that use the domain (**Used by**), a zone's page has a **Used by** section, the DNS part of a domain's page (`#/d/<domain>`) lists the same, and when deleting a domain is refused the dialog lists what still uses it the same way. Each entry opens the site, the redirects of that domain, the e-mail domain or (for administrators) Settings; things of other people are named without a link.
+**What uses a domain** is linked wherever it shows: each row of the **Domains & DNS** page names the sites, redirects and the panel address that use the domain (**Used by**), a zone's page has a **Used by** section, the DNS part of a domain's page (`#/d/<domain>`) lists the same, and when deleting a domain is refused the dialog lists what still uses it the same way. Each entry opens the site, the redirects of that domain or (for administrators) Settings; things of other people are named without a link.
 
 Upgrading from a version before this existed adopts nothing: zones that something of yours uses stay visible, all others disappear from the sidebar but stay available under **Add domain**. Nothing is deleted at Hetzner.
 
@@ -84,7 +84,7 @@ A domain (zone) can be created in one of your connections: `POST /api/dns/connec
 
 Deleting a domain removes the zone with all its records at Hetzner (on its page: **Delete domain**, with the name typed to confirm). This is separate from **Stop managing here**, which deletes nothing: `DELETE /api/dns/connections/{id}/zones/{zone}` with `{"confirm": "<zone name>"}`; the name must be repeated exactly.
 
-- It is refused while any site, redirect, mail domain or the panel itself uses the domain or a name below it, whoever they belong to. The answer lists what uses it (things of other people without their names). Remove those first.
+- It is refused while any site, redirect or the panel itself uses the domain or a name below it, whoever they belong to. The answer lists what uses it (things of other people without their names). Remove those first.
 - A zone that is protected against deletion at Hetzner is refused; remove the protection in the Hetzner Console first.
 - **Delete domain** on the page is turned off, with the reason next to it, when it can't work: the zone is read only at the provider, the account may only read, or something of yours uses it. Things of other people are only known when the server answers.
 
@@ -129,7 +129,8 @@ Zones that are not primary zones at Hetzner (for example secondary zones) are ma
 | Google Workspace mail | `MX 1 smtp.google.com`, SPF `include:_spf.google.com` ([Google: MX](https://knowledge.workspace.google.com/admin/domains/set-up-mx-records-for-google-workspace), [SPF](https://knowledge.workspace.google.com/admin/security/set-up-spf)) |
 | Microsoft 365 mail | `MX 0 <your mail server>` (shown in the Microsoft 365 admin center under Domains), SPF `include:spf.protection.outlook.com`, `CNAME autodiscover → autodiscover.outlook.com` ([Microsoft](https://learn.microsoft.com/en-us/microsoft-365/admin/get-help-with-domains/create-dns-records-at-any-dns-hosting-provider)) |
 | Fastmail mail | `MX 10 in1-smtp` / `20 in2-smtp.messagingengine.com`, SPF `include:spf.messagingengine.com`, the three DKIM CNAMEs `fm1`–`fm3._domainkey`, SRV for sending (465) and IMAP (993) ([Fastmail](https://www.fastmail.help/hc/en-us/articles/360060591153-Manual-DNS-configuration)) |
-| E-mail on this server | no records here: it leads to the domain's e-mail page, which sets them up from the domain's e-mail settings ([[E-Mail|E-Mail]]) |
+
+For mail you run yourself with [OwnMail](https://github.com/danielgtmn/ownmail), enter the records OwnMail shows for the domain as single records ([[E-Mail|E-Mail]]).
 
 How the records meet what is there:
 

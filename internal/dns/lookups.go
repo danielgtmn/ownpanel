@@ -27,7 +27,7 @@ type AddrResolver interface {
 	LookupAddr(ctx context.Context, addr string) ([]string, error)
 }
 
-// MailResolver is everything the mail DNS checks look up. *Authoritative
+// MailResolver looks up the records that matter for mail (MX, TXT, SRV). *Authoritative
 // satisfies it.
 type MailResolver interface {
 	MXResolver

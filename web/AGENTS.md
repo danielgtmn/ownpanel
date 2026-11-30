@@ -13,11 +13,6 @@ search `node_modules/@ui-sdk/react/docs/core.md` by heading, and read
 ## Structure
 
 - `src/app/` is the shell: layout, sidebar navigation, routing, global styles.
-- `src/account/` is the account area for mailbox users. It renders instead of
-  the panel when the page was opened on the mail server's name (the panel
-  marks `index.html` with `<meta name="ownpanel-mail-host">` there), never
-  loads the panel's session and talks only to `/account/api/` of the mail
-  service. It is loaded on demand like a page.
 - `src/shared/` holds code every module may use: `api/` (API client, shared
   lookups), `query/` (data loading, see below), `session/` (signed-in person, `useSession()`, name and password
   rules), `format/` (dates), `routing/`, `hooks/`, `ui/` (small UI pieces and
@@ -75,14 +70,13 @@ comment there); `#/d/<family>` opens its overview. The sidebar reloads after
 every request that changed something, like all data on screen (see Data).
 Pages can be opened with a query that starts an action: `#/sites?new=1`,
 `#/redirects?new=1`, `#/dns?add=1` (with `&domain=` to fill it in),
-`#/settings/services?connect=1`, `#/settings/mail?mail=1` (`mail=name`
-also opens the mail server's name), `#/settings?panel=1` (the panel
+`#/settings/services?connect=1`, `#/settings?panel=1` (the panel
 address), `#/sites/<name>/settings?link=1` (link a source);
 `#/redirects?family=example.com` filters the list. A page with tabs or
 sub-pages keeps them in the address as a segment (`#/sites/<name>/domains`,
 `#/settings/sites`); the first is the plain address. Build links to Settings
 with `settingsHref()` from `src/shared/routing`; Settings still sends old
-links that carry only a query (`#/settings?mail=1`, `?connect=1`,
+links that carry only a query (`?connect=1`,
 `?github=…`) to the right sub-page. Read queries with `useSearchParams()`
 and call `clearQuery()` once such a query is used up.
 
@@ -109,7 +103,7 @@ as outdated and `mutateAsync` resolves once what is on screen has loaded
 again. So don't refetch after a change. Exceptions:
 
 - `meta: { slow: true }` on a query looked up outside the panel (DNS
-  answers, a provider's zones and records, mail health, panel address
+  answers, a provider's zones and records, panel address
   checks; the sidebar, which lists the zones): it
   loads again, but changes don't wait for it; await its `refetch()` where
   the fresh value must show right after a change.
@@ -147,15 +141,14 @@ answers with `setQueryData`.
   program) and **Connected programs** (programs that sent you to sign in).
 - **Add** creates something: the Add menu, header buttons, dialog titles and
   their submit buttons say "Add …" (`ADD` in `src/shared/areas`), never
-  "New …" or "Create …". E-mail is the exception: it is **turned on** for a
-  domain that exists. A list's add button sits in the page header once the
+  "New …" or "Create …". A list's add button sits in the page header once the
   list has loaded with entries; while it is empty the empty state carries
   it instead (never both, never neither).
-- **Delete** when something is destroyed (a site, a token, a mailbox, an app
-  password, a redirect, a record); **Remove** when it is only taken off the
+- **Delete** when something is destroyed (a site, a token, a database, a
+  redirect, a record); **Remove** when it is only taken off the
   panel or a list and lives on elsewhere (a connected account, a backup
   place, a person's access, a connected program). An action that has its
-  own opposite keeps it (Link/Unlink, Turn on/Turn off, Stop sharing). The
+  own opposite keeps it (Link/Unlink, Turn on/Turn off). The
   confirm button names the thing ("Delete token", "Remove place"), never a
   bare "Delete", "Remove" or "Continue".
 - A button "Change" opens a dialog titled "Change …", "Edit" one titled

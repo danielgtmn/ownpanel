@@ -9,7 +9,7 @@ import { useMutation } from '../shared/query/index.ts'
 import { setOwnEmail, useSession, validateEmail } from '../shared/session/index.ts'
 import { FormDialog, PasswordField } from '../shared/ui/index.ts'
 
-const EMAIL_HINT = 'Used to send you a link when you forget your password. You can also sign in with it.'
+const EMAIL_HINT = 'You can sign in with it instead of your name.'
 
 function EmailAddressForm({ onDone }: { onDone: () => void }) {
   const { user } = useSession()
@@ -80,7 +80,7 @@ function EmailAddressForm({ onDone }: { onDone: () => void }) {
         label="Current password"
         autoComplete="current-password"
         value={current}
-        description="Needed so nobody else can change where links for a new password are sent."
+        description="Needed so nobody else can change the address of your account."
         error={currentError ?? undefined}
         onValueChange={(value) => {
           setCurrent(value)
@@ -123,7 +123,7 @@ export function EmailAddressDialog({ open, onOpenChange }: EmailAddressDialogPro
       description={
         user.email
           ? `Your account uses ${user.email}.`
-          : "Your account has no e-mail address yet. Without one, an administrator has to set a new password if you forget yours."
+          : "Your account has no e-mail address yet."
       }
     >
       <EmailAddressForm onDone={() => onOpenChange(false)} />

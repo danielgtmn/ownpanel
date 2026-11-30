@@ -30,11 +30,6 @@ type fakeTargets struct {
 	keys   []string
 	snaps  []BackupSnapshot
 	sites  fakeSiteBackups
-	// For RestoreMailbox (mailrestore_test.go).
-	mailboxFail error
-	mailboxGate chan struct{}
-	// mailboxLeave: a failing RestoreMailbox leaves a work folder behind.
-	mailboxLeave bool
 }
 
 type fakePlace struct{ id, key string }
@@ -86,25 +81,30 @@ func (f *fakeTargets) Snapshots(_ context.Context, c target.Config, key string) 
 }
 
 type backupWorld struct {
-	*mailWorld
+	world
+	now     time.Time
 	targets *fakeTargets
 	dir     string
 }
 
-// newBackupWorld: the reset world (root has an e-mail address through a
-// second admin, mails go out from no-reply@rootsite.example.com) with a
-// worker directory and fake targets.
+// newBackupWorld: the permission world with a secret key, a clock of its
+// own, a worker directory and fake targets.
 func newBackupWorld(t *testing.T) *backupWorld {
 	t.Helper()
-	w, _ := resetWorld(t)
-	ctx := context.Background()
-	if _, err := w.svc.CreateUser(ctx, admin, NewUser{Name: "carol", Email: "carol@example.net", Password: "carol-password-1", Role: "admin"}); err != nil {
+	w := &backupWorld{world: newWorld(t), now: time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)}
+	key := make([]byte, panzerschrank.KeySize)
+	rand.Read(key)
+	box, err := panzerschrank.New(key)
+	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	ft := &fakeTargets{places: map[string]fakePlace{}}
-	w.svc.backups = newBackups(BackupConfig{Dir: dir, Targets: ft})
-	return &backupWorld{mailWorld: w, targets: ft, dir: dir}
+	w.svc.secrets = box
+	w.svc.now = func() time.Time { return w.now }
+	w.svc.store.Now = func() time.Time { return w.now }
+	w.dir = t.TempDir()
+	w.targets = &fakeTargets{places: map[string]fakePlace{}}
+	w.svc.backups = newBackups(BackupConfig{Dir: w.dir, Targets: w.targets})
+	return w
 }
 
 func s3Settings(bucket string) BackupTargetSettings {
@@ -554,7 +554,7 @@ func TestBackupRunNowAndResults(t *testing.T) {
 	ok := worker.Result{ID: rid, Target: id, Trigger: worker.TriggerManual, Status: worker.Succeeded, StartedAt: start,
 		FinishedAt: start.Add(time.Minute), SnapshotID: "20261125T110000Z-0123456789abcdef", Files: 10, Bytes: 4096,
 		NewBytes: 2048, Uploaded: 1500, Pruned: 1, Skipped: 7,
-		SkippedFirst: []worker.SkippedFile{{Path: "sites/a/releases/1/sock", Reason: "special file"}, {Path: "mail/x\x1b[31m", Reason: "disappeared"}}}
+		SkippedFirst: []worker.SkippedFile{{Path: "sites/a/releases/1/sock", Reason: "special file"}, {Path: "sites/x\x1b[31m", Reason: "disappeared"}}}
 	failed := worker.Result{ID: worker.NewRunID(), Target: id, Trigger: worker.TriggerSchedule, Status: worker.Failed,
 		StartedAt: start.Add(2 * time.Minute), FinishedAt: start.Add(3 * time.Minute),
 		Error: "upload: 403 Forbidden for key very-secret-key\x1b[31m", Code: worker.CodeDenied}
@@ -581,42 +581,14 @@ func TestBackupRunNowAndResults(t *testing.T) {
 		!strings.Contains(runs[0].Detail+runs[1].Detail, "1 old backups removed") {
 		t.Fatalf("%+v", runs)
 	}
-	failMails := func() []string {
-		w.mail.mu.Lock()
-		defer w.mail.mu.Unlock()
-		var to []string
-		for _, m := range w.mail.sent {
-			if strings.Contains(m.Subject, "Backup of") {
-				to = append(to, m.To)
-				if !strings.Contains(m.Text, "does not allow this") || strings.Contains(m.Text, "403") || strings.Contains(m.Text, "very-secret-key") {
-					t.Fatalf("mail %q", m.Text)
-				}
-			}
-		}
-		return to
-	}
-	// Looking at the page sends no mail; the watcher does.
-	if _, err := w.svc.BackupRuns(ctx, admin, id, 0); err != nil || len(failMails()) != 0 {
-		t.Fatalf("mail from reading the page: %v %v", failMails(), err)
-	}
-	// The mail waits in the database, so a restart of the panel (here: its
-	// memory starts over) does not lose it.
-	if p, err := w.svc.store.PendingBackupMails(ctx); err != nil || len(p) != 1 || p[0].ID != failed.ID {
-		t.Fatalf("pending mails %+v %v", p, err)
-	}
+	// A restart of the panel (here: its memory starts over) changes
+	// nothing.
 	w.svc.backups = newBackups(w.svc.backups.cfg)
 	w.svc.RecordBackupResults(ctx)
-	// The failure went to the admin with an address; once.
-	if to := failMails(); strings.Join(to, ",") != "carol@example.net" {
-		t.Fatalf("mail to %v", to)
-	}
-	if p, err := w.svc.store.PendingBackupMails(ctx); err != nil || len(p) != 0 {
-		t.Fatalf("pending mails after sending %+v %v", p, err)
-	}
 
 	// Taken in once only.
 	w.svc.RecordBackupResults(ctx)
-	if len(w.activity(t, "backup.run")) != 2 || len(failMails()) != 1 {
+	if len(w.activity(t, "backup.run")) != 2 {
 		t.Fatal("results recorded twice")
 	}
 	list, err := w.svc.BackupRuns(ctx, admin, id, 0)
@@ -627,7 +599,10 @@ func TestBackupRunNowAndResults(t *testing.T) {
 	wantKind(t, err, Invalid)
 }
 
-func TestBackupOverdueMail(t *testing.T) {
+// A target without a backup that worked for longer than its alert days
+// counts as overdue and is noted in the activity log: once, and again
+// after as many days if it stays so.
+func TestBackupOverdue(t *testing.T) {
 	w := newBackupWorld(t)
 	ctx := context.Background()
 	added, err := w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "S3", Settings: s3Settings("b1"),
@@ -635,26 +610,17 @@ func TestBackupOverdueMail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mails := func() int {
-		w.mail.mu.Lock()
-		defer w.mail.mu.Unlock()
-		n := 0
-		for _, m := range w.mail.sent {
-			if strings.Contains(m.Subject, "No recent backup") {
-				n++
-			}
-		}
-		return n
-	}
+	overdue := func() int { return len(w.activity(t, "backup.overdue")) }
 	w.svc.CheckBackupsOverdue(ctx)
-	if mails() != 0 {
+	if overdue() != 0 {
 		t.Fatal("not overdue yet")
 	}
 	w.now = w.now.Add(49 * time.Hour)
 	w.svc.CheckBackupsOverdue(ctx)
 	w.svc.CheckBackupsOverdue(ctx)
-	if mails() != 1 || len(w.activity(t, "backup.overdue")) != 1 {
-		t.Fatalf("mails %d", mails())
+	got := w.activity(t, "backup.overdue")
+	if len(got) != 1 || got[0].Detail != "no backup worked for more than 2 days (no backup was made yet)" || got[0].Target != "S3" {
+		t.Fatalf("%+v", got)
 	}
 	tg, _ := w.svc.BackupTarget(ctx, admin, added.Target.ID)
 	if !tg.Overdue {
@@ -663,8 +629,8 @@ func TestBackupOverdueMail(t *testing.T) {
 	// Again after as many days.
 	w.now = w.now.Add(49 * time.Hour)
 	w.svc.CheckBackupsOverdue(ctx)
-	if mails() != 2 {
-		t.Fatalf("mails %d", mails())
+	if overdue() != 2 {
+		t.Fatalf("entries %d", overdue())
 	}
 	// A backup that worked ends it.
 	w.writeStatus(t, worker.Status{Runs: []worker.Result{{ID: worker.NewRunID(), Target: added.Target.ID,
@@ -672,27 +638,21 @@ func TestBackupOverdueMail(t *testing.T) {
 	w.svc.RecordBackupResults(ctx)
 	w.now = w.now.Add(time.Hour)
 	w.svc.CheckBackupsOverdue(ctx)
-	if mails() != 2 {
-		t.Fatalf("mails %d", mails())
+	if overdue() != 2 {
+		t.Fatalf("entries %d", overdue())
 	}
 	tg, _ = w.svc.BackupTarget(ctx, admin, added.Target.ID)
 	if tg.Overdue {
 		t.Fatal("not overdue any more")
 	}
-
-	// When the mail does not go out, the activity log says so in plain
-	// words, without what the mail server answered.
-	w.mail.sendErr = errors.New("550 queue full for carol@example.net")
 	w.now = w.now.Add(72 * time.Hour)
 	w.svc.CheckBackupsOverdue(ctx)
-	got := w.activity(t, "backup.overdue")
-	if len(got) != 3 || !strings.HasSuffix(got[0].Detail, "the admins could not be told by mail: the mail could not be sent") ||
-		strings.Contains(got[0].Detail, "550") || strings.Contains(got[0].Detail, "carol@") {
+	if got := w.activity(t, "backup.overdue"); len(got) != 3 || !strings.Contains(got[0].Detail, "the last backup that worked was made") {
 		t.Fatalf("%+v", got)
 	}
 }
 
-func TestBackupFailureMailProblems(t *testing.T) {
+func TestBackupFailureMessages(t *testing.T) {
 	w := newBackupWorld(t)
 	ctx := context.Background()
 	added, err := w.svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "S3", Settings: s3Settings("b1")})
@@ -700,41 +660,15 @@ func TestBackupFailureMailProblems(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := added.Target.ID
-	fail := func(code, text string) {
-		t.Helper()
-		w.now = w.now.Add(13 * time.Hour) // past the gap between failure mails
-		w.writeStatus(t, worker.Status{Runs: []worker.Result{{ID: worker.NewRunID(), Target: id, Trigger: worker.TriggerSchedule,
-			Status: worker.Failed, StartedAt: w.now, FinishedAt: w.now, Error: text, Code: code}}})
-		w.svc.RecordBackupResults(ctx)
-	}
-
 	// A failure without a code is not blamed on the target.
-	w.mail.sendErr = errors.New("dial tcp 10.0.0.1:25: connection refused")
-	fail("", "panic: something odd")
+	w.writeStatus(t, worker.Status{Runs: []worker.Result{{ID: worker.NewRunID(), Target: id, Trigger: worker.TriggerSchedule,
+		Status: worker.Failed, StartedAt: w.now, FinishedAt: w.now, Error: "panic: something odd"}}})
+	w.svc.RecordBackupResults(ctx)
 	runs, _ := w.svc.BackupRuns(ctx, admin, id, 1)
 	if len(runs) != 1 || runs[0].Error != "the backup failed; the server log has the details" {
 		t.Fatalf("%+v", runs)
 	}
-	got := w.activity(t, "backup.alert_failed")
-	if len(got) != 1 || got[0].Detail != "the admins could not be told about the failed backup by mail: the mail could not be sent" {
-		t.Fatalf("%+v", got)
-	}
-
-	// No admin with an address.
-	w.mail.sendErr = nil
-	carol := ""
-	users, _ := w.svc.store.Users(ctx)
-	for _, u := range users {
-		if u.Name == "carol" {
-			carol = u.ID
-		}
-	}
-	if err := w.svc.DeleteUser(ctx, admin, carol); err != nil {
-		t.Fatal(err)
-	}
-	fail(worker.CodeDenied, "403")
-	got = w.activity(t, "backup.alert_failed")
-	if len(got) != 2 || !strings.HasSuffix(got[0].Detail, ": no admin has an e-mail address") {
+	if got := w.activity(t, "backup.run"); len(got) != 1 || !strings.Contains(got[0].Detail, "backup failed (scheduled)") {
 		t.Fatalf("%+v", got)
 	}
 
@@ -933,7 +867,7 @@ func TestBackupEmptyPartsMeansPanelOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all.Target.Parts) != 4 {
+	if len(all.Target.Parts) != 3 {
 		t.Fatalf("no choice: parts = %v", all.Target.Parts)
 	}
 	empty := []string{}

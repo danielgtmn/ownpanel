@@ -64,7 +64,7 @@ function Overview() {
     <>
       <PageHeader
         title={AREA.dns}
-        description="Manage the DNS records of your domains, so visitors reach your sites and your email keeps working."
+        description="Manage the DNS records of your domains, so visitors reach your sites."
         actions={
           hasDomains ? (
             <Button data-variant="solid" onClick={() => setAdding(true)}>

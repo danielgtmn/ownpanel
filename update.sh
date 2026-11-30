@@ -191,7 +191,9 @@ release_moved() {
   report running downloading "The nightly build changed meanwhile; downloading $target."
 }
 
-# Files an update replaces and a rollback puts back.
+# Files an update replaces and a rollback puts back. ownpanel-mail.service
+# only exists on a version with e-mail: the installer of a newer version
+# removes it (retire_mail), and a rollback to such a version brings it back.
 previous_files() {
   printf '%s\n' "$BIN/ownpaneld" "$BIN/caddy" "$UNITS/ownpaneld.service" "$UNITS/ownpanel-caddy.service" \
     "$UNITS/ownpanel-mail.service" "$UNITS/ownpanel-build.service" "$UNITS/ownpanel-build-setup.service" \
@@ -265,12 +267,7 @@ rollback() {
       cp -p "$f.previous" "$f.rollback" && mv -f "$f.rollback" "$f"
     fi
   done < <(previous_files)
-  # A version from before the mail service has no mail unit to go back to.
-  if [ ! -f "$UNITS/ownpanel-mail.service.previous" ] && [ -f "$UNITS/ownpanel-mail.service" ]; then
-    systemctl disable ownpanel-mail 2>/dev/null || true
-    rm -f "$UNITS/ownpanel-mail.service"
-  fi
-  # Nor a version from before builds a build service.
+  # A version from before builds has no build service to go back to.
   if [ ! -f "$UNITS/ownpanel-build.service.previous" ] && [ -f "$UNITS/ownpanel-build.service" ]; then
     systemctl disable --now ownpanel-build-resolvers.path ownpanel-build ownpanel-build-setup 2>/dev/null || true
     rm -f -- "${UNITS:?}/ownpanel-build.service" "${UNITS:?}/ownpanel-build-setup.service" "${UNITS:?}/nftables.service.d/ownpanel-build.conf" \
@@ -299,9 +296,12 @@ rollback() {
     systemctl disable --now ownpanel-backup.path ownpanel-backup.timer 2>/dev/null || true
     rm -f -- "${UNITS:?}/ownpanel-backup.service" "${UNITS:?}/ownpanel-backup.path" "${UNITS:?}/ownpanel-backup.timer"
   fi
+  rollback_mail
   systemctl daemon-reload
   systemctl start ownpanel-caddy ownpaneld || true
-  [ -f "$UNITS/ownpanel-mail.service" ] && { systemctl start ownpanel-mail || true; }
+  # A version with e-mail gets its mail service back, enabled as before
+  # (the installer of the new version disabled and removed it).
+  [ -f "$UNITS/ownpanel-mail.service" ] && { systemctl enable --now ownpanel-mail 2>&1 | grep -v '^Created symlink' || true; }
   [ -f "$UNITS/ownpanel-build.service" ] && { systemctl start ownpanel-build-setup ownpanel-build || true; }
   [ -f "$UNITS/ownpanel-apps.service" ] && { systemctl start ownpanel-apps-setup ownpanel-apps-runtime ownpanel-apps || true; }
   [ -f "$UNITS/ownpanel-backup.service" ] && { systemctl start ownpanel-backup.path ownpanel-backup.timer || true; }
@@ -315,6 +315,29 @@ rollback() {
   report failed "" "The update to $target failed and $old_version could not be started again. Restore the backup in $BACKUP_DIR. $1"
   printf 'Error: the rollback failed too; restore the backup in %s\n' "$BACKUP_DIR" >&2
   exit "$EXIT_BROKEN"
+}
+
+# rollback_mail: going back to a version without e-mail (the version
+# before had no mail unit to keep as .previous) leaves no mail unit behind.
+# Otherwise a failed downgrade to a release with e-mail would leave that
+# release's unit installed and enabled next to a binary without "mail".
+rollback_mail() {
+  if [ ! -f "$UNITS/ownpanel-mail.service.previous" ] && [ -f "$UNITS/ownpanel-mail.service" ]; then
+    systemctl disable --now ownpanel-mail 2>/dev/null || true
+    rm -f -- "${UNITS:?}/ownpanel-mail.service"
+  fi
+}
+
+# after_install_mail drops what is left of the mail service's unit (see
+# retire_mail in install.sh) once a release without e-mail is installed. A
+# release that still has e-mail (a downgrade) installed and enabled its
+# mail service itself; it stays as that release set it up. Releases without
+# e-mail ship deploy/ownpanel-mail.service only as a placeholder without
+# ExecStart, for the updaters of versions with e-mail.
+after_install_mail() {
+  if ! grep -q '^ExecStart=' "$1/deploy/ownpanel-mail.service" 2>/dev/null && declare -F retire_mail >/dev/null; then
+    retire_mail
+  fi
 }
 
 main() {
@@ -404,6 +427,7 @@ main() {
     rollback "$why"
   fi
 
+  after_install_mail "$src"
   step "ownpanel $old_version -> $target: done"
   report succeeded "" "Updated from $old_version to $target."
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs ownpanel (ownpaneld, its mail service and Caddy as systemd services) on Debian 12+ or
+# Installs ownpanel (ownpaneld and Caddy as systemd services) on Debian 12+ or
 # Ubuntu 22.04+ (amd64, arm64), and the isolated build environment and app service for sites
 # (rootless Podman, Debian 12+ and Ubuntu 24.04+; see setup_builds and setup_apps). Run it again
 # to upgrade in place.
@@ -52,7 +52,15 @@ BACKUP_DIR=$UPDATE_ROOT/backups
 # Caddy's own directory (caddy, 0700): certificates in storage, its home with
 # the last config in home.
 CADDY_DATA=/var/lib/ownpanel-caddy
+# Left over from versions with e-mail (it moved to OwnMail): the mail
+# service's unit, its stored mail, and the user ownpanel-mail and group
+# ownpanel-mail-web it ran with. An upgrade stops and removes the unit
+# (retire_mail) but keeps the mail and the user and group; only
+# --uninstall --purge deletes them.
+MAIL_UNIT=ownpanel-mail.service
 MAIL_DATA=/var/lib/ownpanel-mail
+MAIL_WEB_GROUP=ownpanel-mail-web
+OWNMAIL_URL=https://github.com/danielgtmn/ownmail
 # Backups to a target (ownpaneld backup-target): root reads the parts as
 # their owners and pipes them into a child running as this user, which
 # encrypts and uploads them, so root never talks to the network. A restore
@@ -63,14 +71,9 @@ MAIL_DATA=/var/lib/ownpanel-mail
 # stale lock.
 BACKUP_USER=ownpanel-backup
 BACKUP_HOME=/var/lib/ownpanel-backup
-MAIL_ADMIN_ARG="-mail-admin unix:///run/ownpanel-mail/admin.sock"
-# The mail service's web socket, which Caddy passes the mail host's account
-# pages to (see ownpanel-mail.service).
-MAIL_WEB_ARG="-mail-web unix:///run/ownpanel-mail-web/web.sock"
-MAIL_WEB_GROUP=ownpanel-mail-web
 BUILD_WORKER_ARG="-build-worker unix:///run/ownpanel-build/worker.sock"
 APP_SERVICE_ARG="-app-service unix:///run/ownpanel-apps/apps.sock"
-DEFAULT_ARGS="-tls acme -caddy-admin unix:///run/ownpanel/caddy-admin.sock $MAIL_ADMIN_ARG $MAIL_WEB_ARG $BUILD_WORKER_ARG $APP_SERVICE_ARG"
+DEFAULT_ARGS="-tls acme -caddy-admin unix:///run/ownpanel/caddy-admin.sock $BUILD_WORKER_ARG $APP_SERVICE_ARG"
 # Builds (see setup_builds). The build user's directory (root, 0755) holds
 # its home and the build disk; the settings and install.sh's record of what
 # it set up are in $ETC.
@@ -100,7 +103,7 @@ DB_PUBLIC_PORTS_DEFAULT=15432-15531
 NFT_APPS_DROPIN=$NFT_DROPIN_DIR/ownpanel-apps.conf
 # Every app gets 65536 ids of its own; the most apps the service allows.
 APPS_MAX_LIMIT=200
-SERVICES=(ownpanel-caddy ownpanel-mail ownpaneld)
+SERVICES=(ownpanel-caddy ownpaneld)
 UPDATE_UNITS=(ownpanel-update.service ownpanel-update.path ownpanel-update.timer)
 # Scheduled backups set in the panel (see ownpaneld backup-worker): like
 # updates, the panel leaves its settings and "back up now" in requests
@@ -109,6 +112,8 @@ BACKUP_WORKER=/var/lib/ownpanel-backup-worker
 BACKUP_REQUESTS=$BACKUP_WORKER/requests
 BACKUP_UNITS=(ownpanel-backup.service ownpanel-backup.path ownpanel-backup.timer)
 # Files of a release, relative to its directory.
+# deploy/ownpanel-mail.service is only a placeholder now (see that file):
+# the updaters of versions with e-mail refuse a release without it.
 RELEASE_FILES=(ownpaneld caddy VERSION install.sh update.sh
   deploy/ownpaneld.service deploy/ownpanel-caddy.service deploy/ownpanel-mail.service deploy/caddy-bootstrap.json
   deploy/ownpanel-update deploy/ownpanel-update.service deploy/ownpanel-update.path deploy/ownpanel-update.timer
@@ -150,10 +155,11 @@ Options:
   --no-db-public            databases cannot be exposed on this server (kept on upgrades)
   -y, --yes                 do not ask for confirmation (only --purge asks)
   --uninstall               stop and remove services and binaries; keeps data and settings
-  --purge                   with --uninstall: also delete /var/lib/ownpanel, /var/lib/ownpanel-mail
-                            (all stored mail), /etc/ownpanel, the users ownpanel,
-                            ownpanel-mail, ownpanel-build, ownpanel-backup, ownpanel-apps and
-                            caddy and the group ownpanel-mail-web
+  --purge                   with --uninstall: also delete /var/lib/ownpanel, /etc/ownpanel,
+                            the users ownpanel, ownpanel-build, ownpanel-backup,
+                            ownpanel-apps and caddy, and what older versions with e-mail
+                            left behind: /var/lib/ownpanel-mail (the stored mail), the
+                            user ownpanel-mail and the group ownpanel-mail-web
   -h, --help                show this help
 
 Options given on an upgrade replace the stored ones; everything else in
@@ -719,15 +725,14 @@ choose_settings() {
   done
 
   new_args=$base
-  # Installs from before the mail service do not pass its socket yet.
-  if [ -z "$(flag_values "$new_args" mail-admin)" ]; then
-    new_args="$new_args $MAIL_ADMIN_ARG"
-  fi
-  # Nor those from before the mail host's account pages its web socket.
-  if [ -z "$(flag_values "$new_args" mail-web)" ]; then
-    new_args="$new_args $MAIL_WEB_ARG"
-  fi
-  # Nor those from before builds the build service's; the panel asks it
+  # Installs from the time ownpanel had e-mail pass the mail service's
+  # sockets and host; ownpaneld still accepts and ignores them, but they
+  # are dropped here.
+  local f
+  for f in mail-admin mail-web mail-host; do
+    new_args=$(without_flag "$new_args" "$f")
+  done
+  # Installs from before builds do not pass the build service's socket; the panel asks it
   # whether this server can build (and says why not when it does not answer).
   if [ -z "$(flag_values "$new_args" build-worker)" ]; then
     new_args="$new_args $BUILD_WORKER_ARG"
@@ -766,21 +771,14 @@ version=$new_version
 EOF
 }
 
-# Something other than our Caddy on port 80 or 443 stops sites from working;
-# another mail server on the mail ports stops ownpanel's mail service. Only a
-# warning: the panel shows a busy port under Mail health, and updates must
-# never stop because of it (many servers run a local mailer for cron).
+# Something other than our Caddy on port 80 or 443 stops sites from working.
+# Only a warning: updates must never stop because of it.
 check_ports() {
   command -v ss >/dev/null || return 0
   local busy
   busy=$(ss -Hltnp '( sport = :80 or sport = :443 )' 2>/dev/null | grep -v '"caddy"' || true)
   if [ -n "$busy" ]; then
     warn "another program listens on port 80 or 443; Caddy cannot serve your sites until it is stopped:"
-    printf '%s\n' "$busy" >&2
-  fi
-  busy=$(ss -Hltnp '( sport = :25 or sport = :465 or sport = :587 or sport = :993 or sport = :4190 )' 2>/dev/null | grep -v '"ownpaneld"' || true)
-  if [ -n "$busy" ]; then
-    warn "another program listens on a mail port (25, 465, 587, 993 or 4190); ownpanel's e-mail cannot use it until that program is stopped (e.g. systemctl disable --now exim4 or postfix):"
     printf '%s\n' "$busy" >&2
   fi
   if [ "$installed" = 0 ] && [ -e "$BIN/caddy" ]; then
@@ -799,7 +797,8 @@ plan_changes() {
     [ -n "$old_channel" ] && [ "$old_channel" != "$channel" ] && changes+=("channel $old_channel -> $channel")
     cmp -s "$src/ownpaneld" "$BIN/ownpaneld" || [ "$old_version" != "$new_version" ] || changes+=("ownpaneld binary replaced")
     cmp -s "$src/caddy" "$BIN/caddy" || changes+=("Caddy $(caddy_version "$BIN/caddy") -> $(caddy_version "$src/caddy")")
-    for f in ownpaneld.service ownpanel-caddy.service ownpanel-mail.service "${UPDATE_UNITS[@]}" "${BACKUP_UNITS[@]}"; do
+    [ -f "$UNITS/$MAIL_UNIT" ] && changes+=("e-mail service stopped and removed (e-mail moved to OwnMail; the stored mail is kept)")
+    for f in ownpaneld.service ownpanel-caddy.service "${UPDATE_UNITS[@]}" "${BACKUP_UNITS[@]}"; do
       if [ ! -f "$UNITS/$f" ]; then
         changes+=("unit file $f added")
       else
@@ -866,6 +865,48 @@ backup_home() {
   install -d -m 0700 -o "$BACKUP_USER" -g "$BACKUP_USER" "$cache"
 }
 
+# retire_mail stops and removes the unit of the mail service that versions
+# with e-mail installed (e-mail moved to OwnMail). The unit is ownpanel's own
+# file; the stored mail in $MAIL_DATA, the user ownpanel-mail and the group
+# ownpanel-mail-web stay. Sets mail_retired.
+#
+# During an update the updater has kept the unit as .previous and puts it
+# back if the new version fails. The updater of a version with e-mail then
+# only starts it again, so here the unit stays enabled (its link in
+# multi-user.target.wants is kept, pointing at nothing, which systemd
+# ignores) and comes back enabled with the file. The next install or update
+# removes that link; outside an update the unit is disabled right away.
+mail_retired=0
+retire_mail() {
+  local wants=$UNITS/multi-user.target.wants/$MAIL_UNIT
+  if [ ! -f "$UNITS/$MAIL_UNIT" ]; then
+    if [ -L "$wants" ] && [ ! -e "$wants" ]; then rm -f -- "$wants"; fi
+    return 0
+  fi
+  if [ -f "$UNITS/$MAIL_UNIT.previous" ]; then
+    systemctl stop "$MAIL_UNIT" 2>/dev/null || true
+  else
+    systemctl disable --now "$MAIL_UNIT" 2>&1 | grep -v '^Removed' || true
+  fi
+  rm -f -- "${UNITS:?}/$MAIL_UNIT"
+  systemctl daemon-reload 2>/dev/null || true
+  mail_retired=1
+}
+
+# mail_notice tells what happened to e-mail, once retire_mail removed the
+# mail service.
+mail_notice() {
+  [ "$mail_retired" = 1 ] || return 0
+  step "E-mail moved to OwnMail"
+  say "E-mail is no longer part of ownpanel; it is now its own project, OwnMail:"
+  say "  $OWNMAIL_URL"
+  say "The mail service (ownpanel-mail) was stopped and disabled. The stored mail is"
+  say "still in $MAIL_DATA and the mailbox settings stay in the panel's database;"
+  say "nothing was deleted."
+  say "Unless OwnMail runs on this server, you can close ports 25, 465, 587, 993 and"
+  say "4190 in the firewall."
+}
+
 install_files() {
   step "Installing"
   # Users. ownpaneld reaches Caddy's admin socket through the group caddy
@@ -873,15 +914,6 @@ install_files() {
   id -u caddy >/dev/null 2>&1 || useradd --system --home "$CADDY_DATA/home" --shell /usr/sbin/nologin caddy
   id -u ownpanel >/dev/null 2>&1 || useradd --system --home "$DATA" --shell /usr/sbin/nologin ownpanel
   usermod -a -G caddy ownpanel
-  # The mail service runs as its own user; ownpaneld reaches its admin socket
-  # through the group ownpanel-mail (see ownpanel-mail.service). The mail data
-  # in $MAIL_DATA stays 0700, so the membership grants nothing else.
-  id -u ownpanel-mail >/dev/null 2>&1 || useradd --system --user-group --home "$MAIL_DATA" --shell /usr/sbin/nologin ownpanel-mail
-  usermod -a -G ownpanel-mail ownpanel
-  # Caddy reaches the mail service's web socket (not its admin socket)
-  # through the group ownpanel-mail-web.
-  getent group "$MAIL_WEB_GROUP" >/dev/null || groupadd --system "$MAIL_WEB_GROUP"
-  usermod -a -G "$MAIL_WEB_GROUP" caddy
   # Builds run as their own user; ownpaneld reaches the build service's
   # socket through the group ownpanel-build (see ownpanel-build.service).
   # Made here, before ownpaneld starts, so the membership applies to it.
@@ -901,10 +933,11 @@ install_files() {
     usermod -a -G "$APPS_USER" ownpanel
   fi
 
-  [ "$installed" = 1 ] && systemctl stop ownpaneld ownpanel-mail ownpanel-caddy 2>/dev/null || true
+  [ "$installed" = 1 ] && systemctl stop ownpaneld ownpanel-caddy 2>/dev/null || true
+  retire_mail
 
   install -m 0755 "$src/ownpaneld" "$src/caddy" "$BIN/"
-  install -m 0644 "$src/deploy/ownpaneld.service" "$src/deploy/ownpanel-caddy.service" "$src/deploy/ownpanel-mail.service" "$UNITS/"
+  install -m 0644 "$src/deploy/ownpaneld.service" "$src/deploy/ownpanel-caddy.service" "$UNITS/"
   # The updater: update.sh, the installer it loads, and the root-side worker
   # that carries out update requests from the panel. install replaces files
   # by unlinking them first, so an update.sh running this installer is not
@@ -1008,12 +1041,10 @@ migrate_dir() {
 open_firewall() {
   if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
     local p
-    for p in 80 443 25 465 587 993 4190; do ufw allow "$p/tcp" >/dev/null; done
-    say "Firewall (ufw): allowed 80, 443 (web) and 25, 465, 587, 993, 4190 (e-mail) over TCP."
+    for p in 80 443; do ufw allow "$p/tcp" >/dev/null; done
+    say "Firewall (ufw): allowed 80 and 443 over TCP."
   else
-    say "Firewall: make sure 80, 443 (web) and 25, 465, 587, 993, 4190 (e-mail) are open over TCP"
-    say "to the Internet (no ufw active here). Many hosting providers block port 25 until"
-    say "you ask them to unblock it; see the E-Mail page of the ownpanel wiki."
+    say "Firewall: make sure 80 and 443 are open over TCP to the Internet (no ufw active here)."
   fi
   say "Do not open port 8600; the panel only listens on this machine."
 }
@@ -1711,8 +1742,8 @@ setup_apps() {
   add_subids "$APPS_USER" $((APPS_MAX_LIMIT * 65536))
   # 0711: the apps' id ranges must pass through it (their data and the
   # sockets of databases are mounted into containers from below it), but
-  # nobody needs to list it. The panel, Caddy, the mail service and the
-  # backup do not even see it (InaccessiblePaths= in their units).
+  # nobody needs to list it. The panel, Caddy and the backup do not even
+  # see it (InaccessiblePaths= in their units).
   install -d -m 0711 -o root -g root "$APPS_BASE"
   install -d -m 0700 -o "$APPS_USER" -g "$APPS_USER" "$APPS_HOME"
   if [ "$(getent passwd "$APPS_USER" | cut -d: -f6)" != "$APPS_HOME" ]; then
@@ -1864,6 +1895,7 @@ do_install() {
 
   if [ "$installed" = 1 ] && [ "${#changes[@]}" -eq 0 ]; then
     step "ownpanel $new_version is already installed with these settings; nothing to change"
+    retire_mail
     systemctl enable --now "${SERVICES[@]}" 2>&1 | grep -v '^Created symlink' || true
     if [ "$builds_ok" = 1 ] && [ -f "$UNITS/ownpanel-build.service" ]; then
       systemctl start ownpanel-build-setup.service ownpanel-build.service ownpanel-build-resolvers.path 2>/dev/null || true
@@ -1879,8 +1911,7 @@ do_install() {
   step "Plan ($os_name, linux/$arch)"
   printf '  %s\n' "${changes[@]}"
   [ "$installed" = 0 ] && say "  settings: OWNPANELD_ARGS=$new_args"
-  [ "$installed" = 1 ] && say "  Your data in $DATA is kept. The services restart; sites are offline for a few seconds" &&
-    say "  (other mail servers retry delivery on their own)."
+  [ "$installed" = 1 ] && say "  Your data in $DATA is kept. The services restart; sites are offline for a few seconds."
   check_ports
 
   install_files
@@ -1889,13 +1920,14 @@ do_install() {
   open_firewall
   wait_ready
   print_result
+  mail_notice
 }
 
 do_uninstall() {
   if [ "$opt_purge" = 1 ]; then
     say "This removes ownpanel and DELETES all its data: every site, the database,"
-    say "certificates and the secret key in $DATA, all stored mail in $MAIL_DATA,"
-    say "and the settings in $ETC."
+    say "certificates and the secret key in $DATA, and the settings in $ETC."
+    [ -d "$MAIL_DATA" ] && say "It also deletes $MAIL_DATA, the stored mail an older version with e-mail left here."
     if [ "$opt_yes" = 0 ]; then
       interactive || die "--purge deletes all data; add --yes to confirm (questions are not asked when the script is piped in)"
       confirm "Delete everything?" n || die "cancelled; nothing was changed"
@@ -1914,6 +1946,7 @@ do_uninstall() {
   done
   remove_builds
   remove_apps
+  # ownpanel-mail: the mail service an older version with e-mail installed.
   for s in ownpaneld ownpanel-mail ownpanel-caddy; do
     if [ -f "$UNITS/$s.service" ]; then
       systemctl disable --now "$s" 2>&1 | grep -v '^Removed' || true
@@ -1921,6 +1954,11 @@ do_uninstall() {
       say "Removed service $s"
     fi
   done
+  # The link an update kept while the mail unit was already gone (see
+  # retire_mail); it points at nothing.
+  if [ -L "$UNITS/multi-user.target.wants/$MAIL_UNIT" ] && [ ! -e "$UNITS/multi-user.target.wants/$MAIL_UNIT" ]; then
+    rm -f -- "$UNITS/multi-user.target.wants/$MAIL_UNIT"
+  fi
   systemctl daemon-reload 2>/dev/null || true
   for s in ownpaneld caddy; do
     if [ -f "$BIN/$s" ]; then
@@ -1950,16 +1988,21 @@ do_uninstall() {
         sleep 0.5
       done
     fi
-    rm -rf "$DATA" "$MAIL_DATA" "$ETC" "$UPDATE_ROOT" "$CADDY_DATA" "$BACKUP_HOME"
-    say "Deleted $DATA, $MAIL_DATA, $CADDY_DATA, $BACKUP_HOME, $UPDATE_ROOT and $ETC"
+    rm -rf "$DATA" "$ETC" "$UPDATE_ROOT" "$CADDY_DATA" "$BACKUP_HOME"
+    say "Deleted $DATA, $CADDY_DATA, $BACKUP_HOME, $UPDATE_ROOT and $ETC"
+    # Left over from older versions with e-mail.
+    if [ -d "$MAIL_DATA" ]; then
+      rm -rf -- "${MAIL_DATA:?}" && say "Deleted $MAIL_DATA (stored mail left by an older version)"
+    fi
     if mountpoint -q "$BUILD_BASE/work" 2>/dev/null; then
       warn "$BUILD_BASE/work is still mounted; $BUILD_BASE was kept"
     elif [ -d "$BUILD_BASE" ]; then
       rm -rf -- "${BUILD_BASE:?}" && say "Deleted $BUILD_BASE"
     fi
     if id -u ownpanel >/dev/null 2>&1; then userdel ownpanel && say "Removed user ownpanel"; fi
-    if id -u ownpanel-mail >/dev/null 2>&1; then userdel ownpanel-mail && say "Removed user ownpanel-mail"; fi
-    if getent group "$MAIL_WEB_GROUP" >/dev/null; then groupdel "$MAIL_WEB_GROUP" && say "Removed group $MAIL_WEB_GROUP"; fi
+    # Left over from older versions with e-mail.
+    if id -u ownpanel-mail >/dev/null 2>&1; then userdel ownpanel-mail && say "Removed user ownpanel-mail (left by an older version)"; fi
+    if getent group "$MAIL_WEB_GROUP" >/dev/null; then groupdel "$MAIL_WEB_GROUP" && say "Removed group $MAIL_WEB_GROUP (left by an older version)"; fi
     if id -u "$BUILD_USER" >/dev/null 2>&1; then
       pkill -KILL -u "$BUILD_USER" 2>/dev/null || true
       userdel "$BUILD_USER" && say "Removed user $BUILD_USER"
@@ -1985,7 +2028,8 @@ do_uninstall() {
       "$DATA/caddy-home" | "$CADDY_DATA/home") userdel caddy && say "Removed user caddy" ;;
     esac
   else
-    say "Kept your data in $DATA and $MAIL_DATA, the app disk in $APPS_BASE and the settings in $ETC."
+    say "Kept your data in $DATA, the app disk in $APPS_BASE and the settings in $ETC."
+    [ -d "$MAIL_DATA" ] && say "The stored mail an older version with e-mail left in $MAIL_DATA stays too."
     say "The user $BACKUP_USER and $BACKUP_HOME (the local cache of backups) stay too."
     say "Installing again picks them up; --uninstall --purge deletes them."
   fi

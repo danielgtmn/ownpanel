@@ -207,13 +207,13 @@ func TestUsers(t *testing.T) {
 		if err := s.SetRole(ctx, admin.ID, RoleMember); !errors.Is(err, ErrConflict) {
 			t.Fatalf("demote last admin: %v", err)
 		}
-		if err := s.DeleteUser(ctx, admin.ID); !errors.Is(err, ErrConflict) {
+		if err := s.DeleteUser(ctx, admin.ID, ""); !errors.Is(err, ErrConflict) {
 			t.Fatalf("delete last admin: %v", err)
 		}
 		if _, err := s.CreateSite(ctx, "bobs", nil, member.ID); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.DeleteUser(ctx, member.ID); !errors.Is(err, ErrConflict) {
+		if err := s.DeleteUser(ctx, member.ID, ""); !errors.Is(err, ErrConflict) {
 			t.Fatalf("delete owner of sites: %v", err)
 		}
 		s.DeleteSite(ctx, "bobs")
@@ -223,7 +223,7 @@ func TestUsers(t *testing.T) {
 		if err := s.AddOldSession(ctx, member.ID, OldSession{ID: "sess", CreatedAt: time.Unix(0, 0), ExpiresAt: time.Unix(4000000000, 0)}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.DeleteUser(ctx, member.ID); err != nil {
+		if err := s.DeleteUser(ctx, member.ID, ""); err != nil {
 			t.Fatal(err)
 		}
 		if _, _, err := s.TokenByHash(ctx, "bobhash"); !errors.Is(err, ErrNotFound) {
@@ -403,7 +403,7 @@ func TestAuthUserReference(t *testing.T) {
 		if _, err := s.CreateUser(ctx, "admin2", "", RoleAdmin, false); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.DeleteUser(ctx, u.ID); err != nil {
+		if err := s.DeleteUser(ctx, u.ID, ""); err != nil {
 			t.Fatal(err)
 		}
 		if err := auth.DeleteUser(ctx, au); err != nil {

@@ -21,7 +21,6 @@ type dnsTemplateInfo struct {
 	Title       string                 `json:"title"`
 	Description string                 `json:"description"`
 	Params      []dnsTemplateParamInfo `json:"params" jsonschema:"values the user has to give, e.g. a verification text from the provider"`
-	OwnMail     bool                   `json:"own_mail" jsonschema:"e-mail on this server: it has no records here, use set_up_mail_records for the mail domain instead"`
 }
 
 type dnsTemplatesOutput struct {
@@ -68,7 +67,7 @@ func addDNSTemplateTools(s *sdk.Server, p *panel.Service) {
 		}
 		out := dnsTemplatesOutput{Templates: []dnsTemplateInfo{}}
 		for _, t := range list {
-			info := dnsTemplateInfo{ID: t.ID, Title: t.Title, Description: t.Description, Params: []dnsTemplateParamInfo{}, OwnMail: t.OwnMail}
+			info := dnsTemplateInfo{ID: t.ID, Title: t.Title, Description: t.Description, Params: []dnsTemplateParamInfo{}}
 			for _, prm := range t.Params {
 				info.Params = append(info.Params, dnsTemplateParamInfo(prm))
 			}

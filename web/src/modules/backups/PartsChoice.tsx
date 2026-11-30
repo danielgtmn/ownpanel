@@ -4,17 +4,13 @@ import { guideHref } from '../../shared/routing/index.ts'
 import { ALL_PARTS, type BackupPart } from './api.ts'
 import { normalParts, PART_INFO } from './rules.ts'
 
-// Where single sites and mailboxes are left out of every backup.
+// Where single sites are left out of every backup.
 export function LeaveOutHint() {
   return (
     <p className="muted backup-fine">
-      Single sites and mailboxes can be left out of every backup on their own pages, under{' '}
+      Single sites can be left out of every backup on their own pages, under{' '}
       <a className="inline-link" href="#/sites">
         Sites
-      </a>{' '}
-      and{' '}
-      <a className="inline-link" href="#/mail">
-        E-mail
       </a>
       .
     </p>
@@ -22,11 +18,11 @@ export function LeaveOutHint() {
 }
 
 // Bringing a whole server back happens outside the panel (it may be the thing that's gone): the guide
-// says how. Single site versions and mailboxes are restored on their own pages.
+// says how. Single site versions are restored on their own pages.
 export function RestoreHint() {
   return (
     <p className="muted backup-fine">
-      Single site versions and mailboxes come back from their own pages. To bring back the whole server, follow{' '}
+      Single site versions come back from their own pages. To bring back the whole server, follow{' '}
       <a className="inline-link" href={guideHref('Backup-and-Restore', 'restore-from-a-backup-target')} target="_blank" rel="noreferrer noopener">
         the restore guide<span className="visually-hidden"> (opens in a new tab)</span>
       </a>

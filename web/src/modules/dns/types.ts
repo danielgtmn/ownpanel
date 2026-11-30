@@ -26,7 +26,6 @@ export type RecordTemplate = {
   title: string
   description: string
   params: TemplateParam[]
-  own_mail: boolean
 }
 
 export type TemplateAction = 'add' | 'change' | 'ok' | 'conflict'

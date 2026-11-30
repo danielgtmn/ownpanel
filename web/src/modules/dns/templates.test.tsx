@@ -11,7 +11,6 @@ const verification: RecordTemplate = {
   id: 'domain-verification',
   title: 'Confirm that you own this domain',
   description: '',
-  own_mail: false,
   params: [
     { id: 'value', label: 'Confirmation text', description: '', placeholder: '', optional: false },
     { id: 'name', label: 'Name', description: '', placeholder: '@', optional: true },

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"strings"
 	"time"
 
@@ -14,7 +13,6 @@ import (
 	"github.com/danielgtmn/sesam/v2/plugins/password"
 	"github.com/danielgtmn/sesam/v2/plugins/twofactor"
 
-	"github.com/danielgtmn/ownpanel/internal/mail/config"
 	"github.com/danielgtmn/ownpanel/internal/store"
 )
 
@@ -28,8 +26,9 @@ import (
 // served on the panel domain and on the server's addresses, and the panel
 // domain changes at runtime.
 
-// resetSenderLocalPart is who password reset mails come from.
-const resetSenderLocalPart = "no-reply"
+// The panel sends no e-mail: sesam's reset links by e-mail stay off
+// (password.Options.ResetURL and sesam.Config.SendEmail unset), and an
+// admin sets a new password for someone who lost theirs.
 
 // initAuth sets up sesam on the store and moves users from before sesam
 // over.
@@ -42,7 +41,6 @@ func (s *Service) initAuth(ctx context.Context) error {
 		MaxAttemptsPerName:   loginMaxPerName,
 		MaxAttemptsPerClient: loginMaxPerClient,
 		AttemptWindow:        loginWindow,
-		ResetEmail:           s.resetEmail,
 	}
 	cfg := sesam.Config{
 		Store: s.store.Ablage(),
@@ -56,13 +54,6 @@ func (s *Service) initAuth(ctx context.Context) error {
 		// Limits of sesam's own endpoints (registering programs) count
 		// per client, not per loopback address of the local web server.
 		ClientIP: s.clientIP,
-	}
-	if s.mail != nil {
-		// Whether a reset mail can actually go out is decided per request
-		// (PasswordResetAvailable): it depends on the panel domain and the
-		// mail domains, which change at runtime.
-		cfg.SendEmail = s.sendEmail
-		opts.ResetURL = s.resetURL
 	}
 	s.pw = password.New(opts)
 	cfg.Plugins = []sesam.Plugin{s.pw}
@@ -264,138 +255,4 @@ func throttled(wait time.Duration) error {
 // errBusy answers when too many passwords are being checked at once.
 func errBusy() error {
 	return errorf(Throttled, "too many sign-in attempts right now. Please try again in a minute.")
-}
-
-// Password reset by e-mail.
-
-// resetSender is the address reset mails come from: no-reply@ the panel
-// domain, or of the closest parent domain of it, that is an active mail
-// domain of this server (so the mail is signed and covered by its SPF
-// record). ok is false when there is none or no mail service is set up.
-func (s *Service) resetSender(ctx context.Context) (string, bool) {
-	panelDomain, host := s.PanelDomain(), s.MailHost()
-	if s.mail == nil || panelDomain == "" || host == "" {
-		return "", false
-	}
-	domains, err := s.store.MailDomains(ctx)
-	if err != nil {
-		slog.Warn("could not read the mail domains", "err", err)
-		return "", false
-	}
-	active := map[string]bool{}
-	for _, d := range domains {
-		// Like buildMailConfig: the mail host itself is no mail domain.
-		if d.Active && d.Domain != host {
-			active[d.Domain] = true
-		}
-	}
-	for d := panelDomain; strings.Contains(d, "."); d = d[strings.Index(d, ".")+1:] {
-		if active[d] {
-			return resetSenderLocalPart + "@" + d, true
-		}
-	}
-	return "", false
-}
-
-// PasswordResetAvailable tells whether people can reset a forgotten
-// password by e-mail: a mail service is set up and a reset mail can be sent
-// from the panel's domain (see resetSender). Anyone may ask.
-func (s *Service) PasswordResetAvailable(ctx context.Context) bool {
-	_, ok := s.resetSender(ctx)
-	return ok && s.pw.ResetEnabled()
-}
-
-// resetURL is the link in the reset mail, on the panel domain current at
-// the time of the request. The token is in the fragment, so it never
-// reaches a server log.
-func (s *Service) resetURL(token string) string {
-	host := s.PanelDomain()
-	if p := s.opts.HTTPSPort; p != 0 && p != 443 {
-		host += ":" + strconv.Itoa(p)
-	}
-	return "https://" + host + "/#/reset-password?token=" + token
-}
-
-// resetEmail writes the reset mail.
-func (s *Service) resetEmail(d password.ResetEmailData) sesam.Email {
-	valid := "1 hour"
-	if d.ValidFor != time.Hour {
-		valid = d.ValidFor.Round(time.Minute).String()
-	}
-	text := fmt.Sprintf(`Hello %s,
-
-someone asked to reset the password of your account %q on the panel at %s.
-To choose a new password, open this link:
-
-%s
-
-The link works once and for %s. If you did not ask for this, you can
-ignore this e-mail; your password stays the same.
-`, d.User.Username, d.User.Username, s.PanelDomain(), d.Link, valid)
-	return sesam.Email{Subject: "Reset your password for " + s.PanelDomain(), Text: text}
-}
-
-// sendEmail hands a mail written by sesam to the mail service, which signs
-// it and delivers it locally or through its queue.
-func (s *Service) sendEmail(ctx context.Context, e sesam.Email) error {
-	from, ok := s.resetSender(ctx)
-	if !ok {
-		return errors.New("no mail domain to send from")
-	}
-	if err := s.mayMailResetTo(ctx, e.To); err != nil {
-		return err
-	}
-	return s.mail.Send(ctx, config.OutgoingMail{
-		From: from, FromName: "ownpanel", To: e.To, Subject: e.Subject, Text: e.Text, HTML: e.HTML,
-	})
-}
-
-// RequestPasswordReset sends a reset link to the address if it belongs to
-// a user. Unknown addresses get the same answer, so nobody learns which
-// addresses are known; a mail that cannot be sent is logged for admins
-// for the same reason.
-func (s *Service) RequestPasswordReset(ctx context.Context, email, clientIP string) error {
-	if !s.PasswordResetAvailable(ctx) {
-		return errorf(NotFound, "a forgotten password cannot be reset by e-mail here; ask an administrator")
-	}
-	if e, err := normalizeEmail(email); err != nil || e == "" {
-		return errorf(Invalid, "enter a valid e-mail address, like name@example.com")
-	}
-	err := s.pw.RequestReset(ctx, email, sesam.SessionMeta{IP: clientIP})
-	var rl *sesam.RateLimitError
-	switch {
-	case err == nil:
-		return nil
-	case errors.As(err, &rl):
-		return errorf(Throttled, "too many requests for a new password. Please try again later.")
-	case errors.Is(err, sesam.ErrInvalidInput):
-		return authError(err)
-	}
-	slog.Error("could not send a password reset mail", "err", err)
-	s.record(ctx, System, "account.password_reset_failed", "", "a reset link could not be sent by e-mail")
-	return nil
-}
-
-// ResetPassword sets a new password with the token from a reset link. It
-// ends all sessions of the user.
-func (s *Service) ResetPassword(ctx context.Context, token, next string) error {
-	if err := validatePassword(next); err != nil {
-		return err
-	}
-	release, err := s.passwordCheck()
-	if err != nil {
-		return err
-	}
-	defer release()
-	au, err := s.pw.ResetPassword(ctx, token, next)
-	if err != nil {
-		return authError(err)
-	}
-	// Named like a sign-in: the person acted, the link proved who they are.
-	name := au.Username
-	if u, err := s.store.UserByAuthID(ctx, au.ID); err == nil {
-		name = u.Name
-	}
-	s.record(ctx, Actor{Name: name}, "account.password_reset", name, "")
-	return nil
 }

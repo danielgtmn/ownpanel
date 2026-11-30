@@ -36,7 +36,7 @@ describe('route to selection', () => {
 
   it('opens the family of a subdomain address, and keeps an unknown one as it is', () => {
     expect(tileFor('#/d/go.shop.de')).toBe('shop.de')
-    expect(tileFor('#/d/mail.example.com')).toBe('example.com')
+    expect(tileFor('#/d/shop.example.com')).toBe('example.com')
     expect(tileFor('#/d/unknown.org')).toBe('unknown.org')
   })
 
@@ -93,7 +93,6 @@ describe('route to selection', () => {
       ['Sites', '3'],
       ['Domains & DNS', '1'],
       ['Redirects', '1'],
-      ['E-mail', '0'],
     ])
   })
 })

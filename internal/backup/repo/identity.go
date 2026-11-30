@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// PAX records that the producers of tar streams (backup.WriteMail,
+// PAX records that the producers of tar streams (backup.WriteAppData,
 // backup.WriteTree) add to every regular file, so the local cache can tell
 // a file that was rewritten with the same size and modification time:
 // PAXChangeTime is the inode change time in nanoseconds since 1970 (UTC),

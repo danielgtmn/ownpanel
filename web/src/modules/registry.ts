@@ -3,7 +3,6 @@ import { backupsModule } from './backups/index.ts'
 import { databasesModule } from './databases/index.ts'
 import { activityModule } from './activity/index.ts'
 import { dnsModule } from './dns/index.ts'
-import { mailModule } from './mail/index.ts'
 import { redirectsModule } from './redirects/index.ts'
 import { settingsModule } from './settings/index.ts'
 import { sitesModule } from './sites/index.ts'
@@ -16,7 +15,6 @@ export const modules: PanelModule[] = [
   databasesModule,
   dnsModule,
   redirectsModule,
-  mailModule,
   settingsModule,
   usersModule,
   backupsModule,

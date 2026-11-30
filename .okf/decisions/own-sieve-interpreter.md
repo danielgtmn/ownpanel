@@ -1,10 +1,14 @@
 ---
 type: Decision
 title: Own Sieve interpreter for mail filters
-description: Mail filters and out-of-office use a Sieve interpreter written for ownpanel, because the available Go library lacked needed extensions and limits.
+description: "Deprecated: e-mail moved to OwnMail. Mail filters and out-of-office use a Sieve interpreter written for ownpanel, because the available Go library lacked needed extensions and limits."
 tags: [decision, mail]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T21:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:45:00Z }
+status: deprecated
 sources:
+  - id: ownmail
+    resource: https://github.com/danielgtmn/ownmail
+    title: OwnMail repository
   - id: commit-sieve
     resource: https://github.com/danielgtmn/ownpanel/commit/df64c9c
     title: "Commit df64c9c: feat(email): filters and out-of-office with an own Sieve interpreter and ManageSieve"
@@ -15,6 +19,13 @@ sources:
     resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/mail/sieve/match.go
     title: internal/mail/sieve/match.go
 ---
+
+# Deprecated
+
+ownpanel no longer has mail filters: e-mail, and with it the Sieve
+interpreter, moved to [OwnMail](https://github.com/danielgtmn/ownmail).[^ownmail]
+See [E-mail moved to OwnMail](/decisions/email-moved-to-ownmail.md). The
+record below is kept for history.
 
 # Decision
 
@@ -41,3 +52,4 @@ safe filtering on a shared server.[^commit-sieve]
 [^commit-sieve]: Commit df64c9c: feat(email): filters and out-of-office with an own Sieve interpreter and ManageSieve
 [^match-go]: internal/mail/sieve/match.go
 [^commit-sieve-hardening]: Commit 7e3383e: fix(email): harden filter delivery, out-of-office and regular expressions
+[^ownmail]: OwnMail repository

@@ -4,7 +4,7 @@ title: Component map
 description: One entry per top-level package and folder, with what it owns and the rule it must keep.
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal
 tags: [architecture, packages]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T21:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:45:00Z }
 stale_after: 2027-03-01
 sources:
   - id: go-mod
@@ -26,7 +26,7 @@ sources:
 
 | Path | Owns | Rule |
 |------|------|------|
-| `cmd/ownpaneld` | flags, wiring (`compose.go`), subcommands `serve`, `mail`, `backup`, `backup-target`, `restore`, build/app/backup workers | wiring only |
+| `cmd/ownpaneld` | flags, wiring (`compose.go`), subcommands `serve`, `backup`, `backup-target`, `restore`, build/app/backup workers | wiring only |
 | `internal/panel` | every operation and permission check, one file per area, all methods take an `Actor` first | [the only place for checks](/concepts/actor-and-permissions.md) |
 | `internal/api` | HTTP routes, one file per area, registered via `routeGroups` in `api.go` | translate, no checks |
 | `internal/mcp` | MCP tools on top of `internal/panel`, one file per area | translate, no checks; see [MCP server](/subsystems/mcp-server.md) |
@@ -34,10 +34,10 @@ sources:
 | `internal/caddy` | renders the full Caddy config, talks to the admin socket | rebuild, never patch |
 | `internal/deploy` | releases: unpack, versions, atomic `current` symlink switch | see [Sites and versions](/concepts/sites-and-versions.md) |
 | `internal/dns` (+ `hetzner/`) | provider-neutral DNS, Hetzner Cloud client, fake for tests | see [Domains and DNS](/concepts/domains-and-dns.md) |
-| `internal/github`, `internal/gitsource` | GitHub App client; Git fetch over SSH/HTTPS without the `git` binary | see [Git sources and runs](/subsystems/git-sources-and-runs.md) |
+| `internal/github`, `internal/gitsource`, `internal/netcheck` | GitHub App client; Git fetch over SSH/HTTPS without the `git` binary; `netcheck` refuses the server's own and private addresses when the panel connects out (moved from `internal/mail/netcheck`) | see [Git sources and runs](/subsystems/git-sources-and-runs.md) |
 | `internal/build`, `internal/apps`, `internal/sandbox` | build and app services and their shared host checks | see [Build isolation](/subsystems/build-isolation.md), [Apps runtime](/subsystems/apps-runtime.md) |
 | `internal/backup` (`repo/`, `target/`, `worker/`) | backup command, encrypted format, targets, root worker | see [Backups](/subsystems/backup.md) |
-| `internal/mail/*`, `internal/mailsetup`, `internal/passwd` | the mail service and what panel and mail share | see [Mail service](/subsystems/mail-service.md) |
+| `internal/passwd` | the panel's password rules and hashing (argon2id) | e-mail moved to OwnMail, see [the decision](/decisions/email-moved-to-ownmail.md) |
 | `internal/webui`, `web/` | embedded React app | see [Web UI](/subsystems/web-ui.md) |
 | `internal/timeouts` | HTTP server time limits | |
 | `deploy/`, `install.sh`, `update.sh` | systemd units, root workers, install/upgrade/uninstall | see [Updates and install](/subsystems/updates-and-install.md) |

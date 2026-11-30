@@ -1,7 +1,7 @@
 import type { DomainUse } from './uses.ts'
 
 // A connected account at a DNS provider. It only grants access: none of its domains is managed in the panel until
-// chosen, or until something (a site, a redirect, e-mail, the panel itself) uses it.
+// chosen, or until something (a site, a redirect, the panel itself) uses it.
 export type Connection = {
   id: string
   provider: 'hetzner'

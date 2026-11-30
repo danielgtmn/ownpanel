@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/danielgtmn/ownpanel/main/install.sh
 When it is done, the installer prints:
 
 - the address to open, `https://<public address of the server>/`. The panel has no domain yet, so it uses a self-signed certificate: accept the browser's warning once.
-- the one-time **setup code**. Enter it in the panel, create the first administrator, then follow the setup steps: they ask for the panel's domain, the server's public addresses, the e-mail address for certificates and the mail server's name, and show whether building sites and running apps are set up.
+- the one-time **setup code**. Enter it in the panel, create the first administrator, then follow the setup steps: they ask for the panel's domain, the server's public addresses, and the e-mail address for certificates, and show whether building sites and running apps are set up.
 
 The setup code is only valid until the first administrator exists. It is in the file `setup-code` in the panel's data folder; show it again with `sudo cat /var/lib/ownpanel/setup-code`.
 
@@ -57,7 +57,7 @@ The installer never asks questions, except to confirm `--uninstall --purge`.
 | `--apps-disk SIZE` | Disk space reserved for apps, e.g. `20G`. Default: 10 % of the disk, at least 6 GB, at most 64 GB, and never so much that less than 4 GB stay free (at least 4 GB when given). Given later, a larger size grows the app disk and keeps what is on it; a smaller one is refused. |
 | `-y`, `--yes` | Do not ask for confirmation (only `--purge` asks). |
 | `--uninstall` | Remove services and binaries, keep data and settings. |
-| `--purge` | With `--uninstall`: also delete all data, settings, the users and the group `ownpanel-mail-web`. |
+| `--purge` | With `--uninstall`: also delete all data, settings and the users, and what a version with e-mail left behind (see [Uninstalling](#uninstalling)). |
 | `-h`, `--help` | Show the options. |
 
 ### Release channels
@@ -88,11 +88,10 @@ To build an archive yourself: `make package VERSION=v1.2.3` (or `scripts/package
 1. Open `https://<server address>/`. Until the panel has a domain, Caddy serves it there with a certificate from its own internal authority, so the browser warns once; accept it. Plain `http://` redirects to `https://`.
 2. Enter the setup code and create the first administrator (the user name is what you sign in with).
 3. The setup steps ask for the server's public addresses (the machine's own addresses are suggested), the panel's domain and an optional e-mail address for certificates. They are saved in the panel and take effect at once. The step shows whether the domain already points at the server and whether a trusted certificate is served for it.
-4. **E-mail** (can be skipped): the mail server's name, suggested as `mail.<your domain>` from the panel's domain, and the postmaster address that receives reports about mail problems, suggested from the certificate e-mail. When you leave the name field, the step checks what only the hosting provider can fix: whether the server's addresses carry the mail server's name as their reverse name (PTR) and whether outgoing mail (port 25) gets through. These checks never stop the setup. Without the mail service the step says so and shows the installer command that adds it.
-5. **What this server can do**: whether building sites and running apps are set up. The panel runs without root and can't turn them on itself; when they are missing for a reason the installer fixes, the step shows the command to run on the server, for example `curl -fsSL https://raw.githubusercontent.com/danielgtmn/ownpanel/main/install.sh | sudo bash -s -- --builds --apps`.
-6. Check your choices and finish the setup. With a domain set, `https://<server address>/` (and `http://`) from then on redirect to `https://<panel domain>/`; the last screen links to the panel there and to turning on e-mail for the panel's domain (no automatic redirect). Without a domain the panel stays reachable by address, with the self-signed certificate.
+4. **What this server can do**: whether building sites and running apps are set up. The panel runs without root and can't turn them on itself; when they are missing for a reason the installer fixes, the step shows the command to run on the server, for example `curl -fsSL https://raw.githubusercontent.com/danielgtmn/ownpanel/main/install.sh | sudo bash -s -- --builds --apps`.
+5. Check your choices and finish the setup. With a domain set, `https://<server address>/` (and `http://`) from then on redirect to `https://<panel domain>/`; the last screen links to the panel there (no automatic redirect). Without a domain the panel stays reachable by address, with the self-signed certificate.
 
-The panel then opens on its start page: counts of what is in it, the domains that need attention, and a getting-started list (connect a DNS account, add a domain, create the first site, turn on e-mail) that ticks itself off and disappears once everything is done.
+The panel then opens on its start page: counts of what is in it, the domains that need attention, and a getting-started list (connect a DNS account, add a domain, create the first site) that ticks itself off and disappears once everything is done.
 
 Values given as installer options (`--panel-domain`, `--server-ip`, `--acme-email`) become flags and win: the panel shows them as locked. Admins can change all other values later in the panel settings.
 
@@ -100,15 +99,11 @@ Values given as installer options (`--panel-domain`, `--server-ip`, `--acme-emai
 
 | Item | Details |
 |---|---|
-| User `caddy` | system user, home `/var/lib/ownpanel-caddy/home`, shell `/usr/sbin/nologin`; added to the group `ownpanel-mail-web` |
-| User `ownpanel` | system user, home `/var/lib/ownpanel`, shell `/usr/sbin/nologin`; added to the groups `caddy` and `ownpanel-mail` |
-| User `ownpanel-mail` | system user with its own group, home `/var/lib/ownpanel-mail`, shell `/usr/sbin/nologin` |
-| Group `ownpanel-mail-web` | system group of the mail service's web socket; `caddy` is a member (and `ownpanel-mail.service` through `SupplementaryGroups=`) |
+| User `caddy` | system user, home `/var/lib/ownpanel-caddy/home`, shell `/usr/sbin/nologin` |
+| User `ownpanel` | system user, home `/var/lib/ownpanel`, shell `/usr/sbin/nologin`; added to the group `caddy` |
 | `/usr/local/bin/ownpaneld`, `/usr/local/bin/caddy` | the binaries (mode 0755); an existing `/usr/local/bin/caddy` is replaced |
 | `/etc/systemd/system/ownpaneld.service` | the panel daemon, runs as `ownpanel` |
 | `/etc/systemd/system/ownpanel-caddy.service` | Caddy, runs as `caddy` |
-| `/etc/systemd/system/ownpanel-mail.service` | the mail service, runs as `ownpanel-mail` |
-| `/var/lib/ownpanel-mail` | the mail service's data (created by systemd), owned by `ownpanel-mail`, mode 0700 |
 | `/var/lib/ownpanel` | data directory, owned by `ownpanel` (0755). Root never creates or changes anything in it during an install or update (see [[Security\|Security#updates]]) |
 | `/var/lib/ownpanel-caddy` | Caddy's own directory, owned by `caddy`, mode 0700: certificate storage in `storage`, its home in `home` |
 | `/etc/ownpanel/caddy-bootstrap.json` | Caddy's start configuration (only the admin socket) |
@@ -150,11 +145,7 @@ Caddy's admin API is a Unix socket, never a TCP port, because on TCP every local
 - The user `ownpanel` is a member of the group `caddy`, so ownpaneld can connect. Other local users can neither enter the directory nor open the socket.
 - Caddy's own data directories are 0700, so the group membership gives `ownpanel` nothing else.
 
-The mail service's admin socket works the same way: `/run/ownpanel-mail/admin.sock` in a directory of the group `ownpanel-mail` (0750), socket mode 0660, and `ownpanel` is a member of that group.
-
-The mail service has a second socket for Caddy: `/run/ownpanel-mail-web/web.sock`, where Caddy passes the mail server name's account pages (and later calendars and contacts). `ownpanel-mail.service` creates the directory with `RuntimeDirectory=` (0750); the service, a member of the group `ownpanel-mail-web` (`SupplementaryGroups=`), hands the directory and the socket (mode 0660) to that group (`-web-group`). Only `caddy` is a member of that group otherwise. Caddy is not in the group `ownpanel-mail`, so it can never reach the admin socket.
-
-Both units set `PrivateTmp`, `ProtectSystem=full` and `ProtectHome=true`; `ownpaneld.service` also sets `NoNewPrivileges`. Caddy gets `CAP_NET_BIND_SERVICE` to bind ports 80 and 443. Caddy is started with `--resume`, so after a restart it serves the last config until ownpaneld pushes the current one. `ownpanel-mail.service` is hardened further (see the unit file).
+Both units set `PrivateTmp`, `ProtectSystem=full` and `ProtectHome=true`; `ownpaneld.service` also sets `NoNewPrivileges`. Caddy gets `CAP_NET_BIND_SERVICE` to bind ports 80 and 443. Caddy is started with `--resume`, so after a restart it serves the last config until ownpaneld pushes the current one.
 
 ## Building sites
 
@@ -204,10 +195,10 @@ curl -s --unix-socket /run/ownpanel-apps/apps.sock http://apps/apps   # what run
 ownpaneld reads its flags from `/etc/ownpanel/ownpaneld.env`, the variable `OWNPANELD_ARGS`. A fresh install writes:
 
 ```
-OWNPANELD_ARGS=-tls acme -caddy-admin unix:///run/ownpanel/caddy-admin.sock -mail-admin unix:///run/ownpanel-mail/admin.sock -mail-web unix:///run/ownpanel-mail-web/web.sock
+OWNPANELD_ARGS=-tls acme -caddy-admin unix:///run/ownpanel/caddy-admin.sock
 ```
 
-(Upgrades of installs from before e-mail get `-mail-admin` added, those from before the mailbox sign-in page `-mail-web`.)
+(Upgrades from a version with e-mail remove `-mail-admin`, `-mail-web` and `-mail-host`; ownpaneld still accepts and ignores them, so an old file keeps working.)
 
 plus `-panel-domain`, `-server-ip` and `-acme-email` if you gave the matching options. The service starts `/usr/local/bin/ownpaneld -data /var/lib/ownpanel $OWNPANELD_ARGS`. See [[Configuration|Configuration]] for all flags.
 
@@ -215,18 +206,14 @@ You can edit the file; apply a change with `systemctl restart ownpaneld`. The in
 
 ## Firewall
 
-If `ufw` is active, the installer allows 80, 443, 25, 465, 587, 993 and 4190 over TCP and says so. Otherwise it only reminds you; open them in your provider's firewall if it has one.
+If `ufw` is active, the installer allows 80 and 443 over TCP and says so. Otherwise it only reminds you; open them in your provider's firewall if it has one.
 
 | Port | Used for |
 |---|---|
 | 80/tcp | HTTP: redirects to HTTPS, and certificate validation |
 | 443/tcp | HTTPS for your sites, the panel domain, and the panel on the server's address during setup |
-| 25/tcp | mail from other mail servers; also outgoing, which many providers block until asked ([[E-Mail|E-Mail]]) |
-| 465/tcp, 587/tcp | mail programs sending mail |
-| 993/tcp | mail programs reading mail |
-| 4190/tcp | mail programs editing the mailbox's filters ([[E-Mail|E-Mail]]) |
 
-Do not open port 8600; the panel listens on the loopback address only and Caddy reaches it from the same machine.
+Ports 25, 465, 587, 993 and 4190, which versions with e-mail opened, are no longer used by ownpanel: close them unless [OwnMail](https://github.com/danielgtmn/ownmail) runs on the server. The installer does not remove ufw rules. Do not open port 8600; the panel listens on the loopback address only and Caddy reaches it from the same machine.
 
 ## DNS for the panel domain
 
@@ -298,7 +285,9 @@ It refuses to run where ownpanel is not installed and never asks setup questions
 
 The database is not restored on a rollback: a new version may have migrated it. If the previous version does not work with it, restore the backup ([[Backup and Restore|Backup-and-Restore]]).
 
-**The update that converts the database.** The first version that keeps the panel's data with [ablage](https://github.com/danielgtmn/ablage) converts `ownpanel.db` once when it starts: ids become text (an existing record keeps its number, `42` becomes `"42"`, so links and bookmarks keep working), times are kept in microseconds, and a few tables get new keys. Sign-in data (the `auth_*` tables) is taken over as it is: people stay signed in, and passwords, e-mail addresses, failed-attempt counts and reset links carry over. Before it changes anything it writes a copy of the database as it was, `ownpanel.db.pre-ablage-<UTC time>` (mode 0600, e.g. `ownpanel.db.pre-ablage-20261126T120000Z`), next to it in the data directory. The conversion runs in one transaction: if it fails, the database stays as it was and the next start tries again. Older versions cannot read the converted database, so a rollback past this version needs that copy: stop `ownpaneld`, remove `ownpanel.db`, `ownpanel.db-wal` and `ownpanel.db-shm`, rename the copy to `ownpanel.db` (owner `ownpanel`) and start the older version. Changes made after the update are lost then. Once the new version runs well, the copy can be deleted.
+**The update that removes e-mail.** E-mail moved to its own project, [OwnMail](https://github.com/danielgtmn/ownmail). Updating a server that ran the mail service stops and disables `ownpanel-mail.service` and removes its unit, removes `-mail-admin`, `-mail-web` and `-mail-host` from `ownpaneld.env`, and prints a notice. It keeps the stored mail in `/var/lib/ownpanel-mail`, the user `ownpanel-mail` and the group `ownpanel-mail-web`, and the mail settings in the panel's database stay untouched (unused). A rollback to the version before brings the mail service back. What to do next, and how to move the mail: [[E-Mail|E-Mail#upgrading-from-a-version-with-e-mail]].
+
+**The update that converts the database.** The first version that keeps the panel's data with [ablage](https://github.com/danielgtmn/ablage) converts `ownpanel.db` once when it starts: ids become text (an existing record keeps its number, `42` becomes `"42"`, so links and bookmarks keep working), times are kept in microseconds, and a few tables get new keys. Sign-in data (the `auth_*` tables) is taken over as it is: people stay signed in, and passwords, e-mail addresses and failed-attempt counts carry over. Before it changes anything it writes a copy of the database as it was, `ownpanel.db.pre-ablage-<UTC time>` (mode 0600, e.g. `ownpanel.db.pre-ablage-20261126T120000Z`), next to it in the data directory. The conversion runs in one transaction: if it fails, the database stays as it was and the next start tries again. Older versions cannot read the converted database, so a rollback past this version needs that copy: stop `ownpaneld`, remove `ownpanel.db`, `ownpanel.db-wal` and `ownpanel.db-shm`, rename the copy to `ownpanel.db` (owner `ownpanel`) and start the older version. Changes made after the update are lost then. Once the new version runs well, the copy can be deleted.
 
 ### How updates from the panel work
 
@@ -336,4 +325,4 @@ To delete everything, add `--purge`. Run from a terminal it asks for confirmatio
 curl -fsSL https://raw.githubusercontent.com/danielgtmn/ownpanel/main/install.sh | sudo bash -s -- --uninstall --purge --yes
 ```
 
-This deletes `/var/lib/ownpanel`, `/var/lib/ownpanel-build`, `/var/lib/ownpanel-backup`, `/var/lib/ownpanel-apps` (the app disk) and `/etc/ownpanel` and removes the users `ownpanel`, `ownpanel-mail`, `ownpanel-build`, `ownpanel-apps` (both with their subordinate ids), `ownpanel-backup` and `caddy` (the latter only if it was created for ownpanel). Back up first. Firewall rules and DNS records are not changed.
+This deletes `/var/lib/ownpanel`, `/var/lib/ownpanel-build`, `/var/lib/ownpanel-backup`, `/var/lib/ownpanel-apps` (the app disk) and `/etc/ownpanel` and removes the users `ownpanel`, `ownpanel-build`, `ownpanel-apps` (both with their subordinate ids), `ownpanel-backup` and `caddy` (the latter only if it was created for ownpanel). What a version with e-mail left behind goes too: the stored mail in `/var/lib/ownpanel-mail`, the user `ownpanel-mail` and the group `ownpanel-mail-web`; move the mail to [OwnMail](https://github.com/danielgtmn/ownmail) first if you still need it. Back up first. Firewall rules and DNS records are not changed.

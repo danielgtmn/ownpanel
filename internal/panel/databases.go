@@ -1939,3 +1939,11 @@ func (s *Service) DeleteSiteWith(ctx context.Context, a Actor, name string, in D
 	}
 	return siteErr
 }
+
+// unixOrZero is t in Unix seconds, 0 for the zero time.
+func unixOrZero(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.Unix()
+}

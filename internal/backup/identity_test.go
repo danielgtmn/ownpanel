@@ -75,17 +75,6 @@ func TestStreamsCarryFileIdentity(t *testing.T) {
 		t.Fatal("change time did not change")
 	}
 
-	mail := t.TempDir()
-	os.MkdirAll(filepath.Join(mail, "messages/x"), 0o700)
-	os.WriteFile(filepath.Join(mail, "messages/x/1.eml"), []byte("m"), 0o600)
-	buf.Reset()
-	if err := WriteMail(&buf, mail); err != nil {
-		t.Fatal(err)
-	}
-	if r := tarRecords(t, &buf)[MailDir+"/messages/x/1.eml"]; r[repo.PAXChangeTime] == "" || r[repo.PAXInode] == "" {
-		t.Fatalf("mail: %v", r)
-	}
-
 	// The archive of `ownpaneld backup` stays plain.
 	data := t.TempDir()
 	st, err := store.Open(filepath.Join(data, DBFile))
@@ -96,7 +85,7 @@ func TestStreamsCarryFileIdentity(t *testing.T) {
 	os.MkdirAll(filepath.Join(data, "sites"), 0o755)
 	os.WriteFile(filepath.Join(data, "sites/a"), []byte("a"), 0o644)
 	out := filepath.Join(t.TempDir(), "b.tar.gz")
-	if err := CreateWithMail(data, out, func(w io.Writer) error { return WriteMail(w, mail) }); err != nil {
+	if err := Create(data, out); err != nil {
 		t.Fatal(err)
 	}
 	af, _ := os.Open(out)

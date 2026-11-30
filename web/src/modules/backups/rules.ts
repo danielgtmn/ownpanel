@@ -232,10 +232,9 @@ export const PART_INFO: Record<BackupPart, { label: string; word: string; descri
     label: 'Panel settings',
     word: 'panel settings',
     description:
-      'People, sites, domains, mailboxes and the key that unlocks stored passwords. Always included: nothing else can be brought back without them.',
+      'People, sites, domains and the key that unlocks stored passwords. Always included: nothing else can be brought back without them.',
   },
   sites: { label: 'Sites', word: 'sites', description: 'The files of every version of every site, the data apps keep and the databases.' },
-  mail: { label: 'E-mail', word: 'e-mail', description: 'The messages, calendars and contacts of every mailbox.' },
   certificates: {
     label: 'Certificates',
     word: 'certificates',
@@ -265,7 +264,7 @@ export function partLabel(name: string): string {
   return isPart(name) ? PART_INFO[name].label : (RESULT_LABEL[name] ?? name)
 }
 
-// What a target backs up, in words: "Everything" or "Panel settings and e-mail".
+// What a target backs up, in words: "Everything" or "Panel settings and sites".
 export function chosenPartsText(parts: readonly string[]): string {
   const chosen = normalParts(parts)
   if (chosen.length === ALL_PARTS.length) return 'Everything'
@@ -324,15 +323,11 @@ export function runPartText(part: BackupRunPart): string {
   return parts.join(', ')
 }
 
-// "2 sites and 1 mailbox were left out, as set on their pages." or null.
+// "2 sites not backed up, as set on their pages." or null.
 export function excludedText(run: BackupRun): string | null {
   const sites = run.excluded_sites ?? 0
-  const mailboxes = run.excluded_mailboxes ?? 0
-  if (sites <= 0 && mailboxes <= 0) return null
-  const items: string[] = []
-  if (sites > 0) items.push(plural(sites, 'site', 'sites'))
-  if (mailboxes > 0) items.push(plural(mailboxes, 'mailbox', 'mailboxes'))
-  return `${listWords(items)} not backed up, as set on ${sites + mailboxes === 1 ? 'its page' : 'their pages'}.`
+  if (sites <= 0) return null
+  return `${plural(sites, 'site', 'sites')} not backed up, as set on ${sites === 1 ? 'its page' : 'their pages'}.`
 }
 
 // A form dialog stays open while it saves: closed early, the answer (like a
@@ -458,9 +453,7 @@ export function partsText(parts: string[] | null): string {
     sites: 'sites',
     'app-data': 'data of apps',
     databases: 'databases',
-    mail: 'e-mail',
     caddy: 'certificates',
-    'mail-tls': 'certificates',
   }
   const words: string[] = []
   for (const part of parts ?? []) {

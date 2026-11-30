@@ -277,8 +277,10 @@ func TestSiteBackupVersionEndpoints(t *testing.T) {
 
 func TestBackupPartsAndSiteExclusionEndpoints(t *testing.T) {
 	e, _ := newBackupEnv(t)
-	rec := e.as("POST", "/api/backups/targets", strings.TrimSuffix(s3Target, "}")+`,"parts":["mail"]}`)
-	if rec.Code != 201 || !strings.Contains(rec.Body.String(), `"parts":["panel","mail"]`) {
+	// The mail part is no more.
+	wantStatus(t, e.as("POST", "/api/backups/targets", strings.TrimSuffix(s3Target, "}")+`,"parts":["mail"]}`), 400, "not a part")
+	rec := e.as("POST", "/api/backups/targets", strings.TrimSuffix(s3Target, "}")+`,"parts":["certificates"]}`)
+	if rec.Code != 201 || !strings.Contains(rec.Body.String(), `"parts":["panel","certificates"]`) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	id := decode[panel.BackupTargetAdded](t, rec).Target.ID
@@ -304,8 +306,8 @@ func TestBackupPartsAndSiteExclusionEndpoints(t *testing.T) {
 	if rec := e.do(req{method: "GET", path: "/api/sites/blog", token: ro}); !strings.Contains(rec.Body.String(), `"backup_exclusion_offered":false`) {
 		t.Fatalf("read token: %s", rec.Body)
 	}
-	// It backs up only mail: no switch, but versions can still be looked for.
-	wantStatus(t, e.as("PATCH", "/api/backups/targets/"+id, `{"parts":["mail"]}`), 200, "")
+	// It backs up only certificates: no switch, but versions can still be looked for.
+	wantStatus(t, e.as("PATCH", "/api/backups/targets/"+id, `{"parts":["certificates"]}`), 200, "")
 	if rec := e.as("GET", "/api/sites/blog", ""); !strings.Contains(rec.Body.String(), `"backups":true`) ||
 		!strings.Contains(rec.Body.String(), `"backup_exclusion_offered":false`) {
 		t.Fatalf("%s", rec.Body)

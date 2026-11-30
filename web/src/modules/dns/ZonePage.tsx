@@ -233,7 +233,7 @@ function Loaded({ connectionId, zoneInfo, records }: LoadedProps) {
           <UsedBy uses={zoneInfo.uses} label={`What uses ${zone}`} />
         </Section>
       ) : null}
-      <Section title="Records" description="These records tell the internet where your domain's sites and email live.">
+      <Section title="Records" description="These records tell the internet where your domain's sites and services live.">
         {sorted.length === 0 ? (
           <EmptyState inSection title="No records yet" description="Add a record to get started." />
         ) : (

@@ -371,37 +371,23 @@ func (s *Store) SetSiteBackupExcluded(ctx context.Context, name string, excluded
 	return missing(s.r.sites.Patch(ctx, name, ablage.Row{"backup_excluded": excluded}), errSiteNotFound)
 }
 
-// BackupExclusionCounts returns how many sites and mailboxes are left out
-// of every backup.
-func (s *Store) BackupExclusionCounts(ctx context.Context) (sites, mailboxes int, err error) {
-	ns, err := s.r.sites.Count(ctx, ablage.Eq("backup_excluded", true))
-	if err != nil {
-		return 0, 0, err
-	}
-	nm, err := s.r.mailboxes.Count(ctx, ablage.Eq("backup_excluded", true))
-	if err != nil {
-		return 0, 0, err
-	}
-	return int(ns), int(nm), nil
+// BackupExclusionCount returns how many sites are left out of every
+// backup.
+func (s *Store) BackupExclusionCount(ctx context.Context) (int, error) {
+	n, err := s.r.sites.Count(ctx, ablage.Eq("backup_excluded", true))
+	return int(n), err
 }
 
-// BackupExclusions returns the names of the sites and the storage ids of
-// the mailboxes left out of every backup, sorted.
-func (s *Store) BackupExclusions(ctx context.Context) (sites, mailboxes []string, err error) {
-	srows, err := s.r.sites.Find(ctx, ablage.Query{Where: ablage.Eq("backup_excluded", true), OrderBy: []ablage.Order{ablage.Asc("id")}})
+// BackupExclusions returns the names of the sites left out of every
+// backup, sorted.
+func (s *Store) BackupExclusions(ctx context.Context) ([]string, error) {
+	rows, err := s.r.sites.Find(ctx, ablage.Query{Where: ablage.Eq("backup_excluded", true), OrderBy: []ablage.Order{ablage.Asc("id")}})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	mrows, err := s.r.mailboxes.Find(ctx, ablage.Query{Where: ablage.Eq("backup_excluded", true), OrderBy: []ablage.Order{ablage.Asc("storage_id")}})
-	if err != nil {
-		return nil, nil, err
-	}
-	sites, mailboxes = []string{}, []string{}
-	for _, r := range srows {
+	sites := make([]string, 0, len(rows))
+	for _, r := range rows {
 		sites = append(sites, r.ID)
 	}
-	for _, r := range mrows {
-		mailboxes = append(mailboxes, r.StorageID)
-	}
-	return sites, mailboxes, nil
+	return sites, nil
 }

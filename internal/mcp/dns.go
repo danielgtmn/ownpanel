@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"strings"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -16,7 +17,7 @@ type dnsDomainInfo struct {
 	ReadOnly       bool     `json:"read_only" jsonschema:"the provider does not allow changing its records"`
 	Nameservers    []string `json:"nameservers" jsonschema:"the provider's nameservers, to be set where the domain is registered"`
 	Adopted        bool     `json:"adopted" jsonschema:"the user chose to manage this domain in the panel"`
-	UsedBy         []string `json:"used_by" jsonschema:"what of yours uses a domain inside it (your sites, redirects, e-mail; for administrators the panel itself); such a domain stays in the panel while it is used"`
+	UsedBy         []string `json:"used_by" jsonschema:"what of yours uses a domain inside it (your sites and redirects; for administrators the panel itself); such a domain stays in the panel while it is used"`
 }
 
 func dnsDomainInfoOf(z panel.DNSZone) dnsDomainInfo {
@@ -61,7 +62,7 @@ func addDNSTools(s *sdk.Server, p *panel.Service) {
 		Name:  "list_dns_domains",
 		Title: "List DNS domains",
 		Description: "List the domains (DNS zones) managed in the panel through your own DNS connections: those you " +
-			"chose to manage and those your own sites, redirects or e-mail use (for administrators also the panel " +
+			"chose to manage and those your own sites or redirects use (for administrators also the panel " +
 			"itself). With available, list the " +
 			"domains of your connections that are not managed in the panel yet instead. A connection that cannot be " +
 			"read is reported in problems.",
@@ -102,7 +103,7 @@ func addDNSTools(s *sdk.Server, p *panel.Service) {
 		Name:  "stop_managing_dns_domain",
 		Title: "Stop managing a DNS domain in the panel",
 		Description: "Stop managing a domain in the panel. The domain and its records stay at the DNS provider " +
-			"unchanged; it can be managed here again later. A domain that your own sites, redirects or e-mail " +
+			"unchanged; it can be managed here again later. A domain that your own sites or redirects " +
 			"(or, for administrators, the panel itself) use stays in the panel; the error says what uses it.",
 		Annotations: annotations("Stop managing a DNS domain in the panel", false, false, false),
 	}, func(ctx context.Context, c call, in dnsDomainInput) (releasedDNSDomainOutput, error) {
@@ -254,7 +255,7 @@ func addDNSRecordTools(s *sdk.Server, p *panel.Service) {
 		Name:  "delete_dns_record",
 		Title: "Delete a DNS record",
 		Description: "Delete all records of one name and type at the DNS provider; whatever relied on them (a site, " +
-			"e-mail, a verification) stops working once resolvers forget the old answer. Only call it when the user " +
+			"mail, a verification) stops working once resolvers forget the old answer. Only call it when the user " +
 			"asked for it. Deleting a record set that does not exist is not an error. The domain's own SOA and NS " +
 			"records cannot be deleted.",
 		Annotations: annotations("Delete a DNS record", false, true, true),
@@ -307,4 +308,12 @@ func addDNSRecordTools(s *sdk.Server, p *panel.Service) {
 		}
 		return out, nil
 	})
+}
+
+// rfc3339 is t in RFC 3339 (UTC), "" for nil.
+func rfc3339(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
 }

@@ -132,7 +132,7 @@ func TestGitHubAppOutlivesItsCreator(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.DeleteUser(ctx, bob.ID); err != nil {
+		if err := s.DeleteUser(ctx, bob.ID, ""); err != nil {
 			t.Fatal(err)
 		}
 		got, err := s.GitHubApp(ctx, a.ID)

@@ -102,8 +102,8 @@ func (s *Service) CreateDNSZone(ctx context.Context, a Actor, connID string, nam
 }
 
 // DomainUse is one thing that uses names in a domain, for programs: Kind is
-// "site", "redirect", "mail" or "panel"; Name is the site's name, the
-// redirect's or mail domain's domain or the panel domain, and empty for
+// "site", "redirect" or "panel"; Name is the site's name, the
+// redirect's domain or the panel domain, and empty for
 // things of other people the actor may not see; Domains are the names it
 // uses inside the domain.
 type DomainUse struct {
@@ -112,8 +112,8 @@ type DomainUse struct {
 	Domains []string `json:"domains"`
 }
 
-// domainUse is one thing that uses a domain: a site, a redirect, a mail
-// domain or the panel itself. what describes it for the actor; things the
+// domainUse is one thing that uses a domain: a site, a redirect
+// or the panel itself. what describes it for the actor; things the
 // actor may not see are described without their names (and get no name).
 // own is set for the actor's own things (and the panel itself for
 // administrators): only those keep a zone in the actor's panel, while
@@ -165,20 +165,6 @@ func (s *Service) domainUses(ctx context.Context, a Actor) ([]domainUse, error) 
 			return fmt.Sprintf("a redirect of another person (%s)", d)
 		}})
 	}
-	mailDomains, err := s.store.MailDomains(ctx)
-	if err != nil {
-		return nil, storeError(err)
-	}
-	for _, md := range mailDomains {
-		d, visible := md.Domain, a.canSeeMail(md.OwnerID)
-		own := visible && a.UserID != "" && md.OwnerID == a.UserID
-		uses = append(uses, domainUse{kind: "mail", name: shown(visible, d), domains: []string{d}, own: own, what: func([]string) string {
-			if visible {
-				return "e-mail for " + d
-			}
-			return fmt.Sprintf("e-mail of another person (%s)", d)
-		}})
-	}
 	if pd := s.PanelDomain(); pd != "" {
 		own := a.Admin && a.Sites == nil
 		uses = append(uses, domainUse{kind: "panel", name: pd, domains: []string{pd}, own: own, what: func([]string) string {
@@ -219,7 +205,7 @@ func usersOf(uses []domainUse, zone string, ownOnly bool) ([]string, []DomainUse
 	return out, list
 }
 
-// zoneUsers lists what uses a domain inside zone: sites, redirects, e-mail
+// zoneUsers lists what uses a domain inside zone: sites, redirects
 // and the panel itself, across every person, or only the actor's own
 // (ownOnly), which is what keeps a zone in the actor's panel.
 func (s *Service) zoneUsers(ctx context.Context, a Actor, zone string, ownOnly bool) ([]string, []DomainUse, error) {

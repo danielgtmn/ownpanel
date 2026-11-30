@@ -1,6 +1,6 @@
-// Package passwd hashes and verifies passwords with argon2id. The panel uses
-// it for its users and for mailbox passwords; the mail service verifies
-// mailbox passwords with it, so both read the same format.
+// Package passwd holds the rules for new passwords of panel users and
+// hashes and verifies passwords with argon2id, in the format the panel
+// stored before sign-in moved to sesam (tests use it to make such hashes).
 package passwd
 
 import (

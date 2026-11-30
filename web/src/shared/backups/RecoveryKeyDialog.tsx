@@ -38,7 +38,7 @@ function RecoveryKeyContent({ recoveryKey, serverName }: { recoveryKey: string; 
       <div className="dialog-head">
         <DialogTitle>Write down your recovery key</DialogTitle>
         <DialogDescription>
-          Your backups are locked with this key. If this server is ever lost, you need it to get your sites, e-mail and
+          Your backups are locked with this key. If this server is ever lost, you need it to get your sites, data and
           settings back. Without it, nobody can open the backups, not even you.
         </DialogDescription>
       </div>

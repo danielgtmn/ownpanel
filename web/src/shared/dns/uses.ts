@@ -5,7 +5,7 @@ import { hrefFor, hrefWithQuery, settingsHref } from '../routing/index.ts'
 // One thing that uses names in a domain, as the server lists it (`uses`). name is empty for things of other
 // people the person may not see.
 export type DomainUse = {
-  kind: 'site' | 'redirect' | 'mail' | 'panel'
+  kind: 'site' | 'redirect' | 'panel'
   name: string
   domains: string[]
 }
@@ -21,7 +21,6 @@ export type UsedByLink = {
 const OTHERS: Record<DomainUse['kind'], string> = {
   site: 'A site of another person',
   redirect: 'A redirect of another person',
-  mail: 'E-mail of another person',
   panel: 'Panel address',
 }
 
@@ -33,14 +32,12 @@ export function linkFor(use: DomainUse): UsedByLink {
       return { label: `Site ${use.name}`, href: hrefFor('sites', use.name), detail: domains }
     case 'redirect':
       return { label: `Redirect of ${use.name}`, href: hrefWithQuery(['redirects'], { family: registrableDomain(use.name) }) }
-    case 'mail':
-      return { label: `E-mail for ${use.name}`, href: hrefFor('mail', use.name) }
     case 'panel':
       return { label: 'Panel address', href: settingsHref('server'), detail: use.name }
   }
 }
 
-const KINDS = new Set<string>(['site', 'redirect', 'mail', 'panel'])
+const KINDS = new Set<string>(['site', 'redirect', 'panel'])
 
 // The uses in an answer of the server, keeping only well-formed entries of known kinds.
 export function usesOf(value: unknown): DomainUse[] {

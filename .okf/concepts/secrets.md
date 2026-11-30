@@ -3,7 +3,7 @@ type: Core Concept
 title: Sealed secrets and purpose strings
 description: Secrets in the database are sealed with panzerschrank and <data>/secret.key; the purpose string of each kind is part of the stored format and must never change.
 tags: [secrets, security, storage-format]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T21:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:45:00Z }
 sources:
   - id: agents
     resource: https://github.com/danielgtmn/ownpanel/blob/main/AGENTS.md
@@ -12,18 +12,12 @@ sources:
   - id: purpose-dns
     resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/dns.go
     title: internal/panel/dns.go
-  - id: purpose-mail
-    resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/mail.go
-    title: internal/panel/mail.go
   - id: purpose-previews
     resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/previews.go
     title: internal/panel/previews.go
-  - id: purpose-mailfilter
-    resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/mailfilter.go
-    title: internal/panel/mailfilter.go
-  - id: purpose-mailaccounts
-    resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/mailaccounts.go
-    title: internal/panel/mailaccounts.go
+  - id: ownmail-decision
+    resource: decisions/email-moved-to-ownmail.md
+    title: "Decision: E-mail moved to OwnMail"
   - id: purpose-buildsettings
     resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/buildsettings.go
     title: internal/panel/buildsettings.go
@@ -64,10 +58,7 @@ authenticated data: **changing it makes existing values unreadable**.[^agents]
 | Constant | Value |
 |----------|-------|
 | `secretPurpose` (DNS) | `ownpanel dns connection token` |
-| `dkimPurpose` | `ownpanel dkim key` |
 | `previewSecretPurpose` | `ownpanel preview secret` |
-| `blocklistPurpose` | `ownpanel blocklist zone` |
-| `appPasswordKeyPurpose` | `ownpanel mail app password key` |
 | `gitDeployKeyPurpose` | `ownpanel git deploy key` |
 | `gitNotifyPurpose` | `ownpanel git notification secret` |
 | `buildVariablesPurpose` | `ownpanel site build variables` |
@@ -81,15 +72,18 @@ authenticated data: **changing it makes existing values unreadable**.[^agents]
 | `recoveryKeyPurpose` (`cmd/ownpaneld/backuptarget.go`) | `ownpanel/backup-target/recovery-key` |
 | `configPurpose` (`internal/backup/repo`, followed by the repository id) | `ownpanel-backup/v1/config/<id>` |
 
-[^purpose-dns] [^purpose-mail] [^purpose-previews] [^purpose-mailfilter] [^purpose-mailaccounts] [^purpose-buildsettings] [^purpose-gitsource] [^purpose-github] [^purpose-backups] [^purpose-appsettings] [^purpose-worker] [^purpose-repo] [^purpose-target]
+[^purpose-dns] [^purpose-previews] [^purpose-buildsettings] [^purpose-gitsource] [^purpose-github] [^purpose-backups] [^purpose-appsettings] [^purpose-worker] [^purpose-repo] [^purpose-target]
 A new kind of secret gets a **new** purpose string.
+
+Retired with the move of e-mail to OwnMail: `ownpanel dkim key`,
+`ownpanel blocklist zone` and `ownpanel mail app password key`. Old panel
+databases still hold DKIM keys sealed with the first; the panel no longer
+opens them, and none of the three may be reused for another kind of
+secret.[^ownmail-decision]
 
 [^agents]: AGENTS.md, secrets rule
 [^purpose-dns]: Purpose constant in internal/panel/dns.go
-[^purpose-mail]: Purpose constant in internal/panel/mail.go
 [^purpose-previews]: Purpose constant in internal/panel/previews.go
-[^purpose-mailfilter]: Purpose constant in internal/panel/mailfilter.go
-[^purpose-mailaccounts]: Purpose constant in internal/panel/mailaccounts.go
 [^purpose-buildsettings]: Purpose constant in internal/panel/buildsettings.go
 [^purpose-gitsource]: Purpose constant in internal/panel/gitsource.go
 [^purpose-github]: Purpose constant in internal/panel/github.go
@@ -98,3 +92,4 @@ A new kind of secret gets a **new** purpose string.
 [^purpose-worker]: Purpose constant in internal/backup/worker/worker.go
 [^purpose-repo]: Purpose constant in internal/backup/repo/repo.go
 [^purpose-target]: Purpose constant in cmd/ownpaneld/backuptarget.go
+[^ownmail-decision]: Decision: E-mail moved to OwnMail

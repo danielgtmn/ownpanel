@@ -185,9 +185,6 @@ func (s *Service) validPreviewDomain(ctx context.Context, domain string) (string
 	if below(s.PanelDomain()) {
 		return "", errorf(Conflict, "the panel's own address %s is below %s; previews need a domain of their own", s.PanelDomain(), d)
 	}
-	if below(s.MailHost()) {
-		return "", errorf(Conflict, "the mail server's name %s is below %s; previews need a domain of their own", s.MailHost(), d)
-	}
 	sites, err := s.store.Sites(ctx)
 	if err != nil {
 		return "", storeError(err)

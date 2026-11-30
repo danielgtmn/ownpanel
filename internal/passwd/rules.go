@@ -5,9 +5,7 @@ import (
 	"unicode/utf8"
 )
 
-// Rules for new passwords: of panel users and of mailboxes, whether the
-// panel or the mailbox itself (in the mail service) sets them. Lengths are
-// in characters.
+// Rules for new passwords of panel users. Lengths are in characters.
 const (
 	MinLength = 10
 	MaxLength = 200

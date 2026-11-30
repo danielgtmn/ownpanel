@@ -3,3 +3,4 @@
 /.serena/
 /internal/webui/dist/
 /dist/
+/.playwright-mcp/

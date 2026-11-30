@@ -141,9 +141,3 @@
 .template-diff li[data-diff='kept']::before {
   content: '';
 }
-
-.template-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1.25rem;
-}

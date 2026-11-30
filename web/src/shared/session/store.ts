@@ -5,16 +5,13 @@ export type SessionState =
   | { status: 'loading' }
   | { status: 'unreachable'; message: string }
   | { status: 'setup' }
-  | { status: 'signedOut'; notice: string | null; passwordReset: boolean }
+  | { status: 'signedOut'; notice: string | null }
   | { status: 'signedIn'; user: User; setupComplete: boolean }
 
 export const SIGNED_OUT_NOTICE = 'You were signed out. Sign in again to continue where you left off.'
-export const PASSWORD_RESET_NOTICE = 'Your password was changed. Sign in with the new one.'
 
 const listeners = new Set<() => void>()
 let state: SessionState = { status: 'loading' }
-// Remembered from the last answer about the session, for the sign-in screen after signing out.
-let passwordReset = false
 
 function update(next: SessionState) {
   state = next
@@ -35,28 +32,15 @@ export function subscribeSession(listener: () => void) {
 export function toSessionState(info: SessionInfo, notice: string | null = null): SessionState {
   if (info.user) return { status: 'signedIn', user: info.user, setupComplete: info.setup_complete !== false }
   if (info.setup_required) return { status: 'setup' }
-  return { status: 'signedOut', notice, passwordReset: info.password_reset === true }
+  return { status: 'signedOut', notice }
 }
 
-async function readSession(): Promise<SessionInfo> {
-  const info = await request<SessionInfo>('/session', { silentUnauthorized: true })
-  passwordReset = info.password_reset === true
-  return info
+function readSession(): Promise<SessionInfo> {
+  return request<SessionInfo>('/session', { silentUnauthorized: true })
 }
 
 function signedOut(notice: string | null): SessionState {
-  return { status: 'signedOut', notice, passwordReset }
-}
-
-// Whether a password can be reset by e-mail may have changed while signed in (an administrator set up sending mail),
-// so the sign-in screen asks again instead of keeping what was true at sign-in.
-async function refreshPasswordReset(): Promise<void> {
-  try {
-    await readSession()
-  } catch {
-    return
-  }
-  if (state.status === 'signedOut' && state.passwordReset !== passwordReset) update({ ...state, passwordReset })
+  return { status: 'signedOut', notice }
 }
 
 export async function loadSession(notice: string | null = null): Promise<void> {
@@ -117,13 +101,11 @@ export function markSetupComplete() {
 export async function signOutNow(): Promise<void> {
   await request<void>('/logout', { method: 'POST', silentUnauthorized: true, changesNoData: true })
   update(signedOut(null))
-  await refreshPasswordReset()
 }
 
 export async function signOutEverywhereNow(): Promise<void> {
   await request<void>('/account/logout-everywhere', { method: 'POST', silentUnauthorized: true, changesNoData: true })
   update(signedOut(null))
-  await refreshPasswordReset()
 }
 
 // Updates the signed-in person as shown, e.g. after turning two-factor sign-in on or off.
@@ -134,7 +116,6 @@ export function updateOwnUser(changes: Partial<User>) {
 export function endSession() {
   if (state.status !== 'signedIn') return
   update(signedOut(SIGNED_OUT_NOTICE))
-  void refreshPasswordReset()
 }
 
 export async function changePassword(current: string, next: string): Promise<void> {
@@ -159,27 +140,11 @@ export async function changePassword(current: string, next: string): Promise<voi
 }
 
 // Sets or, with "", removes the signed-in person's own address. The server
-// asks for the current password so an unattended login cannot redirect
-// password reset links.
+// asks for the current password so an unattended login cannot change it.
 export async function setOwnEmail(email: string, current: string): Promise<User> {
   const user = await request<User>('/account/email', { method: 'PUT', body: { email, current } })
   if (state.status === 'signedIn' && state.user.id === user.id) update({ ...state, user })
   return user
-}
-
-// The server answers the same whether or not the address belongs to someone.
-export async function requestPasswordReset(email: string): Promise<void> {
-  await request<void>('/password-reset', { method: 'POST', body: { email }, silentUnauthorized: true })
-}
-
-// Every login of that person ends, so the session is read again afterwards.
-export async function resetPassword(token: string, password: string): Promise<void> {
-  await request<void>('/password-reset/confirm', {
-    method: 'POST',
-    body: { token, password },
-    silentUnauthorized: true,
-  })
-  await loadSession(PASSWORD_RESET_NOTICE)
 }
 
 setUnauthorizedHandler(endSession)

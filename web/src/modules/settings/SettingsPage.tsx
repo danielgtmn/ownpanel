@@ -42,7 +42,6 @@ import { useSession } from '../../shared/session/index.ts'
 import { ConnectedAccountsSection } from './ConnectedAccountsSection.tsx'
 import { GitHubSection } from './GitHubSection.tsx'
 import { ipAccessNotice } from './rules.ts'
-import { MailSection } from './MailSection.tsx'
 import { PreviewsSection } from './PreviewsSection.tsx'
 import { AppsSection } from './AppsSection.tsx'
 import { BuildsSection } from './BuildsSection.tsx'
@@ -282,10 +281,6 @@ function ServicesPage() {
   )
 }
 
-function MailPage({ settings }: { settings: PanelSettings }) {
-  return <MailSection settings={settings} onSaved={useSetSettings()} />
-}
-
 function SitesPage({ settings }: { settings: PanelSettings }) {
   const setSettings = useSetSettings()
   return (
@@ -313,8 +308,6 @@ function SubPage({ page }: { page: SettingsPageId }) {
       return <WithSettings>{(settings) => <ServerPage settings={settings} />}</WithSettings>
     case 'services':
       return <ServicesPage />
-    case 'mail':
-      return <WithSettings>{(settings) => <MailPage settings={settings} />}</WithSettings>
     case 'sites':
       return <WithSettings>{(settings) => <SitesPage settings={settings} />}</WithSettings>
     case 'updates':
@@ -345,7 +338,7 @@ function ServerSettings({ segments }: { segments: string[] }) {
 
   return (
     <>
-      <PageHeader title={AREA.settings} description="How this server is reached, and the services, mail and sites on it." />
+      <PageHeader title={AREA.settings} description="How this server is reached, and the services and sites on it." />
       <div className="settings-layout">
         <NavigationMenu ref={nav} aria-label="Settings" orientation={narrow ? 'horizontal' : 'vertical'} className="settings-nav">
           <NavigationMenuList>

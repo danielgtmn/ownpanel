@@ -50,7 +50,7 @@ TasksMax=65536
 LimitNOFILE=1048576
 # Every app together: each version has limits of its own (and its helpers
 # with it, see agent.go), and all of them never take more than this of
-# the server, and give way to the panel, the web server and mail when the
+# the server, and give way to the panel and the web server when the
 # processors or the disk are busy.
 MemoryHigh=85%
 MemoryMax=90%

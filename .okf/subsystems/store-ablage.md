@@ -4,7 +4,7 @@ title: Store on ablage
 description: internal/store keeps all tables as typed ablage repositories with string ids, no joins and Go-side validation; old databases are converted once and one-way.
 resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/store/repos.go
 tags: [store, schema, sqlite, ablage]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T21:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:55:00Z }
 sources:
   - id: repos-go
     resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/store/repos.go
@@ -18,6 +18,9 @@ sources:
   - id: commit-mail-ablage
     resource: https://github.com/danielgtmn/ownpanel/commit/c1ce22d
     title: "Commit c1ce22d: refactor(mail)!: keep the mail index with ablage"
+  - id: ownmail-decision
+    resource: decisions/email-moved-to-ownmail.md
+    title: "Decision: E-mail moved to OwnMail"
   - id: commit-sesam-v2
     resource: https://github.com/danielgtmn/ownpanel/commit/20236ca
     title: "Commit 20236ca: feat(auth)!: sign-in data in the panel's ablage store (sesam v2)"
@@ -54,6 +57,18 @@ a converted database.[^commit-store-ablage] The mail service's `mail.db` went
 through the same conversion (`mail.db.pre-ablage-<UTC time>`), keeping IMAP
 UIDs, UIDVALIDITY, DAV sync tokens and ETags so clients keep their caches.[^commit-mail-ablage]
 
+# Mail tables after the move to OwnMail
+
+E-mail left ownpanel, but ablage only adds tables, so the old mail tables
+(`mail_domains`, `mailboxes`, `mail_aliases`, `mail_dkim_keys` and the rest)
+stay in existing databases untouched. The store keeps declaring all of
+them (their row structs and repositories stay in `repos.go`), so new
+databases have them empty and the one-time conversion of pre-ablage
+databases (`legacy.go`) still copies the mail rows. Nothing reads or writes
+them except deleting a user: the user's mail domains and organisations go
+to the admin who deletes the user (`handOverMailDomains`), so the leftover
+rows are never lost and never block the deletion.[^ownmail-decision] [^repos-go]
+
 Sign-in data (`sesam/v2`, tables `auth_*`) lives in the same store; there is
 no raw-SQL bridge (`store.DB()` is gone).[^commit-sesam-v2]
 
@@ -63,3 +78,4 @@ no raw-SQL bridge (`store.DB()` is gone).[^commit-sesam-v2]
 [^store-test]: internal/store/store_test.go
 [^commit-mail-ablage]: Commit c1ce22d: refactor(mail)!: keep the mail index with ablage
 [^commit-sesam-v2]: Commit 20236ca: feat(auth)!: sign-in data in the panel's ablage store (sesam v2)
+[^ownmail-decision]: Decision: E-mail moved to OwnMail

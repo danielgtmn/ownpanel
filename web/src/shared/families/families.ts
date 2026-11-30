@@ -7,8 +7,6 @@ export type SourceSite = { name: string; domains: string[]; live: boolean; relea
 // uses: what uses the domain (see UsedBy in shared/dns).
 export type SourceZone = { connectionId: string; connectionName: string; name: string; uses?: DomainUse[] }
 export type SourceRedirect = { id: string; source: string; target: string }
-// A domain with e-mail turned on. active: its mail records point to this server, so it receives mail.
-export type SourceMailDomain = { domain: string; active: boolean }
 
 export type DomainSources = {
   sites: SourceSite[]
@@ -16,8 +14,6 @@ export type DomainSources = {
   redirects: SourceRedirect[]
   // Domains with redirects for single paths. They count as addresses of their domain, nothing more.
   pathRedirectHosts?: string[]
-  // Missing when the signed-in person may not see e-mail (for example a token limited to sites).
-  mailDomains?: SourceMailDomain[]
   // Domains the person added by hand because their DNS is managed elsewhere. Missing when they may not be seen.
   domains?: string[]
 }
@@ -37,7 +33,6 @@ export type Family = {
   zones: SourceZone[]
   redirects: SourceRedirect[]
   servedDomains: string[]
-  mailDomains: SourceMailDomain[]
   // The domains in this family the person added by hand; each keeps the family in the panel on its own.
   added: string[]
 }
@@ -51,7 +46,7 @@ function familyOf(families: Map<string, Family>, host: string): Family | null {
   if (!domain) return null
   let family = families.get(domain)
   if (!family) {
-    family = { domain, sites: [], zones: [], redirects: [], servedDomains: [], mailDomains: [], added: [] }
+    family = { domain, sites: [], zones: [], redirects: [], servedDomains: [], added: [] }
     families.set(domain, family)
   }
   return family
@@ -95,11 +90,6 @@ export function buildFamilies(sources: DomainSources): Family[] {
     addServed(family, source)
   }
 
-  for (const mail of sources.mailDomains ?? []) {
-    const domain = normalizeHost(mail.domain)
-    familyOf(families, domain)?.mailDomains.push({ ...mail, domain })
-  }
-
   for (const added of sources.domains ?? []) {
     const domain = normalizeHost(added)
     const family = familyOf(families, domain)
@@ -113,14 +103,13 @@ export function buildFamilies(sources: DomainSources): Family[] {
       zones: [...family.zones].sort((a, b) => a.connectionName.localeCompare(b.connectionName)),
       redirects: [...family.redirects].sort((a, b) => a.source.localeCompare(b.source)),
       servedDomains: [...family.servedDomains].sort(),
-      mailDomains: [...family.mailDomains].sort((a, b) => a.domain.localeCompare(b.domain)),
       added: [...family.added].sort(),
     }))
     .sort((a, b) => a.domain.localeCompare(b.domain))
 }
 
-// The family a domain belongs to: its own, or for a subdomain (like a mail domain mail.example.com) the family of the
-// domain it is under.
+// The family a domain belongs to: its own, or for a subdomain (like shop.example.com) the family of the domain it
+// is under.
 export function findFamily(families: Family[], domain: string): Family | undefined {
   const wanted = normalizeHost(domain)
   if (!wanted) return undefined
@@ -130,9 +119,7 @@ export function findFamily(families: Family[], domain: string): Family | undefin
 
 export function familyStatus(family: Family, states: PointStates): FamilyStatus {
   if (family.sites.some((site) => !site.live)) return 'attention'
-  // A mail domain waits until its mail records point here; that needs someone to act.
-  if (family.mailDomains.some((mail) => !mail.active)) return 'attention'
-  if (family.servedDomains.length === 0) return family.mailDomains.length > 0 ? 'ok' : 'idle'
+  if (family.servedDomains.length === 0) return 'idle'
   let pending = false
   for (const host of family.servedDomains) {
     const state = states[host]
@@ -154,9 +141,6 @@ export function attentionText(family: Family, states: PointStates): string {
   })
   if (away.length === 1) parts.push(`${away[0]} doesn't point to this server yet`)
   else if (away.length > 1) parts.push(`${away.length} addresses don't point to this server yet`)
-  const waiting = family.mailDomains.filter((mail) => !mail.active).map((mail) => mail.domain)
-  if (waiting.length === 1) parts.push(`e-mail for ${waiting[0]} waits for its mail records`)
-  else if (waiting.length > 1) parts.push(`e-mail for ${waiting.length} domains waits for its mail records`)
   // No capital letter added: a sentence may start with a domain, which is written as it is.
   return parts.length === 0 ? '' : `${parts.join(', and ')}.`
 }
@@ -174,7 +158,6 @@ export function familySummary(family: Family): string {
   const parts: string[] = []
   if (family.sites.length > 0) parts.push(plural(family.sites.length, 'site', 'sites'))
   if (family.redirects.length > 0) parts.push(plural(family.redirects.length, 'redirect', 'redirects'))
-  if (family.mailDomains.length > 0) parts.push('E-mail')
   parts.push(family.zones.length > 0 ? 'DNS managed here' : 'DNS managed elsewhere')
   return parts.join(' · ')
 }
@@ -184,7 +167,6 @@ export function overviewSummary(sources: DomainSources, families: Family[]): str
     plural(families.length, 'domain', 'domains'),
     plural(sources.sites.length, 'site', 'sites'),
     plural(sources.redirects.length, 'redirect', 'redirects'),
-    ...(sources.mailDomains ? [`e-mail on ${plural(sources.mailDomains.length, 'domain', 'domains')}`] : []),
   ].join(' · ')
 }
 

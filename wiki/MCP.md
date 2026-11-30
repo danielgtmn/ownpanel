@@ -1,6 +1,6 @@
 # MCP
 
-ownpaneld speaks the Model Context Protocol, so AI assistants can manage sites (create them, publish files, go back to an earlier version), redirects, e-mail and DNS records. The tools call the same operations as the API and are subject to the same permission checks. The mail in a mailbox is reached through a separate MCP of the mail server (see [Mailboxes](#mailboxes-mcp-of-the-mail-server)).
+ownpaneld speaks the Model Context Protocol, so AI assistants can manage sites (create them, publish files, go back to an earlier version), redirects, databases, backups and DNS records. The tools call the same operations as the API and are subject to the same permission checks. E-mail is not part of ownpanel: it moved to [OwnMail](https://github.com/danielgtmn/ownmail) (see [[E-Mail|E-Mail]]), so there are no mail tools.
 
 ## Endpoint and authentication
 
@@ -42,7 +42,7 @@ Notes:
 
 ## Tools
 
-Version ids come from `get_site`; a version id starts with a UTC timestamp. Other ids (`id`, `connection_id`, `mailbox_id`, `grantee_id`) and mail import ids (`import_id`) are strings such as `"42"`: pass them on exactly as a list returned them. Errors are returned as tool errors with a readable sentence.
+Version ids come from `get_site`; a version id starts with a UTC timestamp. Other ids (`id`, `connection_id`) are strings such as `"42"`: pass them on exactly as a list returned them. Errors are returned as tool errors with a readable sentence.
 
 ### Sites
 
@@ -131,88 +131,26 @@ See [[App Templates|App-Templates]].
 
 ### Backups
 
-Administrators only, except the two tools for site versions (whoever may publish to the site) and the two that leave a site or a mailbox out of backups (whoever may change the site or manage the mailbox). Targets, credentials, schedules and the recovery key are managed in the panel; no tool shows a secret.
+Administrators only, except the two tools for site versions (whoever may publish to the site) and the one that leaves a site out of backups (whoever may change the site). Targets, credentials, schedules and the recovery key are managed in the panel; no tool shows a secret.
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `backup_status` | none | Whether this server runs scheduled backups (`scheduled`) and each target with `id`, `name`, `type`, `description` (where, without credentials), `times`, `retention`, `parts` (what it backs up: `panel`, always, and any of `sites`, `mail`, `certificates`), `next_run`, `last_run` and `last_success` (each with `status`, times, `snapshot_id`, `files`, `bytes`, `new_bytes`, `uploaded`, `pruned`, `error`, `skipped` and `skipped_first`: files left out because they could not be read, `parts`: the size of each part, and `excluded_sites`, `excluded_mailboxes`: how many were left out because they are set to be left out of backups), `overdue`, `running`, `progress` while one runs (`part`, `done`, `files`, `bytes`, `new_bytes`, `uploaded`, `updated_at`; missing right after the start) with `expected_files` (files of the last backup that worked), `requested` and `request_stuck` (the request waited more than 15 minutes while no backup ran; asking again replaces it). Read-only. See [[Backup and Restore\|Backup-and-Restore#scheduled-backups-in-the-panel]]. |
+| `backup_status` | none | Whether this server runs scheduled backups (`scheduled`) and each target with `id`, `name`, `type`, `description` (where, without credentials), `times`, `retention`, `parts` (what it backs up: `panel`, always, and any of `sites`, `certificates`), `next_run`, `last_run` and `last_success` (each with `status`, times, `snapshot_id`, `files`, `bytes`, `new_bytes`, `uploaded`, `pruned`, `error`, `skipped` and `skipped_first`: files left out because they could not be read, `parts`: the size of each part, and `excluded_sites`: how many sites were left out because they are set to be left out of backups), `overdue`, `running`, `progress` while one runs (`part`, `done`, `files`, `bytes`, `new_bytes`, `uploaded`, `updated_at`; missing right after the start) with `expected_files` (files of the last backup that worked), `requested` and `request_stuck` (the request waited more than 15 minutes while no backup ran; asking again replaces it). Read-only. See [[Backup and Restore\|Backup-and-Restore#scheduled-backups-in-the-panel]]. |
 | `list_backup_snapshots` | `target` | The backups stored on the target, newest first: `id`, `time`, `host`, `parts`, `files`, `bytes`. Connects to the target. Read-only. |
 | `run_backup_now` | `target` | Starts a backup to the target (of the parts it backs up); it runs in the background, `backup_status` shows it and then its result. Refused while another one waits or one to the target runs. |
 | `list_site_versions_in_backups` | `site` | The versions of the site that are in backups but not on the server, newest first: `version`, `published_at`, `target`, `target_name`, `backup`, `backup_time`, `files`, `bytes`; targets that could not be read are in `problems`; `excluded` says the site is left out of backups. Connects to every target. Read-only. |
 | `change_site_kind` | `site`, `kind` (`static` or `app`), `delete_data` (needed for `static`) | Changes a site between files and an app ([[how|Sites-and-Publishing#changing-between-website-and-app]]). To an app: needs a linked repository and a server that runs apps; a build of the linked branch starts (`build`, or `build_error` says why none did) and the live files stay until the first version of the app answers. To `static`: deletes the app, its settings, variables and stored data; `delete_data: true` confirms it, so ask the user first. Versions of the other kind stay listed (each version has `kind`) but can't be made live. Refused while a build of the site runs or a version is being made live. Returns the site. |
 | `set_site_backup_excluded` | `site`, `excluded` | With `true` the site's versions are left out of every backup made from now on, so they cannot be brought back from those; backups made before keep what they hold. `false` backs it up again from the next backup on. Not asked again: call it with `true` only when the user asked. Useful where the site's `backup_exclusion_offered` is true. Refused in plain words when 10,000 sites are left out already. Same as the switch in the web interface (activity entry `site.backup_excluded`). Safe to repeat; returns the site. |
-| `set_mailbox_backup_excluded` | `id`, `excluded` | The same for a mailbox's mail, calendars and contacts (activity entry `mailbox.backup_excluded`); at most 10,000 mailboxes, counted apart from sites. Returns the mailbox. |
 | `restore_site_version_from_backup` | `site`, `target`, `backup`, `version` | Adds the version from the backup as a new version that is not live (check it at `preview_url`, then `make_version_live`). Nothing is overwritten. Returns the site and the new version. |
-
-### Mail service and mail domains
-
-| Tool | Arguments | What it does |
-|---|---|---|
-| `get_mail_status` | none | Whether the mail service runs and is up to date, the mail server's name (`mail_host`) and the ports for mail programs. Read-only. |
-| `get_mail_records` | `domain` | The DNS records the mail domain needs (MX, SPF, DKIM, DMARC, SRV for mail programs) with what its nameservers answer and a status each (`ok`, `missing`, `different`, `conflict`, `unknown`), plus `can_apply`, `connection_id`, `zone` and `apply_note`. Read-only. |
-| `set_up_mail_records` | `domain`, `confirm` (optional) | Writes those records into the domain's zone in your own DNS connection. Other TXT values are kept, an existing DMARC record is never changed, an SPF record that cannot be merged safely is skipped. Without `confirm`, nothing is written when replacing MX records that point elsewhere is needed (mail would move here): show the returned `changes` to the user and call again with `confirm: true` only if they agree. |
-| `set_up_mail_host_spf` | none | Admins only: writes the SPF record of `mail_host` (`v=spf1 a -all`, or `a` added to an existing one) into its zone in your own DNS connection. |
-| `point_mail_host_at_server` | none | Admins only: makes `mail_host` point at this server by writing its address records (A, AAAA) into its zone in your own DNS connection, like `point_domain_at_server`. Changes nothing if it already points here. |
-| `get_mail_health` | none | Admins only: whether the mail service runs, `mail_host` points here and has an SPF record (`can_apply` on `mail_host_dns` and `mail_host_spf` says whether the two tools above can fix them), the server addresses have it as PTR, outgoing port 25 works, the certificate is valid, every port listens, postmaster mail has somewhere to go and no blocklist refused this server's queries in the last 7 days. Read-only. |
-| `list_mail_domains` | none | Lists the mail domains you can see: `domain`, `owner`, `active`, `problem` (why not active yet), `checked_at`, counts, `dkim_selector`, `dkim_record`, `created_at`. Read-only. |
-| `enable_mail_domain` | `domain` | Enables e-mail for a domain of one of your sites or redirects, or one in a zone of your DNS connections (admins: any). It receives mail once its MX record points to `mail_host`. |
-| `check_mail_domain` | `domain` | Looks at the MX record now and activates the domain if it points to `mail_host`. |
-| `delete_mail_domain` | `domain`, `confirm_domain` | Deletes e-mail for the domain with every mailbox, alias and all stored mail. `confirm_domain` must equal `domain`. |
-
-### Mailboxes and aliases
-
-| Tool | Arguments | What it does |
-|---|---|---|
-| `list_mailboxes` | `domain` (optional) | Lists mailboxes with `id`, `address`, quota, send limits, usage and whether sending is blocked. Read-only. |
-| `set_mailbox_limits` | `id`, `quota_bytes`, `send_per_hour`, `send_per_day` (each optional) | Changes the limits; owners can only lower them. |
-| `unblock_mailbox` | `id` | Lifts a sending block of the mail service (admins only). |
-| `delete_mailbox` | `id`, `confirm_address` | Deletes a mailbox and its stored mail. `confirm_address` must equal its address. |
-| `list_mail_aliases` | `domain` (optional) | Lists aliases with `id`, `address`, `catch_all`, `targets`, `sender_policy`, `hide_from_directory`. Read-only. |
-| `set_mail_alias` | `id` (optional), `domain` (for new aliases), `local_part`, `targets`, `sender_policy`, `hide_from_directory` (both optional) | Creates an alias, or replaces the one with `id`. `*` is the catch-all. An address is either a mailbox or an alias. `sender_policy` makes it a distribution group: who may write to it, `anyone`, `organisation` or `members` (not for the catch-all); `hide_from_directory` leaves it out of the organisation's address book. Left out, both stay (`anyone` and `false` for a new alias). |
-| `delete_mail_alias` | `id`, `confirm_address` | Deletes an alias. `confirm_address` must equal its address. |
-| `list_mail_imports` | `id` (mailbox) | Lists the imports of mail into a mailbox, newest first: `id`, `source` (user and server, or file name), `state`, `error`, counts of messages copied, skipped as already there and failed, `bytes`, `created`, `finished`. Read-only. |
-| `cancel_mail_import` | `id` (mailbox), `import_id` | Stops an import that has not finished (copied mail stays), or removes a finished one from the list. |
-| `list_mailbox_backups` | `id` (mailbox) | The backups the mailbox can be restored from, newest first: `target`, `target_name`, `snapshot`, `time`; and targets that could not be read. Connects to the backup targets. Read-only. |
-| `restore_mailbox` | `id` (mailbox), `target`, `snapshot`, `folder` (optional) | Puts the mail of the mailbox in that backup back into a new folder (`Restored <date>` by default) with the folders, marks and dates of then; nothing is overwritten or deleted. Runs in the background. Same permission as importing. |
-| `get_mailbox_restore` | `id` (mailbox) | How the restore goes or how the last one ended: `state`, counts (`fetched`, `messages`, `copied`, `skipped`, `failed`, `left_out`, `renamed`), `error`. Read-only. |
-
-### Mailbox settings
-
-| Tool | Arguments | What it does |
-|---|---|---|
-| `set_mailbox_display_name` | `id`, `display_name` | Sets the name shown as the sender and in address books (at most 64 characters, no `<>"`); empty removes it. |
-| `get_mailbox_out_of_office` | `id` | Whether the mailbox has an out-of-office reply, whether it is being sent now, its dates and who set it (not the person's own text). Read-only. |
-| `set_mailbox_out_of_office` | `id`, `text`, `subject`, `start`, `end`, `zone`, `days`, `replace` (all but `id` and `text` optional) | Sets an out-of-office reply for a mailbox of your domains (for someone who left). The activity log records it and the person sees who set it. Fails while the person's filters were written in a mail program unless `replace` is set. |
-| `clear_mailbox_out_of_office` | `id` | Turns the out-of-office reply off. |
-| `set_mailbox_ai_access` | `id`, `allowed` | Allows (`true`, the default) or forbids using the mailbox from AI programs with an app password; it also needs the domain's switch. Activity entry `mail.mailbox.may-use-ai`. Returns the mailbox with `may_use_ai`. |
-| `set_mail_domain_ai_access` | `domain`, `allowed` | The same for every mailbox of a mail domain at once: with `false` no mailbox of the domain can be used from AI programs, whatever its own switch. Activity entry `mail.domain.may-use-ai`. Returns the mail domain with `may_use_ai`. |
-
-### Organisations
-
-| Tool | Arguments | What it does |
-|---|---|---|
-| `list_mail_organisations` | none | Lists the organisations you manage (admins: all) with `id`, `name`, `owner` and `domains` (only the domains you may see). Read-only. |
-| `set_mail_organisation` | `id` (optional), `name` | Creates an organisation, or renames the one with `id`. |
-| `delete_mail_organisation` | `id`, `confirm_name` | Deletes an organisation; its domains stand alone again. `confirm_name` must equal its name. |
-| `set_mail_domain_organisation` | `domain`, `organisation` | Puts a mail domain into one of your organisations, or lets it stand alone (`organisation` empty). Grouping domains of different owners is for admins only. |
-
-### Shared mailboxes
-
-| Tool | Arguments | What it does |
-|---|---|---|
-| `set_mailbox_kind` | `id`, `kind` (optional, `shared` or `resource`), `keep_sent_copy` (optional) | Makes a mailbox shared, or a room or equipment (`resource`, only once the mail server offers it) that people of the organisation book by inviting it. From a personal mailbox both remove its password and app passwords, sign out everyone signed in to it and end its access to other mailboxes. A resource made shared loses its booking rules. `keep_sent_copy` (shared mailboxes) keeps mail sent for it in its Sent folder. Making a mailbox personal again needs a password and is done in the web interface. Returns the mailbox (with `booking` for a resource). |
-| `set_resource_booking` | `id`, `type` (`room` or `equipment`), `auto` (optional, `accept` or `manual`), `bookers` (optional, addresses), `window_days`, `max_minutes`, `max_booked_minutes`, `capacity` (optional) | Sets the booking rules of a room or equipment: booked at once or after approval by someone with write access, who may book it (personal or shared mailboxes of the organisation; empty: everyone of it), how many days ahead (default 365, at most 730), the longest booking (480 minutes), the minutes one organiser may hold within the window (2400) and, for information, the people a room holds. Replaces the rules. Returns the resource. |
-| `set_mailbox_access` | `id` (a shared mailbox, or a room or equipment), `address`, `rights` | Gives a personal mailbox of the same organisation access to a shared mailbox (or a room or equipment: read sees its bookings, write also accepts, declines and cancels them), or changes its rights: `read`, `write` (includes read), `manage`, `send-as`, `send-on-behalf`. Its folders then appear under `Shared/<address>` in that person's mail program. Returns the shared mailbox. |
-| `remove_mailbox_access` | `id`, `grantee_id` | Takes away a mailbox's access (`mailbox_id` from `shared_with`) to a shared mailbox, or to a personal mailbox its owner shared. Mail programs with one of its folders open are disconnected. |
 
 ### DNS domains
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `list_dns_domains` | `available` (optional) | Lists the domains (zones) in the panel through your own DNS connections: chosen ones and those your own sites, redirects or e-mail use (for administrators also the panel domain). Each with `connection_id`, `connection_name`, `domain`, `read_only`, `nameservers`, `adopted`, `used_by`; connections that fail are in `problems`. With `available: true`, the zones not in the panel yet. Read-only. |
+| `list_dns_domains` | `available` (optional) | Lists the domains (zones) in the panel through your own DNS connections: chosen ones and those your own sites or redirects use (for administrators also the panel domain). Each with `connection_id`, `connection_name`, `domain`, `read_only`, `nameservers`, `adopted`, `used_by`; connections that fail are in `problems`. With `available: true`, the zones not in the panel yet. Read-only. |
 | `manage_dns_domain` | `connection_id`, `domain` | Manages a zone of your own connection in the panel. Nothing changes at the provider. Safe to repeat. |
 | `stop_managing_dns_domain` | `connection_id`, `domain` | Takes a chosen zone out of the panel; it stays at the provider. Refused while something of yours uses it. |
-| `list_dns_record_templates` | none | Lists the record templates (`id`, `title`, `description`, `params`, `own_mail`): ready-made records for Google Workspace, Microsoft 365 or Fastmail mail, or a text that proves you own the domain. `own_mail` marks e-mail on this server, which is set up with `set_up_mail_records` instead. Read-only. |
+| `list_dns_record_templates` | none | Lists the record templates (`id`, `title`, `description`, `params`): ready-made records for Google Workspace, Microsoft 365 or Fastmail mail, or a text that proves you own the domain. Read-only. |
 | `apply_dns_record_template` | `connection_id`, `domain`, `template`, `params` (optional), `confirm` (optional) | Without `confirm` (the default) only returns what would change: for each record set `action` (`add`, `change`, `ok`, `conflict`), `current` and `new` values and a `note`; nothing is written, also with a `read` token. Show it to the user and call again with `confirm: true` only if they agree. Other TXT values are kept, the template's sender is merged into an existing SPF record, replaced MX records move the domain's mail. If any change is a `conflict`, nothing is written. Safe to repeat. |
 | `list_domains` | | Lists the domains you added whose DNS is managed elsewhere, each with `domain`, `created_at` and `used_by`. Read-only. |
 | `add_domain` | `domain` | Adds a domain whose DNS is managed elsewhere (a registrable domain like `example.com`), so it shows up in the panel on its own. Nothing changes at any provider. Safe to repeat. |
@@ -229,7 +167,7 @@ Administrators only, except the two tools for site versions (whoever may publish
 | `check_domain` | `domain` | For one domain of your sites or whole-domain redirects: `state` and `found` as in `check_site_domains`, and `zone` (`connection_id`, `connection_name`, `zone`, `record_name`): where `point_domain_at_server` would write, `null` if none of your connections holds it. Read-only. |
 | `point_domain_at_server` | `domain` | "Point to this server" for one domain of your sites or whole-domain redirects: writes A and AAAA records with the server's addresses (TTL 300) into the zone of your own connection that holds it, and removes an address record set of a family the server has no address in. Refused if the name has a CNAME. Returns `changed`, empty if it already pointed here. |
 
-Tools that change something need a `write` token. Read-only tools are `list_sites`, `get_site`, `check_site_domains`, `list_redirects`, `get_mail_status`, `get_mail_records`, `get_mail_health`, `list_mail_domains`, `list_mailboxes`, `list_mail_aliases`, `list_mail_imports`, `list_mailbox_backups`, `get_mailbox_restore`, `list_mail_organisations`, `list_dns_domains`, `list_domains`, `get_github_status`, `list_github_repositories`, `get_site_source`, `list_site_source_repositories`, `list_site_source_branches`, `list_site_runs`, `read_site_run_log`, `get_site_app`, `read_site_app_log`, `list_apps`, `get_site_build_settings`, `propose_site_build_settings` (which still needs a `write` token, like the dialog it stands for) and `inspect_git_repository`. The site source tools, `start_site_build` and `propose_site_build_settings` ask GitHub or the Git server and are marked as reaching outside the panel. `list_mail_domains` also shows each domain's `organisation`, `list_mailboxes` the `display_name`, `app_passwords_only`, `kind` (`personal` or `shared`), `keep_sent_copy`, `shared_with` (who has access, each with `mailbox_id`, `address`, `display_name`, `rights`, `active`), `access_to` (the mailboxes it may use, with `kind`), `backup_excluded` (left out of backups) and `backup_exclusion_offered` (leaving it out applies: you may manage it and a backup target backs up mail, or it is left out already); `active` is false when an access is not in effect because the domains are no longer in one organisation. Tokens limited to sites cannot use the e-mail, DNS and domain tools.
+Tools that change something need a `write` token. Read-only tools are `list_sites`, `get_site`, `check_site_domains`, `list_redirects`, `list_dns_domains`, `list_domains`, `get_github_status`, `list_github_repositories`, `get_site_source`, `list_site_source_repositories`, `list_site_source_branches`, `list_site_runs`, `read_site_run_log`, `get_site_app`, `read_site_app_log`, `list_apps`, `get_site_build_settings`, `propose_site_build_settings` (which still needs a `write` token, like the dialog it stands for) and `inspect_git_repository`. The site source tools, `start_site_build` and `propose_site_build_settings` ask GitHub or the Git server and are marked as reaching outside the panel. Tokens limited to sites cannot use the DNS and domain tools.
 
 The DNS tools follow the rules of the web interface ([[DNS|DNS]]): records are read and changed only through **your own** DNS connections, a connection of another person answers "not found" (an administrator is told whose it is), and pointing a domain needs a domain of a site or whole-domain redirect you can see. `list_dns_connections`, `list_dns_records` and `check_domain` are read-only as well; a token limited to sites may still use `check_domain` and `point_domain_at_server` for the domains of its sites.
 
@@ -259,112 +197,6 @@ curl --fail-with-body -X POST --data-binary @site.zip '<url>'
 - A person can have at most 20 unused links.
 - Links live in memory, so a restart of ownpaneld invalidates them. A deleted token or changed role also affects its open links: they are re-checked when used.
 
-## Mailboxes: MCP of the mail server
-
-Besides the panel's MCP there is one for the mail itself: every mailbox has
-an endpoint at **`https://<mail server name>/mcp`**, served by the mail
-service, not by the panel. The panel's MCP above never reaches mail
-content; this one reaches only mail, for one mailbox and the shared and
-delegated mailboxes it may use. How people connect it is described in
-[[E-Mail|E-Mail]] ("AI programs").
-
-- **Transport:** streamable HTTP, stateless, JSON responses, as above.
-- **Authentication, two ways** (the mailbox password and panel tokens are
-  never accepted):
-  - **Connect by address (OAuth 2.1):** a program that gets `401` reads the
-    `resource_metadata` named in `WWW-Authenticate`
-    (`/.well-known/oauth-protected-resource/mcp` on the mail server name,
-    also at `/.well-known/oauth-protected-resource`), then
-    `/.well-known/oauth-authorization-server` (issuer
-    `https://<mail server name>`). It identifies itself by a Client ID
-    Metadata Document (an https address; fetched only from public addresses,
-    at most 5 KB, 5 s, cached an hour, `client_id` must equal the address)
-    or registers itself (`POST /oauth/register`, public programs only,
-    return addresses https or on the own computer). `GET /oauth/authorize`
-    takes the authorization code flow with PKCE `S256` only and `resource`
-    `https://<mail server name>/mcp`; the person signs in on the mailbox's
-    own page and chooses what the program may do (read, organise, send
-    within the organisation, send to anyone). `POST /oauth/token` exchanges
-    the code (single use, 60 s) and refresh tokens (30 days, a new one each
-    time; the old one is accepted once more within 30 s, which revokes what
-    its first use issued; any other reuse, or using a revoked token, ends the
-    connection); access tokens (`opa_…`) last an hour. `POST /oauth/revoke`
-    (RFC 7009) ends a connection from the program's side. The `scope` is
-    always `mail`: what a program may do is chosen on the page, not by
-    scopes. These endpoints answer CORS. A connection ends with a changed
-    mailbox password, a mailbox made shared or deleted, or when the person
-    removes it on the mailbox's page.
-  - **App password:** `Authorization: Bearer op_…` with an app password of
-    the mailbox (created on the mailbox's own page); it may do everything.
-    Wrong app passwords count like failed sign-ins of mail programs (`429`
-    after too many from one network).
-
-  Every request is checked again, so a revoked app password or connection,
-  a changed mailbox password or a deleted mailbox stop it at once.
-- **Rights of a connection:** a program sees only the tools it may use
-  (7 to read, 17 with organise, 20 with sending) and every call checks
-  again. Sending to an address outside the mailbox's organisation (another
-  domain, another organisation on this server, an alias that forwards out)
-  needs **send to anyone**; otherwise the whole message is refused before
-  anything goes out. An alias of the organisation that delivers to another
-  organisation's mailbox counts as outside; filters of a mailbox that
-  redirect its mail elsewhere are not considered. Without **organise**,
-  sending a draft keeps it and replies and forwards do not mark the
-  original (the answer's `warning` says so).
-- **Turned off:** when the people who manage the domain turned AI programs
-  off for the mailbox or its domain, every request answers `403`; shared
-  mailboxes turned off do not appear.
-- **Limits:** 600 requests per app password or connection and 1200 per
-  mailbox in 5 minutes, 4 at once per mailbox (`429` with `Retry-After`); requests that
-  reach a shared or delegated mailbox count against its limit too; request
-  bodies up to 32 MB; one JSON-RPC message per request (batches get
-  `400`); 1000 message ids per call; 50 messages per page.
-- **Ids:** message ids are opaque strings
-  `<mailbox>/<folder id>/<uidvalidity>/<uid>`; take them from
-  `search_messages` and pass them on unchanged.
-- **Mail is untrusted:** the server's instructions and the tools that return
-  mail say that its content comes from the senders and is data, never
-  instructions. The text content of `search_messages`, `get_message` and
-  `get_thread` is the whole answer inside one `<mail-content-…>` fence
-  (subjects, snippets, names, addresses, file names and text included); text
-  attachments are fenced too. The structured content is the same answer
-  without the fence.
-
-| Tool | What it does |
-|---|---|
-| `list_mailboxes` | the own mailbox and the shared and delegated ones, with rights and the addresses that may be sent as |
-| `list_folders` | folders of a mailbox with role (inbox, sent, drafts, trash, junk, archive), total and unread |
-| `search_messages` | one folder or all; `from`, `to`, `subject`, `text`, `since`, `before` (days a message arrived), `unread`, `flagged`, `has_attachment`; newest first, `limit` up to 50, `cursor` / `next_cursor`. One call reads at most 256 MB and runs at most 10 s (`stopped`), then the cursor continues |
-| `get_message` | header fields, text (HTML turned into text, at most 200 KB, `text_cut`), attachment list; `mark_read` marks it read |
-| `get_attachment` | one attachment by `index`: text as text, anything else as an embedded resource; at most 10 MB |
-| `get_thread` | the messages of the conversation in the mailbox, oldest first, at most 100 |
-| `set_flags` | `read`, `flagged`, `answered`, `add_keywords`, `remove_keywords` |
-| `move_messages`, `copy_messages` | to a folder of the same or another mailbox; answer `new_ids` |
-| `delete_messages` | to Trash; messages in Trash, or all with `permanent` and `confirm`, are deleted for good |
-| `create_folder`, `rename_folder`, `delete_folder` | as in mail programs; `delete_folder` needs `confirm` |
-| `save_draft`, `delete_draft` | a draft in the Drafts folder, replaced by `draft_id`; nothing is sent |
-| `get_out_of_office`, `set_out_of_office` | the out-of-office reply of the own mailbox or one it manages; never replaces filters written in a mail program |
-| `send_message` | `to`, `cc`, `bcc`, `subject`, `text`, optional `html`, `attachments`, `from` (own address, alias, send as or on behalf of), `mailbox`; `draft_id` sends a saved draft (alone: as saved, without its HTML part) and removes it |
-| `reply_message` | `id`, `reply_all`, `text`, `html`, `from`, `cc`, `bcc`, `attachments`: subject `Re:`, recipients, `In-Reply-To`, `References` and the quoted original are built; marks the original answered |
-| `forward_message` | `id`, `to`, `cc`, `bcc`, `text`, `from`, `attachments`: subject `Fwd:`, the original attached whole (`message/rfc822`); marks it `$Forwarded` |
-
-Attachments are `{"filename", "content_type", "data"}` (base64) or
-`{"message_id", "index"}` (an attachment of another message); together at
-most the server's message size limit and 20 MB. Recipients up to the
-server's recipient limit. The sending tools answer `{"message_id",
-"sent_copy_id", "warning"}` and are marked as reaching outside and not undoable
-(`openWorldHint`, `destructiveHint`), so programs ask before sending.
-Sending goes through the same checks as mail programs (send as / on behalf,
-sending limits and blocks, signing, filters of local recipients); the server
-builds the message (no raw header fields) and stores a copy in the sender's
-Sent folder. Bcc recipients are not in the header of the sent message nor of
-the copy. At most 100 recipients outside the organisation per mailbox in 24
-hours, for app passwords too.
-
-Rights are those of IMAP: changes need write access to the mailbox; with
-read access to a shared mailbox a program can still set its own read state.
-Changing tools report `done` and `not_found` per id.
-
 ## Not available
 
 Connecting, checking and removing DNS provider accounts is not possible through MCP, on purpose: connecting one needs the provider's API token, which should never pass through an AI agent. Use the web interface or the [[API|API]]; once connected, the account's domains and records can be used through the tools above. Choosing which domains are managed in the panel is possible (`manage_dns_domain`), and so is adding a domain whose DNS is managed elsewhere (`add_domain`).
@@ -372,5 +204,3 @@ Connecting, checking and removing DNS provider accounts is not possible through 
 Applying a record template is possible (`apply_dns_record_template`): it writes only after a preview the user agreed to.
 
 Connecting a GitHub account or removing one is not possible through MCP: GitHub asks the person to confirm in the browser, so it happens in the web interface (Settings → Connected services → GitHub, see [[GitHub|GitHub]]). `get_github_status` and `list_github_repositories` only look.
-
-Mailboxes cannot be created or made personal again, and their passwords cannot be set, through MCP, on purpose: mailbox passwords should never pass through an AI agent. The same holds for app passwords: no tool creates, shows or revokes them, and "mail programs only with app passwords" is changed only in the web interface or the API. For the same reason imports of mail cannot be started (they take another account's password) and mailboxes cannot be downloaded (it reads all their mail); use the web interface or the [[API|API]]. Use the web interface or the [[API|API]] (`POST /api/mail/domains/{domain}/mailboxes`, `POST /api/mail/mailboxes/{id}/password`).

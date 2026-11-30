@@ -13,10 +13,12 @@ decisions were made) is in [`.okf/`](.okf/index.md); see
 ownpanel is a self-hosted hosting panel: `ownpaneld` (Go) keeps the desired
 state in SQLite and drives Caddy through its admin socket; a React app
 (embedded into the binary with the `webui` build tag) is the interface; an
-MCP server exposes the same operations to AI agents. Static sites, DNS via
-the Hetzner Cloud API, redirects, users, access tokens and the GitHub
-connection exist today;
-e-mail and apps are planned (see the issues).
+MCP server exposes the same operations to AI agents. Static sites, apps and
+databases of sites, app templates, DNS via the Hetzner Cloud API, redirects,
+users, access tokens, the GitHub connection and backups exist today.
+E-mail is not part of ownpanel: it moved to its own project,
+[OwnMail](https://github.com/danielgtmn/ownmail) (see
+[`wiki/E-Mail.md`](wiki/E-Mail.md)), and the panel itself sends no mail.
 
 ## Layout
 
@@ -31,6 +33,8 @@ internal/deploy/      releases of a site (unpack, versions, make live)
 internal/dns/         provider-neutral DNS + hetzner/ (Cloud API only)
 internal/github/      GitHub App client (manifest, JWT, installations) + githubtest/
 internal/gitsource/   fetching a commit from any Git host (SSH, HTTPS) without running git + gitsourcetest/
+internal/netcheck/    which network addresses count as public (used by gitsource before it connects)
+internal/passwd/      the panel's password rules and argon2id hashing
 internal/backup/      the backup command; repo/ the encrypted format on a backup target (depot); target/ target settings, opening the store
 internal/build/       builds of sites: shared types, the panel's client; worker/ is the build service
 internal/apps/        apps of sites: shared types, the panel's client; worker/ is the app service

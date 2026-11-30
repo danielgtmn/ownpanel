@@ -974,25 +974,21 @@ func TestChosenDNSZones(t *testing.T) {
 		t.Fatalf("unknown zone: %v", err)
 	}
 
-	// Use keeps a zone in without adopting it: e-mail, redirects and the panel itself.
-	d.svc.mx = &fakeMX{hosts: map[string][]string{}, errs: map[string]error{}}
-	if _, err := d.svc.UpdateSettings(ctx, admin, SettingsUpdate{MailHost: strp(testMailHost)}); err != nil {
+	// Use keeps a zone in without adopting it: redirects and the panel itself.
+	if _, err := d.svc.CreateRedirect(ctx, bob, RedirectInput{SourceDomain: "shop.new.example", Target: "https://example.org", Code: 301}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.svc.EnableMailDomain(ctx, bob, "shop.new.example"); err != nil {
-		t.Fatal(err)
-	}
-	want("with e-mail", inPanel(), "bob-main/example.com", "second/new.example", "bob-main/other.org")
+	want("with a redirect", inPanel(), "bob-main/example.com", "second/new.example", "bob-main/other.org")
 	if err := d.svc.ReleaseDNSZone(ctx, bob, d.bobConn, "example.com"); KindOf(err) != Conflict ||
 		!strings.Contains(err.Error(), "stays in the panel while it is used by the site bobother") ||
 		CodeOf(err) != CodeInUse || len(UsesOf(err)) != 2 {
 		t.Fatalf("release a used zone: %v", err)
 	}
 	z, _ = d.svc.DNSZones(ctx, bob)
-	if used := z.Zones[1].UsedBy; z.Zones[1].Name != "new.example" || !reflect.DeepEqual(used, []string{"e-mail for shop.new.example"}) {
+	if used := z.Zones[1].UsedBy; z.Zones[1].Name != "new.example" || !reflect.DeepEqual(used, []string{"the redirect of shop.new.example"}) {
 		t.Fatalf("new.example: %+v", z.Zones[1])
 	}
-	if uses := z.Zones[1].Uses; !reflect.DeepEqual(uses, []DomainUse{{Kind: "mail", Name: "shop.new.example", Domains: []string{"shop.new.example"}}}) {
+	if uses := z.Zones[1].Uses; !reflect.DeepEqual(uses, []DomainUse{{Kind: "redirect", Name: "shop.new.example", Domains: []string{"shop.new.example"}}}) {
 		t.Fatalf("new.example uses: %+v", uses)
 	}
 

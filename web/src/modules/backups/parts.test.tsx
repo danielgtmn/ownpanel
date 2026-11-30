@@ -39,13 +39,13 @@ describe('choosing what is backed up', () => {
     const certificates = box(tree, 'certificates')
     expect(certificates.props.checked).toBe(true)
     certificates.props.onCheckedChange?.(false)
-    expect(onChange).toHaveBeenCalledWith(['panel', 'sites', 'mail'])
+    expect(onChange).toHaveBeenCalledWith(['panel', 'sites'])
   })
 
   it('ticking a part puts it back in its place', () => {
     const onChange = vi.fn()
-    box(PartsChoice({ value: ['panel', 'mail'], onChange }), 'sites').props.onCheckedChange?.(true)
-    expect(onChange).toHaveBeenCalledWith(['panel', 'sites', 'mail'])
+    box(PartsChoice({ value: ['panel', 'certificates'], onChange }), 'sites').props.onCheckedChange?.(true)
+    expect(onChange).toHaveBeenCalledWith(['panel', 'sites', 'certificates'])
   })
 
   it('never lets the panel settings be unticked', () => {
@@ -57,7 +57,7 @@ describe('choosing what is backed up', () => {
   it('focuses the first part that can be chosen when asked to', () => {
     const tree = PartsChoice({ value: ['panel'], autoFocus: true, onChange: () => {} })
     expect((box(tree, 'sites').props as { autoFocus?: boolean }).autoFocus).toBe(true)
-    expect((box(tree, 'mail').props as { autoFocus?: boolean }).autoFocus).toBeUndefined()
+    expect((box(tree, 'certificates').props as { autoFocus?: boolean }).autoFocus).toBeUndefined()
   })
 })
 
@@ -69,7 +69,7 @@ describe('the requests', () => {
     await addTarget({ name: 'Offsite', settings, parts: initialParts(null) })
     expect(request).toHaveBeenCalledWith('/backups/targets', {
       method: 'POST',
-      body: { name: 'Offsite', settings, parts: ['panel', 'sites', 'mail', 'certificates'] },
+      body: { name: 'Offsite', settings, parts: ['panel', 'sites', 'certificates'] },
     })
   })
 
@@ -78,7 +78,7 @@ describe('the requests', () => {
     let parts = initialParts(null)
     box(PartsChoice({ value: parts, onChange: (next) => (parts = next) }), 'certificates').props.onCheckedChange?.(false)
     await addTarget({ name: 'Offsite', settings, parts })
-    expect(request.mock.calls[0][1].body.parts).toEqual(['panel', 'sites', 'mail'])
+    expect(request.mock.calls[0][1].body.parts).toEqual(['panel', 'sites'])
   })
 
   it('send parts this page does not know back unchanged', async () => {
@@ -91,7 +91,7 @@ describe('the requests', () => {
     const target = { id: 't1', schedule: { times: null } }
     request.mockResolvedValue({ targets: [{ ...target, parts: null }, { ...target, parts: [] }, { ...target, parts: ['panel', 'calendars'] }] })
     const status = await getBackups()
-    expect(status.targets.map((t) => t.parts)).toEqual([['panel', 'sites', 'mail', 'certificates'], [], ['panel', 'calendars']])
-    expect(status.targets.map((t) => initialParts(t))).toEqual([['panel', 'sites', 'mail', 'certificates'], ['panel'], ['panel']])
+    expect(status.targets.map((t) => t.parts)).toEqual([['panel', 'sites', 'certificates'], [], ['panel', 'calendars']])
+    expect(status.targets.map((t) => initialParts(t))).toEqual([['panel', 'sites', 'certificates'], ['panel'], ['panel']])
   })
 })

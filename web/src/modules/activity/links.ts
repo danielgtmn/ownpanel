@@ -12,17 +12,6 @@ export function activityLink({ action, target }: Pick<Activity, 'action' | 'targ
   switch (area) {
     case 'site':
       return hrefFor('sites', target)
-    case 'mail': {
-      // A mail domain's own entries name the domain.
-      if (action.startsWith('mail.domain.') || action === 'mail.records.set') return hrefFor('mail', target)
-      // Mailbox and forwarding entries name an address, the mail service's reports one when it has it
-      // (else an internal id, which has no page). Others name the mail server or a spam list.
-      const addressed =
-        action.startsWith('mail.mailbox.') || action.startsWith('mail.alias.') || action === 'mail.delivery.not-forwarded'
-      const at = target.lastIndexOf('@')
-      if (!addressed || at < 0 || at === target.length - 1) return null
-      return hrefFor('mail', target.slice(at + 1))
-    }
     case 'redirect':
     case 'dns': {
       if (action === 'dns.connect') return null
@@ -39,8 +28,7 @@ export function activityLink({ action, target }: Pick<Activity, 'action' | 'targ
 // The sentence split around where it names the target, so that part can be a link. `from` skips the
 // actor at the start, whose name may contain the target's.
 export function splitAtTarget(sentence: string, target: string, from = 0): [string, string, string] | null {
-  const shown = target.startsWith('*@') ? `all other addresses @${target.slice(2)}` : target
-  const at = sentence.indexOf(shown, from)
-  if (!shown || at < 0) return null
-  return [sentence.slice(0, at), shown, sentence.slice(at + shown.length)]
+  const at = sentence.indexOf(target, from)
+  if (!target || at < 0) return null
+  return [sentence.slice(0, at), target, sentence.slice(at + target.length)]
 }

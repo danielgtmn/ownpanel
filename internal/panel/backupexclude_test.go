@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/backup/worker"
 )
@@ -35,7 +34,7 @@ func TestSiteBackupVersionsExcluded(t *testing.T) {
 
 	// A target that does not back up sites, and holds no versions: said.
 	w.targets.sites.versions = nil
-	if _, err := w.svc.UpdateBackupTarget(ctx, admin, w.target, BackupTargetChange{Parts: &[]string{"mail"}}); err != nil {
+	if _, err := w.svc.UpdateBackupTarget(ctx, admin, w.target, BackupTargetChange{Parts: &[]string{"certificates"}}); err != nil {
 		t.Fatal(err)
 	}
 	got, err = w.svc.SiteBackupVersions(ctx, bob, "bobsite")
@@ -44,37 +43,12 @@ func TestSiteBackupVersionsExcluded(t *testing.T) {
 	}
 }
 
-// A mailbox left out of backups: a restore that finds none of its mail
-// says why.
-func TestMailRestoreExcluded(t *testing.T) {
-	ctx := context.Background()
-	w := newRestoreWorld(t)
-	m, _ := w.svc.store.Mailbox(ctx, w.bobBox)
-	snap := snapID(m.CreatedAt.Add(time.Hour))
-	w.targets.mailboxFail = &worker.TargetError{Code: worker.CodeNoMail, Msg: "this backup holds no mail of this mailbox"}
-	if _, err := w.svc.RestoreMailbox(ctx, bob, w.bobBox, MailRestoreInput{Target: w.target, Snapshot: snap}); err != nil {
-		t.Fatal(err)
-	}
-	if r := w.wait(t, bob, w.bobBox); r.State != RestoreFailed || strings.Contains(r.Error, "left out") {
-		t.Fatalf("restore %+v", r)
-	}
-	if _, err := w.svc.SetMailboxBackupExcluded(ctx, bob, w.bobBox, true); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.svc.RestoreMailbox(ctx, bob, w.bobBox, MailRestoreInput{Target: w.target, Snapshot: snap}); err != nil {
-		t.Fatal(err)
-	}
-	if r := w.wait(t, bob, w.bobBox); r.State != RestoreFailed || !strings.Contains(r.Error, "the mailbox is left out of backups") {
-		t.Fatalf("restore %+v", r)
-	}
-}
-
-// The switches are offered where they apply: a target backs up sites (or
-// mail) and the person may change the site (or mailbox), or it is left
-// out already. Site keeps Backups for any target.
+// The switch is offered where it applies: a target backs up sites and the
+// person may change the site, or it is left out already. Site keeps
+// Backups for any target.
 func TestBackupExclusionOffered(t *testing.T) {
 	ctx := context.Background()
-	w := newRestoreWorld(t)
+	w := newSiteBackupWorld(t)
 	site := func(a Actor) Site {
 		t.Helper()
 		v, err := w.svc.Site(ctx, a, "bobsite")
@@ -97,53 +71,30 @@ func TestBackupExclusionOffered(t *testing.T) {
 		t.Fatal("bobsite not listed")
 		return Site{}
 	}
-	box := func(a Actor) (one, inList bool) {
-		t.Helper()
-		m, err := w.svc.MailboxOf(ctx, a, w.bobBox)
-		if err != nil {
-			t.Fatal(err)
-		}
-		list, err := w.svc.Mailboxes(ctx, a, "bobsite.example.com")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, v := range list {
-			if v.ID == w.bobBox {
-				return m.BackupExclusionOffered, v.BackupExclusionOffered
-			}
-		}
-		t.Fatal("mailbox not listed")
-		return
-	}
-	want := func(name string, sites, mail bool) {
+	want := func(name string, sites bool) {
 		t.Helper()
 		for _, a := range []Actor{bob, admin} {
 			if v := site(a); v.BackupExclusionOffered != sites || listed(a).BackupExclusionOffered != sites {
 				t.Fatalf("%s: site offered for %s %v, want %v", name, a.Name, v.BackupExclusionOffered, sites)
 			}
-			if one, inList := box(a); one != mail || inList != mail {
-				t.Fatalf("%s: mailbox offered for %s %v/%v, want %v", name, a.Name, one, inList, mail)
-			}
 		}
-		// Who may not change them is never offered the switches.
+		// Who may not change it is never offered the switch.
 		if site(bobRead).BackupExclusionOffered || listed(bobRead).BackupExclusionOffered {
 			t.Fatalf("%s: offered to a read-only token", name)
-		}
-		if one, inList := box(bobRead); one || inList {
-			t.Fatalf("%s: mailbox offered to a read-only token", name)
 		}
 	}
 
 	// A target that backs up everything.
-	want("all parts", true, true)
+	want("all parts", true)
 	if !site(bob).Backups {
 		t.Fatal("backups not available")
 	}
-	// Only mail: no switch for sites, but versions can still be looked for.
-	if _, err := w.svc.UpdateBackupTarget(ctx, admin, w.target, BackupTargetChange{Parts: &[]string{"mail"}}); err != nil {
+	// Only certificates: no switch for sites, but versions can still be
+	// looked for.
+	if _, err := w.svc.UpdateBackupTarget(ctx, admin, w.target, BackupTargetChange{Parts: &[]string{"certificates"}}); err != nil {
 		t.Fatal(err)
 	}
-	want("mail only", false, true)
+	want("certificates only", false)
 	if !site(bob).Backups {
 		t.Fatal("backups no longer available with a target that does not back up sites")
 	}
@@ -151,12 +102,7 @@ func TestBackupExclusionOffered(t *testing.T) {
 	if _, err := w.svc.UpdateBackupTarget(ctx, admin, w.target, BackupTargetChange{Parts: &[]string{"sites"}}); err != nil {
 		t.Fatal(err)
 	}
-	want("sites only", true, false)
-	// What is left out already keeps its switch, to be taken in again.
-	if _, err := w.svc.SetMailboxBackupExcluded(ctx, bob, w.bobBox, true); err != nil {
-		t.Fatal(err)
-	}
-	want("mailbox left out", true, true)
+	want("sites only", true)
 	// No target: nothing, except what is left out.
 	if err := w.svc.RemoveBackupTarget(ctx, admin, w.target); err != nil {
 		t.Fatal(err)
@@ -164,25 +110,19 @@ func TestBackupExclusionOffered(t *testing.T) {
 	if site(bob).Backups {
 		t.Fatal("backups available without targets")
 	}
-	want("no target, mailbox left out", false, true)
+	want("no target", false)
 	v, err := w.svc.SetSiteBackupExcluded(ctx, bob, "bobsite", true)
 	if err != nil || !v.BackupExclusionOffered {
 		t.Fatalf("site left out %+v %v", v, err)
 	}
-	want("no target, both left out", true, true)
-	m, err := w.svc.SetMailboxBackupExcluded(ctx, bob, w.bobBox, false)
-	if err != nil || m.BackupExcluded || m.BackupExclusionOffered {
-		t.Fatalf("mailbox taken in %+v %v", m, err)
-	}
-	want("no target, site left out", true, false)
+	want("no target, site left out", true)
 }
 
 // Leaving out is refused in plain words when the backup job could not take
-// one more; taking in again always works. Sites and mailboxes are counted
-// separately.
+// one more; taking in again always works.
 func TestBackupExclusionCap(t *testing.T) {
 	ctx := context.Background()
-	w := newRestoreWorld(t)
+	w := newSiteBackupWorld(t)
 	old := maxExcluded
 	maxExcluded = 1
 	t.Cleanup(func() { maxExcluded = old })
@@ -196,13 +136,6 @@ func TestBackupExclusionCap(t *testing.T) {
 	// Repeating one that is left out already is no change.
 	if _, err := w.svc.SetSiteBackupExcluded(ctx, bob, "bobsite", true); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := w.svc.SetMailboxBackupExcluded(ctx, bob, w.bobBox, true); err != nil {
-		t.Fatalf("mailboxes counted with sites: %v", err)
-	}
-	_, err = w.svc.SetMailboxBackupExcluded(ctx, admin, w.rootBox, true)
-	if KindOf(err) != Conflict || !strings.Contains(err.Error(), "mailboxes are left out of backups already") {
-		t.Fatalf("%v", err)
 	}
 	if _, err := w.svc.SetSiteBackupExcluded(ctx, bob, "bobsite", false); err != nil {
 		t.Fatal(err)
@@ -273,24 +206,5 @@ func TestBackupJobTooLarge(t *testing.T) {
 	}
 	if site, _ := w.svc.store.Site(ctx, "bobsite"); site.BackupExcluded {
 		t.Fatal("still left out")
-	}
-}
-
-// The same for a mailbox left out of backups.
-func TestBackupJobTooLargeMailbox(t *testing.T) {
-	ctx := context.Background()
-	w := newRestoreWorld(t)
-	before, err := os.ReadFile(filepath.Join(w.svc.backups.cfg.Dir, worker.JobFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := maxJobSize
-	maxJobSize = len(before)
-	t.Cleanup(func() { maxJobSize = old })
-	if _, err := w.svc.SetMailboxBackupExcluded(ctx, bob, w.bobBox, true); KindOf(err) != Conflict {
-		t.Fatalf("%v", err)
-	}
-	if m, _ := w.svc.store.Mailbox(ctx, w.bobBox); m.BackupExcluded {
-		t.Fatal("left out although refused")
 	}
 }

@@ -87,7 +87,7 @@ func TestRedirectsMigrationAndCRUD(t *testing.T) {
 		}
 
 		// Users with domain redirects cannot be deleted.
-		if err := s.DeleteUser(ctx, alice.ID); !errors.Is(err, ErrConflict) {
+		if err := s.DeleteUser(ctx, alice.ID, ""); !errors.Is(err, ErrConflict) {
 			t.Fatalf("delete alice: %v", err)
 		}
 
@@ -120,7 +120,7 @@ func TestRedirectsMigrationAndCRUD(t *testing.T) {
 		if _, err := s.Redirect(ctx, d.ID); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("get deleted: %v", err)
 		}
-		if err := s.DeleteUser(ctx, alice.ID); err != nil {
+		if err := s.DeleteUser(ctx, alice.ID, ""); err != nil {
 			t.Fatalf("delete alice without redirects: %v", err)
 		}
 	})

@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/danielgtmn/ownpanel/internal/mail/netcheck"
+	"github.com/danielgtmn/ownpanel/internal/netcheck"
 )
 
 // allowPrivate, when set, lets connections go to loopback and private
