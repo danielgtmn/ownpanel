@@ -1,6 +1,6 @@
 # MCP
 
-ownpaneld speaks the Model Context Protocol, so AI assistants can manage sites (create them, publish files, go back to an earlier version), redirects, e-mail and DNS records. The tools call the same operations as the API and are subject to the same permission checks. The mail in a mailbox is reached through a separate MCP of the mail server (see [Mailboxes](#mailboxes-mcp-of-the-mail-server)).
+ownpaneld speaks the Model Context Protocol, so AI assistants can manage sites (create them, publish files, go back to an earlier version), builds from repositories, apps, redirects, e-mail, DNS records and backups. The tools call the same operations as the API and are subject to the same permission checks. The mail in a mailbox is reached through a separate MCP of the mail server (see [Mailboxes](#mailboxes-mcp-of-the-mail-server)).
 
 ## Endpoint and authentication
 

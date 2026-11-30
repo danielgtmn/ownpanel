@@ -278,7 +278,9 @@ Details of these rules:
 
 Password hashes and DKIM keys are never returned. An admin can read any
 mailbox by setting its password; [[Security|Security]] says so. Mailbox users
-have no panel account and cannot change their own password yet (*later*).
+have no panel account; they sign in to a page of their own on the mail host,
+where they change their password and manage app passwords (see
+[[Groupware architecture|Groupware-Architecture#g1--mailbox-accounts]]).
 
 ## Receiving (port 25) — [#23](https://github.com/danielgtmn/ownpanel/issues/23)
 
@@ -343,7 +345,8 @@ have no panel account and cannot change their own password yet (*later*).
   under an HMAC of address, password and hash, so mail clients that open many
   connections do not cost an argon2id hash each. The service has its own
   hashing slots.
-- JMAP, POP3, IMAP on 143, autoconfig: *later*.
+- JMAP, POP3, IMAP on 143: *later*. Automatic setup for mail programs is
+  built (above).
 
 ## Aliases and forwarding — [#25](https://github.com/danielgtmn/ownpanel/issues/25)
 

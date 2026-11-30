@@ -1,7 +1,7 @@
 # Groupware architecture
 
-Status: **plan**, not built (reviewed once against the code and the
-protocols). Tracked in [#84](https://github.com/danielgtmn/ownpanel/issues/84). It builds on [[E-Mail architecture|E-Mail-Architecture]] and
+Status: **G0–G5b and G7 built** (each phase below has a "Built" section on
+how it turned out); **G6** (webmail, [#30](https://github.com/danielgtmn/ownpanel/issues/30)) is planned. Tracked in [#84](https://github.com/danielgtmn/ownpanel/issues/84). It builds on [[E-Mail architecture|E-Mail-Architecture]] and
 follows the same rules: self-built in Go on top of libraries, inside the
 mail service `ownpanel-mail`, no ready-made groupware product.
 
@@ -18,7 +18,9 @@ open protocols carry it:
 
 It all works with standard programs: Thunderbird, Apple Mail/Calendar/Contacts, iOS, Android with DAVx5, and Outlook with limits. Exchange's own protocols are **not** in scope, see [Not doing](#not-doing).
 
-## What exists today
+## Starting point (before G1)
+
+What the plan started from; G1 and later changed it (see their sections):
 
 - A **mailbox** is an address with a password, an argon2id hash that the
   panel keeps and pushes to the mail service. Mailbox users have no other
@@ -84,17 +86,17 @@ It all works with standard programs: Thunderbird, Apple Mail/Calendar/Contacts, 
 
 | Phase | Content | Size | Depends on | Issue |
 |---|---|---|---|---|
-| G0 | Web entry point on the mail host: Caddy site, certificate, routing, DAV socket | S | — | [#85](https://github.com/danielgtmn/ownpanel/issues/85) |
+| G0 | Web entry point on the mail host: Caddy site, certificate, routing, DAV socket (built) | S | — | [#85](https://github.com/danielgtmn/ownpanel/issues/85) |
 | G1 | Mailbox accounts: display name, self-service area, app passwords, organisations (built) | M | G0 | [#86](https://github.com/danielgtmn/ownpanel/issues/86) |
 | G2 | Filters and out-of-office (Sieve, ManageSieve) (built) | L | G1 | [#87](https://github.com/danielgtmn/ownpanel/issues/87) |
 | G3 | Shared mailboxes, send as / on behalf, distribution groups (built) | XL | G1 | [#88](https://github.com/danielgtmn/ownpanel/issues/88) |
 | G4a | Own calendars and contacts, discovery, sync, directory (built) | XL | G1 | [#89](https://github.com/danielgtmn/ownpanel/issues/89) |
 | G4b | Sharing calendars and address books (built) | M | G4a | [#90](https://github.com/danielgtmn/ownpanel/issues/90) |
-| G5a | Free/busy, sending invitations, accepting replies | L | G4a | [#91](https://github.com/danielgtmn/ownpanel/issues/91) |
-| G5b | Server-side scheduling between mailboxes, rooms | XL | G5a | [#92](https://github.com/danielgtmn/ownpanel/issues/92) |
-| G6 | Webmail, web calendar and contacts | XL | G1–G4, G7 | [#30](https://github.com/danielgtmn/ownpanel/issues/30) |
-| G7a | MCP access per mailbox: endpoint, app passwords as tokens, read and organise tools | L | G1, G3 | [#205](https://github.com/danielgtmn/ownpanel/issues/205) |
-| G7b | MCP with OAuth and consent, sending (submission pipeline factored out) | L | G7a | [#205](https://github.com/danielgtmn/ownpanel/issues/205) |
+| G5a | Free/busy, sending invitations, accepting replies (built) | L | G4a | [#91](https://github.com/danielgtmn/ownpanel/issues/91) |
+| G5b | Server-side scheduling between mailboxes, rooms (built) | XL | G5a | [#92](https://github.com/danielgtmn/ownpanel/issues/92) |
+| G6 | Webmail, web calendar and contacts (planned) | XL | G1–G4, G7 | [#30](https://github.com/danielgtmn/ownpanel/issues/30) |
+| G7a | MCP access per mailbox: endpoint, app passwords as tokens, read and organise tools (built) | L | G1, G3 | [#205](https://github.com/danielgtmn/ownpanel/issues/205) |
+| G7b | MCP with OAuth and consent, sending (submission pipeline factored out) (built) | L | G7a | [#205](https://github.com/danielgtmn/ownpanel/issues/205) |
 
 Each phase is its own PR or a few, and each ships alone. G2, G3 and G4a can
 run in parallel after G1; G4b and G7a run in parallel. G5a and G7b both

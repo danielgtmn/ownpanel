@@ -39,11 +39,9 @@ its reverse name and your DNS records. Read [Before you start](#before-you-start
 - **Mail health** in the settings: shows what stands between your server and
   good delivery.
 
-Not there yet: a webmail in the browser, virus scanning, mailbox users
-changing their own password and app passwords (an area for them is
-planned, see [[Groupware architecture|Groupware-Architecture]]), reports
-from receivers about your mail, and
-outgoing encryption policies (MTA-STS, DANE). See [[Roadmap|Roadmap]].
+Not there yet: a webmail in the browser, virus scanning, reports from
+receivers about your mail, and outgoing encryption policies (MTA-STS,
+DANE). See [[Roadmap|Roadmap]].
 
 ## Before you start
 

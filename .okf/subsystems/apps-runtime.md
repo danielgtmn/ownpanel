@@ -4,13 +4,18 @@ title: Apps runtime
 description: Sites that run as a server process; each app version runs isolated in rootless Podman under ownpanel-apps, reachable only through Caddy.
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/apps
 tags: [apps, podman, isolation]
-status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T01:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T12:00:00Z }
 stale_after: 2027-01-31
 sources:
   - id: issue-32
     resource: https://github.com/danielgtmn/ownpanel/issues/32
     title: Issue #32: apps in containers, with sub-issues #141–#148
+  - id: issue-237
+    resource: https://github.com/danielgtmn/ownpanel/issues/237
+    title: "Issue #237: databases and app templates"
+  - id: issue-148
+    resource: https://github.com/danielgtmn/ownpanel/issues/148
+    title: "Issue #148: a real monorepo of server-rendered Astro sites as a test"
   - id: wiki-security
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Security.md
     title: wiki/Security.md
@@ -55,11 +60,12 @@ sources:
 
 # Status
 
-Epic #32, milestone v0.5.0. The runtime (#141), source folders (#146),
+Epic #32. The runtime (#141), source folders (#146),
 images (#142), logs and status (#145) and sites that run as an app with
 zero-downtime switching (#143), the port and variables of a running app
-(#144) and persistent data (#147) are in.
-Marked `draft` because the epic is still in progress.[^issue-32]
+(#144) and persistent data (#147) are in.[^issue-32] This first version
+ships in v1.0.0. Follow-ups: databases and app templates (#237)[^issue-237]
+and a real monorepo of server-rendered Astro sites as a test (#148).[^issue-148]
 
 # Design
 
@@ -231,6 +237,8 @@ Marked `draft` because the epic is still in progress.[^issue-32]
 [^worker-data-go]: internal/apps/worker/data.go
 
 [^issue-32]: Issue #32: apps in containers, with sub-issues #141–#148
+[^issue-237]: Issue #237: databases and app templates
+[^issue-148]: Issue #148: a real monorepo of server-rendered Astro sites as a test
 [^issue-143]: Issue #143: sites that run as an app (design comment on the issue)
 [^appsites-go]: internal/panel/appsites.go
 [^appsettings-go]: internal/panel/appsettings.go

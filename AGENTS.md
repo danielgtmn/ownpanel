@@ -13,15 +13,17 @@ decisions were made) is in [`.okf/`](.okf/index.md); see
 ownpanel is a self-hosted hosting panel: `ownpaneld` (Go) keeps the desired
 state in SQLite and drives Caddy through its admin socket; a React app
 (embedded into the binary with the `webui` build tag) is the interface; an
-MCP server exposes the same operations to AI agents. Static sites, DNS via
-the Hetzner Cloud API, redirects, users, access tokens and the GitHub
-connection exist today;
-e-mail and apps are planned (see the issues).
+MCP server exposes the same operations to AI agents. Static sites, builds
+from Git repositories with previews, apps in containers, DNS via the Hetzner
+Cloud API, redirects, users with two-factor sign-in, access tokens, the
+GitHub connection, e-mail with its own mail server and groupware, and
+encrypted offsite backups exist today; webmail and databases for apps are
+planned (see the issues).
 
 ## Layout
 
 ```
-cmd/ownpaneld/        entry point: flags, wiring, serve / backup / backup-target / version
+cmd/ownpaneld/        entry point: flags, wiring, serve / backup / backup-target / restore / version and the services (mail, build-worker, app-service, …)
 internal/panel/       the single place where operations and permission checks live
 internal/api/         HTTP routes, one file per area, registered in api.go
 internal/mcp/         MCP tools on top of internal/panel
@@ -34,6 +36,10 @@ internal/gitsource/   fetching a commit from any Git host (SSH, HTTPS) without r
 internal/backup/      the backup command; repo/ the encrypted format on a backup target (depot); target/ target settings, opening the store
 internal/build/       builds of sites: shared types, the panel's client; worker/ is the build service
 internal/apps/        apps of sites: shared types, the panel's client; worker/ is the app service
+internal/appimage/    hands the image of an app from the build service to the app service
+internal/mail/        the mail service ownpanel-mail (SMTP, IMAP, Sieve, calendars and contacts, mailbox MCP)
+internal/mailsetup/   settings for mail programs and the Apple setup profile
+internal/passwd/      argon2id password hashes and password rules, shared by panel and mail service
 internal/sandbox/     what the build and app services need from the server (quota disk, filter probe, cgroups, Podman)
 internal/webui/       serves the embedded web app
 internal/timeouts/    time limits of the HTTP server (Caddy has its own in caddy/)

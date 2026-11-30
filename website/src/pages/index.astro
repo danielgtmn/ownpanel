@@ -12,9 +12,8 @@ import redirectsLight from '../assets/screens/redirects-light.png';
 import redirectsDark from '../assets/screens/redirects-dark.png';
 
 // Only what is on main today. Planned things are marked as planned.
-// nightly: on main and in the nightly build, not yet in a stable release
-// (the latest, v0.2.0, came before them). Remove these marks once a stable
-// release contains them; see website/README.md.
+// nightly: on main and in the nightly build, not yet in a stable release.
+// Remove the mark once a stable release contains it; see website/README.md.
 const features: { title: string; text: string; nightly?: boolean }[] = [
   {
     title: 'Static sites with HTTPS',
@@ -27,16 +26,18 @@ const features: { title: string; text: string; nightly?: boolean }[] = [
   {
     title: 'Previews before going live',
     text: 'Publish a version without making it live, open it at an address of its own, and make it live when it looks right.',
-    nightly: true,
   },
   {
     title: 'Builds from your repository',
     text: 'Link a site to GitHub or any Git host. Each push is built on the server, every build in a container of its own, cut off from the panel and from the other sites.',
-    nightly: true,
+  },
+  {
+    title: 'Apps in containers',
+    text: 'A site can run a program of its own, built from its Dockerfile or recognised as Astro or Next.js. Each app runs isolated in a container of its own, switches to a new version without downtime, and has its own variables and data folder.',
   },
   {
     title: 'DNS at Hetzner',
-    text: 'Add domains, edit their records, see whether a domain points at the server and fix it with one click. Domains elsewhere work too.',
+    text: 'Add domains, edit their records, see whether a domain points at the server and fix it with one click. Templates add common records with a preview of the changes. Domains elsewhere work too.',
   },
   {
     title: 'Redirects',
@@ -48,16 +49,23 @@ const features: { title: string; text: string; nightly?: boolean }[] = [
   },
   {
     title: 'Shared mailboxes and calendars',
-    text: 'Mailboxes such as info@ that several people read, filters and out of office, calendars and contacts that sync to phones and computers.',
-    nightly: true,
+    text: 'Mailboxes such as info@ that several people read, filters and out of office, calendars and contacts that sync to phones and computers, with invitations, free/busy and rooms that answer them.',
+  },
+  {
+    title: 'Encrypted offsite backups',
+    text: 'Scheduled, encrypted backups to S3 or SFTP. Restore the whole server, a single version of a site or one mailbox.',
   },
   {
     title: 'People and access tokens',
     text: 'Administrators and members sign in to the panel. Scripts and CI get tokens that can be read only and limited to some sites. Every change lands in the activity log.',
   },
   {
+    title: 'Two-factor sign-in',
+    text: 'Protect panel accounts with an authenticator app and backup codes.',
+  },
+  {
     title: 'Tools for AI agents',
-    text: 'An MCP server offers the same operations to assistants such as Claude Code, under the same permission rules as the panel.',
+    text: 'An MCP server offers the same operations to assistants such as Claude Code, under the same permission rules as the panel. Connectors sign in with your panel account, no token to copy.',
   },
   {
     title: 'Updates from the panel',
@@ -76,7 +84,7 @@ const faq = [
   },
   {
     q: 'Can it run WordPress, Node or other apps?',
-    a: `Not yet. Today ownpanel hosts static sites: plain files, or the output of a build. Apps in containers are planned.`,
+    a: `Yes, as apps. A site can run a program built from its Dockerfile, or one recognised as Astro (Node adapter) or Next.js, isolated in a container of its own. Databases and ready-made app templates are planned (<a href="${links.issues}/237">issue #237</a>).`,
   },
   {
     q: 'Do I need Hetzner?',
@@ -84,7 +92,7 @@ const faq = [
   },
   {
     q: 'Is it ready for production?',
-    a: `It is early. The installer and updates have been tested on one real server and in containers, and e-mail has not run on a public server yet. There is no second sign in factor. Read the security page for what is protected and what is not, and try it on a throwaway server first.`,
+    a: `The installer and updates have been tested on one real server and in containers, and e-mail has not run on a public server yet. Read the security page for what is protected and what is not, and try it on a throwaway server first.`,
   },
   {
     q: 'How do I get rid of it?',
@@ -95,14 +103,15 @@ const faq = [
 
 <Base
   title="ownpanel: a hosting panel for your own server"
-  description="Open source hosting panel for one Linux server: static sites with HTTPS and versions, DNS, redirects, your own e-mail, access tokens and tools for AI agents."
+  description="Open source hosting panel for one Linux server: sites and apps with HTTPS and versions, builds from Git, DNS, redirects, your own e-mail, encrypted offsite backups and tools for AI agents."
   current="home"
 >
   <section class="hero wrap" aria-labelledby="hero-title">
     <h1 id="hero-title">Host your sites and mail<br /> on a server you own</h1>
     <p class="lede">
-      ownpanel is an open source panel for one Linux server. It publishes your sites with HTTPS, keeps every
-      version so you can always go back, and runs your DNS, redirects and e-mail.
+      ownpanel is an open source panel for one Linux server. It publishes your sites and runs your apps with HTTPS,
+      keeps every version so you can always go back, runs your DNS, redirects and e-mail, and backs it all up
+      offsite.
     </p>
     <div class="hero-command">
       <Command command={installCommand} label="Install command" />
@@ -135,8 +144,7 @@ const faq = [
       <div class="section-head">
         <h2 id="features-title">What it does today</h2>
         <p>
-          Everything below is in the current code. Items marked Nightly are in the build of every merged change and
-          come with the next stable release; planned ones are not built yet.
+          Everything below is in the current release. Planned ones are not built yet.
         </p>
       </div>
       <ul class="features">
@@ -150,15 +158,6 @@ const faq = [
             </li>
           ))
         }
-        <li class="planned">
-          <h3>
-            Apps in containers <span class="tag-planned">Planned</span>
-          </h3>
-          <p>
-            Run applications next to your sites, not only static files. Not built yet:{' '}
-            <a href={`${links.issues}/32`}>issue #32</a>.
-          </p>
-        </li>
         <li class="planned">
           <h3>
             Webmail <span class="tag-planned">Planned</span>
@@ -212,7 +211,7 @@ const faq = [
           <h3>Run the installer</h3>
           <p>
             One command downloads the latest release, checks it against its checksums and sets up the panel, the web
-            server and the mail service.
+            server, the mail service and the isolated environments for builds and apps.
           </p>
         </li>
         <li>
@@ -236,10 +235,10 @@ const faq = [
   <section class="section" aria-labelledby="status-title">
     <div class="wrap status">
       <div class="section-head">
-        <h2 id="status-title">Early, and open about it</h2>
+        <h2 id="status-title">Open about what is protected</h2>
         <p>
-          ownpanel works end to end for static sites, but it is young and not hardened for production yet. The
-          documentation lists what is protected, how, and what is not.
+          The documentation lists what is protected, how, and what is not, and what has been tested on a real
+          server.
         </p>
       </div>
       <ul class="status-links">

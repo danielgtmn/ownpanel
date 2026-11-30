@@ -1,8 +1,11 @@
 # ownpanel
 
-An open-source hosting panel. Current state: a **spike** that proves the core
-idea for static web hosting, with users, access tokens, a web interface and
-DNS records at Hetzner, and e-mail with its own mail server.
+An open-source hosting panel for one Linux server. It publishes static sites
+and runs apps in isolated containers, builds sites from Git on every push with
+previews for pull requests, manages DNS at Hetzner and redirects, and runs its
+own mail server with shared mailboxes, calendars and contacts. It makes
+encrypted offsite backups to S3 or SFTP, signs people in with an optional
+second factor, and offers the same operations to AI agents over MCP.
 
 ## How it works
 
@@ -206,6 +209,9 @@ sign in and allow the program, and it acts with your rights. **Connected
 programs** in the account menu lists them and disconnects one. See the
 wiki page MCP.
 
+The tools include, for example (the full list is on the wiki page
+[MCP](https://github.com/danielgtmn/ownpanel/wiki/MCP)):
+
 | Tool | Does |
 |---|---|
 | `list_sites`, `get_site` | sites with domains, owner, live version and all versions (newest first, with time, state and preview address) |
@@ -389,7 +395,8 @@ A whole server can also be restored from such a backup target with
 
 ## Known gaps
 
-- No per-site system users or quotas; all site files belong to one user.
+- No per-site system users or quotas for sites of files; all their files
+  belong to one user. Builds and apps are isolated and limited.
 - Sign-in throttling trusts `X-Forwarded-For` from local connections, so
   local users can get around the per-address limit. The limit per account
   lets anyone who knows a name or e-mail address lock that account for 15

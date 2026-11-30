@@ -1,6 +1,6 @@
 # Security
 
-This page describes what ownpanel does to protect your server, in plain words, and what it does not do yet. It is based on the code; it is not an audit. ownpanel is early software ([[Home|Home]]).
+This page describes what ownpanel does to protect your server, in plain words, and what it does not do yet. It is based on the code; it is not an audit.
 
 ## What is protected, and how
 
@@ -121,7 +121,7 @@ Sites will be built on the server from their source ([#58](https://github.com/da
 - **Masking secrets in the log is a courtesy, not a barrier:** a build can print a secret in another form (reversed, encoded). Secrets are given to the build on purpose; only give a build the secrets it needs.
 - **The images are trusted** as far as Docker's official images are: they are pinned by digest, but not built by ownpanel.
 - **No new namespaces in builds.** Tools that sandbox themselves with user namespaces (for example Chromium's sandbox, as used by Puppeteer or Playwright) cannot do so in a build; they need their own sandbox turned off (`--no-sandbox`). Common build tools are not affected: a Vite build, esbuild, sharp and pnpm 11 through Corepack are checked in both images (`TestBuildToolsUnderFilter`).
-- **Not tested on a real Ubuntu 24.04 kernel with AppArmor's restriction of user namespaces** (`kernel.apparmor_restrict_unprivileged_userns=1`). If it blocks rootless Podman, the build service reports builds as unavailable; it does not run them unprotected.
+- **Not tested on a real Ubuntu 24.04 kernel with AppArmor's restriction of user namespaces** (`kernel.apparmor_restrict_unprivileged_userns=1`). If it blocks rootless Podman, the build service reports builds as unavailable; it does not run them unprotected. Builds did run on a real amd64 server with Podman 5.7.
 
 ### App images
 
@@ -216,7 +216,7 @@ A site can run a program of their own that keeps running and answers requests ([
 - **While the app service is down** (seconds during an update), crashed apps are not started again and health is not checked; the runtime still kills every app if the packet filter goes away.
 - **The kernel is shared.** A kernel bug that lets a process out of its container leaves it as a subordinate id that owns nothing, inside the runtime's mount namespace (no panel data visible); a further kernel bug could go further. The system call filter closes the most used way there (new user namespaces). Keep the server's kernel updated.
 - **The runtime itself is less hardened than the mail service**, for the same reason as the build service: rootless Podman needs `newuidmap`/`newgidmap` and user namespaces, so `NoNewPrivileges=`, system call filters and `RestrictNamespaces=` cannot be set on that unit; each container gets them instead. The app service, which talks to the panel, has them.
-- **Not tested on a real Ubuntu 24.04 kernel with AppArmor's restriction of user namespaces**, and not on amd64 (see the pull request of #141). If it blocks rootless Podman, the service reports apps as unavailable; it does not run them unprotected.
+- **Not tested on a real Ubuntu 24.04 kernel with AppArmor's restriction of user namespaces.** If it blocks rootless Podman, the service reports apps as unavailable; it does not run them unprotected. Apps did run on a real amd64 server with Podman 5.7 (an Astro monorepo built and started as an app).
 
 ### Stored secrets
 
@@ -336,7 +336,7 @@ One-time links are valid for 15 minutes, for one site, and work once. They are r
 - **Preview links work for anyone who has them** until the version is removed; there is no way to revoke a single link other than removing the version or changing the preview domain (which changes every link).
 - **No passkeys**, and no list of a person's sessions to end them one by one; "sign out everywhere" ends all of them. A second factor with an authenticator app exists ([[Users and Access|Users-and-Access]]).
 - **Access tokens may be created without expiry.** Revoke those when they are no longer needed.
-- **Tested on few real servers:** the installer and the updater were tested on one real server (Ubuntu 24.04, amd64) and in containers; apps also ran on a server with Podman 5.7 ([[Roadmap|Roadmap]]). The build environment was tested in systemd containers on Debian 12, Debian 13 and Ubuntu 24.04 (see [Builds](#builds) for what is not enforced there). The app service was tested in systemd containers (arm64) on Debian 12 and Ubuntu 24.04 with systemd-resolved (see [Apps](#apps) for what is not enforced there).
+- **Tested on few real servers:** the installer and the updater were tested on one real server (Ubuntu 24.04, amd64) and in containers; builds and apps also ran on a real amd64 server with Podman 5.7, where an Astro monorepo was built and started as an app ([[Roadmap|Roadmap]]). The build environment was tested in systemd containers on Debian 12, Debian 13 and Ubuntu 24.04 (see [Builds](#builds) for what is not enforced there). The app service was tested in systemd containers (arm64) on Debian 12 and Ubuntu 24.04 with systemd-resolved (see [Apps](#apps) for what is not enforced there).
 - **E-mail has not been tested on a public server,** and there is no virus scanning. See [[E-Mail|E-Mail]].
 - **Removing a GitHub connection leaves the app on GitHub** until it is deleted there (the panel links to it). Its key is gone from the panel, but a backup made earlier still contains it.
 - **Preview links posted on pull requests of private repositories** can be opened by everyone who can read the pull request, and they reach GitHub's notification e-mails. They stop working when the pull request is closed or the repository is made public; the comments stay on GitHub.

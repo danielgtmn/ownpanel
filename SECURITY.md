@@ -13,7 +13,7 @@ You get an answer within a week. Once a fix is released, the advisory is publish
 
 ## Supported versions
 
-ownpanel is before 1.0. Fixes go into `main` and ship in the next nightly build, and in the next stable release, which is cut promptly for security fixes. Only the **latest stable release** and the **current nightly** receive fixes. Update with Settings → Updates or `update.sh` ([how](https://github.com/danielgtmn/ownpanel/wiki/Installation#updating)).
+Fixes go into `main` and ship in the next nightly build, and in the next stable release, which is cut promptly for security fixes. Only the **latest stable release** (1.x) and the **current nightly** receive fixes; older releases do not. Update with Settings → Updates or `update.sh` ([how](https://github.com/danielgtmn/ownpanel/wiki/Installation#updating)).
 
 ## Scope
 
