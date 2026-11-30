@@ -444,8 +444,17 @@ func (u *updater) readStatus(now time.Time) UpdateStatus {
 	// The worker takes the request away before update.sh reports on it.
 	// In between, status.json still holds the previous run: the request is
 	// still waiting, not finished.
-	if pendingID != "" && !st.answers(pendingID, pendingAt) && now.Sub(pendingAt) < updateStaleAfter {
-		return requested
+	if pendingID != "" {
+		if !st.answers(pendingID, pendingAt) && now.Sub(pendingAt) < updateStaleAfter {
+			return requested
+		}
+		// Answered (or given up on): later statuses are about this run or a
+		// newer one, so the request is forgotten, unless a new one replaced it.
+		u.pendingMu.Lock()
+		if u.pendingID == pendingID {
+			u.pendingID = ""
+		}
+		u.pendingMu.Unlock()
 	}
 	if err != nil {
 		return idle
