@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
+	"github.com/danielgtmn/ownpanel/internal/store"
 )
 
 // The status and logs of running apps (#145). A site runs as an app when
@@ -394,21 +395,57 @@ func appLogBytes(n int) int {
 
 // SiteAppLog returns the last bytes of a version's log ("" for the live
 // version): what the app printed, cleaned, with its secrets blanked out.
+// A version that could not be made live is no longer run; the app
+// service keeps the end of its log for a while (failedAppLog).
 func (s *Service) SiteAppLog(ctx context.Context, a Actor, name, version string, bytes int) (AppLog, error) {
+	var site, ver string
+	failed := false
 	app, v, err := s.appVersion(ctx, a, name, version)
-	if err != nil {
+	switch {
+	case err == nil:
+		site, ver = app.Site, v.Version
+	case version != "" && KindOf(err) == NotFound:
+		if site, err = s.failedAppVersion(ctx, a, name, version, err); err != nil {
+			return AppLog{}, err
+		}
+		ver, failed = version, true
+	default:
 		return AppLog{}, err
 	}
-	text, err := s.appControl().Log(ctx, app.Site, v.Version, appLogBytes(bytes))
+	text, err := s.appControl().Log(ctx, site, ver, appLogBytes(bytes))
+	if failed && apps.IsNotFound(err) {
+		return AppLog{}, errorf(NotFound, "the output of version %s is no longer kept", ver)
+	}
 	if err != nil {
 		return AppLog{}, appError(err)
 	}
-	out := AppLog{Site: app.Site, Version: v.Version, Lines: []AppLogLine{}}
+	out := AppLog{Site: site, Version: ver, Lines: []AppLogLine{}}
 	_ = apps.ReadLogLines(strings.NewReader(text), func(at, text string) error {
 		out.Lines = append(out.Lines, AppLogLine{Time: at, Text: text})
 		return nil
 	})
 	return out, nil
+}
+
+// failedAppVersion returns the site of a version of its app that could not
+// be made live (its release is there, marked failed), when the actor may
+// see the site; else notFound.
+func (s *Service) failedAppVersion(ctx context.Context, a Actor, name, version string, notFound error) (string, error) {
+	site, err := s.visibleSite(ctx, a, name)
+	if err != nil {
+		return "", err
+	}
+	if site.Kind != store.SiteKindApp || s.appControl() == nil || !apps.ValidVersion(version) {
+		return "", notFound
+	}
+	rows, err := s.store.AppVersions(ctx, site.Name)
+	if err != nil {
+		return "", storeError(err)
+	}
+	if row, ok := rows[site.Name][version]; !ok || row.State != store.AppVersionFailed {
+		return "", notFound
+	}
+	return site.Name, nil
 }
 
 // FollowSiteAppLog calls line with the end of a version's log and then

@@ -583,6 +583,15 @@ func (w *Worker) logEnd(app, ver string, n int, follow bool) (string, chan strin
 	}
 	w.mu.Unlock()
 	if err != nil {
+		// A version let go after it failed: the end of its log, kept.
+		if text, ok := w.readFailedLog(app, ver, n); ok {
+			if follow {
+				ch := make(chan string)
+				close(ch)
+				return text, ch, nil
+			}
+			return text, nil, nil
+		}
 		return "", nil, err
 	}
 	w.pumpOne(src)
