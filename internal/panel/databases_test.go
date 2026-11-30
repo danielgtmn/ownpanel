@@ -30,6 +30,8 @@ type dbRunner struct {
 	restores  map[string][]byte
 	// order records password changes and restores among the calls.
 	order []string
+	// passwordErr and restoreErr make those calls fail.
+	passwordErr, restoreErr error
 }
 
 func newDBRunner(d *dataRunner) *dbRunner {
@@ -44,6 +46,10 @@ func (r *dbRunner) Run(ctx context.Context, app, version string, spec apps.Spec)
 		if !r.runsDatabase(db) {
 			return apps.Instance{}, &apps.Error{Status: 400, Message: "there is no database " + db}
 		}
+	}
+	// Like the app service: a version runs only from an image it holds.
+	if spec.Engine != "" && !r.keeps(app, version) {
+		return apps.Instance{}, &apps.Error{Status: 404, Message: "the app service holds no image " + spec.Image}
 	}
 	r.smu.Lock()
 	old, had := r.specs[app+"/"+version]
@@ -77,8 +83,11 @@ func (r *dbRunner) spec(app, version string) apps.Spec {
 func (r *dbRunner) SetDatabasePassword(_ context.Context, app, pw string) error {
 	r.smu.Lock()
 	defer r.smu.Unlock()
-	r.passwords[app] = pw
 	r.order = append(r.order, "password "+app)
+	if r.passwordErr != nil {
+		return r.passwordErr
+	}
+	r.passwords[app] = pw
 	return nil
 }
 
@@ -95,8 +104,11 @@ func (r *dbRunner) Restore(_ context.Context, app string, in io.Reader) error {
 	}
 	r.smu.Lock()
 	defer r.smu.Unlock()
-	r.restores[app] = b
 	r.order = append(r.order, "restore "+app)
+	if r.restoreErr != nil {
+		return r.restoreErr
+	}
+	r.restores[app] = b
 	return nil
 }
 
@@ -548,5 +560,236 @@ func TestRestoreDatabase(t *testing.T) {
 	r.smu.Unlock()
 	if inside != pw {
 		t.Error("the restored database keeps the password of the dump")
+	}
+}
+
+// The app service lost the image of a ready database (its state was lost,
+// or the server was restored onto another machine): the reconcile loop
+// fetches it again and runs the database with the same id, so its data and
+// backups stay its own.
+func TestDatabaseImageLost(t *testing.T) {
+	svc, r := dbService(t)
+	ctx := context.Background()
+	createDB(t, svc, admin, "pg")
+	row, _ := svc.store.Database(ctx, "pg")
+	r.fakeRunner.mu.Lock()
+	r.fakeRunner.instances = map[string]*apps.Instance{}
+	r.fakeRunner.kept = map[string]string{}
+	r.fakeRunner.mu.Unlock()
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	svc.dbWork.waitCreated(wctx, "pg")
+	got, err := svc.store.Database(ctx, "pg")
+	if err != nil || got.ID != row.ID || got.State != store.DatabaseReady || got.Image == "" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if !r.running("pg", row.Version) || !r.keeps("pg", row.Version) || r.spec("pg", row.Version).DataKey != row.ID {
+		t.Fatal("the database does not run again with its own data")
+	}
+}
+
+// A password reset that fails inside the database leaves the stored
+// password as it was (no login is needed to take the change back); one
+// while a restore runs is refused.
+func TestResetDatabasePasswordFails(t *testing.T) {
+	svc, r := dbService(t)
+	ctx := context.Background()
+	created := createDB(t, svc, admin, "pg")
+	r.smu.Lock()
+	r.passwordErr = &apps.Error{Status: 409, Message: "changing the password of pg failed (exit code 2, 1 errors)"}
+	r.smu.Unlock()
+	if _, err := svc.ResetDatabasePassword(ctx, admin, "pg"); KindOf(err) != Conflict || !strings.Contains(errorMessage(err), "nothing was changed") {
+		t.Fatalf("%v", err)
+	}
+	row, _ := svc.store.Database(ctx, "pg")
+	if pw, err := svc.openDatabasePassword(row.Password); err != nil || pw != created.Password {
+		t.Fatal("the stored password changed although the database kept the old one")
+	}
+	r.smu.Lock()
+	r.passwordErr = nil
+	r.smu.Unlock()
+	svc.siteJobs.start(databaseRestoreJob("pg"))
+	if _, err := svc.ResetDatabasePassword(ctx, admin, "pg"); KindOf(err) != Conflict {
+		t.Errorf("reset during a restore: %v", err)
+	}
+	svc.siteJobs.done(databaseRestoreJob("pg"))
+	if _, err := svc.ResetDatabasePassword(ctx, admin, "pg"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A link made while a new password is set gives the app the new one: it
+// reads the password under the database's lock.
+func TestLinkDatabaseReadsPasswordUnderLock(t *testing.T) {
+	svc, r := dbService(t)
+	ctx := context.Background()
+	createDB(t, svc, admin, "pg")
+	if _, err := buildApp(t, svc, true); err != nil {
+		t.Fatal(err)
+	}
+	unlock := svc.appLock("pg")
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.LinkDatabase(ctx, admin, "pg", "acme", map[string]string{"PGPASSWORD": "password"})
+		done <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	// A reset in flight stores the new password under the lock.
+	const newPW = "new-password-0123456789-abcdefghijkl"
+	sealed, _ := svc.sealDatabasePassword(newPW)
+	if _, err := svc.store.UpdateDatabase(ctx, "pg", store.DatabaseChange{Password: sealed}); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if sp := liveSpec(t, svc, r, "acme"); sp.Secrets["PGPASSWORD"] != newPW {
+		t.Errorf("the link gives the old password")
+	}
+}
+
+// A creation whose database was deleted (and made again with the same
+// name) meanwhile neither runs nor changes the new one.
+func TestCreateDatabaseDeletedMeanwhile(t *testing.T) {
+	svc, r := dbService(t)
+	ctx := context.Background()
+	unlock := svc.appLock("pg")
+	if _, err := svc.CreateDatabase(ctx, admin, DatabaseInput{Name: "pg"}); err != nil {
+		unlock()
+		t.Fatal(err)
+	}
+	old, _ := svc.store.Database(ctx, "pg")
+	// The creation fetched the image and waits for the lock to run it.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		d, _ := svc.store.Database(ctx, "pg")
+		if d.Image != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			unlock()
+			t.Fatal("the image was not fetched")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := svc.store.DeleteDatabase(ctx, "pg"); err != nil {
+		unlock()
+		t.Fatal(err)
+	}
+	cur, err := svc.store.CreateDatabase(ctx, store.Database{Name: "pg", OwnerID: old.OwnerID, Engine: old.Engine, Major: old.Major,
+		Version: old.Version, Password: old.Password})
+	if err != nil {
+		unlock()
+		t.Fatal(err)
+	}
+	unlock()
+	wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	svc.dbWork.waitCreated(wctx, "pg")
+	got, _ := svc.store.Database(ctx, "pg")
+	if got.ID != cur.ID || got.State != store.DatabaseCreating || got.Image != "" {
+		t.Fatalf("the old creation changed the new database: %+v", got)
+	}
+	r.dmu.Lock()
+	runs := slices.Clone(r.runs)
+	r.dmu.Unlock()
+	for _, run := range runs {
+		if strings.HasSuffix(run, " "+old.ID) {
+			t.Fatalf("the deleted database was run: %v", runs)
+		}
+	}
+}
+
+// A restore that fails still sets the current password again, and a
+// password that cannot be set again is told, never only logged.
+func TestRestoreDatabasePasswordProblems(t *testing.T) {
+	svc, r := dbService(t)
+	ctx := context.Background()
+	dt := &dbTargets{fakeTargets: &fakeTargets{places: map[string]fakePlace{}}, streams: map[string][]byte{}}
+	svc.backups = newBackups(BackupConfig{Dir: t.TempDir(), Targets: dt})
+	added, err := svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "Box", Settings: s3Settings("b1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	createDB(t, svc, admin, "pg")
+	row, _ := svc.store.Database(ctx, "pg")
+	const snap = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	dt.rows = []BackupDatabaseRow{{Snapshot: snap, SnapshotTime: time.Now().Add(time.Hour), Bytes: 9, Engine: "postgres", Key: row.ID}}
+	dt.streams[snap] = dumpEntries(t, "pg", row.ID, "-- mine\n\n")
+	in := RestoreDatabaseInput{Target: added.Target.ID, Backup: snap}
+
+	// The restore fails: the password is set again all the same.
+	r.smu.Lock()
+	r.restoreErr = &apps.Error{Status: 400, Message: "restoring the dump into pg failed (exit code 3, 2 errors)"}
+	r.order = nil
+	r.smu.Unlock()
+	if _, err := svc.RestoreDatabase(ctx, admin, "pg", in); err == nil || strings.Contains(errorMessage(err), "password") {
+		t.Fatalf("%v", err)
+	}
+	r.smu.Lock()
+	order := slices.Clone(r.order)
+	r.smu.Unlock()
+	if !slices.Equal(order, []string{"restore pg", "password pg"}) {
+		t.Errorf("order %v", order)
+	}
+	// It cannot be set: the failed restore says so.
+	r.smu.Lock()
+	r.passwordErr = &apps.Error{Status: 409, Message: "changing the password of pg failed"}
+	r.smu.Unlock()
+	if _, err := svc.RestoreDatabase(ctx, admin, "pg", in); err == nil || !strings.Contains(errorMessage(err), "reset the password") {
+		t.Fatalf("%v", err)
+	}
+	// The restore works, the password does not: it is a problem shown.
+	r.smu.Lock()
+	r.restoreErr = nil
+	r.smu.Unlock()
+	view, err := svc.RestoreDatabase(ctx, admin, "pg", in)
+	if err != nil || len(view.Problems) != 1 || !strings.Contains(view.Problems[0], "reset the password") {
+		t.Fatalf("%+v %v", view.Problems, err)
+	}
+}
+
+// Deleting a database names only the linked sites the person sees.
+func TestDeleteDatabaseNamesVisibleSitesOnly(t *testing.T) {
+	svc, _ := dbService(t)
+	ctx := context.Background()
+	addUser(t, svc, "bob", store.RoleMember)
+	createDB(t, svc, bob, "bobs")
+	if _, err := buildApp(t, svc, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.LinkDatabase(ctx, admin, "bobs", "acme", nil); err != nil {
+		t.Fatal(err)
+	}
+	err := svc.DeleteDatabase(ctx, bob, "bobs", DeleteDatabaseInput{DeleteData: true})
+	if KindOf(err) != Conflict || strings.Contains(errorMessage(err), "acme") || !strings.Contains(errorMessage(err), "1 app is linked") {
+		t.Fatalf("bob: %v", err)
+	}
+	err = svc.DeleteDatabase(ctx, admin, "bobs", DeleteDatabaseInput{DeleteData: true})
+	if KindOf(err) != Conflict || !strings.Contains(errorMessage(err), "acme is linked") {
+		t.Fatalf("admin: %v", err)
+	}
+}
+
+func TestLinkedAppsText(t *testing.T) {
+	for _, c := range []struct {
+		names  []string
+		others int
+		want   string
+	}{
+		{[]string{"shop"}, 0, "shop is"},
+		{[]string{"shop", "blog"}, 0, "shop and blog are"},
+		{[]string{"shop", "blog"}, 1, "shop, blog and 1 other app are"},
+		{nil, 1, "1 app is"},
+		{nil, 3, "3 apps are"},
+		{[]string{"shop"}, 2, "shop and 2 other apps are"},
+	} {
+		if got := linkedAppsText(c.names, c.others); got != c.want {
+			t.Errorf("%v %d: %q", c.names, c.others, got)
+		}
 	}
 }

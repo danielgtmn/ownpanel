@@ -195,11 +195,22 @@ func (s *Service) RestoreDatabase(ctx context.Context, a Actor, name string, in 
 	if !slices.ContainsFunc(scan.Backups, func(b BackupDatabaseRow) bool { return b.Snapshot == in.Backup && dumpOfDatabase(b, d) }) {
 		return Database{}, errorf(NotFound, "this database is not in that backup")
 	}
-	if !s.siteJobs.start("restore database " + d.Name) {
+	if !s.siteJobs.start(databaseRestoreJob(d.Name)) {
 		return Database{}, errorf(Conflict, "this database is being restored already; try again when that is done")
 	}
-	defer s.siteJobs.done("restore database " + d.Name)
+	defer s.siteJobs.done(databaseRestoreJob(d.Name))
 	ctx = context.WithoutCancel(ctx)
+	// A password reset refuses to start from now on; one in flight ends
+	// under the database's lock first, and the database is read again.
+	unlock := s.appLock(d.Name)
+	d, err = s.sameDatabase(ctx, d)
+	unlock()
+	if err != nil {
+		return Database{}, err
+	}
+	if d.State != store.DatabaseReady {
+		return Database{}, errorf(Conflict, "the database does not run, so nothing can be restored into it")
+	}
 
 	stopped := s.stopLinkedApps(ctx, a, d.Name)
 	defer s.startLinkedApps(ctx, a, stopped)
@@ -227,36 +238,75 @@ func (s *Service) RestoreDatabase(ctx context.Context, a Actor, name string, in 
 	cancel()
 	<-done
 	<-done
+	// Whatever was read of the dump, also of one that failed halfway, the
+	// current password is set again (dumps are made without passwords, but
+	// one may still carry the password of its time), so the linked apps and
+	// later dumps can log in.
+	pwProblem := s.setRestoredPassword(ctx, dr, d)
 	var serviceAnswer *apps.Error
 	switch {
 	case rerr == nil && checkErr == nil:
 	case errors.As(rerr, &serviceAnswer):
 		s.record(ctx, a, "database.restore-failed", d.Name, t.Name)
-		return Database{}, appError(rerr)
+		return Database{}, withNote(appError(rerr), pwProblem)
 	case childErr != nil && worker.CodeOf(childErr) == worker.CodeNotFound:
-		return Database{}, errorf(NotFound, "this database is not in that backup")
+		return Database{}, withNote(errorf(NotFound, "this database is not in that backup"), pwProblem)
 	case childErr != nil:
 		s.record(ctx, a, "database.restore-failed", d.Name, t.Name)
-		return Database{}, backupFailure(childErr, c, key)
+		return Database{}, withNote(backupFailure(childErr, c, key), pwProblem)
 	case checkErr != nil:
 		s.record(ctx, a, "database.restore-failed", d.Name, t.Name)
 		slog.Warn("a database's dump in a backup cannot be restored", "database", d.Name, "err", checkErr)
-		return Database{}, errorf(Invalid, "the dump in that backup cannot be restored: %s; what was read of it may be in the database now", cleanDetail(checkErr.Error()))
+		return Database{}, withNote(errorf(Invalid, "the dump in that backup cannot be restored: %s; what was read of it may be in the database now", cleanDetail(checkErr.Error())), pwProblem)
 	default:
 		s.record(ctx, a, "database.restore-failed", d.Name, t.Name)
-		return Database{}, appError(rerr)
-	}
-	// A dump carries the superuser's password as it was then: the current
-	// one is put back, so the database, its dumps and the linked apps keep
-	// working.
-	if pw, err := s.openDatabasePassword(d.Password); err == nil {
-		if err := dr.SetDatabasePassword(ctx, d.Name, pw); err != nil {
-			slog.Error("setting the password of a restored database again", "database", d.Name, "err", err)
-		}
+		return Database{}, withNote(appError(rerr), pwProblem)
 	}
 	slog.Info("restored a database from a backup", "database", d.Name, "backup", in.Backup)
 	s.record(ctx, a, "database.restored", d.Name, in.Backup+" ("+t.Name+")")
-	return s.Database(ctx, a, d.Name)
+	view, err := s.Database(ctx, a, d.Name)
+	if err != nil {
+		return Database{}, err
+	}
+	if pwProblem != "" {
+		view.Problems = append(view.Problems, pwProblem)
+	}
+	return view, nil
+}
+
+// databaseRestoreJob is the siteJobs key of a restore of a database.
+func databaseRestoreJob(name string) string { return "restore database " + name }
+
+// errRestoredPassword is what a person is told when the password of a
+// restored database could not be set again.
+const errRestoredPassword = "the database's password could not be set again after the restore, so the linked apps may not be able to connect; reset the password"
+
+// setRestoredPassword sets the stored password of d inside the database
+// after a restore; it says what went wrong ("" when nothing did).
+func (s *Service) setRestoredPassword(ctx context.Context, dr DatabaseRunner, d store.Database) string {
+	unlock := s.appLock(d.Name)
+	defer unlock()
+	cur, err := s.sameDatabase(ctx, d)
+	if err != nil {
+		return ""
+	}
+	pw, err := s.openDatabasePassword(cur.Password)
+	if err != nil {
+		return errRestoredPassword
+	}
+	if err := dr.SetDatabasePassword(ctx, d.Name, pw); err != nil {
+		slog.Error("setting the password of a restored database again", "database", d.Name, "err", err)
+		return errRestoredPassword
+	}
+	return ""
+}
+
+// withNote adds note to the message of err, keeping its kind.
+func withNote(err error, note string) error {
+	if note == "" || err == nil {
+		return err
+	}
+	return errorf(KindOf(err), "%s; %s", errorMessage(err), note)
 }
 
 // stoppedApp is a live app version stopped for a restore.

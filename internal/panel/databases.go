@@ -106,9 +106,8 @@ const (
 // databasePort is the port of an engine's server: libpq names the socket
 // file after it, and the app service gives every version a container port.
 func databasePort(engine string) int {
-	switch engine {
-	case "postgres":
-		return 5432
+	if e, ok := dbengine.Get(engine); ok && e.Port != 0 {
+		return e.Port
 	}
 	return 5432
 }
@@ -354,6 +353,22 @@ func (s *Service) changeableDatabase(ctx context.Context, a Actor, name string) 
 	return d, nil
 }
 
+// sameDatabase reads d again (under its lock): NotFound when it was
+// deleted meanwhile, also when another has its name now.
+func (s *Service) sameDatabase(ctx context.Context, d store.Database) (store.Database, error) {
+	cur, err := s.store.Database(ctx, d.Name)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return store.Database{}, errorf(NotFound, "database not found")
+		}
+		return store.Database{}, storeError(err)
+	}
+	if cur.ID != d.ID {
+		return store.Database{}, errorf(NotFound, "database not found")
+	}
+	return cur, nil
+}
+
 // generateDatabasePassword makes a password of 43 letters, digits, - and
 // _ (dbengine.ValidPassword).
 func generateDatabasePassword() string {
@@ -557,14 +572,7 @@ func (s *Service) databaseViews(ctx context.Context, a Actor, list []store.Datab
 	}
 	seen := map[string]bool{}
 	if len(linked) > 0 {
-		sites, err := s.store.Sites(ctx)
-		if err == nil {
-			for _, st := range sites {
-				if a.canSee(st) {
-					seen[st.Name] = true
-				}
-			}
-		}
+		seen = s.visibleSiteNames(ctx, a)
 	}
 	for _, d := range list {
 		v := Database{Name: d.Name, Engine: d.Engine, EngineLabel: databaseEngineLabel(d.Engine), Major: d.Major, Owner: d.OwnerName,
@@ -704,17 +712,21 @@ func (s *Service) startCreating(name string) {
 // createDatabase fetches the engine's image of a database (unless the app
 // service holds it), runs it and waits until it accepts connections, then
 // marks it ready (or failed, with the reason).
+//
+// Every change names the database's id: one deleted while it was created
+// (and maybe made again with the same name) is left alone.
 func (s *Service) createDatabase(ctx context.Context, name string) error {
-	fail := func(msg string) error {
-		st, m := store.DatabaseFailed, plainText(msg, 500)
-		if _, err := s.store.UpdateDatabase(ctx, name, store.DatabaseChange{State: &st, Message: &m}); err != nil && !errors.Is(err, store.ErrNotFound) {
-			slog.Error("recording a database that could not be created", "database", name, "err", err)
-		}
-		return errors.New(msg)
-	}
 	d, err := s.store.Database(ctx, name)
 	if err != nil {
 		return err
+	}
+	id := d.ID
+	fail := func(msg string) error {
+		st, m := store.DatabaseFailed, plainText(msg, 500)
+		if _, err := s.store.UpdateDatabase(ctx, name, store.DatabaseChange{ID: id, State: &st, Message: &m}); err != nil && !errors.Is(err, store.ErrNotFound) {
+			slog.Error("recording a database that could not be created", "database", name, "err", err)
+		}
+		return errors.New(msg)
 	}
 	r := s.appRunner()
 	if r == nil {
@@ -726,11 +738,11 @@ func (s *Service) createDatabase(ctx context.Context, name string) error {
 		return fail("the engine has no such version")
 	}
 	if d.Image == "" || !s.appImageKept(ctx, r, d.Name, d.Version) {
-		id, err := s.fetchDatabaseImage(ctx, d, ref)
+		img, err := s.fetchDatabaseImage(ctx, d, ref)
 		if err != nil {
 			return fail(errorMessage(err))
 		}
-		if d, err = s.store.UpdateDatabase(ctx, name, store.DatabaseChange{Image: &id}); err != nil {
+		if d, err = s.store.UpdateDatabase(ctx, name, store.DatabaseChange{ID: id, Image: &img}); err != nil {
 			return err
 		}
 	}
@@ -739,6 +751,12 @@ func (s *Service) createDatabase(ctx context.Context, name string) error {
 		return fail(errorMessage(err))
 	}
 	unlock := s.appLock(d.Name)
+	// DeleteDatabase removes what runs under this lock after the row is
+	// gone: nothing is started for a database deleted meanwhile.
+	if cur, err := s.store.Database(ctx, name); err != nil || cur.ID != id {
+		unlock()
+		return errors.New("the database was deleted while it was created")
+	}
 	_, err = s.runDatabase(ctx, r, d, pw)
 	unlock()
 	if err != nil {
@@ -752,7 +770,7 @@ func (s *Service) createDatabase(ctx context.Context, name string) error {
 		}
 	}
 	st, none := store.DatabaseReady, ""
-	if _, err := s.store.UpdateDatabase(ctx, name, store.DatabaseChange{State: &st, Message: &none}); err != nil {
+	if _, err := s.store.UpdateDatabase(ctx, name, store.DatabaseChange{ID: id, State: &st, Message: &none}); err != nil {
 		return err
 	}
 	slog.Info("database created", "database", name)
@@ -889,9 +907,24 @@ func (s *Service) reconcileDatabases(ctx context.Context, r AppRunner, dbs []sto
 				continue
 			}
 			unlock := s.appLock(d.Name)
-			if _, err := r.Run(ctx, d.Name, d.Version, databaseSpec(d, pw)); err != nil {
+			_, err = r.Run(ctx, d.Name, d.Version, databaseSpec(d, pw))
+			switch {
+			case apps.IsNotFound(err):
+				// The service holds no image for it (its state was lost, or
+				// the server was restored onto another machine): it is
+				// created again from the engine's image, with the same id,
+				// so its data and backups stay its own.
+				st := store.DatabaseCreating
+				if _, uerr := s.store.UpdateDatabase(ctx, d.Name, store.DatabaseChange{ID: d.ID, State: &st}); uerr != nil {
+					slog.Warn("marking a database to be created again", "database", d.Name, "err", uerr)
+				} else {
+					slog.Info("the program of a database is fetched again", "database", d.Name)
+					s.warnOnce(d.Name, "", "")
+					s.startCreating(d.Name)
+				}
+			case err != nil:
 				s.warnOnce(d.Name, "run", "running a database again", "database", d.Name, "err", err)
-			} else {
+			default:
 				slog.Info("running a database again", "database", d.Name)
 			}
 			unlock()
@@ -1006,6 +1039,13 @@ func (s *Service) LinkDatabase(ctx context.Context, a Actor, db, site string, va
 	}
 	clean, err := cleanLinkVars(vars)
 	if err != nil {
+		return Database{}, err
+	}
+	// Under the database's lock, read again: a new password set meanwhile
+	// is the one the link gives the app.
+	unlock := s.appLock(d.Name)
+	defer unlock()
+	if d, err = s.sameDatabase(ctx, d); err != nil {
 		return Database{}, err
 	}
 	if d.State != store.DatabaseReady || d.Image == "" {
@@ -1132,20 +1172,36 @@ func (s *Service) ResetDatabasePassword(ctx context.Context, a Actor, name strin
 		return Database{}, err
 	}
 	unlock := s.appLock(d.Name)
-	if err := dr.SetDatabasePassword(ctx, d.Name, pw); err != nil {
+	if s.siteJobs.running(databaseRestoreJob(d.Name)) {
 		unlock()
-		return Database{}, errorf(KindOf(appError(err)), "the password could not be changed, so nothing was changed: %s", errorMessage(appError(err)))
+		return Database{}, errorf(Conflict, "the database is being restored from a backup; reset the password when that is done")
 	}
-	nd, err := s.store.UpdateDatabase(ctx, d.Name, store.DatabaseChange{Password: sealed})
+	if d, err = s.sameDatabase(ctx, d); err != nil {
+		unlock()
+		return Database{}, err
+	}
+	if d.State != store.DatabaseReady || d.Image == "" {
+		unlock()
+		return Database{}, errorf(Conflict, "the database is not ready yet")
+	}
+	// Stored first, then changed inside. The other way round, a failed
+	// store could not be undone: putting the old password back inside
+	// needs a login, and the database's own variables still name the old
+	// password while it already has the new one. Undoing a store change is
+	// a write to the panel's own database.
+	nd, err := s.store.UpdateDatabase(ctx, d.Name, store.DatabaseChange{ID: d.ID, Password: sealed})
 	if err != nil {
-		// Put the old one back inside, so what is stored still works.
-		if old, oerr := s.openDatabasePassword(d.Password); oerr == nil {
-			if berr := dr.SetDatabasePassword(ctx, d.Name, old); berr != nil {
-				slog.Error("putting back the password of a database", "database", d.Name, "err", berr)
-			}
-		}
 		unlock()
 		return Database{}, storeError(err)
+	}
+	if err := dr.SetDatabasePassword(ctx, d.Name, pw); err != nil {
+		_, uerr := s.store.UpdateDatabase(ctx, d.Name, store.DatabaseChange{ID: d.ID, Password: d.Password})
+		unlock()
+		if uerr != nil {
+			slog.Error("putting back the stored password of a database", "database", d.Name, "err", uerr)
+			return Database{}, errorf(Internal, "the password could not be changed, and the panel could not take the change back; reset the password again")
+		}
+		return Database{}, errorf(KindOf(appError(err)), "the password could not be changed, so nothing was changed: %s", errorMessage(appError(err)))
 	}
 	s.record(ctx, a, "database.password-reset", d.Name, "")
 	var problems []string
@@ -1238,6 +1294,45 @@ func (s *Service) SetDatabaseLimits(ctx context.Context, a Actor, name string, i
 
 // ---- delete ----
 
+// visibleSiteNames are the names of the sites the actor sees.
+func (s *Service) visibleSiteNames(ctx context.Context, a Actor) map[string]bool {
+	seen := map[string]bool{}
+	sites, err := s.store.Sites(ctx)
+	if err != nil {
+		return seen
+	}
+	for _, st := range sites {
+		if a.canSee(st) {
+			seen[st.Name] = true
+		}
+	}
+	return seen
+}
+
+// linkedAppsText names linked apps: those the person sees by name, the
+// others only as a number ("shop, blog and 2 other apps are").
+func linkedAppsText(names []string, others int) string {
+	parts := slices.Clone(names)
+	switch {
+	case others == 1 && len(names) == 0:
+		parts = append(parts, "1 app")
+	case others == 1:
+		parts = append(parts, "1 other app")
+	case others > 1 && len(names) == 0:
+		parts = append(parts, fmt.Sprintf("%d apps", others))
+	case others > 1:
+		parts = append(parts, fmt.Sprintf("%d other apps", others))
+	}
+	verb := " are"
+	if len(names)+others == 1 {
+		verb = " is"
+	}
+	if len(parts) == 1 {
+		return parts[0] + verb
+	}
+	return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1] + verb
+}
+
 // DeleteDatabaseInput confirms deleting a database.
 type DeleteDatabaseInput struct {
 	// DeleteData confirms that its data goes; without it nothing happens.
@@ -1266,14 +1361,26 @@ func (s *Service) DeleteDatabase(ctx context.Context, a Actor, name string, in D
 		return storeError(err)
 	}
 	if n := len(links[d.Name]); n > 0 {
+		// Only sites the person sees are named.
+		seen := s.visibleSiteNames(ctx, a)
 		if !in.Unlink {
-			return &Error{Kind: Conflict, Code: DatabaseCodeLinked, Msg: fmt.Sprintf("%d apps are linked to this database; confirm that they are unlinked first", n)}
+			var names []string
+			for _, l := range links[d.Name] {
+				if seen[l.Site] {
+					names = append(names, l.Site)
+				}
+			}
+			return &Error{Kind: Conflict, Code: DatabaseCodeLinked, Msg: linkedAppsText(names, n-len(names)) + " linked to this database; confirm that they are unlinked first"}
 		}
 		for _, l := range links[d.Name] {
 			// The system unlinks: the person may not see every linked
 			// site, but deleting the database takes its links along.
 			if err := s.unlinkDatabase(ctx, System, d, l.Site); err != nil {
-				return errorf(KindOf(err), "unlinking %s: %s; the database was not deleted", l.Site, errorMessage(err))
+				what := "another app"
+				if seen[l.Site] {
+					what = l.Site
+				}
+				return errorf(KindOf(err), "unlinking %s: %s; the database was not deleted", what, errorMessage(err))
 			}
 		}
 	}

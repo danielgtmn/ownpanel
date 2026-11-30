@@ -233,6 +233,10 @@ func databasesOf(ctx context.Context, r repos, rows []databaseRow) ([]Database, 
 
 // DatabaseChange is what UpdateDatabase may change; nil fields stay.
 type DatabaseChange struct {
+	// ID, when set, changes the database only while the name still names
+	// that one: another made with the same name after it was deleted is
+	// "not found".
+	ID          string
 	Image       *string
 	Password    []byte
 	MemoryBytes *int64
@@ -248,6 +252,9 @@ func (s *Store) UpdateDatabase(ctx context.Context, name string, c DatabaseChang
 		row, err := r.databases.First(ctx, ablage.Query{Where: ablage.Eq("name", name)})
 		if err != nil {
 			return missing(err, errNoDatabase)
+		}
+		if c.ID != "" && row.ID != c.ID {
+			return errNoDatabase
 		}
 		if c.Image != nil {
 			row.Image = *c.Image
