@@ -22,6 +22,10 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
 ProtectHome=true
+# The apps' disk (their files, their data and the sockets of databases) is
+# not even visible to this service: it talks to apps only through the app
+# service's socket in /run/ownpanel-apps.
+InaccessiblePaths=-/var/lib/ownpanel-apps
 
 [Install]
 WantedBy=multi-user.target

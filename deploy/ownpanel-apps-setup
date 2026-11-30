@@ -80,7 +80,8 @@ set -euo pipefail
 APPS_USER=${OWNPANEL_APPS_USER:-ownpanel-apps}
 WEB_USER=${OWNPANEL_WEB_USER:-caddy}
 CONF=${OWNPANEL_APPS_CONF:-/etc/ownpanel/apps.env}
-# Root's (0755); the app user's home and the mount point are in it.
+# Root's (0711, install.sh); the app user's home and the mount points are
+# in it.
 BASE=${OWNPANEL_APPS_BASE:-/var/lib/ownpanel-apps}
 IMAGE=$BASE/disk.img
 WORK=$BASE/work
@@ -180,9 +181,13 @@ app_ids() {
 }
 
 # root_dir <path>: path is a real directory of root's, nobody else may write.
+# 0711 since #249 (install.sh); 0755 as older versions made it.
 root_dir() {
   [ -d "$1" ] && [ ! -L "$1" ] || die "$1 is missing or not a directory"
-  [ "$(stat -c %u:%a "$1")" = 0:755 ] || die "$1 must belong to root with mode 0755"
+  case $(stat -c %u:%a "$1") in
+    0:711 | 0:755) ;;
+    *) die "$1 must belong to root with mode 0711" ;;
+  esac
 }
 
 # ---------------------------------------------------------------------------

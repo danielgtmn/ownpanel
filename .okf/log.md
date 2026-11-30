@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-11-30
+* **Update**: the app disk hidden from the panel, Caddy, the mail service and the backup worker (`InaccessiblePaths=-/var/lib/ownpanel-apps`, #249), `/var/lib/ownpanel-apps` made 0711; logins outside those units can still reach a database's socket — [Apps runtime](/subsystems/apps-runtime.md).
 * **Update**: an app's default share of the images area is half of it instead of a quarter (`OWNPANEL_APP_IMAGES_SIZE`), so large ready-made images fit on mid-size servers; since the copy of a running image is not counted, one app can now fill the area (documented in wiki/Security.md) — [Apps runtime](/subsystems/apps-runtime.md).
 * **Update**: an app's default share of the images area is half of it instead of a quarter (`OWNPANEL_APP_IMAGES_SIZE`), so ready-made images of about 1.7 GB fit with an images area of 3.5 GB — [Apps runtime](/subsystems/apps-runtime.md).
 * **Update**: test memory and time limits (#264) — every Go test group runs with `go test -timeout 10m` below the 15-minute job limit; tests that check a size bound set a small limit and stream instead of holding gigabytes (`TestDumpAndRestore` held about 3.7 GB, which made the `go (rest)` job swap until its limit) — [Testing](/conventions/testing.md).

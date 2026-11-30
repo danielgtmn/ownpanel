@@ -454,3 +454,49 @@ func TestDatabaseAdoptedAfterRestart(t *testing.T) {
 		t.Errorf("after the restart: %s", got)
 	}
 }
+
+// TestServicesCannotReachDatabaseSockets: the socket folder of a database
+// is traversable for the apps' id ranges, so the services of the server
+// that are no app or build must not see the app disk at all (#249). For
+// every one of them that runs, the socket and the data mount are looked
+// up in its own mount namespace (/proc/<pid>/root, as root: only the
+// unit's InaccessiblePaths= can hide them); every installed unit must
+// hide the disk, also when it is stopped (ownpaneld during these tests).
+func TestServicesCannotReachDatabaseSockets(t *testing.T) {
+	c := client(t)
+	startDB(t, c, "iso-pg-hidden")
+	sock := filepath.Join(socketsRoot, "iso-pg-hidden", dbengine.Postgres.SocketName)
+	if _, err := os.Stat(sock); err != nil {
+		t.Fatalf("the socket on the server: %v", err)
+	}
+	dataMount := "/var/lib/ownpanel-apps/data"
+	for _, unit := range []string{"ownpaneld", "ownpanel-caddy", "ownpanel-mail", "ownpanel-backup"} {
+		out, err := exec.Command("systemctl", "show", "-p", "LoadState,MainPID,InaccessiblePaths", unit+".service").Output()
+		if err != nil {
+			t.Fatalf("systemctl show %s: %v", unit, err)
+		}
+		props := map[string]string{}
+		for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+			k, v, _ := strings.Cut(line, "=")
+			props[k] = v
+		}
+		if props["LoadState"] != "loaded" {
+			t.Logf("%s is not installed", unit)
+			continue
+		}
+		if !strings.Contains(props["InaccessiblePaths"], "/var/lib/ownpanel-apps ") && !strings.HasSuffix(props["InaccessiblePaths"], "/var/lib/ownpanel-apps") {
+			t.Errorf("%s does not hide the app disk: InaccessiblePaths=%s", unit, props["InaccessiblePaths"])
+		}
+		pid, _ := strconv.Atoi(props["MainPID"])
+		if pid <= 0 {
+			t.Logf("%s does not run; only its unit was checked", unit)
+			continue
+		}
+		root := "/proc/" + strconv.Itoa(pid) + "/root"
+		for _, p := range []string{sock, filepath.Dir(sock), dataMount + "/sockets", "/var/lib/ownpanel-apps/work"} {
+			if _, err := os.Stat(root + p); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s sees %s (%v)", unit, p, err)
+			}
+		}
+	}
+}

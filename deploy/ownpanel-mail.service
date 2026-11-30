@@ -59,6 +59,9 @@ RestrictRealtime=true
 LockPersonality=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 SystemCallArchitectures=native
+# The apps' disk (their files, their data and the sockets of databases) is
+# not even visible to the mail service.
+InaccessiblePaths=-/var/lib/ownpanel-apps
 
 [Install]
 WantedBy=multi-user.target
