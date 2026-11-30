@@ -2,7 +2,7 @@
 
 This page installs ownpanel on a Linux server with systemd: one command downloads a release, checks it, installs `ownpaneld` and Caddy as services and prints how to open the panel.
 
-> The installer, the setup steps, publishing, updates and backup/restore have been tested on a real server (Ubuntu 24.04, amd64) and in systemd containers (arm64). ownpanel is still early: try it on a throwaway machine first.
+> The installer, the setup steps, publishing, updates and backup/restore have been tested on a real server (Ubuntu 24.04, amd64) and in systemd containers (arm64). Builds and apps also ran on a real amd64 server. Try it on a throwaway machine first.
 
 ## What you need
 
@@ -155,7 +155,7 @@ Both units set `PrivateTmp`, `ProtectSystem=full` and `ProtectHome=true`; `ownpa
 
 ## Building sites
 
-Sites will be built on the server from their source ([#58](https://github.com/danielgtmn/ownpanel/issues/58)). The installer sets up the environment they run in; how it keeps builds away from the panel, other sites and the server is described in [[Security|Security#builds]].
+Sites linked to a repository are built on the server from their source ([[Sites and Publishing|Sites-and-Publishing]]). The installer sets up the environment they run in; how it keeps builds away from the panel, other sites and the server is described in [[Security|Security#builds]].
 
 - It installs **Podman** (rootless containers), `uidmap`, `slirp4netns`, `nftables`, `quota` and `e2fsprogs` from the distribution's packages. Debian 12 ships Podman 4.3, Debian 13 5.4, Ubuntu 24.04 4.9. **Ubuntu 22.04** ships 3.4, which is too old: there the panel is installed as usual and builds are reported as unavailable.
 - It needs control groups version 2, user namespaces and loop devices. A server that is itself a container usually has no loop devices; builds are then unavailable.

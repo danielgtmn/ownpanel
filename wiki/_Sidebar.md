@@ -27,6 +27,6 @@
 - [[Security|Security]]
 - [[Architecture|Architecture]]
 - [[E-Mail architecture|E-Mail-Architecture]]
-- [[Groupware architecture (plan)|Groupware-Architecture]]
+- [[Groupware architecture|Groupware-Architecture]]
 - [[Development|Development]]
 - [[Roadmap|Roadmap]]

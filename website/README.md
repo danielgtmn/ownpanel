@@ -86,9 +86,9 @@ From then on `.github/workflows/website.yml` publishes on every change under
 site and uploads `website/dist` with this repository's own action
 (`actions/publish`), which makes the new version live at once.
 
-**Alternative: let the server build it.** Once sites can be built from a
-folder of a repository (#146), the server can build the site itself instead:
-link the site `ownpanel-dev` to this repository with the folder `website`,
+**Alternative: let the server build it.** Sites can be built from a folder
+of a repository, so the server can build this site itself instead: link
+the site `ownpanel-dev` to this repository with the folder `website`,
 build command `npm ci && npm run build`, output `dist`, and drop the token and
 the workflow's variables. The build needs network access to GitHub for
 `/install.sh` (builds on ownpanel can reach the Internet), and a rebuild after
@@ -107,10 +107,9 @@ each stable release (Build now, or a push).
   Caddy, the hosting provider): when that changes, change the page with it.
 - Only claim what is on `main`. Features that are on `main` but not yet in a
   stable release carry the **Nightly** mark (`nightly: true` in
-  `index.astro`, and "in the nightly build for now" on the install page):
-  previews, builds from repositories, shared mailboxes with calendars and
-  contacts. Remove the marks when a stable release contains them. Planned
-  things (apps in containers, webmail) are marked as planned.
+  `index.astro`); none do right now, everything listed is in v1.0.0. Remove
+  the marks when a stable release contains them. Planned things (webmail,
+  databases for apps) are marked as planned.
 - Text describes what ownpanel does for a person; names like Caddy, Debian or
   MCP appear where that is what a self hoster looks for.
 - Screenshots in `src/assets/screens/` (light and dark, 1440×900) were taken

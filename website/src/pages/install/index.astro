@@ -30,8 +30,9 @@ const readFirst = 'curl -fsSLO https://ownpanel.dev/install.sh && less install.s
         <li>Root access.</li>
         <li>A domain you control, for your sites and, if you like, for the panel itself.</li>
         <li>
-          To build sites on the server (in the nightly build for now): Debian 12+ or Ubuntu 24.04+ and at least 12 GB of free disk space. Without it
-          everything else works, and the panel says why builds are not available.
+          To build sites on the server: Debian 12+ or Ubuntu 24.04+ and at least 12 GB of free disk space. To run
+          apps as well, at least 10 GB more. Without them everything else works, and the panel says why builds or
+          apps are not available.
         </li>
         <li>
           For e-mail: port 25 open in both directions (many providers block it on new servers until you ask) and a
@@ -60,8 +61,9 @@ const readFirst = 'curl -fsSLO https://ownpanel.dev/install.sh && less install.s
       <p>To set everything up front, pass options:</p>
       <Command command={optionsCommand} label="Install command with options" />
       <p>
-        <code>--channel nightly</code> follows the build of every merged change instead of stable releases.
-        There it sets up the isolated environment for building sites, which <code>--no-builds</code> leaves out. All options are on the wiki page{' '}
+        <code>--channel nightly</code> follows the build of every merged change instead of stable releases. The
+        installer also sets up the isolated environments for building sites and running apps;
+        <code>--no-builds</code> and <code>--no-apps</code> leave them out. All options are on the wiki page{' '}
         <a href={links.install}>Installation</a>.
       </p>
     </section>
@@ -104,7 +106,7 @@ const readFirst = 'curl -fsSLO https://ownpanel.dev/install.sh && less install.s
     <section aria-labelledby="before">
       <h2 id="before">Before you rely on it</h2>
       <p>
-        ownpanel is early. The installer and updates have been tested on one real server (Ubuntu 24.04, amd64) and in
+        The installer and updates have been tested on one real server (Ubuntu 24.04, amd64) and in
         containers. Try it on a throwaway server first, and read <a href={links.security}>Security</a> for what is
         protected and what is not.
       </p>
