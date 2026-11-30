@@ -22,11 +22,9 @@ var special = []netip.Prefix{
 	netip.MustParsePrefix("2001:db8::/32"),   // documentation
 }
 
-// Public tells whether ip is a public unicast address the service may
-// connect to. It is stricter than filter.Checkable (which only decides
-// whether to ask blocklists about a client): loopback, private (RFC 1918,
-// ULA), link-local, unspecified, multicast and the special ranges
-// above are not.
+// Public tells whether ip is a public unicast address the panel may
+// connect to: loopback, private (RFC 1918, ULA), link-local, unspecified,
+// multicast and the special ranges above are not.
 func Public(ip net.IP) bool {
 	a, ok := netip.AddrFromSlice(ip)
 	if !ok {

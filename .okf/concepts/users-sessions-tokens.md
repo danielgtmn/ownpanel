@@ -3,7 +3,7 @@ type: Core Concept
 title: Users, sessions and access tokens
 description: The two roles, cookie sessions with their lifetimes, sign-in throttling, and op_ access tokens with scopes and expiry.
 tags: [auth, sessions, tokens, security]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:45:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:55:00Z }
 sources:
   - id: wiki-security
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Security.md
@@ -39,7 +39,10 @@ Exactly two: **admin** (all sites, users, activity, settings) and **member**
   persisted across restarts; at most 16 concurrent password checks, excess
   answered 429.[^commit-auth-hardening] [^wiki-security]
 * There is no password reset by e-mail: the panel sends no mail since e-mail
-  moved to OwnMail. An admin sets a new password under Users. A person's
+  moved to OwnMail. An admin sets a new password under Users; without
+  another admin, root runs `ownpaneld set-password` on the server
+  (`SetPasswordOnServer`, only for the System actor: new password, every
+  session ended, an activity entry). A person's
   e-mail address stays as the account's contact and sign-in name.[^wiki-users]
   See [E-mail moved to OwnMail](/decisions/email-moved-to-ownmail.md).
 

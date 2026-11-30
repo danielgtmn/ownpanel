@@ -240,3 +240,31 @@ func (s *Service) record(ctx context.Context, a Actor, action, target, detail st
 		slog.Error("could not write the activity log", "action", action, "err", err)
 	}
 }
+
+// SetPasswordOnServer sets a new password for the user named name and ends
+// all of their sessions. It is the way back in for someone who lost their
+// password when no other admin can set one (the panel sends no e-mail, so
+// there is no reset link): only the server's command line may call it
+// (ownpaneld set-password, as System), never HTTP or MCP. Whoever runs it
+// can read the data directory anyway.
+func (s *Service) SetPasswordOnServer(ctx context.Context, a Actor, name, password string) error {
+	if a.Via != ViaSystem {
+		return errorf(Forbidden, "a password can only be set this way on the server itself")
+	}
+	if err := validatePassword(password); err != nil {
+		return err
+	}
+	u, err := s.store.UserByName(ctx, strings.TrimSpace(name))
+	if err != nil {
+		return storeError(err)
+	}
+	au, err := s.authUser(ctx, u)
+	if err != nil {
+		return err
+	}
+	if err := authError(s.pw.SetPassword(ctx, au.ID, password)); err != nil {
+		return err
+	}
+	s.record(ctx, a, "user.update", u.Name, "password set on the server")
+	return nil
+}

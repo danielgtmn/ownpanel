@@ -4,7 +4,7 @@ title: Store on ablage
 description: internal/store keeps all tables as typed ablage repositories with string ids, no joins and Go-side validation; old databases are converted once and one-way.
 resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/store/repos.go
 tags: [store, schema, sqlite, ablage]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:45:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:55:00Z }
 sources:
   - id: repos-go
     resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/store/repos.go
@@ -61,11 +61,13 @@ UIDs, UIDVALIDITY, DAV sync tokens and ETags so clients keep their caches.[^comm
 
 E-mail left ownpanel, but ablage only adds tables, so the old mail tables
 (`mail_domains`, `mailboxes`, `mail_aliases`, `mail_dkim_keys` and the rest)
-stay in existing databases untouched. The store no longer declares them,
-except a minimal `mail_domains` row: deleting a user who still owns mail
-domains hands them to the admin who deletes the user, so the leftover rows
-are never lost and never block the deletion. Nothing else reads
-them.[^ownmail-decision] [^repos-go]
+stay in existing databases untouched. The store keeps declaring all of
+them (their row structs and repositories stay in `repos.go`), so new
+databases have them empty and the one-time conversion of pre-ablage
+databases (`legacy.go`) still copies the mail rows. Nothing reads or writes
+them except deleting a user: the user's mail domains and organisations go
+to the admin who deletes the user (`handOverMailDomains`), so the leftover
+rows are never lost and never block the deletion.[^ownmail-decision] [^repos-go]
 
 Sign-in data (`sesam/v2`, tables `auth_*`) lives in the same store; there is
 no raw-SQL bridge (`store.DB()` is gone).[^commit-sesam-v2]

@@ -42,7 +42,7 @@ TimeoutStopSec=30
 LimitNOFILE=65536
 
 # This service runs no container and no Podman (the runtime does), so it is
-# hardened like the mail service.
+# hardened like a service that faces the Internet.
 NoNewPrivileges=true
 ProtectSystem=strict
 ReadWritePaths=/var/lib/ownpanel-apps/home /var/lib/ownpanel-apps/work

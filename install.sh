@@ -1952,6 +1952,11 @@ do_uninstall() {
       say "Removed service $s"
     fi
   done
+  # The link an update kept while the mail unit was already gone (see
+  # retire_mail); it points at nothing.
+  if [ -L "$UNITS/multi-user.target.wants/$MAIL_UNIT" ] && [ ! -e "$UNITS/multi-user.target.wants/$MAIL_UNIT" ]; then
+    rm -f -- "$UNITS/multi-user.target.wants/$MAIL_UNIT"
+  fi
   systemctl daemon-reload 2>/dev/null || true
   for s in ownpaneld caddy; do
     if [ -f "$BIN/$s" ]; then

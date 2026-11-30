@@ -7,6 +7,7 @@
 //	                                             back up to S3, SFTP or a directory
 //	ownpaneld backup-worker [flags]              scheduled backups set in the panel (root, run by systemd)
 //	ownpaneld restore -target <t> -snapshot <id> restore a server from a backup target (or -list)
+//	ownpaneld set-password -data <dir> -user <n> a new password for a person (on the server, as root)
 //	ownpaneld restore-app-data -archive F -app A the data of one app from an archive of ownpaneld backup
 //	ownpaneld build-worker [flags]               run the build service
 //	ownpaneld app-service [flags]                run the app service
@@ -86,6 +87,10 @@ func main() {
 		err = runBackupRead(args)
 	case "restore":
 		err = runRestore(args)
+	case "set-password":
+		err = runSetPassword(args)
+	case setPasswordChildCommand:
+		err = runSetPasswordChild(args)
 	case backupDBCommand:
 		err = runBackupDB(args)
 	case "build-worker":
@@ -109,7 +114,7 @@ func main() {
 	case "version":
 		fmt.Println(version)
 	default:
-		err = fmt.Errorf("unknown command %q (use serve, backup, backup-target, backup-worker, restore, build-worker, app-service or version)", cmd)
+		err = fmt.Errorf("unknown command %q (use serve, backup, backup-target, backup-worker, restore, set-password, build-worker, app-service or version)", cmd)
 	}
 	if err != nil {
 		slog.Error("fatal", "err", err)

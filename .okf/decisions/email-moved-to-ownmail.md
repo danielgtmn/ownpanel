@@ -3,7 +3,7 @@ type: Decision
 title: E-mail moved to OwnMail
 description: The mail service left ownpanel for its own project, OwnMail; the panel no longer sends mail itself, and updates stop the old mail service but keep its data.
 tags: [decision, mail, ownmail, upgrade]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:45:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:55:00Z }
 sources:
   - id: ownmail
     resource: https://github.com/danielgtmn/ownmail
@@ -70,7 +70,9 @@ through OwnMail) can be added later as a feature of its own.
 
 * Password reset by e-mail is gone (`POST /api/password-reset` and
   `/confirm`, the status field `password_reset`); an admin sets a new
-  password under Users.[^wiki-users]
+  password under Users. So that a sole admin is never locked out, root can
+  set one on the server with `ownpaneld set-password` (it ends that
+  person's sessions and is recorded in the activity log).[^wiki-users]
 * A failed or overdue backup still shows on the backups page and in the
   activity log. A target's `alert_after_days` now only means the number of
   days without a working backup after which the target counts as
@@ -82,20 +84,32 @@ through OwnMail) can be added later as a feature of its own.
 
 * The deprecated flags `-mail-admin`, `-mail-web`, `-mail-host` (`serve`)
   and `-mail-data`, `-no-mail` (`backup`) are still accepted and ignored, so
-  old service arguments keep working; an update removes them from the units.
+  old service arguments keep working. `backup-target run` (`-exclude-mailbox`
+  too), `backup-worker` and `restore` accept their old mail flags the same
+  way. An update removes the `serve` flags from `OWNPANELD_ARGS` in
+  `/etc/ownpanel/ownpaneld.env`; the units never carried them.
 * An update stops and disables `ownpanel-mail.service` and removes its unit,
   but leaves `/var/lib/ownpanel-mail` (all stored mail) and the
   `ownpanel-mail` user in place, and prints a notice.[^wiki-email]
 * The panel database keeps the old mail rows (domains, mailboxes, aliases,
-  DKIM keys). The panel starts with them and no longer uses them; the store
-  declares only the minimal `mail_domains` row it needs so that deleting a
-  user who owned mail domains hands those domains to the admin who deletes
-  the user, so nothing is lost.[^repos-go] See
+  DKIM keys, organisations). The panel starts with them and no longer uses
+  them. The store keeps declaring every mail table and the one-time
+  conversion of old databases (`legacy.go`) still copies them; the only use
+  left is deleting a user who owned mail domains or organisations, which
+  hands them to the admin who deletes the user, so nothing is lost.[^repos-go] See
   [ablage store](/subsystems/store-ablage.md).
-* Old backups still contain the `mail` part; the new panel restores the
-  other parts and ignores it.[^wiki-backup]
+* Old backups still contain the `mail` and `mail-tls` parts; a restore
+  leaves them out and brings back the panel, the sites and the
+  certificates (app data and databases come back app by app, as
+  always).[^wiki-backup]
+* A downgrade or rollback to a version with e-mail brings its mail service
+  back as that version installs it; the updater only retires the mail unit
+  when the release it installed has none (`after_install_mail`).
 * There is no tool yet to move mail into OwnMail. Until it is moved, keep
-  `/var/lib/ownpanel-mail` and the old backups. The mail ports can be closed
+  `/var/lib/ownpanel-mail`, and keep one backup with mail on purpose:
+  retention (7 daily, 4 weekly, 6 monthly by default) removes every backup
+  with mail within about six months, so raise the retention of that target
+  or copy a backup elsewhere, or move the mail first. The mail ports can be closed
   unless OwnMail runs on the same server.[^wiki-email]
 * Installs that are not updated keep e-mail as it was.
 

@@ -2,9 +2,9 @@
 type: Subsystem
 title: Mail service and groupware
 description: "Deprecated: e-mail moved to OwnMail. Was ownpanel's own mail server (ownpaneld mail) for receiving, sending, filtering and sharing mail plus calendars and contacts, configured by the panel over an admin socket."
-resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/mail
+resource: https://github.com/danielgtmn/ownpanel/tree/3cb80a3a/internal/mail
 tags: [mail, groupware, caldav, sieve, mcp, scheduling]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:45:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:55:00Z }
 status: deprecated
 sources:
   - id: ownmail

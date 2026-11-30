@@ -6,6 +6,7 @@ ownpaneld has these commands:
 ownpaneld [serve] [flags]                    run the daemon
 ownpaneld backup -data <dir> -out <file>     write a backup archive
 ownpaneld restore -snapshot <id|latest>      restore a server from a backup target (-list shows the backups)
+ownpaneld set-password -user <name>          set a new password for a person (on the server, as root)
 ownpaneld build-worker [flags]               run the build service
 ownpaneld app-service [flags]                run the app service
 ownpaneld version                            print the version
@@ -87,6 +88,16 @@ Puts the data of one app back from an archive of `ownpaneld backup`; run it as r
 | `-app` | none (required) | The app (its site's name) whose data is replaced. |
 | `-from` | `-app` | The app whose data in the archive is taken (for example after renaming a site). |
 | `-app-service` | `/run/ownpanel-apps/apps.sock` | The app service's socket. |
+
+## `ownpaneld set-password`
+
+Sets a new password for a person and ends all of their sessions, for when nobody who could set one in the panel can sign in ([[Users and Access|Users-and-Access#forgot-password]]). Run it on the server as root; the panel may keep running.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-data` | `/var/lib/ownpanel` | The data directory of the daemon. |
+| `-user` | none | The person's name. |
+| `-password-stdin` | off | Read the new password from the first line of standard input; without it a new random password is printed. |
 
 ## `ownpaneld restore`
 

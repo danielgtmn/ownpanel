@@ -23,7 +23,15 @@ Refused by design:
 
 ## Forgot password
 
-The panel sends no e-mail, so there is no password reset by e-mail. An admin sets a new password for the person under **People** (**Set new password**). An admin who has lost their own password asks another admin, so keep a second admin account if you can.
+The panel sends no e-mail, so there is no password reset by e-mail. An admin sets a new password for the person under **People** (**Set new password**).
+
+When nobody who could do that can sign in (the only admin lost the password), set one on the server as root:
+
+```sh
+sudo ownpaneld set-password -data /var/lib/ownpanel -user root
+```
+
+It prints a new random password for that person (with `-password-stdin` it reads one from the first line of standard input instead and prints nothing of it), ends all of their sessions and notes it in the activity log ("password set on the server"). Sign in with it and choose your own under **Change password**. The panel may keep running; run as root, the command works as the owner of the data directory, so it leaves no files behind the panel cannot open. Two-factor sign-in stays on: sign in with a backup code if the phone is gone too.
 
 ## Setup code
 

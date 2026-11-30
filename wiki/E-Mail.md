@@ -17,7 +17,9 @@ uses the certificate e-mail address for notices from the certificate
 authority. The panel itself sends no mail:
 
 - **No password reset by e-mail.** An administrator sets a new password
-  under **People** (**Set new password**); see [[Users and Access|Users-and-Access]].
+  under **People** (**Set new password**). Without another administrator,
+  root sets one on the server with `ownpaneld set-password`; see
+  [[Users and Access|Users-and-Access#forgot-password]].
 - **No backup mails.** A failed or overdue backup shows on the **Backups**
   page and in the activity log; see [[Backup and Restore|Backup-and-Restore]].
 
@@ -35,15 +37,22 @@ They keep e-mail until you update. What the update does:
 - **The mail settings stay in the panel's database** (mail domains,
   mailboxes, aliases, DKIM keys). The panel starts with them and no longer
   uses them. A person who owned mail domains can still be deleted: their
-  leftover mail domains pass to the administrator who deletes them, so
-  nothing is lost.
-- **Old command-line flags keep working.** `-mail-admin`, `-mail-web` and
-  `-mail-host` (`serve`) and `-mail-data` and `-no-mail` (`backup`) are
-  accepted and ignored, so old service arguments do not stop the panel; the
-  update removes them from the service's arguments.
-- **Old backups still restore.** They contain a `mail` part; the new panel
-  restores the other parts (panel, sites, databases, app data) and ignores
-  it. New backups have no mail part.
+  leftover mail domains (and organisations) pass to the administrator who
+  deletes them, so nothing is lost.
+- **Old command-line flags keep working.** They are accepted and ignored
+  (with a warning in the log), so old service arguments and scripts do not
+  stop: `-mail-admin`, `-mail-web`, `-mail-host` (`serve`); `-mail-data`,
+  `-no-mail` (`backup`, `restore`); `-mail-data`, `-no-mail`,
+  `-exclude-mailbox` (`backup-target run`); `-mail-data` (`backup-worker`).
+  The update removes the `serve` flags from `OWNPANELD_ARGS` in
+  `/etc/ownpanel/ownpaneld.env`.
+- **Old backups still restore.** They contain a `mail` and a `mail-tls`
+  part, which are left out: the restore brings back the panel (database and
+  `secret.key`), the sites and the certificates, and the data of apps and
+  the databases come back app by app on their pages, as with any backup. New
+  backups have no mail part.
+- **A downgrade** to a version with e-mail (an update to an older release,
+  or a rollback) brings the mail service back as that version installs it.
 - **Settings and routes are gone:** the mail pages, the mail settings
   (`mail_host`, `postmaster_address`, the blocklists, the junk score,
   greylisting), all `/api/mail…` routes and the MCP mail tools, password
@@ -60,7 +69,7 @@ your mail by hand (for example with a mail program that copies folders
 between two IMAP accounts):
 
 - keep `/var/lib/ownpanel-mail` and do not purge it;
-- keep the old backups that contain the `mail` part;
+- keep a backup that contains the `mail` part. Scheduled backups and `backup-target prune` remove old backups (by default 7 daily, 4 weekly and 6 monthly are kept), so after about six months no backup with mail is left. To keep one, raise the retention of that target before it runs out, or copy a backup elsewhere (restore it into a separate folder, or write an archive with `ownpaneld backup` from a version with e-mail) — or move the mail to OwnMail first.;
 - set up OwnMail (see its [README](https://github.com/danielgtmn/ownmail))
   and change your domains' MX, SPF and DKIM records to what OwnMail shows.
 
