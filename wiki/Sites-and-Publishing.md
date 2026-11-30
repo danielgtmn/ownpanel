@@ -157,12 +157,21 @@ The build of a [site that runs as an app](#sites-that-run-as-an-app) makes a **c
 - Apps are **never built from untrusted sources**: a pull request from a fork of an app site's repository is not built (the run fails and says so), whatever **Also from forks** says.
 - Image builds keep no cache: every build fetches its base image and packages again.
 
+### Apps: ready-made images
+
+An app can also run a **ready-made image** someone else publishes (a web server, a tool you host yourself) instead of being built from a repository. An app site has either a linked repository or an image, never both.
+
+- **Choosing it:** when creating an app, choose **From a ready-made image** and enter its name (`PUT /api/sites/{name}` with `{"kind": "app", "image": "ghcr.io/acme/app:1.2"}`, or `"image"` in `app`; MCP `create_site` with `kind: "app"` and `image`), or later on the site page under **Settings → Ready-made image** (`PUT /api/sites/{name}/image` with `{"image": "…"}`, MCP `set_site_image`), by anyone who may change the app's settings. Activity entry `site.image`. Setting it is refused while a repository is linked; `{"image": ""}` (**Remove image**) removes it so a repository can be linked, and the live version keeps running.
+- **Names:** `name[:tag][@sha256:<digest>]` of an image in a public registry on the Internet; short names such as `nginx:1.27` mean Docker Hub. Like `FROM` lines, names with variables, files or stores on the server (`oci-archive:` and the like), `localhost` or an IP address are refused. Registries that need a sign-in are not supported yet.
+- **Fetching:** setting the image starts a build at once, and **Fetch again** (the site's **Build now**, `POST /api/sites/{name}/runs`, MCP `start_site_build`) fetches the tag again. The build service fetches it like the base image of a Dockerfile, in the same isolated environment (images with `ONBUILD` triggers are refused, 1 GB at most), and it goes live once it answers its address to check, like every version. The build has no source, variables or cache, and the run lists the image instead of a commit.
+- **Every fetch is a version** that names the digest the registry gave (on the site page next to the version, `from` and `from_digest` of the version's `app` in the site's answer, `app_image` and `app_image_digest` in MCP `get_site`), so going back works as usual. To run exactly one version later, set the image to `name@sha256:<digest>`.
+
 ## Sites that run as an app
 
 A site can be an **app** instead of files: a server program (for example an Astro site with the Node adapter, a Next.js site, or anything with a `Dockerfile`) that the server keeps running, isolated from the panel and from other apps ([[Security|Security#apps]]). Domains, certificates, versions, previews and "make live" work as for a site of files.
 
 - **Creating:** choose **An app** when creating the site (`PUT /api/sites/{name}` with `"kind": "app"`, MCP `create_site` with `kind: "app"`). The choice is offered only when the server can run apps and build their images (`GET /api/apps/offered`), and it can be [changed later](#changing-between-website-and-app). Existing sites stay sites of files.
-- **Versions come from builds.** Link the site's source ([below](#source-repository-and-branch)); every push (and **Build now**) builds a new version ([how](#apps-images-built-from-the-source)). An app needs no build settings. Uploading files to an app is refused, and versions of apps are not offered from backups (build them again instead).
+- **Versions come from builds.** Link the site's source ([below](#source-repository-and-branch)), or run a [ready-made image](#apps-ready-made-images); every push (and **Build now**) builds a new version ([how](#apps-images-built-from-the-source)). An app needs no build settings. Uploading files to an app is refused, and versions of apps are not offered from backups (build them again instead).
 - **Settings** (on the site page under **Settings → Starting new versions**, `PUT /api/sites/{name}/app/settings`, MCP `set_site_app_settings`):
   - **Address to check** (`health_path`, default `/`): the page a new version must answer (any answer from 200 to 399) before it goes live.
   - **Seconds to wait** (`health_timeout_seconds`, default 60, 5 to 600): how long a new version may take to answer.

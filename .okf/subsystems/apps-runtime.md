@@ -56,6 +56,12 @@ sources:
   - id: worker-db-go
     resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/apps/worker/db.go
     title: internal/apps/worker/db.go
+  - id: issue-238
+    resource: https://github.com/danielgtmn/ownpanel/issues/238
+    title: "Issue #238: ready-made images as the source of an app"
+  - id: appsitesimage-go
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/appsitesimage.go
+    title: internal/panel/appsitesimage.go
   - id: deploy-dir
     resource: https://github.com/danielgtmn/ownpanel/tree/main/deploy
     title: deploy/ (systemd units, incl. ownpanel-apps-runtime.service)
@@ -135,6 +141,23 @@ Marked `draft` because the epic is still in progress.[^issue-32]
   lets go of unused ones, removes pruned versions and apps of deleted
   sites, and keeps the stored upstream when the service does not
   answer.[^appsites-go]
+
+# Ready-made images (#238)
+
+* `store.SiteApp.Image` (`siteAppRow.Image`): the image as entered, `""`
+  when built from a source. An app site has a linked source or an image,
+  never both: `PutSiteSource` and `SetSiteAppImage` refuse the other in
+  their transaction.[^issue-238]
+* The app service still never fetches: `SetSiteImage` / create with an
+  image records a run of `SourceKind` `image` (the image in
+  `Run.Repository`, no ref or commit); the runner calls `buildImageRun`,
+  which builds `BuildRequest.From` (refused when the site's image changed
+  meanwhile). "Build now" on an image site starts such a run, so each
+  fetch is a new version.[^appsitesimage-go]
+* `AppVersion.From` / `FromDigest` record what a version was fetched from
+  and the digest the registry gave; shown on versions and in the
+  settings. Activity `site.image`. Private registries are a later
+  issue.[^issue-238]
 
 # Changing the kind (#216)
 
@@ -288,3 +311,5 @@ Part of epic #237; the panel's side is #241.
 [^deploy-dir]: deploy/ (systemd units, incl. ownpanel-apps-runtime.service)
 [^wiki-install]: wiki/Installation.md
 [^wiki-config]: wiki/Configuration.md
+[^issue-238]: Issue #238: ready-made images as the source of an app
+[^appsitesimage-go]: internal/panel/appsitesimage.go
