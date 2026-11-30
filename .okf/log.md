@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-11-30
+* **Update**: the reconcile loop reads the live instance again under the site's lock before storing its address; a stale listing could point the web server at an old port after a switch or a change of settings (#231) — [Apps runtime](/subsystems/apps-runtime.md).
 * **Update**: one variables editor for builds and running apps, with paste, a chosen file, a text view, and names from the repository's `.env.example` (the proposal sends names only, as `env_example`) — [Web UI](/subsystems/web-ui.md).
 * **Update**: apps start again with Podman 5.2 and later — `podman run` gets a `TMPDIR` the apps' user ids can enter (the runtime's private `/tmp`); loading images keeps `TMPDIR` in the images area — [Apps runtime](/subsystems/apps-runtime.md).
 
