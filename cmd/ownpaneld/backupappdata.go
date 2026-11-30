@@ -56,7 +56,11 @@ func appDataSource(socket string) (*backup.AppDataSource, error) {
 			}
 			out := make([]string, 0, len(list))
 			for _, d := range list {
-				out = append(out, d.App)
+				// A database's files are backed up as its dump
+				// (backupdatabases.go), never copied while it runs.
+				if d.Engine == "" {
+					out = append(out, d.App)
+				}
 			}
 			return out, nil
 		},

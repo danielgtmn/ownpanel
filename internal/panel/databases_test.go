@@ -1,6 +1,8 @@
 package panel
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"io"
 	"reflect"
@@ -11,6 +13,9 @@ import (
 	"time"
 
 	"github.com/danielgtmn/ownpanel/internal/apps"
+	"github.com/danielgtmn/ownpanel/internal/backup"
+	"github.com/danielgtmn/ownpanel/internal/backup/target"
+	"github.com/danielgtmn/ownpanel/internal/backup/worker"
 	"github.com/danielgtmn/ownpanel/internal/store"
 )
 
@@ -92,6 +97,34 @@ func (r *dbRunner) Restore(_ context.Context, app string, in io.Reader) error {
 	defer r.smu.Unlock()
 	r.restores[app] = b
 	r.order = append(r.order, "restore "+app)
+	return nil
+}
+
+func (r *dbRunner) Stop(_ context.Context, app, version string) (apps.Instance, error) {
+	return r.setDesired(app, version, apps.DesiredStopped, apps.StateStopped, "stop")
+}
+
+func (r *dbRunner) Start(_ context.Context, app, version string) (apps.Instance, error) {
+	return r.setDesired(app, version, apps.DesiredRunning, apps.StateRunning, "start")
+}
+
+func (r *dbRunner) setDesired(app, version, desired, state, what string) (apps.Instance, error) {
+	r.fakeRunner.mu.Lock()
+	defer r.fakeRunner.mu.Unlock()
+	in := r.fakeRunner.instances[app+"/"+version]
+	if in == nil {
+		return apps.Instance{}, &apps.Error{Status: 404, Message: "unknown version"}
+	}
+	in.Desired, in.State = desired, state
+	r.smu.Lock()
+	r.order = append(r.order, what+" "+app)
+	r.smu.Unlock()
+	return *in, nil
+}
+
+func (r *dbRunner) Log(context.Context, string, string, int) (string, error) { return "", nil }
+
+func (r *dbRunner) FollowLog(context.Context, string, string, int, func(at, text string) error) error {
 	return nil
 }
 
@@ -409,5 +442,101 @@ func TestDatabasePermissions(t *testing.T) {
 	}
 	if err := svc.DeleteDatabase(ctx, bob, "bobs", DeleteDatabaseInput{DeleteData: true}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// dbTargets are fake backup targets that hold dumps of databases.
+type dbTargets struct {
+	*fakeTargets
+	rows    []BackupDatabaseRow
+	streams map[string][]byte // backup → the part's entries
+}
+
+func (d *dbTargets) DatabaseBackups(_ context.Context, c target.Config, key, name, backupID string) (BackupDatabaseScan, error) {
+	var out BackupDatabaseScan
+	for _, r := range d.rows {
+		if backupID == "" || r.Snapshot == backupID {
+			out.Backups = append(out.Backups, r)
+		}
+	}
+	return out, nil
+}
+
+func (d *dbTargets) RestoreDatabase(_ context.Context, c target.Config, key, backupID, name string, w io.Writer) error {
+	s, ok := d.streams[backupID]
+	if !ok {
+		return &worker.TargetError{Code: worker.CodeNotFound, Msg: "not in the backup"}
+	}
+	_, err := w.Write(s)
+	return err
+}
+
+// dumpEntries is a database's part as a backup holds it.
+func dumpEntries(t *testing.T, name, key, dump string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	src := backup.DatabaseSource{
+		List: func(context.Context) ([]backup.DatabaseInfo, error) {
+			return []backup.DatabaseInfo{{Name: name, Engine: "postgres", Key: key}}, nil
+		},
+		Dump: func(context.Context, string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(dump)), nil },
+	}
+	if _, err := backup.WriteDatabases(context.Background(), tw, src, nil); err != nil {
+		t.Fatal(err)
+	}
+	tw.Close()
+	return buf.Bytes()
+}
+
+// Restoring a database stops its linked apps, reads the dump into it and
+// starts them again; dumps of another database of the name are refused.
+func TestRestoreDatabase(t *testing.T) {
+	svc, r := dbService(t)
+	ctx := context.Background()
+	dt := &dbTargets{fakeTargets: &fakeTargets{places: map[string]fakePlace{}}, streams: map[string][]byte{}}
+	svc.backups = newBackups(BackupConfig{Dir: t.TempDir(), Targets: dt})
+	added, err := svc.AddBackupTarget(ctx, admin, BackupTargetInput{Name: "Box", Settings: s3Settings("b1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	createDB(t, svc, admin, "pg")
+	row, _ := svc.store.Database(ctx, "pg")
+	if _, err := buildApp(t, svc, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.LinkDatabase(ctx, admin, "pg", "acme", nil); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Hour)
+	const mine, other = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	dt.rows = []BackupDatabaseRow{
+		{Snapshot: mine, SnapshotTime: later, Bytes: 9, Engine: "postgres", Key: row.ID},
+		{Snapshot: other, SnapshotTime: later, Bytes: 9, Engine: "postgres", Key: "someone-else"},
+	}
+	dt.streams[mine] = dumpEntries(t, "pg", row.ID, "-- mine\n\n")
+	list, err := svc.DatabaseBackupList(ctx, admin, "pg")
+	if err != nil || len(list.Backups) != 1 || list.Backups[0].Backup != mine {
+		t.Fatalf("%+v %v", list, err)
+	}
+	if _, err := svc.RestoreDatabase(ctx, admin, "pg", RestoreDatabaseInput{Target: added.Target.ID, Backup: other}); KindOf(err) != NotFound {
+		t.Errorf("another database's dump: %v", err)
+	}
+	r.smu.Lock()
+	r.order = nil
+	r.smu.Unlock()
+	if _, err := svc.RestoreDatabase(ctx, admin, "pg", RestoreDatabaseInput{Target: added.Target.ID, Backup: mine}); err != nil {
+		t.Fatal(err)
+	}
+	r.smu.Lock()
+	got := string(r.restores["pg"])
+	order := slices.Clone(r.order)
+	r.smu.Unlock()
+	if got != "-- mine\n\n" || !slices.Equal(order, []string{"stop acme", "restore pg", "start acme"}) {
+		t.Errorf("restored %q %v", got, order)
+	}
+	inst, _ := svc.appLiveInstance(ctx, "acme")
+	if !r.running("acme", inst) {
+		t.Error("the linked app does not run again")
 	}
 }

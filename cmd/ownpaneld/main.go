@@ -164,6 +164,17 @@ func runBackup(args []string) error {
 				missing = fmt.Errorf("the data of %d apps could not be backed up (%s)", len(st.Failed), strings.Join(st.Failed, ", "))
 			}
 		}
+		var dbErr error
+		if src.Databases, dbErr = databaseSource(*appService); dbErr != nil {
+			fmt.Fprintf(os.Stderr, "Warning: %v; the archive is written without them\n", dbErr)
+			missing = errors.Join(missing, dbErr)
+		}
+		src.DatabasesDone = func(st backup.DatabaseStats) {
+			reportDatabases(st)
+			if len(st.Failed) > 0 {
+				missing = errors.Join(missing, fmt.Errorf("%d databases could not be backed up (%s)", len(st.Failed), strings.Join(st.Failed, ", ")))
+			}
+		}
 	}
 	if err := backup.CreateFrom(*dataDir, *out, src); err != nil {
 		return err
