@@ -66,6 +66,7 @@ type fakeRuntime struct {
 	execs        []string
 	readyExit    int
 	dump         []byte
+	dumpSize     int64 // when > 0: Dump writes this many zeros instead of dump
 	dumpExit     int
 	restored     []byte
 	// passwordInput is the input of the last ExecPassword.

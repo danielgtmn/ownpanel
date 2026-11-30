@@ -135,6 +135,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
+    # Above the -timeout scripts/go-test-group.sh gives each test binary
+    # (10m), so a hanging test fails with its stacks first.
     timeout-minutes: 15
     strategy:
       fail-fast: false

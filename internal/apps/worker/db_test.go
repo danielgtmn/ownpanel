@@ -35,7 +35,7 @@ func (f *fakeRuntime) Exec(_ context.Context, name, engine, op string, in io.Rea
 	f.mu.Lock()
 	f.execs = append(f.execs, name+" "+op)
 	c := f.containers[name]
-	exit, dump, dumpExit := f.readyExit, f.dump, f.dumpExit
+	exit, dump, dumpSize, dumpExit := f.readyExit, f.dump, f.dumpSize, f.dumpExit
 	f.mu.Unlock()
 	if c == nil || !c.running || c.start.Engine != engine {
 		return ExecResult{Exit: 125}, nil
@@ -44,10 +44,20 @@ func (f *fakeRuntime) Exec(_ context.Context, name, engine, op string, in io.Rea
 	case ExecReady:
 		return ExecResult{Exit: exit}, nil
 	case ExecDump:
+		if dumpSize > 0 {
+			// Streamed, not held: a dump beyond its bound is large.
+			_, err := io.CopyN(out, zeros{}, dumpSize)
+			return ExecResult{Exit: dumpExit}, err
+		}
 		_, err := out.Write(dump)
 		return ExecResult{Exit: dumpExit}, err
 	case ExecRestore:
-		data, err := io.ReadAll(in)
+		// Keeps the start of what it reads and discards the rest, so a
+		// restore beyond the limit does not fill the memory of the test.
+		data, err := io.ReadAll(io.LimitReader(in, 1<<20))
+		if err == nil {
+			_, err = io.Copy(io.Discard, in)
+		}
 		if err != nil {
 			return ExecResult{}, err
 		}
@@ -325,14 +335,25 @@ func TestDumpAndRestore(t *testing.T) {
 	if got != "select 1;\n" {
 		t.Errorf("restored %q", got)
 	}
-	// Bounded: a dump larger than the data limit is refused, not cut.
+	// Bounded: a dump larger than the data limit is refused, not cut. The
+	// smallest limit keeps what goes through small: a few hundred MB under
+	// the race detector, on a runner shared with other packages, made
+	// the whole CI job swap until its time limit (#264).
+	if _, err := e.w.SetDataLimit(ctx, "db", apps.MinDataBytes); err != nil {
+		t.Fatal(err)
+	}
+	e.w.mu.Lock()
 	limit := e.w.data["db"].limit
+	e.w.mu.Unlock()
+	if limit != apps.MinDataBytes {
+		t.Fatalf("limit %d", limit)
+	}
 	err := e.w.Restore(ctx, "db", io.LimitReader(zeros{}, limit+1))
 	if !isStatus(err, statusNoSpace) {
 		t.Errorf("a restore beyond the limit: %v", err)
 	}
 	rt.mu.Lock()
-	rt.dump = bytes.Repeat([]byte("x"), int(apps.DumpLimit(limit))+1)
+	rt.dumpSize = apps.DumpLimit(limit) + 1
 	rt.mu.Unlock()
 	if err := e.w.Dump(ctx, "db", io.Discard); !isStatus(err, statusNoSpace) {
 		t.Errorf("a dump beyond its bound: %v", err)
