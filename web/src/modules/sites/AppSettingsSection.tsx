@@ -384,6 +384,7 @@ export function AppVariablesSection({ site }: Props) {
       <FormDialog
         open={editing}
         onOpenChange={setEditing}
+        size="wide"
         title="Variables of the running app"
         description={`What ${site.name} gets while it runs. Variables left out are removed.`}
       >

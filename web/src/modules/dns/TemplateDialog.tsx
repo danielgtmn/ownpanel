@@ -300,6 +300,7 @@ export function TemplateDialog({ open, onOpenChange, connectionId, zone, onAppli
     <FormDialog
       open={open}
       onOpenChange={onOpenChange}
+      size="wide"
       title="Set up a service"
       description={`Add the records a service needs to ${zone}. You see what changes before anything is changed.`}
     >
