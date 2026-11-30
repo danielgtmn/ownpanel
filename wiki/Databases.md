@@ -1,6 +1,6 @@
 # Databases
 
-A database runs on the server next to your apps. You add it in the panel, link it to an app site, and the app gets everything it needs to connect in its variables. PostgreSQL 17 is the first engine; more follow.
+A database runs on the server next to your apps. You add it in the panel, link it to an app site, and the app gets everything it needs to connect in its variables. PostgreSQL 17 and MongoDB 8.0 are the engines.
 
 Databases need the app service: on a server that does not run apps, the page says so and nothing can be added ([[Installation|Installation#running-apps]]).
 
@@ -9,7 +9,8 @@ Databases need the app service: on a server that does not run apps, the page say
 **Databases → Add database**, or **Add → Add database** in the sidebar. Choose:
 
 - **Name**: lower-case letters, digits and `-`. Sites and databases share their names, so a database cannot be called like a site and the other way round.
-- **Version**: the major version of PostgreSQL.
+- **Kind**: PostgreSQL or MongoDB. MongoDB needs a processor with AVX on servers with Intel or AMD processors (ARMv8.2-A on ARM servers); without it, it does not start.
+- **Version**: the major version.
 - **Size**: how much data it may keep, in MB. Empty takes the server's default (1 GB). Members may choose up to the default; administrators up to what the room for data has left.
 
 The panel then fetches the program of the database (the official image, pinned to the exact build ownpanel was tested with) through the same isolated pipeline as a ready-made image of an app, starts it and waits until it accepts connections. That takes a minute or two the first time; the page shows **Being set up** meanwhile, then **Ready**.
@@ -20,27 +21,45 @@ Right after adding it, the panel shows the **password** once, with the connectio
 
 On the database's page, **Linked apps → Link an app**, choose an app site and the variables the app gets. By default that is one variable, `DATABASE_URL`, with the connection address. Apps that want the parts one by one (n8n, Directus, Gitea) get more variables, each holding one of:
 
-| Holds | Value |
-|---|---|
-| Connection address | `postgresql://postgres:<password>@localhost/postgres?host=/run/ownpanel/db/<name>` |
-| Connection folder | `/run/ownpanel/db/<name>` |
-| Port | `5432` |
-| User name | `postgres` |
-| Password | the password |
-| Database name | `postgres` |
+| Holds | PostgreSQL | MongoDB |
+|---|---|---|
+| Connection address | `postgresql://postgres:<password>@localhost/postgres?host=/run/ownpanel/db/<name>` | `mongodb://root:<password>@%2Frun%2Fownpanel%2Fdb%2F<name>%2Fmongodb-27017.sock/app?authSource=admin` |
+| Connection folder | `/run/ownpanel/db/<name>` | the same |
+| Port | `5432` | `27017` |
+| User name | `postgres` | `root` |
+| Password | the password | the password |
+| Database name | `postgres` | `app` |
+
+While a MongoDB database is reachable from outside (below), it asks for TLS on its socket too, so its connection address ends in `&tls=true&tlsInsecure=true`; the linked apps start again with that address when it is turned on or off. (The certificate needs no check there: the socket is the server's own folder, nobody sits in between.)
 
 The app starts again with the link, without a break for visitors, like after a change of its variables. Variables that hold the password are secret: they are hidden in the app's output and never shown. While the link exists, the site cannot set a variable of the same name itself; the app's variables list them with the database they come from.
 
-**How the app reaches the database.** Not over the network: the database listens only on a socket in a folder of its own, and only the apps linked to it see that folder (read-only, at `/run/ownpanel/db/<name>`). libpq, node-postgres and Prisma read the folder from the `host` parameter of the address. A database cannot be reached from outside the server; exposing one on a public port with TLS follows in a later release.
+**How the app reaches the database.** Not over the network: the database listens only on a socket in a folder of its own, and only the apps linked to it see that folder (read-only, at `/run/ownpanel/db/<name>`). libpq, node-postgres and Prisma read the folder from the `host` parameter of the address. Unless you turn on reaching it from outside (below), a database cannot be reached from outside the server.
 
 **Unlink** takes the database away from the app again: it starts again without the folder and the variables. Its data in the database stays.
 
 When an app site is deleted, or becomes a site of files, its links go with it.
 
+## Reach it from outside
+
+Off by default. A database tool on your computer, or a program on another server, can connect to the database once **Reachable from outside** on its page is on:
+
+- The database gets a port of the server, from the range the administrator chose when installing (`install.sh --db-public-ports`, default 15432-15531). A server installed with `--no-db-public` does not offer it, and the page says so.
+- Every connection must be encrypted (TLS 1.2 or newer) and log in with the password. Unencrypted connections are refused.
+- **Allowed networks**, one address or network per line (`203.0.113.7`, `203.0.113.0/24`, `2001:db8::/48`), at most 64: only they get through, checked by the server's packet filter. Empty means everyone on the internet may try; the page warns about it. Name the networks you connect from if you can.
+- The page then shows the server's name (the panel's domain, else its address), the port and the connection address for outside, without the password, for example `postgresql://postgres@panel.example.com:15432/postgres?sslmode=verify-full&sslrootcert=ownpanel-ca.pem` or `mongodb://root@panel.example.com:15433/app?authSource=admin&tls=true&tlsCAFile=ownpanel-ca.pem`. Put the password in yourself; the dialog after **Make a new password** shows the address with it.
+- **Download certificate authority** gives `ownpanel-ca.pem`. Keep it where you connect from: with it, the client checks that it really reaches this server (`sslmode=verify-full`). The panel has one authority of its own for all its databases; each exposed database gets a certificate from it for the panel's domain and the server's addresses, valid for a year and renewed by itself a month before it ends, or when the panel's domain or the server's configured addresses change (the database restarts for a few seconds then).
+- A firewall in front of the server (ufw, the firewall of your hosting provider) must open the port too; the page names it.
+
+Turning it on or off restarts the database for a few seconds (MongoDB's linked apps restart too, without a break for visitors). Changing only the allowed networks restarts nothing. Turning it off closes the port at once.
+
+Known limits: connections reach the database over IPv4 only for now, and the database sees every client as coming from the server itself (the allowed networks are checked before, by the packet filter).
+
 ## On the database's page
 
 - **How it runs**: whether it accepts connections, how much space it uses of its limit, its memory.
 - **Connecting**: the connection address (without the password), the folder, the port, the user and database names.
+- **Reachable from outside**: see above.
 - **Make a new password**: changes the password inside the database (the old one stops working at once), restarts the database for a few seconds with it and starts the linked apps again with the new variables. The new password is shown once. If an app does not start with it, the answer says which.
 - **Limits** (administrators only): memory and space. A new memory limit restarts the database for a few seconds.
 - **Backups → Restore from a backup**, see below.
@@ -52,10 +71,10 @@ When an app site is deleted, or becomes a site of files, its links go with it.
 |---|---|
 | See a database | its owner and administrators; an access token limited to sites sees it when its name is in the token's list |
 | Add one | everyone who may add sites (not a read-only token, not one limited to sites) |
-| Link, unlink, new password, restore, delete | who may see it, not with a read-only token; linking also needs the right to change the site. A token limited to sites cannot delete one |
+| Link, unlink, new password, reach it from outside, restore, delete | who may see it, not with a read-only token; linking also needs the right to change the site. A token limited to sites cannot delete one |
 | Limits | administrators |
 
-The activity log records every change (`database.create`, `database.link`, `database.unlink`, `database.password-reset`, `database.data-limit`, `database.memory-limit`, `database.restored`, `database.delete`), never a password.
+The activity log records every change (`database.create`, `database.link`, `database.unlink`, `database.password-reset`, `database.data-limit`, `database.memory-limit`, `database.expose` (with the port and the allowed networks), `database.unexpose`, `database.restored`, `database.delete`), never a password or a key.
 
 ## Backups
 
@@ -67,4 +86,4 @@ A whole-server restore leaves the databases out: they come back one by one from 
 
 ## In programs
 
-The same through the [[API|API#databases]] and as [[MCP tools|MCP#databases]] (`list_databases`, `create_database`, `link_database`, …).
+The same through the [[API|API#databases]] and as [[MCP tools|MCP#databases]] (`list_databases`, `create_database`, `link_database`, `expose_database`, …).
