@@ -1367,6 +1367,14 @@ func (s *Service) reconcileApp(ctx context.Context, r AppRunner, site string, se
 	}
 	if cur != "" {
 		row, ok := rows[cur]
+		// The list was read before the site's lock: a switch or a change
+		// of settings since may have run the live version again elsewhere,
+		// so its address is asked for now.
+		if fresh, err := r.Get(ctx, site, inst); err == nil {
+			running[inst] = fresh
+		} else if apps.IsNotFound(err) {
+			delete(running, inst)
+		}
 		in, known := running[inst]
 		switch {
 		case !ok:
