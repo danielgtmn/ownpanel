@@ -41,7 +41,7 @@ type TemplateInstall struct {
 	// before.
 	SiteCreatedAt time.Time
 	DatabaseIDs   []string
-	State     string
+	State         string
 	// Step is the step it is at (internal/panel names them).
 	Step      string
 	Message   string
