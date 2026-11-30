@@ -635,6 +635,54 @@ func TestAppSettingsRaces(t *testing.T) {
 	check()
 }
 
+// The reconcile loop lists the app service before it takes a site's lock.
+// When the live version was let go and run again at another address in
+// between, the stored address stays the one it runs at (#231).
+func TestReconcileAppAfterStaleList(t *testing.T) {
+	svc, runner, web, v1 := appSettingsService(t)
+	ctx := context.Background()
+	list, err := runner.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := map[string]apps.Instance{}
+	for _, in := range list {
+		if in.App == "acme" {
+			stale[in.Version] = in
+		}
+	}
+	// Meanwhile, under the site's lock: let go and run again under the same
+	// name, as going back to a version that was let go does.
+	unlock := svc.appLock("acme")
+	_ = runner.Forget(ctx, "acme", v1)
+	in, err := runner.Run(ctx, "acme", v1, apps.Spec{})
+	if err != nil || in.Upstream == stale[v1].Upstream {
+		t.Fatalf("%+v %v", in, err)
+	}
+	svc.markApp(ctx, "acme", v1, store.AppVersionReady, "", in.Upstream)
+	unlock()
+	set, err := svc.store.SiteApp(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := svc.reconcileApp(ctx, runner, "acme", set, stale, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed {
+		if err := svc.syncSaved(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	row, _ := svc.store.AppVersion(ctx, "acme", v1)
+	if row.Upstream != in.Upstream {
+		t.Fatalf("stored %s, runs at %s", row.Upstream, in.Upstream)
+	}
+	if strings.Contains(appConfig(web), `"dial":"`+stale[v1].Upstream+`"`) {
+		t.Fatal("the web server dials the old address")
+	}
+}
+
 // Variables that cannot be read (the secret key changed) are never
 // replaced by nothing, the port stays, and the live version is never
 // changed in place; other changes, new versions and previews wait until

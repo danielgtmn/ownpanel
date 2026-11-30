@@ -5,7 +5,7 @@ description: Sites that run as a server process; each app version runs isolated 
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/apps
 tags: [apps, podman, isolation]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T01:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T12:00:00Z }
 stale_after: 2027-01-31
 sources:
   - id: issue-32
@@ -125,7 +125,10 @@ Marked `draft` because the epic is still in progress.[^issue-32]
 * A reconcile loop (15 s) runs the live version if the service lost it,
   lets go of unused ones, removes pruned versions and apps of deleted
   sites, and keeps the stored upstream when the service does not
-  answer.[^appsites-go]
+  answer. It lists the service before it takes a site's lock, so the live
+  instance is read again under the lock before its address is stored: a
+  switch or a change of settings in between may have let that name go and
+  run it again at another port (#231).[^appsites-go]
 
 # Changing the kind (#216)
 

@@ -1309,6 +1309,24 @@ func (s *Service) reconcileApp(ctx context.Context, r AppRunner, site string, se
 	}
 	// inst is the name the live version runs under (#144).
 	inst := liveInstanceOf(cur, envRow.Instance)
+	if cur != "" {
+		// running was listed before the site's lock: a switch or a change of
+		// settings since may have let this name go and run it again at
+		// another address. Its address goes to the web server, so it is read
+		// again now (#231).
+		in, err := r.Get(ctx, site, inst)
+		switch {
+		case err == nil:
+			if running == nil {
+				running = map[string]apps.Instance{}
+			}
+			running[inst] = in
+		case apps.IsNotFound(err):
+			delete(running, inst)
+		default:
+			return false, err
+		}
+	}
 	for ver, row := range rows {
 		switch {
 		case !s.deploys.HasRelease(site, ver) && !s.appBusy(site, ver, now):
