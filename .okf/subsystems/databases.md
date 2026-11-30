@@ -5,7 +5,7 @@ description: PostgreSQL and MongoDB databases as a resource of the panel next to
 resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/databases.go
 tags: [apps, databases, postgres, backup]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:59:30Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:59:50Z }
 stale_after: 2027-01-31
 sources:
   - id: issue-237
@@ -98,6 +98,23 @@ batched queries (no joins). Link changes are stored inside
   site's) and reads the database again under it, so a password reset in
   flight cannot leave the app with the old password. `DatabaseConnection` gives the connection without the password
   (templates, #243, use `CreateDatabase` and `LinkDatabase`).[^databases-go] [^issue-241]
+* **Switch:** `SwitchDatabase(actor, to, site, from, vars)` (the API's
+  `replace`) moves a link to another database of the same engine in one
+  `applyAppSettings`: `AppSettingsChange.Links` holds the removal of the old
+  link and the new one, applied in one transaction; the variables of the old
+  link are kept unless others are given. If the app does not start with the
+  new database, nothing changes.[^databases-go]
+* **Unlink:** an app that does not start without the database keeps its
+  link (`409`, code `app_needs_database`). With `UnlinkInput.StopApp`
+  (`DeleteDatabaseInput.StopApps` when deleting) `appChange.stopped` lets it
+  through: the copy started without the database is stopped and becomes the
+  live instance, the change is stored, and the old copy, which still holds
+  the password, goes (`stopForChange`). Nothing keeps running with a
+  database's password that is no longer the app's.[^databases-go]
+* **Delete with a site:** `DeleteSiteWith(actor, site, {Databases,
+  DeleteData})` deletes the site and then the named databases, each checked
+  first to be linked to this site only (`SiteDatabases`, `only`) and
+  deletable by the actor; otherwise nothing is deleted.[^databases-go]
 * **New password:** changed inside through the engine's fixed `SetPassword`
   command (`PUT /databases/{app}/password` of the app service: one
   `ALTER ROLE` statement on standard input, password restricted to
@@ -109,11 +126,13 @@ batched queries (no joins). Link changes are stored inside
   Then the database runs again with it and the linked apps restart with
   `force`.[^dbengine-go] [^wiki-security]
 * **Delete:** needs `delete_data`; with links also `unlink` (the system
-  unlinks them first). The version, its image and its data go.
+  unlinks them first; `stop_apps` for apps that do not start without it).
+  The version, its image and its data go.
 
 # Backups
 
-Part `databases` (with the sites): per database `dump/NNNNNNNN` pieces of
+Part `databases` (with the sites; a run's sizes count it, like `app-data`,
+apart from `sites`: `worker.ResultParts`): per database `dump/NNNNNNNN` pieces of
 at most 8 MB, `engine-<engine>`, `format-1`, `key-<key>`, and `size-<bytes>`
 last, written only when the dump ended with `io.EOF` of its source (stored
 format, frozen once released). `io.ErrUnexpectedEOF`, what the HTTP client
@@ -150,7 +169,12 @@ networks keeps the container (#240's service side); turning it on or off
 restarts the database, and for engines with `SocketTLS` (MongoDB) the
 linked apps restart with `force`, since their URL (`Engine.PublicURL`)
 gains `tls=true&tlsInsecure=true`. `store.AppLink.Exposed` carries that to
-`appLinksOf`.[^databaseexpose-go] [^issue-240]
+`appLinksOf`. The first app that does not start with the new URL (some set
+TLS options of their own that clash with it) takes everything back
+(`undoExpose`): the old exposure is stored and run, the apps that already
+switched start again with the old URL, and the error names the app; the
+alternative, an app whose old copy keeps running but cannot talk to a socket
+that now wants TLS, looks healthy while it fails on every call.[^databaseexpose-go] [^issue-240]
 
 **Certificates** (`databasetls.go`): one authority per panel (ECDSA P-256,
 20 years, made on first use under `s.dbCA`, row `database_ca` with the key
