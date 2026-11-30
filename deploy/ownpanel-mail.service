@@ -1,0 +1,9 @@
+# Not a service any more: e-mail moved to OwnMail
+# (https://github.com/danielgtmn/ownmail).
+#
+# This file stays in releases only because the updaters of versions with
+# e-mail refuse a release without it. install.sh never installs it, and the
+# updater of this version tells it apart from the real unit of an older
+# release by its missing ExecStart (after_install_mail in update.sh).
+[Unit]
+Description=ownpanel mail service (retired: e-mail moved to OwnMail)

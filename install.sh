@@ -112,8 +112,10 @@ BACKUP_WORKER=/var/lib/ownpanel-backup-worker
 BACKUP_REQUESTS=$BACKUP_WORKER/requests
 BACKUP_UNITS=(ownpanel-backup.service ownpanel-backup.path ownpanel-backup.timer)
 # Files of a release, relative to its directory.
+# deploy/ownpanel-mail.service is only a placeholder now (see that file):
+# the updaters of versions with e-mail refuse a release without it.
 RELEASE_FILES=(ownpaneld caddy VERSION install.sh update.sh
-  deploy/ownpaneld.service deploy/ownpanel-caddy.service deploy/caddy-bootstrap.json
+  deploy/ownpaneld.service deploy/ownpanel-caddy.service deploy/ownpanel-mail.service deploy/caddy-bootstrap.json
   deploy/ownpanel-update deploy/ownpanel-update.service deploy/ownpanel-update.path deploy/ownpanel-update.timer
   deploy/ownpanel-backup.service deploy/ownpanel-backup.path deploy/ownpanel-backup.timer
   deploy/ownpanel-build-setup deploy/ownpanel-build-setup.service deploy/ownpanel-build.service

@@ -71,14 +71,15 @@ func TestRestoreCommandLine(t *testing.T) {
 	tree := func(root, name string) func(io.Writer) error {
 		return func(w io.Writer) error { return backup.WriteTree(w, root, name) }
 	}
-	if _, err := r.Backup(ctx, []backuprepo.Part{
+	old, err := r.Backup(ctx, []backuprepo.Part{
 		{Name: backup.DBFile, File: func(w io.Writer) error { return backup.WriteDB(w, data) }},
 		{Name: panzerschrank.KeyFile, File: func(w io.Writer) error { _, err := w.Write(panelKey); return err }},
 		{Name: "sites", Tar: tree(filepath.Join(data, "sites"), "sites")},
 		{Name: backup.CaddyDir, Tar: tree(caddyDir, backup.CaddyDir)},
 		{Name: backup.MailTLSDir, Tar: tree(filepath.Join(data, "mail-tls"), backup.MailTLSDir)},
 		{Name: backup.MailDir, Tar: tree(mailDir, backup.MailDir)},
-	}, backuprepo.BackupOptions{}); err != nil {
+	}, backuprepo.BackupOptions{})
+	if err != nil {
 		t.Fatal(err)
 	}
 	ls.Close()
@@ -99,7 +100,9 @@ func TestRestoreCommandLine(t *testing.T) {
 	if err != nil || !strings.Contains(list, "sites") || !strings.Contains(list, "mail") {
 		t.Fatalf("list: %v\n%s\n%s", err, list, errOut)
 	}
-	_, errOut, err = restore("-snapshot", "latest")
+	// By its id: it may share its second with the backup before, and
+	// "latest" could then pick either.
+	_, errOut, err = restore("-snapshot", old.SnapshotID)
 	if err != nil {
 		t.Fatalf("restore: %v\n%s", err, errOut)
 	}

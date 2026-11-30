@@ -102,9 +102,12 @@ through OwnMail) can be added later as a feature of its own.
   leaves them out and brings back the panel, the sites and the
   certificates (app data and databases come back app by app, as
   always).[^wiki-backup]
+* Releases still ship `deploy/ownpanel-mail.service`, as a placeholder
+  without `ExecStart`: the updaters of versions with e-mail refuse a release
+  without that file. `install.sh` never installs it.
 * A downgrade or rollback to a version with e-mail brings its mail service
   back as that version installs it; the updater only retires the mail unit
-  when the release it installed has none (`after_install_mail`).
+  when the release it installed has no real one (`after_install_mail`).
 * There is no tool yet to move mail into OwnMail. Until it is moved, keep
   `/var/lib/ownpanel-mail`, and keep one backup with mail on purpose:
   retention (7 daily, 4 weekly, 6 monthly by default) removes every backup

@@ -319,9 +319,11 @@ rollback() {
 # after_install_mail drops what is left of the mail service's unit (see
 # retire_mail in install.sh) once a release without e-mail is installed. A
 # release that still has e-mail (a downgrade) installed and enabled its
-# mail service itself; it stays as that release set it up.
+# mail service itself; it stays as that release set it up. Releases without
+# e-mail ship deploy/ownpanel-mail.service only as a placeholder without
+# ExecStart, for the updaters of versions with e-mail.
 after_install_mail() {
-  if [ ! -f "$1/deploy/ownpanel-mail.service" ] && declare -F retire_mail >/dev/null; then
+  if ! grep -q '^ExecStart=' "$1/deploy/ownpanel-mail.service" 2>/dev/null && declare -F retire_mail >/dev/null; then
     retire_mail
   fi
 }

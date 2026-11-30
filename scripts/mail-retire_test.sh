@@ -38,6 +38,7 @@ setup() {
 # A release without e-mail, installed outside an update: disabled, removed.
 setup 0
 src="$work/new"; mkdir -p "$src/deploy"
+cp deploy/ownpanel-mail.service "$src/deploy/"
 after_install_mail "$src"
 check "new release: unit removed" test ! -e "$UNITS/$MAIL_UNIT"
 check "new release: disabled" grep -q "disable --now $MAIL_UNIT" "$calls"
@@ -57,12 +58,22 @@ check "next run: dangling link removed" test ! -L "$UNITS/multi-user.target.want
 # A downgrade to a release that still has e-mail: its installer set up the
 # mail service, and the updater of the newer version leaves it alone.
 setup 1
-old="$work/old"; mkdir -p "$old/deploy"; touch "$old/deploy/$MAIL_UNIT"
+old="$work/old"; mkdir -p "$old/deploy"
+printf '[Service]\nExecStart=/usr/local/sbin/ownpaneld mail\n' > "$old/deploy/$MAIL_UNIT"
 after_install_mail "$old"
 check "downgrade: unit kept" test -f "$UNITS/$MAIL_UNIT"
 check "downgrade: boot link kept" test -e "$UNITS/multi-user.target.wants/$MAIL_UNIT"
 check "downgrade: systemctl not called" test ! -s "$calls"
 check "downgrade: no notice" test "$mail_retired" = 0
+
+# A release without even the placeholder counts as one without e-mail.
+setup 0
+bare="$work/bare"; mkdir -p "$bare/deploy"
+after_install_mail "$bare"
+check "no placeholder: unit removed" test ! -e "$UNITS/$MAIL_UNIT"
+
+# The placeholder this repository ships never looks like a service.
+check "placeholder has no ExecStart" bash -c "! grep -q '^ExecStart=' deploy/$MAIL_UNIT"
 
 # Without a mail unit nothing happens.
 setup 0
