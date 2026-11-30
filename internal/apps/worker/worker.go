@@ -84,7 +84,8 @@ type Config struct {
 	AppBytes    int64
 	ImagesBytes int64
 	// AppImagesBytes is how much of the images area the images of one
-	// app's versions may take (0: a quarter of it).
+	// app's versions may take (0: half of it, so one app can hold an image
+	// of up to half the area, e.g. a large ready-made one).
 	AppImagesBytes int64
 	// DataBytes is the room for the data of all apps together: their
 	// limits never add up to more (root checks that too).
@@ -222,7 +223,7 @@ func New(cfg Config) (*Worker, error) {
 		cfg.StartWait = 90 * time.Second
 	}
 	if cfg.AppImagesBytes <= 0 || cfg.AppImagesBytes > cfg.ImagesBytes {
-		cfg.AppImagesBytes = cfg.ImagesBytes / 4
+		cfg.AppImagesBytes = cfg.ImagesBytes / 2
 	}
 	if cfg.HealthAddr == nil {
 		cfg.HealthAddr = defaultHealthAddr
