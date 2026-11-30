@@ -2,15 +2,14 @@
 
 An open-source hosting panel. Current state: a **spike** that proves the core
 idea for static web hosting, with users, access tokens, a web interface and
-DNS records at Hetzner, and e-mail with its own mail server.
+DNS records at Hetzner, apps and databases next to the sites, and backups.
+E-mail is not part of ownpanel: it is its own project,
+[OwnMail](https://github.com/danielgtmn/ownmail).
 
 ## How it works
 
 - **Caddy** serves the sites and obtains certificates. It runs as its own
   process; its admin API is a Unix socket only ownpaneld can reach.
-- **ownpanel-mail** is the mail server (`ownpaneld mail`), a service of its
-  own with its own user; ownpaneld pushes its configuration over a local
-  socket. See the wiki pages E-Mail and E-Mail architecture.
 - **ownpaneld** (Go) keeps the panel's data in SQLite (`ownpanel.db`: users,
   sessions, access tokens, sites and their domains, DNS and GitHub
   connections, activity log), builds a
@@ -67,10 +66,9 @@ locked in the panel).
 
 - **Admins** see and manage all sites, users and the activity log.
 - **Members** see and manage only the sites they created.
-- People sign in with their name or an optional **e-mail address**. With an
-  address stored and the panel able to send e-mail through its own mail
-  server, a forgotten password can be reset with a link that works once and
-  for an hour.
+- People sign in with their name or an optional **e-mail address**. The
+  panel sends no e-mail: an admin sets a new password for someone who forgot
+  theirs.
 - Everyone can change their own password and create **access tokens** for
   scripts and CI (`Authorization: Bearer op_…`). A token is shown once. It has
   `read` or `write` access and either covers all of the user's sites or a
@@ -102,11 +100,9 @@ made with the cookie must send `X-Ownpanel-Request: 1`.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/api/session` | setup needed? setup steps done (`setup_complete`)? who is signed in? can a forgotten password be reset by e-mail (`password_reset`)? |
+| `GET` | `/api/session` | setup needed? setup steps done (`setup_complete`)? who is signed in? |
 | `POST` | `/api/setup` | first admin, body `{"setup_code", "name", "password"}` |
 | `POST` | `/api/login`, `/api/logout` | sign in (body `{"name", "password"}`; `name` may be the e-mail address) and out |
-| `POST` | `/api/password-reset` | `{"email"}`: send a link to choose a new password (always `204`; `404` when the panel cannot send e-mail) |
-| `POST` | `/api/password-reset/confirm` | `{"token", "password"}`: set the new password and end all sessions of that person |
 | `PUT` | `/api/account/password` | body `{"current", "new"}`; ends your other sessions |
 | `PUT` | `/api/account/email` | body `{"email", "current"}` (`""` removes it; `current` is your current password) |
 | `GET` `POST` | `/api/tokens` | your access tokens; create with `{"name", "access": "read"\|"write", "sites": [..] \| null}` |
@@ -250,14 +246,14 @@ connected under **Settings → Connected services**.
 
 **Choosing domains.** Connecting an account imports nothing. The panel shows
 the zones you choose under **DNS → Add domain** (from your accounts, or
-created new at Hetzner), plus every zone that one of your sites, redirects
-or mail domains uses (for administrators also the panel's own domain).
+created new at Hetzner), plus every zone that one of your sites or redirects
+uses (for administrators also the panel's own domain).
 **Stop managing here** takes a chosen zone out of the panel without touching
 it at Hetzner; deleting it at Hetzner is a separate action. After upgrading, zones in use stay visible and the others
 wait under **Add domain**; nothing is deleted. A domain whose DNS is managed
 elsewhere (another provider, the registrar) can be added too, **Add domain →
 Use a domain whose DNS is managed elsewhere**: it shows up in the sidebar on
-its own, ready for a site, a redirect or e-mail, without anything at a provider.
+its own, ready for a site or a redirect, without anything at a provider.
 
 - Connections belong to the person who added them. Admins see everyone's
   connections (name and owner, never the token) and can remove them, but can
@@ -353,11 +349,11 @@ everything runs; run it as root so the certificates are readable.
 Encrypted, incremental backups off the server, to S3, S3-compatible storage or
 an SFTP server such as a Hetzner Storage Box: set a target up on the
 **Backups** page of the panel (administrators) and it is backed up on a
-schedule, with old backups removed by a retention rule and a mail to the
-administrators when it fails. Keep the recovery key the page shows: without it
+schedule, with old backups removed by a retention rule; a failed or overdue
+backup shows on the Backups page and in the activity log. Keep the recovery key the page shows: without it
 the backups cannot be read. The same from the command line:
 `sudo ownpaneld backup-target init` and `run`. A whole server is restored from
-a target with `sudo ownpaneld restore`; one site version or one mailbox can be
+a target with `sudo ownpaneld restore`; one site version or one database can be
 brought back from the panel (see
 [Backup and Restore](https://github.com/danielgtmn/ownpanel/wiki/Backup-and-Restore#backup-targets)).
 
@@ -372,7 +368,7 @@ fix the owners:
 ```sh
 systemctl stop ownpaneld ownpanel-caddy
 rm -f /var/lib/ownpanel/ownpanel.db /var/lib/ownpanel/ownpanel.db-wal /var/lib/ownpanel/ownpanel.db-shm
-tar -xzf ownpanel-2026-01-31.tar.gz -C /var/lib/ownpanel --exclude 'caddy/*' --exclude caddy --exclude 'mail/*' --exclude mail
+tar -xzf ownpanel-2026-01-31.tar.gz -C /var/lib/ownpanel --exclude 'caddy/*' --exclude caddy --exclude 'mail/*' --exclude mail --exclude 'mail-tls/*' --exclude mail-tls
 mkdir -p /var/lib/ownpanel-caddy/storage
 tar -xzf ownpanel-2026-01-31.tar.gz -C /var/lib/ownpanel-caddy/storage --strip-components 1 caddy
 chown -R ownpanel:ownpanel /var/lib/ownpanel/ownpanel.db /var/lib/ownpanel/sites /var/lib/ownpanel/secret.key

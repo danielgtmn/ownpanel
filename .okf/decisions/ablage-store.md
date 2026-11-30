@@ -3,7 +3,7 @@ type: Decision
 title: Typed ablage repositories instead of hand-written SQL
 description: internal/store moved from SQL migrations and joins to typed ablage repositories with string ids, converted once at startup.
 tags: [decision, store]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T21:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:45:00Z }
 sources:
   - id: commit-store-ablage
     resource: https://github.com/danielgtmn/ownpanel/commit/1f6d990
@@ -21,8 +21,8 @@ sources:
 
 # Decision
 
-All tables in `internal/store` and the mail service's `mail.db` are typed
-ablage repositories (breaking changes `refactor(store)!`, `refactor(mail)!`).[^commit-store-ablage] [^commit-mail-ablage]
+All tables in `internal/store` (and, until e-mail moved to OwnMail, the mail
+service's `mail.db`) are typed ablage repositories (breaking changes `refactor(store)!`, `refactor(mail)!`).[^commit-store-ablage] [^commit-mail-ablage]
 
 # Why
 

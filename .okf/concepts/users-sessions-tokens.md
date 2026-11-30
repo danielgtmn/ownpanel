@@ -3,7 +3,7 @@ type: Core Concept
 title: Users, sessions and access tokens
 description: The two roles, cookie sessions with their lifetimes, sign-in throttling, and op_ access tokens with scopes and expiry.
 tags: [auth, sessions, tokens, security]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T21:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:45:00Z }
 sources:
   - id: wiki-security
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Security.md
@@ -38,9 +38,10 @@ Exactly two: **admin** (all sites, users, activity, settings) and **member**
 * Throttling: 5 failures per account, 20 failures per client address within 15 minutes,
   persisted across restarts; at most 16 concurrent password checks, excess
   answered 429.[^commit-auth-hardening] [^wiki-security]
-* Forgot-password mail is sent only to the stored address, through the panel's
-  own mail server, and never to an address whose mail domain belongs to
-  another member.[^wiki-security]
+* There is no password reset by e-mail: the panel sends no mail since e-mail
+  moved to OwnMail. An admin sets a new password under Users. A person's
+  e-mail address stays as the account's contact and sign-in name.[^wiki-users]
+  See [E-mail moved to OwnMail](/decisions/email-moved-to-ownmail.md).
 
 # Access tokens
 

@@ -3,7 +3,7 @@ type: Convention
 title: Testing and "done means tested"
 description: What has to run before a change counts as done, how CI splits Go tests, and the habits for flaky, concurrent and security-relevant code.
 tags: [testing, ci, quality]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T09:15:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:45:00Z }
 sources:
   - id: contributing
     resource: https://github.com/danielgtmn/ownpanel/blob/main/CONTRIBUTING.md
@@ -63,7 +63,8 @@ systemd container. Say explicitly what could not be tested end to end.[^agents]
 `go (vet)` checks formatting and vet and proves that the test groups cover
 every package and every `internal/panel` test exactly once. `go (<group>)`
 jobs run `scripts/go-test-group.sh` in parallel: `internal/panel` in 5 shards
-(slow tests dealt first), `internal/mail/...`, and the rest.[^go-test-group]
+(slow tests dealt first) and the rest (the `mail` group went with the move
+of e-mail to OwnMail).[^go-test-group]
 Each test binary gets `-timeout 10m`, below the jobs' 15-minute limit, so a
 test that hangs fails with the stacks of every goroutine instead of the job
 being stopped without a trace.[^go-test-group]
@@ -73,7 +74,7 @@ A `changes` job skips jobs whose files did not change.[^ci-yml]
 
 * Tests come with the change, in the same pull request.[^contributing]
 * Parsers of untrusted input get fuzz tests (for example Git server input in
-  `internal/gitsource`, Sieve scripts in `internal/mail/sieve`).[^gitsource-fuzz]
+  `internal/gitsource`).[^gitsource-fuzz]
 * Permissions are tested as a table of actor kinds against operations.[^permissions-test]
 * Each area lists its own MCP tools in its own `_test.go` (`expectTools`), so
   parallel PRs do not edit the same lines.[^mcp-test]

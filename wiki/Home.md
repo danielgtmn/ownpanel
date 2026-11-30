@@ -10,7 +10,6 @@ What it does today:
 - **One-command install and a setup wizard.** The installer sets up the panel and Caddy on a fresh server; in the browser you create the first account and choose the panel's own domain. Stable releases and nightly builds; updates with one click in the panel, with a backup first and an automatic rollback.
 - **DNS at Hetzner.** Add or remove domains at Hetzner, edit their DNS records, check whether a domain points at the server, and fix it with one click.
 - **Redirects.** Choose whether a site lives at `example.com` or `www.example.com`, redirect old paths, or send a whole domain to another address.
-- **E-mail.** Its own mail server: mailboxes for mail programs, forwarding, signed outgoing mail, spam checks, DNS records set up for you, and limits that stop a hijacked mailbox from sending.
 - **GitHub connection.** Administrators connect a GitHub account or organisation in a few clicks: the panel creates its own app on GitHub and sees the repositories you choose. Publishing from them on push is planned.
 - **MCP for AI agents.** The same operations are available as tools for AI assistants such as Claude Code, under the same permission rules.
 
@@ -18,7 +17,7 @@ What it does today:
 
 ownpanel is **early and not production-hardened**. The core idea works for static sites, but expect rough edges. The installer has been tested on one real server and in containers (see [[Roadmap|Roadmap]]). Read [[Security|Security]] for the known gaps before you expose it to the Internet.
 
-**E-mail is new.** It works end to end in tests between servers, but has not run on a public server yet; see [[E-Mail|E-Mail]] for what your hosting provider must allow. **Apps are planned, not built.**
+E-mail is not part of ownpanel: it moved to its own project, [OwnMail](https://github.com/danielgtmn/ownmail). If you update a server that ran ownpanel's mail service, read [[E-Mail|E-Mail#upgrading-from-a-version-with-e-mail]] first.
 
 ## Pages
 
@@ -38,7 +37,7 @@ Using it:
 - [[GitHub|GitHub]]: connect GitHub accounts and organisations
 - [[Git repositories|Git-Repositories]]: link a site to any Git repository with a deploy key
 - [[Redirects|Redirects]]: main address with or without www, path and domain redirects
-- [[E-Mail|E-Mail]]: mailboxes, forwarding, mail programs, DNS records, limits
+- [[E-Mail|E-Mail]]: where e-mail went (OwnMail) and upgrading from a version with e-mail
 - [[MCP|MCP]]: connect AI agents
 - [[API|API]]: the HTTP API
 - [[Backup and Restore|Backup-and-Restore]]: back up and restore a server

@@ -1,11 +1,15 @@
 ---
 type: Subsystem
 title: Mail service and groupware
-description: ownpanel's own mail server (ownpaneld mail) for receiving, sending, filtering and sharing mail plus calendars and contacts, configured by the panel over an admin socket.
+description: "Deprecated: e-mail moved to OwnMail. Was ownpanel's own mail server (ownpaneld mail) for receiving, sending, filtering and sharing mail plus calendars and contacts, configured by the panel over an admin socket."
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/mail
 tags: [mail, groupware, caldav, sieve, mcp, scheduling]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T22:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:45:00Z }
+status: deprecated
 sources:
+  - id: ownmail
+    resource: https://github.com/danielgtmn/ownmail
+    title: OwnMail repository
   - id: wiki-email
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/E-Mail.md
     title: wiki/E-Mail.md
@@ -58,6 +62,15 @@ sources:
     resource: https://github.com/danielgtmn/ownpanel/issues/217
     title: "Issue #217: Setting up e-mail without dead ends"
 ---
+
+# Deprecated
+
+The mail service was removed from ownpanel; e-mail is now its own project,
+[OwnMail](https://github.com/danielgtmn/ownmail), which runs standalone.[^ownmail]
+See [E-mail moved to OwnMail](/decisions/email-moved-to-ownmail.md) for why
+and what an update does. This concept describes the mail service as it was
+before the move; the wiki pages and code paths it cites no longer exist on
+`main`.
 
 # Boundary
 
@@ -141,3 +154,4 @@ next.[^wiki-groupware]
 [^pr-225]: PR #225: scheduling between mailboxes of one organisation (G5b-1a)
 [^pr-228]: PR #228: scheduling inbox, mail about invitations, answers to single dates (G5b-1b)
 [^pr-230]: PR #230: rooms and equipment (G5b-2)
+[^ownmail]: OwnMail repository

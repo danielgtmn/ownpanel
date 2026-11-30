@@ -3,7 +3,7 @@ type: Decision
 title: Git fetch inside the panel process
 description: Deploy-key sites are fetched by ownpanel's own Git protocol code in internal/gitsource instead of the git binary or ssh.
 tags: [decision, git, security]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T21:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:45:00Z }
 sources:
   - id: pr-137
     resource: https://github.com/danielgtmn/ownpanel/pull/137
@@ -37,7 +37,8 @@ already are.[^pr-137]
 
 The fetcher must defend itself against hostile servers: limits on time,
 transfer size, objects, files and links; the host key is pinned on first
-contact; the server's own and private addresses are refused.[^commit-deploy-key] [^commit-hostile-git]
+contact; the server's own and private addresses are refused (by
+`internal/netcheck`, which moved out of the removed mail service).[^commit-deploy-key] [^commit-hostile-git]
 
 [^pr-137]: Pull request #137: publish from any Git repository with a deploy key
 [^commit-deploy-key]: Commit 54c4b9f: feat(sites): publish from any Git repository with a deploy key

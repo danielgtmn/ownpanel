@@ -5,7 +5,7 @@ description: Sites that run as a server process; each app version runs isolated 
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/apps
 tags: [apps, podman, isolation]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-01T00:10:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:45:00Z }
 stale_after: 2027-01-31
 sources:
   - id: issue-32
@@ -332,8 +332,8 @@ Part of epic #237; the panel's side is #241.
   `ALTER ROLE` statement on stdin
   (password `[A-Za-z0-9_-]{24,128}`, #241). Agent protocol 7.[^worker-db-go]
 * The app disk (`/var/lib/ownpanel-apps`, root 0711) is hidden with
-  `InaccessiblePaths=` from `ownpaneld`, Caddy, the mail service and the
-  backup worker (#249): none of them needs it, the panel and the backup
+  `InaccessiblePaths=` from `ownpaneld`, Caddy and the backup worker
+  (#249; the mail service that also had it is gone): none of them needs it, the panel and the backup
   reach apps, their data and dumps only through `apps.sock`.[^deploy-dir]
   `TestUnitsHideTheAppDisk` parses the unit files. Known gap: local
   logins outside those units (and `nobody`) can still reach the socket

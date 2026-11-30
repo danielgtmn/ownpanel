@@ -19,19 +19,11 @@ Refused by design:
 
 - **User name:** 3 to 32 characters: lowercase letters, digits, dots, underscores and hyphens. Input is trimmed and lowercased.
 - **Password:** 10 to 200 characters. No other rules. Stored as an argon2id hash.
-- **E-mail address:** optional. Each address can belong to one person only (compared without regard to case). People can sign in with it instead of their name, and a link to choose a new password goes only to it. Admins set it when adding or editing a person; everyone can set or remove their own under **E-mail address** in the account menu, which asks for their current password.
+- **E-mail address:** optional. Each address can belong to one person only (compared without regard to case). People can sign in with it instead of their name. Admins set it when adding or editing a person; everyone can set or remove their own under **E-mail address** in the account menu, which asks for their current password.
 
 ## Forgot password
 
-The sign-in screen offers **Forgot your password?** only when the panel can send e-mail itself: the mail service is connected, the panel has a domain, and that domain or one of its parent domains is an active mail domain. The link is sent from `no-reply@` that mail domain, through the panel's own mail server.
-
-- Enter the e-mail address of your account. The answer is the same whether or not the address belongs to someone, so it does not reveal who has an account.
-- No link is sent to an address in a mail domain of this panel that belongs to another member: they could read it. Use an address in your own mail domain, an administrator's, or one elsewhere.
-- The e-mail contains a link to `https://<panel domain>/#/reset-password?token=…`, built from the panel domain at the time of the request. It works **once** and for **1 hour**.
-- Choosing a new password there ends all of that person's sessions; then they sign in with the new password.
-- At most 3 links per address and 20 requests per network address within an hour.
-- A person without an e-mail address cannot reset their password themselves; an admin sets a new one under **People**.
-- If the e-mail cannot be handed to the mail server, this is written to the log and to the activity log (`account.password_reset_failed`); the person still sees the same answer.
+The panel sends no e-mail, so there is no password reset by e-mail. An admin sets a new password for the person under **People** (**Set new password**). An admin who has lost their own password asks another admin, so keep a second admin account if you can.
 
 ## Setup code
 
@@ -42,7 +34,7 @@ While no user exists, ownpaneld writes a one-time code to `<data>/setup-code` (m
 - Signing in with name and password starts a session. It ends after **3 days without use**; every use pushes that back, but never past **30 days** after signing in. Then you sign in again.
 - Over HTTPS the browser gets the cookie `__Host-ownpanel_session` (`Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, no `Domain`). Over plain HTTP, as in local development, it is `ownpanel_session` without `Secure`. After an update from a version that used `ownpanel_session` over HTTPS, the old cookie is removed and you sign in once more.
 - Only a hash of the session secret is stored.
-- Changing your password ends all your other sessions. An admin setting a person's password, and choosing a new password with a link, ends all of that person's sessions (for an admin setting their own password under **People**: this one too).
+- Changing your password ends all your other sessions. An admin setting a person's password ends all of that person's sessions (for an admin setting their own password under **People**: this one too).
 - Signing out ends the session. **Sign out everywhere** in the account menu ends all of your sessions on every device, this one included; access tokens keep working. Expired sessions are cleaned up whenever someone signs in.
 
 Requests made with the cookie that change something must send the header `X-Ownpanel-Request: 1`; see [[API|API]].
@@ -129,8 +121,6 @@ Admins can read the newest entries (web interface: **Activity**; API: `GET /api/
 | `account.two_factor` | someone turned their two-factor sign-in on or off, or made new backup codes |
 | `account.password` | someone changed their own password |
 | `account.email` | someone changed or removed their own e-mail address |
-| `account.password_reset` | a person chose a new password with a link from an e-mail (entries from before ownpanel named the person show "Someone") |
-| `account.password_reset_failed` | a link to choose a new password could not be sent |
 | `account.logout_everywhere` | someone signed out everywhere |
 | `user.create`, `user.update`, `user.delete` | admin changes to people (including turning off someone's two-factor sign-in) |
 | `token.create`, `token.delete` | token created or revoked |
@@ -143,4 +133,4 @@ Admins can read the newest entries (web interface: **Activity**; API: `GET /api/
 | `dns.record.set`, `dns.record.delete`, `dns.point` | DNS changes |
 | `github.connect`, `github.install`, `github.disconnect` | GitHub account connected (the app was created), repositories chosen, connection removed; never a key or secret |
 
-Passwords, tokens, links to choose a new password and DNS API tokens are never logged, and e-mail addresses are not written to the activity log; TXT values longer than 60 characters are replaced by their length. Failed sign-ins are not logged.
+Passwords, tokens and DNS API tokens are never logged, and e-mail addresses are not written to the activity log; TXT values longer than 60 characters are replaced by their length. Failed sign-ins are not logged.

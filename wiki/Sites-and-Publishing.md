@@ -10,7 +10,7 @@ A **site** is a set of static files (HTML, CSS, JavaScript, images) served on on
 | Owner | The user who created the site. Members see and manage only their own sites; admins see all. |
 | Domains | A list, possibly empty. Stored in lowercase, duplicates removed. Each must be a plain host name with at least one dot (no wildcards, no ports, no paths). |
 
-A domain can belong to only one site. The panel's own domain (`-panel-domain`) cannot be used by a site. If a domain is taken by a site you cannot see, the error says only that it is used by another site. Members also cannot use another person's mail domain or its `autoconfig.`/`autodiscover.` names (where mail programs look for their settings); admins can.
+A domain can belong to only one site. The panel's own domain (`-panel-domain`) cannot be used by a site. If a domain is taken by a site you cannot see, the error says only that it is used by another site.
 
 Creating a site and changing its domains is one operation: `PUT /api/sites/{name}` with `{"domains": [...]}` creates the site if the name is free (you become the owner) and replaces the domain list if you may already see it. In MCP these are `create_site` and `set_site_domains`.
 
@@ -294,7 +294,7 @@ Every kept version, live or not, can be opened on an address of its own once an 
 - Answers carry `X-Robots-Tag: noindex, nofollow`.
 - A preview disappears when its version is removed (pruned or the site deleted); its address then answers `404` "Unknown preview.". Addresses stay the same across restarts and when the preview domain changes only the domain part changes; a backup restored without its `secret.key` gives every version a new address.
 - **Certificates** are obtained only when a preview is opened for the first time, one per opened version, and only after the web server asked the panel that this exact name is a kept version. Names below the preview domain that are not previews get no certificate. See [[Security|Security]].
-- The preview domain and everything below it are reserved: no site, redirect, panel domain or mail server name may be below it.
+- The preview domain and everything below it are reserved: no site, redirect or panel domain may be below it.
 
 ## Previews of pull requests
 

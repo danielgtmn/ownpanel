@@ -6,7 +6,6 @@ ownpaneld has these commands:
 ownpaneld [serve] [flags]                    run the daemon
 ownpaneld backup -data <dir> -out <file>     write a backup archive
 ownpaneld restore -snapshot <id|latest>      restore a server from a backup target (-list shows the backups)
-ownpaneld mail [flags]                       run the mail service
 ownpaneld build-worker [flags]               run the build service
 ownpaneld app-service [flags]                run the app service
 ownpaneld version                            print the version
@@ -30,15 +29,13 @@ On a server installed with `install.sh`, flags live in `/etc/ownpanel/ownpaneld.
 | `-https-port` | `443` | Port for HTTPS. |
 | `-acme-email` | empty | Contact address given to the certificate authority. Optional; only used with `-tls acme`. Overrides the panel settings (see below). |
 | `-panel-domain` | empty | Serve the panel itself through Caddy on this domain, with a certificate like any site. The domain cannot also be used by a site. Also makes `/mcp` reachable on that domain and builds upload links on it. Overrides the panel settings (see below). |
-| `-mail-admin` | empty | Admin socket of the mail service (`ownpaneld mail`) as `unix:///absolute/path.sock`; the installer passes `unix:///run/ownpanel-mail/admin.sock`. Empty: no mail service; mail domains and mailboxes are only stored. See [[E-Mail architecture|E-Mail-Architecture]]. |
-| `-mail-web` | empty | Web socket of the mail service (`ownpaneld mail -web`) as `unix:///absolute/path.sock`; the installer passes `unix:///run/ownpanel-mail-web/web.sock`. With it, and a mail server name different from the panel domain, Caddy serves the mail server name over HTTPS for mailbox users (their sign-in page). Empty: no such site. See [[Groupware architecture|Groupware-Architecture]]. |
 | `-app-service` | empty | Socket of the app service (`ownpaneld app-service`) as `unix:///absolute/path.sock`; the installer passes `unix:///run/ownpanel-apps/apps.sock`. The panel asks it whether this server can run apps. Empty: apps are reported as not set up. |
 | `-build-worker` | empty | Socket of the build service (`ownpaneld build-worker`) as `unix:///absolute/path.sock`; the installer passes `unix:///run/ownpanel-build/worker.sock`. The panel asks it whether this server can build sites. Empty: builds are reported as not set up. |
-| `-mail-host` | empty | Name of the mail server (MX target, what mail programs connect to), e.g. `mail.example.com`. It cannot be a site, redirect or mail domain; it may be the panel domain. Overrides the panel settings (see below). |
 | `-reconcile-interval` | `30s` | How often the web server is re-synced in the background (a Go duration such as `30s` or `1m`). |
 | `-releases-api` | `https://api.github.com` | Where the panel looks for new releases ([[Installation|Installation#updating]]). Only change it for testing. |
 | `-github-url` | `https://github.com` | The GitHub that accounts are connected to ([[GitHub|GitHub]]); the API address follows from it (`api.github.com`, otherwise `<url>/api/v3`). Must be https, or http on a loopback address. Only change it for testing. |
 | `-server-ip` | none | Public IPv4/IPv6 address of this server that domains should point at. Repeat the flag or separate values with commas. Must be a public address unless `-tls` is `internal` or `off`. Overrides the panel settings (see below). Without addresses (here or in the settings) the domain status and "point to this server" are unavailable. |
+| `-mail-admin`, `-mail-web`, `-mail-host` | | No longer used: e-mail moved to [OwnMail](https://github.com/danielgtmn/ownmail) ([[E-Mail\|E-Mail]]). Still accepted and ignored, so old service settings keep working; an update removes them from `ownpaneld.env`. |
 
 `-listen` with a wildcard host (`:8600`, `0.0.0.0:8600`) is reached by Caddy through `127.0.0.1`. The daemon does not terminate TLS itself; Caddy serves the panel over HTTPS on the panel domain and, during setup, on the server's addresses (see [[Security|Security]]).
 
@@ -46,13 +43,11 @@ On a server installed with `install.sh`, flags live in `/etc/ownpanel/ownpaneld.
 
 The panel domain, the server's public addresses and the certificate e-mail are normally entered in the panel: in the first-run wizard right after the first admin is created, and later by admins under the panel settings (`GET`/`PUT /api/settings`). They are stored in the database (`settings` table) and applied at once, without a restart.
 
-**Settings** in the panel has a side list of sub-pages for administrators, each with its own address: **Server and addresses** (`#/settings`: server addresses, panel address, certificate notices), **Connected services** (`#/settings/services`: DNS accounts and GitHub), **E-mail** (`#/settings/mail`), **Sites** (`#/settings/sites`: previews, building sites, running apps) and **Updates** (`#/settings/updates`). On narrow screens the list is a row above the page. Older links that only carry a query (`#/settings?mail=1`, `?connect=1`, GitHub sending you back with `?github=…`) open the matching sub-page. Members see one page with their connected accounts.
+**Settings** in the panel has a side list of sub-pages for administrators, each with its own address: **Server and addresses** (`#/settings`: server addresses, panel address, certificate notices), **Connected services** (`#/settings/services`: DNS accounts and GitHub), **Sites** (`#/settings/sites`: previews, building sites, running apps) and **Updates** (`#/settings/updates`). On narrow screens the list is a row above the page. Older links that only carry a query (`?connect=1`, GitHub sending you back with `?github=…`) open the matching sub-page. Members see one page with their connected accounts.
 
-The mail server's name (`mail_host`) and the postmaster address (receives `postmaster@` and `abuse@` of the mail server and of domains without mailboxes) are panel settings too, changed by admins only. The certificate for the mail server is kept in `<data>/mail-tls`: with `-tls acme` from the public CA (the challenge comes in through Caddy on port 80, once the name points at this server), otherwise self-signed.
+The **domain for previews** (`preview_domain`) is a panel setting too, for admins only (Settings → Sites → Preview addresses). Every kept version of a site gets an address `<label>.<preview domain>` ([[Sites and Publishing|Sites-and-Publishing#previews]]). Empty (the default) means versions have no preview address. It needs a wildcard DNS record `*.<preview domain>` (A and AAAA) to the server's addresses; when the domain is in a zone of a DNS account connected in the panel, Settings offers to create it ("Point to this server", `POST /api/settings/preview-domain/point`), otherwise it shows the records to create, and it shows whether the names point here. The panel suggests `preview.<panel domain>`, but a domain of its own (not below the panel's) is the safer choice ([[Security|Security#previews]]). It must be a plain host name with a dot; the panel domain and the domains of sites and redirects may not be below it. There is no flag for it.
 
-The **domain for previews** (`preview_domain`) is a panel setting too, for admins only (Settings → Sites → Preview addresses). Every kept version of a site gets an address `<label>.<preview domain>` ([[Sites and Publishing|Sites-and-Publishing#previews]]). Empty (the default) means versions have no preview address. It needs a wildcard DNS record `*.<preview domain>` (A and AAAA) to the server's addresses; when the domain is in a zone of a DNS account connected in the panel, Settings offers to create it ("Point to this server", `POST /api/settings/preview-domain/point`), otherwise it shows the records to create, and it shows whether the names point here. The panel suggests `preview.<panel domain>`, but a domain of its own (not below the panel's) is the safer choice ([[Security|Security#previews]]). It must be a plain host name with a dot; the panel domain, the mail server's name, and the domains of sites and redirects may not be below it. There is no flag for it.
-
-The flags `-panel-domain`, `-server-ip`, `-acme-email` and `-mail-host` still work and **win** over the stored values. A value set by flag is shown as locked ("set in the server configuration") and cannot be changed in the panel; remove the flag and restart to manage it in the panel again. Installs that pass these flags behave as before.
+The flags `-panel-domain`, `-server-ip` and `-acme-email` still work and **win** over the stored values. A value set by flag is shown as locked ("set in the server configuration") and cannot be changed in the panel; remove the flag and restart to manage it in the panel again. Installs that pass these flags behave as before.
 
 Rules for the settings: the panel domain is a plain host name with at least one dot, not an IP address and not a domain of any site. Server addresses follow the rules of `-server-ip`. The e-mail must be a plain address (`you@example.com`). The panel suggests the machine's own addresses (it reads its network interfaces; no outside service is asked).
 
@@ -75,9 +70,8 @@ There is no configuration file and there are no other environment variables for 
 |---|---|---|
 | `-data` | `./data` | Data directory of the daemon. |
 | `-out` | none (required) | Archive to write, `.tar.gz`. The file must not exist; it is created with mode 0600. |
-| `-mail-data` | `/var/lib/ownpanel-mail` | Data directory of the mail service; skipped if it does not exist. |
 | `-caddy-storage` | `/var/lib/ownpanel-caddy/storage` | Caddy's certificates; if it does not exist, `caddy/` in the data directory. |
-| `-no-mail` | off | Leave the stored mail out of the archive. |
+| `-mail-data`, `-no-mail` | | No longer used since e-mail moved to OwnMail; still accepted and ignored. |
 | `-no-app-data` | off | Leave the data of the apps out of the archive. Without it, when apps are set up but the app service does not run (or an app's data cannot be read), the archive is written without that data and the command ends with an error. |
 | `-app-service` | `/run/ownpanel-apps/apps.sock` | The app service's socket; the apps' data comes from it. |
 
@@ -105,30 +99,10 @@ Restores a whole server from a backup target; the services must be stopped. The 
 | `-snapshot` | none | The backup to restore (its id from `-list`), or `latest`. |
 | `-recovery-key-file` | none | Read the recovery key from this file. |
 | `-move-aside` | off | Rename data that is in the way to `<name>.before-restore-<UTC time>` instead of stopping. |
-| `-no-mail` | off | Leave the stored mail out. |
 | `-data` | `/var/lib/ownpanel` | Data directory of the daemon. |
-| `-mail-data` | `/var/lib/ownpanel-mail` | Data directory of the mail service. |
 | `-caddy-storage` | `/var/lib/ownpanel-caddy/storage` | Caddy's certificates; if `/var/lib/ownpanel-caddy` does not exist, `caddy/` in the data directory. |
 
 See [[Backup and Restore|Backup-and-Restore#restore-from-a-backup-target]].
-
-## `ownpaneld mail`
-
-The mail service ([[E-Mail|E-Mail]]). `install.sh` runs it as `ownpanel-mail.service`; everything else (domains, mailboxes, certificate, limits) comes from the panel over the admin socket.
-
-| Flag | Default | Meaning |
-|---|---|---|
-| `-data` | `/var/lib/ownpanel-mail` | Its data: last configuration, mail index, messages, queue. |
-| `-admin` | `/run/ownpanel-mail/admin.sock` | Unix socket the panel configures it through (`-mail-admin unix://…` of `serve`). |
-| `-web` | empty | Unix socket for the web requests of the mail server name that Caddy passes on (account pages; later calendars and contacts), as `unix:///absolute/path.sock`; the installer passes `unix:///run/ownpanel-mail-web/web.sock` (`-mail-web` of `serve`). Empty: closed. It trusts `X-Forwarded-For` from Caddy, so only Caddy may be able to connect (see [[Installation|Installation]]). |
-| `-web-group` | empty | Group the web socket and its directory are handed to (the installer's unit: `ownpanel-mail-web`, of which only Caddy's user is a member). The service must be a member itself. Empty: they keep the service's group. |
-| `-smtp` | `:25` | Incoming mail from other servers. |
-| `-submission` | `:587` | Mail programs sending mail (STARTTLS before sign-in); `""` turns it off. |
-| `-submissions` | `:465` | Mail programs sending mail over TLS; `""` turns it off. |
-| `-imaps` | `:993` | Mail programs reading mail (IMAP over TLS); `""` turns it off. |
-| `-managesieve` | `:4190` | Mail programs editing a mailbox's filters (ManageSieve, STARTTLS before sign-in); `""` turns it off. |
-| `-ipv6-outbound` | off | Also deliver outgoing mail over IPv6. Only turn it on when the server's IPv6 address has the mail server name as reverse name. |
-| `-allow-private-mx` | off | **For test setups only.** Also deliver outgoing mail to mail servers whose addresses are loopback, private (e.g. `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`), link-local or otherwise not public. Off, mail to a domain whose mail servers have only such addresses is returned to the sender, so nobody can make the server connect into its own network. |
 
 ## Builds
 
@@ -236,4 +210,4 @@ Everything the daemon owns is inside the `-data` directory:
 - **`caddy/`** is where the generated Caddy config tells Caddy to keep certificates and keys, unless `-caddy-storage` names another directory (a server install uses `/var/lib/ownpanel-caddy/storage`).
 - **`state.json`**: an old JSON file with sites. If it exists and the database has no sites, they are imported once and the file is renamed to `state.json.imported`.
 
-Not inside `-data` on a server install: `/var/lib/ownpanel-caddy` (Caddy's certificates in `storage`, its home with the saved config in `home`), `/var/lib/ownpanel-update` (update requests and status in `requests`, backups made before updates in `backups`) and `/etc/ownpanel` (units' environment file and the Caddy bootstrap file). With `scripts/dev.sh`, `./data` also holds `caddy-home/`, `caddy-admin.sock` and `caddy-bootstrap.json`.
+Not inside `-data` on a server install: `/var/lib/ownpanel-caddy` (Caddy's certificates in `storage`, its home with the saved config in `home`), `/var/lib/ownpanel-update` (update requests and status in `requests`, backups made before updates in `backups`) and `/etc/ownpanel` (units' environment file and the Caddy bootstrap file). A server updated from a version with e-mail also keeps `/var/lib/ownpanel-mail` (the stored mail) until you remove it ([[E-Mail|E-Mail#upgrading-from-a-version-with-e-mail]]); the panel's database keeps the old mail settings, unused. With `scripts/dev.sh`, `./data` also holds `caddy-home/`, `caddy-admin.sock` and `caddy-bootstrap.json`.

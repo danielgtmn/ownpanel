@@ -3,7 +3,7 @@ type: Core Concept
 title: Domains, DNS connections and record templates
 description: How domains enter the panel (chosen DNS zones or hand-entered), the four domain states, and the preview-first DNS record templates.
 tags: [dns, domains]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T21:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:45:00Z }
 sources:
   - id: commit-dns-chosen
     resource: https://github.com/danielgtmn/ownpanel/commit/db000ea
@@ -37,8 +37,8 @@ configured server addresses and never removes CNAME records.[^dns-go]
 A **DNS connection** is a sealed Hetzner Cloud API token (one project per
 token), owned by whoever added it. Connecting grants access only. A person's
 panel shows the zones they **chose** to manage (`AdoptDNSZone`,
-`ReleaseDNSZone`, `AvailableDNSZones`) plus zones their own sites, redirects,
-mail domains (or, for admins, the panel domain) use. Another person's use does
+`ReleaseDNSZone`, `AvailableDNSZones`) plus zones their own sites or
+redirects (or, for admins, the panel domain) use. Another person's use does
 not pull a zone into your panel or block releasing it; deleting a zone at the
 provider is refused while anyone still uses it.[^commit-dns-chosen] [^commit-dns-own-use]
 

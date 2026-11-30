@@ -3,7 +3,7 @@ type: Architecture
 title: Request flow and the reconcile loop
 description: How a panel request passes through api/mcp, panel, store and side effects, and how Caddy is kept in sync with the database.
 tags: [architecture, caddy, layering]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T21:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:45:00Z }
 sources:
   - id: agents
     resource: https://github.com/danielgtmn/ownpanel/blob/main/AGENTS.md
@@ -29,7 +29,7 @@ Caddy → ownpaneld
       → internal/api or internal/mcp   (authenticate: Bearer token first, then session cookie + X-Ownpanel-Request)
       → internal/panel                 (permission check, the operation, activity entry)
       → internal/store                 (ablage repositories on SQLite)
-      → side effects: internal/caddy sync, internal/deploy switch, internal/dns provider call, mail config push
+      → side effects: internal/caddy sync, internal/deploy switch, internal/dns provider call, build/app service requests
 ```
 
 API and MCP only translate. All checks live in `internal/panel`; see

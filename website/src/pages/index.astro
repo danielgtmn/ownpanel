@@ -43,15 +43,6 @@ const features: { title: string; text: string; nightly?: boolean }[] = [
     text: 'Choose between the address with or without www, send old paths to new ones, or a whole domain to another address.',
   },
   {
-    title: 'Your own e-mail',
-    text: 'A mail server of its own: mailboxes for any mail program, forwarding, signed outgoing mail, spam checks and sending limits. Nothing goes through an outside sending service.',
-  },
-  {
-    title: 'Shared mailboxes and calendars',
-    text: 'Mailboxes such as info@ that several people read, filters and out of office, calendars and contacts that sync to phones and computers.',
-    nightly: true,
-  },
-  {
     title: 'People and access tokens',
     text: 'Administrators and members sign in to the panel. Scripts and CI get tokens that can be read only and limited to some sites. Every change lands in the activity log.',
   },
@@ -84,7 +75,11 @@ const faq = [
   },
   {
     q: 'Is it ready for production?',
-    a: `It is early. The installer and updates have been tested on one real server and in containers, and e-mail has not run on a public server yet. There is no second sign in factor. Read the security page for what is protected and what is not, and try it on a throwaway server first.`,
+    a: `It is early. The installer and updates have been tested on one real server and in containers. There is no second sign in factor. Read the security page for what is protected and what is not, and try it on a throwaway server first.`,
+  },
+  {
+    q: 'Does it host e-mail?',
+    a: `No. E-mail is its own project, <a href="https://github.com/danielgtmn/ownmail">OwnMail</a>, which runs on the same server or on another one. The panel keeps your domains' DNS records, mail records included.`,
   },
   {
     q: 'How do I get rid of it?',
@@ -95,14 +90,14 @@ const faq = [
 
 <Base
   title="ownpanel: a hosting panel for your own server"
-  description="Open source hosting panel for one Linux server: static sites with HTTPS and versions, DNS, redirects, your own e-mail, access tokens and tools for AI agents."
+  description="Open source hosting panel for one Linux server: static sites with HTTPS and versions, DNS, redirects, access tokens and tools for AI agents."
   current="home"
 >
   <section class="hero wrap" aria-labelledby="hero-title">
-    <h1 id="hero-title">Host your sites and mail<br /> on a server you own</h1>
+    <h1 id="hero-title">Host your sites<br /> on a server you own</h1>
     <p class="lede">
       ownpanel is an open source panel for one Linux server. It publishes your sites with HTTPS, keeps every
-      version so you can always go back, and runs your DNS, redirects and e-mail.
+      version so you can always go back, and runs your DNS and redirects.
     </p>
     <div class="hero-command">
       <Command command={installCommand} label="Install command" />
@@ -159,20 +154,11 @@ const faq = [
             <a href={`${links.issues}/32`}>issue #32</a>.
           </p>
         </li>
-        <li class="planned">
-          <h3>
-            Webmail <span class="tag-planned">Planned</span>
-          </h3>
-          <p>
-            Read mail in the browser. Until then mailboxes work with any mail program:{' '}
-            <a href={`${links.issues}/30`}>issue #30</a>.
-          </p>
-        </li>
       </ul>
     </div>
   </section>
 
-  <Reveal lines={['Your sites and your mail on one server you control.', 'No account with us, no service in between.']} />
+  <Reveal lines={['Your sites on one server you control.', 'No account with us, no service in between.']} />
 
   <section class="section" aria-labelledby="look-title">
     <div class="wrap">
@@ -211,8 +197,8 @@ const faq = [
         <li>
           <h3>Run the installer</h3>
           <p>
-            One command downloads the latest release, checks it against its checksums and sets up the panel, the web
-            server and the mail service.
+            One command downloads the latest release, checks it against its checksums and sets up the panel and the web
+            server.
           </p>
         </li>
         <li>

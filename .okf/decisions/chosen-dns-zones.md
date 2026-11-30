@@ -3,7 +3,7 @@ type: Decision
 title: The panel manages only chosen DNS zones
 description: Connecting a DNS account only grants access; zones appear in the panel when a person chooses them or their own sites use them.
 tags: [decision, dns]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T21:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:45:00Z }
 sources:
   - id: commit-dns-chosen
     resource: https://github.com/danielgtmn/ownpanel/commit/db000ea
@@ -22,7 +22,7 @@ sources:
 # Decision
 
 A DNS connection no longer imports every zone it can see. A person adopts
-zones explicitly; zones their own sites, redirects or mail domains use are
+zones explicitly; zones their own sites or redirects use are
 shown too.[^commit-dns-chosen]
 
 # Why

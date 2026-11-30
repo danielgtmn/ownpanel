@@ -4,7 +4,7 @@ title: MCP server
 description: The MCP server at /mcp exposes panel operations to AI agents with access tokens, one file and one test file per area, without its own permission logic.
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/mcp
 tags: [mcp, agents, api]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T21:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:45:00Z }
 sources:
   - id: handler-go
     resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/mcp/handler.go
@@ -25,7 +25,7 @@ sources:
 * Mounted at `/mcp`, authenticated with [access tokens](/concepts/users-sessions-tokens.md).
 * Each tool calls an existing `internal/panel` method; no checks of its own
   ([Actor and permissions](/concepts/actor-and-permissions.md)).
-* One file per area (`dns.go`, `mail.go`, `backups.go`, …), each with an
+* One file per area (`dns.go`, `databases.go`, `backups.go`, …), each with an
   `add…Tools(srv, p)` function that `handler.go` calls; a new area adds one
   such call there.[^handler-go]
 * Tests: each area's `_test.go` declares its tools via `expectTools`;

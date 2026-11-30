@@ -18,7 +18,7 @@ const readFirst = 'curl -fsSLO https://ownpanel.dev/install.sh && less install.s
   <article class="wrap doc">
     <h1>Install ownpanel</h1>
     <p class="lede">
-      One command installs the panel, the web server and the mail service as system services on a fresh server, and
+      One command installs the panel and the web server as system services on a fresh server, and
       prints how to open the panel.
     </p>
 
@@ -33,10 +33,6 @@ const readFirst = 'curl -fsSLO https://ownpanel.dev/install.sh && less install.s
           To build sites on the server (in the nightly build for now): Debian 12+ or Ubuntu 24.04+ and at least 12 GB of free disk space. Without it
           everything else works, and the panel says why builds are not available.
         </li>
-        <li>
-          For e-mail: port 25 open in both directions (many providers block it on new servers until you ask) and a
-          reverse name for the server's address. See <a href={`${links.wiki}/E-Mail`}>E-Mail</a>.
-        </li>
       </ul>
     </section>
 
@@ -44,8 +40,8 @@ const readFirst = 'curl -fsSLO https://ownpanel.dev/install.sh && less install.s
       <h2 id="run">Run the installer</h2>
       <Command command={installCommand} label="Install command" />
       <p>
-        It downloads the latest stable release, checks it against the release's checksums, installs the panel, the
-        mail service and Caddy as system services. When it is done it prints:
+        It downloads the latest stable release, checks it against the release's checksums, installs the panel and
+        Caddy as system services. When it is done it prints:
       </p>
       <ul>
         <li>
@@ -90,6 +86,11 @@ const readFirst = 'curl -fsSLO https://ownpanel.dev/install.sh && less install.s
         automatic rollback if the new version does not start. Updates can also run on their own in a nightly time
         window. On the server, <code>sudo /usr/local/lib/ownpanel/update.sh</code> does the same, and running the
         installer again upgrades too.
+      </p>
+      <p>
+        Earlier versions had their own e-mail, which is now the separate project
+        <a href="https://github.com/danielgtmn/ownmail">OwnMail</a>. Updating such a server stops its mail service and
+        keeps the stored mail; read <a href={`${links.wiki}/E-Mail`}>E-Mail</a> before you update.
       </p>
     </section>
 

@@ -4,7 +4,7 @@ title: Web UI
 description: The React app embedded in ownpaneld, its module layout, lazy-loaded pages, data loading and changes with TanStack Query, strict CSP, and the self-reload after an update.
 resource: https://github.com/danielgtmn/ownpanel/tree/main/web
 tags: [web, react, csp, tanstack-query]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T03:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:45:00Z }
 sources:
   - id: web-src
     resource: https://github.com/danielgtmn/ownpanel/tree/main/web/src
@@ -41,7 +41,7 @@ sources:
 # Layout
 
 React + TypeScript, Vite, Vitest, oxlint, components from `ui-sdk`. `web/src`
-has `app` (setup, sidebar), `account`, `modules` (sites, dns, mail, redirects, settings,
+has `app` (setup, sidebar), `account`, `modules` (sites, dns, redirects, settings,
 activity, … each with `index.ts`, `api.ts`, `types.ts` and one component per
 page or dialog) and `shared`. Tests sit next to sources.[^web-src] [^web-agents]
 Rules for UI work are in `web/AGENTS.md`; see also
@@ -68,7 +68,7 @@ change, also a failed one (it may have changed something, or shown that the
 screen is outdated): all queries are marked outdated and `mutateAsync`
 resolves once the active ones have loaded again, so code after a change sees
 fresh data and doesn't refetch by hand. Queries with `meta.slow` (DNS
-lookups, provider records, mail health, panel checks) load again without
+lookups, provider records, panel checks) load again without
 being waited for; `meta.refreshAfterChanges: false` leaves data out entirely
 (stored backups); `changesNoData` skips the refresh (signing out). A request
 outside a mutation that changed something (`onDataChange` in `request()`)
@@ -79,8 +79,8 @@ out clears the cache.[^web-query] [^web-client]
 Failures of changes started from a button or a confirmation are shown as a
 toast by the mutation cache (`meta.errorToast`, `shared/query/failures.ts`);
 changes in a form show the failure at the fields instead, so a toast never
-repeats a form error. The server answers 502 both for "saved, the web or
-mail server catches up" and for an outside service that failed (nothing
+repeats a form error. The server answers 502 both for "saved, the web
+server catches up" and for an outside service that failed (nothing
 saved); the first carries `"code": "not_applied"` and is shown as a warning,
 the second as an error. Loads that fail show `ErrorState` in place.
 
