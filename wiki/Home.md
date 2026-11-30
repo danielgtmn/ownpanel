@@ -32,6 +32,7 @@ Using it:
 
 - [[Sites and Publishing|Sites-and-Publishing]]: sites, domains, archives, versions
 - [[Databases|Databases]]: PostgreSQL databases next to the apps, linked to app sites
+- [[App Templates|App-Templates]]: ready-made apps (web analytics, a feed reader, …) set up in one step
 - [[Users and Access|Users-and-Access]]: roles, sign-in, access tokens, activity log
 - [[DNS|DNS]]: connect Hetzner, manage domains and records, point domains at the server
 - [[GitHub|GitHub]]: connect GitHub accounts and organisations

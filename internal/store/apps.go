@@ -35,6 +35,11 @@ type SiteApp struct {
 	UpdatedAt time.Time
 	// CreatedAt is when the app site was made; zero if not known.
 	CreatedAt time.Time
+	// User is "UID:GID" the app starts as, "" for its image's user;
+	// MemoryBytes its memory limit, 0 for the default. Set when the site
+	// is created (app templates, #243) and kept by every other change.
+	User        string
+	MemoryBytes int64
 }
 
 // States of an app version (AppVersion.State).
@@ -107,7 +112,8 @@ func (s *Store) SiteApps(ctx context.Context, sites []string) (map[string]SiteAp
 
 func siteAppOf(row siteAppRow) SiteApp {
 	return SiteApp{ID: row.ID, Site: row.SiteName, HealthPath: row.HealthPath, HealthTimeoutSeconds: row.HealthTimeoutSeconds,
-		Preset: row.Preset, Dockerfile: row.Dockerfile, Image: row.Image, UpdatedAt: row.UpdatedAt, CreatedAt: row.CreatedAt}
+		Preset: row.Preset, Dockerfile: row.Dockerfile, Image: row.Image, UpdatedAt: row.UpdatedAt, CreatedAt: row.CreatedAt,
+		User: row.User, MemoryBytes: row.MemoryBytes}
 }
 
 // SetSiteAppImage sets the ready-made image of an app site ("" to build it
@@ -125,6 +131,12 @@ func (s *Store) SetSiteAppImage(ctx context.Context, site, image string) (SiteAp
 			} else if !errors.Is(err, ErrNotFound) {
 				return err
 			}
+		}
+		if have.Image != image {
+			// The user and memory a template chose belong to its image:
+			// another image (or a build of the site's source) starts
+			// with its own (#243).
+			have.User, have.MemoryBytes = "", 0
 		}
 		have.Image, have.UpdatedAt = image, s.now()
 		return r.siteApps.Replace(ctx, &have)

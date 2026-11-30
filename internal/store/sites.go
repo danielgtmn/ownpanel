@@ -134,7 +134,8 @@ func (s *Store) createSite(ctx context.Context, name string, domains []string, o
 		}
 		if app != nil {
 			if err := r.siteApps.Create(ctx, &siteAppRow{SiteName: name, HealthPath: app.HealthPath,
-				HealthTimeoutSeconds: app.HealthTimeoutSeconds, Preset: app.Preset, Dockerfile: app.Dockerfile, Image: app.Image, UpdatedAt: s.now(), CreatedAt: s.now()}); err != nil {
+				HealthTimeoutSeconds: app.HealthTimeoutSeconds, Preset: app.Preset, Dockerfile: app.Dockerfile, Image: app.Image, UpdatedAt: s.now(), CreatedAt: s.now(),
+				User: app.User, MemoryBytes: app.MemoryBytes}); err != nil {
 				return err
 			}
 			if port != 0 {
@@ -227,7 +228,8 @@ func (s *Store) MakeAppSite(ctx context.Context, name string, app SiteApp) (Site
 			return err
 		}
 		if err := r.siteApps.Create(ctx, &siteAppRow{SiteName: name, HealthPath: app.HealthPath,
-			HealthTimeoutSeconds: app.HealthTimeoutSeconds, Preset: app.Preset, Dockerfile: app.Dockerfile, Image: app.Image, UpdatedAt: s.now(), CreatedAt: s.now()}); err != nil {
+			HealthTimeoutSeconds: app.HealthTimeoutSeconds, Preset: app.Preset, Dockerfile: app.Dockerfile, Image: app.Image, UpdatedAt: s.now(), CreatedAt: s.now(),
+			User: app.User, MemoryBytes: app.MemoryBytes}); err != nil {
 			return err
 		}
 		var err error

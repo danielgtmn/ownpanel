@@ -282,6 +282,19 @@ See [[Databases|Databases]]. Answers that hold a password are never cached (`Cac
 
 **Database:** `{"name", "engine", "engine_label", "major", "owner", "state", "message", "status", "data", "memory_bytes", "links", "connection", "can_change", "can_set_limits", "created_at"}`. `state` is `creating`, `ready` or `failed`; `status` (absent while not known) is `{"state", "ready", "message", "restarts", "since", "memory_used_bytes"}` with `ready` true while it accepts connections; `data` is `{"used_bytes", "limit_bytes", "max_limit_bytes"}`; `links` are `[{"site", "vars", "created_at"}]` (only sites you may see); `connection` is `{"url", "host", "port", "user", "database"}` without the password.
 
+### App templates
+
+See [[App Templates|App-Templates]].
+
+| Method | Path | Who | Request | Response |
+|---|---|---|---|---|
+| `GET` | `/api/templates` | anyone | | `[Template, …]` |
+| `GET` | `/api/templates/{id}` | anyone | | Template |
+| `GET` | `/api/templates/{id}/icon.svg` | anyone | | The icon, `image/svg+xml`, served with `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'` and `nosniff` |
+| `POST` | `/api/templates/{id}/install` | write, not site-limited | `{"site", "domain", "inputs": {"NAME": "value"}}`; `domain` is required when the template has `needs_domain`; inputs left out take their default | `201` `{"site": Site, "databases": ["<site>-db"]}`. The databases are created and running, linked to the app, and its first build has started (the site page shows it). All or nothing: when a step fails, what was created is removed and the answer says why. `400` bad name, domain or input; `409` the site's name or a database's is taken; `502` when the server runs no apps |
+
+**Template:** `{"id", "name", "summary", "category", "website", "license", "image", "port", "user", "memory_mb", "databases": [{"name", "engine", "engine_label", "major"}], "inputs": [{"name", "label", "help", "kind", "required", "default"}], "needs_domain", "icon_url", "readme"}`. `kind` is `text`, `email` or `password`; `readme` is Markdown; `license` is an SPDX identifier or `LicenseRef-<name>`.
+
 ### Backups
 
 Scheduled backups to S3 or SFTP ([[Backup and Restore|Backup-and-Restore#scheduled-backups-in-the-panel]]). Admins only (a password sign-in or an unrestricted `write` token); members and other tokens get `403` (`404` for the recovery key).

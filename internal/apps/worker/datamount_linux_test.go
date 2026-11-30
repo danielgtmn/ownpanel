@@ -141,6 +141,15 @@ func TestEngineOK(t *testing.T) {
 	if engineOK("999:999", local, other) || engineOK("999:999", m.Args, st("mongodb", false)) || engineOK("999:999", local, st("mongodb", true)) {
 		t.Error("mongodb with other arguments was accepted")
 	}
+	// An app that asked for a user runs as exactly that one.
+	asked := st("", false)
+	asked.User = "10001:10001"
+	if !engineOK("10001:10001", nil, asked) {
+		t.Error("an app with its user was refused")
+	}
+	if engineOK("", nil, asked) || engineOK("0:0", nil, asked) {
+		t.Error("an app with another user than it asked for was accepted")
+	}
 }
 
 func TestPortsOK(t *testing.T) {

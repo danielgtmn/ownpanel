@@ -449,6 +449,7 @@ func (w *Worker) startLocked(v *version) Start {
 		LogPath: w.rawLogPath(v.app, v.version), EnvFile: w.envPath(v.app, v.version),
 		DataDir: w.dataMountFiles(v.app),
 		Engine:  v.spec.Engine,
+		User:    v.spec.User,
 		Sockets: w.socketsLocked(v),
 		Public:  w.publicStartLocked(v),
 		Spec:    w.wantedHashLocked(v),

@@ -10,6 +10,7 @@ import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { hrefFor } from '../../shared/routing/index.ts'
 import { FormDialog, Section } from '../../shared/ui/index.ts'
 import { saveAppSettings, saveAppVariables } from './api.ts'
+import { userText } from './templates.ts'
 import { getSiteSource } from './source.ts'
 import {
   appSettingsInput,
@@ -259,6 +260,8 @@ export function AppSettingsSection({ site }: Props) {
         </Fact>
         <Fact label="Seconds to wait">{current.health_timeout_seconds}</Fact>
         <Fact label="Port">{portText(current)}</Fact>
+        {current.user ? <Fact label="Runs as">{userText(current.user)}</Fact> : null}
+        {current.memory_bytes ? <Fact label="Memory">{Math.round(current.memory_bytes / (1 << 20))} MB</Fact> : null}
         {current.image ? null : (
           <>
             <Fact label="Dockerfile">

@@ -29,7 +29,6 @@ import (
 	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -143,6 +142,9 @@ const (
 	MinGenerate    = 16
 	MaxGenerate    = 64
 	MaxInputBytes  = 1024
+	// MaxLinkVariables is how many variables one link may set (the
+	// panel's MaxDatabaseLinkVariables).
+	MaxLinkVariables = 8
 )
 
 var (
@@ -150,7 +152,6 @@ var (
 	dbNameRe = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
 	inputRe  = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 	placeRe  = regexp.MustCompile(`\{\{\s*([^{}]*?)\s*\}\}`)
-	userRe   = regexp.MustCompile(`^([1-9][0-9]{0,4}):([1-9][0-9]{0,4})$`)
 	spdxRe   = regexp.MustCompile(`^[A-Za-z0-9.+-]+(?: (?:OR|AND|WITH) [A-Za-z0-9.+-]+)*$`)
 )
 
@@ -271,8 +272,8 @@ func (t *Template) Validate() error {
 		if !dbs[db] {
 			return fmt.Errorf("links: no database %q in databases", db)
 		}
-		if len(vars) == 0 {
-			return fmt.Errorf("links.%s: at least one variable", db)
+		if len(vars) == 0 || len(vars) > MaxLinkVariables {
+			return fmt.Errorf("links.%s: 1 to %d variables", db, MaxLinkVariables)
 		}
 		for name, field := range vars {
 			switch {
@@ -303,19 +304,7 @@ func (t *Template) Validate() error {
 // ValidUser tells whether s is "UID:GID" with both numbers from 1 to
 // 65535, written plainly (no sign, no leading zeros): root (0) is not
 // something a template asks for.
-func ValidUser(s string) bool {
-	m := userRe.FindStringSubmatch(s)
-	if m == nil {
-		return false
-	}
-	for _, n := range m[1:] {
-		v, err := strconv.Atoi(n)
-		if err != nil || v < 1 || v > 65535 {
-			return false
-		}
-	}
-	return true
-}
+func ValidUser(s string) bool { return apps.ValidUser(s) }
 
 // imageTag is the tag of an image reference ("" without one).
 func imageTag(ref string) string {
@@ -570,6 +559,19 @@ func Get(id string) (Template, bool) {
 		}
 	}
 	return Template{}, false
+}
+
+// NeedsDomain tells whether a variable of the template refers to the
+// site's domain or address: such an app does not work without one.
+func (t Template) NeedsDomain() bool {
+	for _, v := range t.Env {
+		for _, m := range placeRe.FindAllStringSubmatch(v.Value, -1) {
+			if strings.HasPrefix(m[1], "site.") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Site is what a template's values may refer to of the site it is

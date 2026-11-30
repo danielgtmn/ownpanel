@@ -103,6 +103,7 @@ func Handler(p *panel.Service, version string, opts ...Option) http.Handler {
 	addSiteBuildTools(srv, p)
 	addAppTools(srv, p)
 	addDatabaseTools(srv, p)
+	addTemplateTools(srv, p)
 	addDNSTemplateTools(srv, p)
 	// Stateless: every request carries its own token, so there is no session
 	// to remember or to hijack.

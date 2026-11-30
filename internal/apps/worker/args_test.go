@@ -1,6 +1,9 @@
 package worker
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"net/netip"
 	"slices"
 	"strings"
@@ -37,6 +40,49 @@ func TestSpecHash(t *testing.T) {
 		if specHash(c.s, c.port, c.base) == h {
 			t.Errorf("%v %d %d: same hash", c.s, c.port, c.base)
 		}
+	}
+}
+
+// The hash of a spec without a user is what it was before users existed,
+// so an update does not make the containers of every app again.
+func TestSpecHashWithoutUserStable(t *testing.T) {
+	spec := apps.Spec{Image: testImage, Port: 3000, Env: map[string]string{"A": "1"}, Secrets: map[string]string{"K": "secret"}, Uses: []string{"db"}}
+	data, _ := json.Marshal(struct {
+		Image    string
+		Port     int
+		HostPort int
+		IDBase   int64
+		Limits   apps.Limits
+		Env      map[string]string
+		Secrets  map[string]string
+		Engine   string   `json:",omitempty"`
+		Uses     []string `json:",omitempty"`
+		Public   *struct {
+			Port int
+			TLS  string
+		} `json:",omitempty"`
+	}{spec.Image, spec.Port, 20000, 1, spec.Limits, spec.Env, spec.Secrets, "", spec.Uses, nil})
+	sum := sha256.Sum256(append([]byte("ownpanel app spec 1\n"), data...))
+	if got := specHash(spec, 20000, 1); got != hex.EncodeToString(sum[:]) {
+		t.Errorf("the hash of an app without a user changed")
+	}
+	spec.User = "10001:10001"
+	if specHash(spec, 20000, 1) == hex.EncodeToString(sum[:]) {
+		t.Error("a user does not change the container")
+	}
+}
+
+// An app that asked for a user starts as it; a database as its engine's.
+func TestRunArgsUser(t *testing.T) {
+	s := Start{Name: "n", App: "memo", Version: "v", Image: testImage, Port: 5230, HostPort: 20001, IDBase: 1,
+		Limits: apps.Limits{CPUMillis: 1000, MemoryBytes: 256 << 20, Processes: 64}, DataDir: "/w/data/memo/files", User: "10001:10001"}
+	got := strings.Join(runArgs(s, "/p", "/s"), "\x00")
+	if !strings.Contains(got, "\x00--user\x0010001:10001\x00") || strings.Count(got, "--user") != 1 {
+		t.Errorf("no --user 10001:10001: %q", got)
+	}
+	s.User = ""
+	if strings.Contains(strings.Join(runArgs(s, "/p", "/s"), "\x00"), "--user") {
+		t.Error("--user without one asked for")
 	}
 }
 

@@ -20,12 +20,14 @@ type SiteFormDialogProps = {
   offerApps?: boolean
   /** image: the ready-made image a new app runs, '' when it is built from a repository. */
   onSubmit: (name: string, domains: string[], kind: SiteKind, image: string) => Promise<void>
+  /** Leaves the dialog for the catalog of ready-made apps (offered with offerApps). */
+  onChooseTemplate?: () => void
 }
 
 export type SiteKind = 'static' | 'app'
 
 /** Where a new app comes from. */
-type AppOrigin = 'repository' | 'image'
+type AppOrigin = 'repository' | 'image' | 'template'
 
 type FormErrors = { name?: string; domains?: string; image?: string; form?: string }
 
@@ -44,6 +46,7 @@ function SiteForm({
   takenNames = [],
   offerApps = false,
   onSubmit,
+  onChooseTemplate,
 }: Omit<SiteFormDialogProps, 'open' | 'onOpenChange'>) {
   const [name, setName] = useState(initialName)
   const [kind, setKind] = useState<SiteKind>('static')
@@ -54,8 +57,15 @@ function SiteForm({
   const [busy, setBusy] = useState(false)
   const creating = mode === 'create'
 
+  // A template is set up on its own page, which asks for the name and domain.
+  const toTemplates = creating && offerApps && kind === 'app' && origin === 'template' && onChooseTemplate != null
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (toTemplates) {
+      onChooseTemplate()
+      return
+    }
     const domains = parseDomainInput(domainText)
     const next: FormErrors = {}
     if (creating) {
@@ -86,7 +96,7 @@ function SiteForm({
 
   return (
     <form className="form" onSubmit={submit} noValidate>
-      {creating ? (
+      {creating && !toTemplates ? (
         <Field name="name" invalid={errors.name ? true : undefined}>
           <FieldLabel>Site name</FieldLabel>
           <Input
@@ -159,6 +169,19 @@ function SiteForm({
                 </FieldDescription>
               </div>
             </Field>
+            {onChooseTemplate ? (
+              <Field>
+                <Radio value="template">
+                  <RadioIndicator />
+                </Radio>
+                <div className="choice-text">
+                  <FieldLabel>From a template</FieldLabel>
+                  <FieldDescription>
+                    A ready-made app like web analytics or a feed reader, set up with everything it needs in one step.
+                  </FieldDescription>
+                </div>
+              </Field>
+            ) : null}
           </RadioGroup>
         </Field>
       ) : null}
@@ -183,23 +206,25 @@ function SiteForm({
           {errors.image ? <FieldError match>{errors.image}</FieldError> : null}
         </Field>
       ) : null}
-      <Field name="domains" invalid={errors.domains ? true : undefined}>
-        <FieldLabel>Domains</FieldLabel>
-        <Textarea
-          value={domainText}
-          rows={4}
-          autoComplete="off"
-          autoCapitalize="none"
-          spellCheck={false}
-          placeholder={'example.com\nwww.example.com'}
-          onValueChange={(value) => {
-            setDomainText(value)
-            setErrors((current) => ({ ...current, domains: undefined, form: undefined }))
-          }}
-        />
-        <FieldDescription>One domain per line. Leave empty to add them later.</FieldDescription>
-        {errors.domains ? <FieldError match>{errors.domains}</FieldError> : null}
-      </Field>
+      {toTemplates ? null : (
+        <Field name="domains" invalid={errors.domains ? true : undefined}>
+          <FieldLabel>Domains</FieldLabel>
+          <Textarea
+            value={domainText}
+            rows={4}
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder={'example.com\nwww.example.com'}
+            onValueChange={(value) => {
+              setDomainText(value)
+              setErrors((current) => ({ ...current, domains: undefined, form: undefined }))
+            }}
+          />
+          <FieldDescription>One domain per line. Leave empty to add them later.</FieldDescription>
+          {errors.domains ? <FieldError match>{errors.domains}</FieldError> : null}
+        </Field>
+      )}
       {errors.form ? (
         <p className="form-error" role="alert">
           {errors.form}
@@ -208,7 +233,7 @@ function SiteForm({
       <div className="form-actions">
         <DialogClose disabled={busy}>Cancel</DialogClose>
         <Button type="submit" data-variant="solid" disabled={busy}>
-          {busy ? 'Saving…' : creating ? 'Add site' : 'Save domains'}
+          {toTemplates ? 'Choose a template' : busy ? 'Saving…' : creating ? 'Add site' : 'Save domains'}
         </Button>
       </div>
     </form>

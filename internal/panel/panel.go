@@ -31,6 +31,7 @@ import (
 	"github.com/danielgtmn/ownpanel/internal/gitsource"
 	"github.com/danielgtmn/ownpanel/internal/mail/config"
 	"github.com/danielgtmn/ownpanel/internal/store"
+	"github.com/danielgtmn/ownpanel/templates"
 	"github.com/danielgtmn/panzerschrank"
 )
 
@@ -225,6 +226,9 @@ type Service struct {
 	appSites appSites
 	// dbWork tracks databases being created (#241).
 	dbWork databaseWork
+	// templates is the catalog of app templates (#243); nil is the
+	// built-in one (tests set their own).
+	templates []templates.Template
 
 	builds          BuildService
 	buildsStateFile string
@@ -601,7 +605,8 @@ func (s *Service) createSite(ctx context.Context, name string, domains []string,
 	}
 	if app != nil {
 		return s.store.CreateAppSite(ctx, name, domains, owner, store.SiteApp{HealthPath: app.HealthPath,
-			HealthTimeoutSeconds: app.HealthTimeoutSeconds, Preset: app.Preset, Dockerfile: app.Dockerfile, Image: app.Image}, app.Port)
+			HealthTimeoutSeconds: app.HealthTimeoutSeconds, Preset: app.Preset, Dockerfile: app.Dockerfile, Image: app.Image,
+			User: app.User, MemoryBytes: app.MemoryBytes}, app.Port)
 	}
 	return s.store.CreateSite(ctx, name, domains, owner)
 }

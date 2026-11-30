@@ -83,6 +83,11 @@ type siteAppRow struct {
 	// CreatedAt is when the app site was made (#147: data without a key
 	// that is older is an earlier site's); zero for sites from before.
 	CreatedAt time.Time
+	// User is "UID:GID" the app starts as (apps.Spec.User), "" for its
+	// image's user; MemoryBytes its memory limit, 0 for the app
+	// service's default. Only app templates set them (#243).
+	User        string
+	MemoryBytes int64
 }
 
 // appVersionRow is a version of an app site (#143): the release of

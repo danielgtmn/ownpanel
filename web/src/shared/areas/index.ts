@@ -23,6 +23,7 @@ export const DOMAIN_DNS = 'DNS'
 // turned on for a domain that already exists.
 export const ADD = {
   site: 'Add site',
+  template: 'Add app from a template',
   domain: 'Add domain',
   redirect: 'Add redirect',
   database: 'Add database',

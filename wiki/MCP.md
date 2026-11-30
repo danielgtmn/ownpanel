@@ -102,6 +102,15 @@ See [[Databases|Databases]].
 | `reset_database_password` | `database` | Gives the database a new password inside, restarts it and the linked apps with it. The answer holds the new `password` once; `problems` lists apps that did not start. Destructive. |
 | `delete_database` | `database`, `confirm_name`, `delete_data`, `unlink` (optional) | Deletes the database and its data; `confirm_name` must be the name again and `delete_data` true; with linked apps also `unlink` true. Destructive. |
 
+
+### App templates
+
+See [[App Templates|App-Templates]].
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `list_templates` | none | The ready-made apps with their image, databases, `inputs`, `needs_domain` and `readme` (first steps after installing). Read-only. |
+| `install_template` | `template`, `site`, `domain` (required when `needs_domain`), `inputs` (optional) | Creates the app site, its databases `<site>-<name>`, the links and the variables, and starts the first build. All or nothing: a failing step removes what was created. Not idempotent. |
 ### GitHub
 
 | Tool | Arguments | What it does |

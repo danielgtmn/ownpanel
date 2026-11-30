@@ -293,6 +293,34 @@ type Spec struct {
 	// server (#240; only for versions with an Engine). nil: the database
 	// is reached only over its socket.
 	Public *Public `json:"public,omitempty"`
+	// User is "UID:GID" the app starts as instead of its image's user
+	// (ValidUser), for an image that would start as root and switch users,
+	// which an app cannot do. Both are ids of the app's own range (the
+	// container's 1 to 65535), never the server's. "" keeps the image's
+	// user; a database runs as its engine's user and has none.
+	User string `json:"user,omitempty"`
+}
+
+// ValidUser tells whether s is "UID:GID" with both numbers from 1 to
+// 65535, written plainly (no sign, no leading zeros): root (0) is the
+// image's default anyway and nothing an app asks for.
+func ValidUser(s string) bool {
+	uid, gid, ok := strings.Cut(s, ":")
+	return ok && validID(uid) && validID(gid)
+}
+
+func validID(s string) bool {
+	if s == "" || len(s) > 5 || s[0] == '0' {
+		return false
+	}
+	n := 0
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n >= 1 && n <= 65535
 }
 
 // Public is how a database is exposed on a public port of the server.
@@ -530,6 +558,9 @@ func (s Spec) Validate() error {
 			return fmt.Errorf("the database %s is named twice", db)
 		}
 	}
+	if s.User != "" && !ValidUser(s.User) {
+		return errors.New("the user must be UID:GID, numbers from 1 to 65535")
+	}
 	if s.Engine != "" {
 		return s.validateEngine()
 	}
@@ -551,6 +582,8 @@ func (s Spec) validateEngine() error {
 		return errors.New("a database has no health check of its own: its engine says when it is ready")
 	case len(s.Uses) > 0:
 		return errors.New("a database cannot use other databases")
+	case s.User != "":
+		return errors.New("a database runs as its engine's user")
 	}
 	if len(s.Secrets[e.Password[0]]) < MinSecretMask {
 		return fmt.Errorf("a database needs its password in the secret variable %s (at least %d characters)", e.Password[0], MinSecretMask)
