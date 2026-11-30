@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/danielgtmn/ablage"
@@ -60,6 +61,14 @@ type Database struct {
 	DataBytes   int64
 	State       string
 	Message     string
+	// PublicPort is the port of the server it is reachable on from outside
+	// (#240; 0: only over its socket), PublicAllow the networks that may
+	// connect (canonical prefixes; empty: everyone). TLS is its server
+	// certificate and key, sealed by the panel (internal/panel names the
+	// purpose); nil when it is not exposed.
+	PublicPort  int
+	PublicAllow []string
+	TLS         []byte
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 }
@@ -93,6 +102,9 @@ type AppLink struct {
 	// Runs: the database was created (it has an image); a link to one
 	// that was not is not given to the app.
 	Runs bool
+	// Exposed: the database is reachable from outside (some engines then
+	// want TLS on the socket too, so the URL differs).
+	Exposed bool
 }
 
 // databaseRow is Database as stored. A user who owns databases cannot be
@@ -110,9 +122,26 @@ type databaseRow struct {
 	DataBytes   int64
 	State       string
 	Message     string
+	// PublicPort, PublicAllow (comma-separated prefixes) and TLS (sealed):
+	// Database.
+	PublicPort  int
+	PublicAllow string
+	TLS         []byte
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 }
+
+// databaseCARow is the certificate authority that signs the certificates
+// of exposed databases (one row, id databaseCAID): its certificate (PEM,
+// public) and its key, sealed by the panel.
+type databaseCARow struct {
+	ID        string
+	Cert      string
+	Key       []byte
+	CreatedAt time.Time
+}
+
+const databaseCAID = "ca"
 
 // databaseLinkRow: the id is "<database id>/<site>", so a site is linked
 // to a database at most once. Vars is the JSON object of DatabaseLink.Vars.
@@ -226,6 +255,7 @@ func databasesOf(ctx context.Context, r repos, rows []databaseRow) ([]Database, 
 		out[i] = Database{ID: row.ID, Name: row.Name, OwnerID: deref(row.OwnerID), OwnerName: names[deref(row.OwnerID)],
 			Engine: row.Engine, Major: row.Major, Version: row.Version, Image: row.Image, Password: row.Password,
 			MemoryBytes: row.MemoryBytes, DataBytes: row.DataBytes, State: row.State, Message: row.Message,
+			PublicPort: row.PublicPort, PublicAllow: splitAllow(row.PublicAllow), TLS: row.TLS,
 			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}
 	}
 	return out, nil
@@ -242,6 +272,23 @@ type DatabaseChange struct {
 	MemoryBytes *int64
 	State       *string
 	Message     *string
+	// Public, when set, replaces the exposure: the port (0: not exposed),
+	// the allowed networks and the sealed TLS files.
+	Public *DatabasePublic
+}
+
+// DatabasePublic is the exposure of a database (DatabaseChange.Public).
+type DatabasePublic struct {
+	Port  int
+	Allow []string
+	TLS   []byte
+}
+
+func splitAllow(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, ",")
 }
 
 // UpdateDatabase changes a database. The id, name, owner and engine never
@@ -270,6 +317,12 @@ func (s *Store) UpdateDatabase(ctx context.Context, name string, c DatabaseChang
 		}
 		if c.Message != nil {
 			row.Message = *c.Message
+		}
+		if p := c.Public; p != nil {
+			row.PublicPort, row.PublicAllow, row.TLS = p.Port, strings.Join(p.Allow, ","), p.TLS
+			if p.Port == 0 {
+				row.PublicAllow, row.TLS = "", nil
+			}
 		}
 		row.UpdatedAt = s.now()
 		if err := r.databases.Replace(ctx, &row); err != nil {
@@ -449,4 +502,22 @@ func applyLinkChange(ctx context.Context, r repos, now time.Time, site string, c
 		return nil
 	}
 	return err
+}
+
+// DatabaseCA returns the certificate authority of exposed databases: its
+// certificate (PEM) and its sealed key. ErrNotFound when there is none yet.
+func (s *Store) DatabaseCA(ctx context.Context) (cert string, sealedKey []byte, err error) {
+	row, err := s.r.databaseCA.Get(ctx, databaseCAID)
+	if err != nil {
+		return "", nil, missing(err, notFoundf("no certificate authority for databases yet"))
+	}
+	return row.Cert, row.Key, nil
+}
+
+// PutDatabaseCA stores the certificate authority of exposed databases,
+// unless there is one: then it answers ErrConflict and the stored one
+// stays.
+func (s *Store) PutDatabaseCA(ctx context.Context, cert string, sealedKey []byte) error {
+	row := databaseCARow{ID: databaseCAID, Cert: cert, Key: sealedKey, CreatedAt: s.now()}
+	return dup(s.r.databaseCA.Create(ctx, &row), conflictf("there is a certificate authority for databases already"))
 }

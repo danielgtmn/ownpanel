@@ -229,6 +229,9 @@ type Service struct {
 	// templates is the catalog of app templates (#243); nil is the
 	// built-in one (tests set their own).
 	templates []templates.Template
+	// dbCA guards making the certificate authority of databases, dbPorts
+	// choosing a public port for one (#240).
+	dbCA, dbPorts sync.Mutex
 
 	builds          BuildService
 	buildsStateFile string

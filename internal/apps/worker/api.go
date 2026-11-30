@@ -51,6 +51,8 @@ func (w *Worker) Status() apps.Status {
 		ImagesBytes:    w.cfg.ImagesBytes,
 		AppImagesBytes: w.cfg.AppImagesBytes,
 		DataBytes:      w.cfg.DataBytes,
+		PublicFirst:    w.cfg.FirstPublic,
+		PublicLast:     w.cfg.LastPublic,
 	}
 	st.DataAssignedBytes = w.dataAssignedLocked("")
 	for _, v := range w.versions {

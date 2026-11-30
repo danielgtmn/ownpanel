@@ -358,7 +358,7 @@ func linkedVariablesView(links []store.AppLink) []AppVariable {
 		for name, f := range l.Vars {
 			av := AppVariable{Name: name, Secret: secretDatabaseField(f), Database: l.Database}
 			if !av.Secret {
-				av.Value = databaseConnection(l.Database, l.Engine, "").field(f)
+				av.Value = databaseConnection(l.Database, l.Engine, "", l.Exposed).field(f)
 			}
 			out = append(out, av)
 		}

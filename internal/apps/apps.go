@@ -687,6 +687,10 @@ type Status struct {
 	AppImagesBytes int64 `json:"app_images_bytes,omitempty"`
 	DiskBytes      int64 `json:"disk_bytes"`
 	FreeBytes      int64 `json:"free_bytes"`
+	// PublicFirst and PublicLast are the ports databases can be exposed
+	// on (Spec.Public); both 0 when this server does not expose databases.
+	PublicFirst int `json:"public_first,omitempty"`
+	PublicLast  int `json:"public_last,omitempty"`
 }
 
 // MaxPanelVariables is how many variables the panel lets one app have

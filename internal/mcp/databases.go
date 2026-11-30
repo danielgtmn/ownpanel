@@ -25,7 +25,7 @@ type databasesOutput struct {
 
 type createDatabaseInput struct {
 	Name   string `json:"name" jsonschema:"lower-case letters, digits and -; sites and databases share their names"`
-	Engine string `json:"engine,omitempty" jsonschema:"postgres (the default)"`
+	Engine string `json:"engine,omitempty" jsonschema:"postgres (the default) or mongodb (needs a processor with AVX on Intel/AMD servers)"`
 	Major  string `json:"major,omitempty" jsonschema:"major version, default the newest (see list_databases engines)"`
 	DataMB int64  `json:"data_mb,omitempty" jsonschema:"how much data it may keep in MB; default the server's default, above it administrators only"`
 }
@@ -50,6 +50,12 @@ type linkDatabaseInput struct {
 type unlinkDatabaseInput struct {
 	Database string `json:"database" jsonschema:"database name as shown by list_databases"`
 	Site     string `json:"site" jsonschema:"an app site linked to it"`
+}
+
+type exposeDatabaseInput struct {
+	Database string   `json:"database" jsonschema:"database name as shown by list_databases"`
+	Enabled  bool     `json:"enabled" jsonschema:"true makes it reachable from outside on a port of the server (with TLS), false closes it"`
+	Allow    []string `json:"allow,omitempty" jsonschema:"networks that may connect, like 203.0.113.0/24 or a single address; empty means everyone"`
 }
 
 func addDatabaseTools(s *sdk.Server, p *panel.Service) {
@@ -81,7 +87,7 @@ func addDatabaseTools(s *sdk.Server, p *panel.Service) {
 	add(s, &sdk.Tool{
 		Name:  "create_database",
 		Title: "Create a database",
-		Description: "Create a PostgreSQL database that runs on this server next to the apps. It takes a minute or two " +
+		Description: "Create a PostgreSQL or MongoDB database that runs on this server next to the apps. It takes a minute or two " +
 			"until it accepts connections (state creating, then ready). The answer holds its password once: it is " +
 			"never shown again (reset_database_password makes a new one). Link it to an app site with link_database.",
 		Annotations: annotations("Create a database", false, false, false),
@@ -134,5 +140,20 @@ func addDatabaseTools(s *sdk.Server, p *panel.Service) {
 		Annotations: annotations("Give a database a new password", false, true, false),
 	}, func(ctx context.Context, c call, in databaseInput) (panel.Database, error) {
 		return p.ResetDatabasePassword(ctx, c.actor, in.Database)
+	})
+
+	add(s, &sdk.Tool{
+		Name:  "expose_database",
+		Title: "Reach a database from outside",
+		Description: "Make a database reachable from outside this server, or close it again. It gets a port of the server, " +
+			"every connection must use TLS, and only the allowed networks get through (empty: everyone, so prefer " +
+			"naming them). The answer's connection.outside has the host, port, connection string (without the " +
+			"password) and the certificate of the authority clients check the server against (save it as " +
+			"ownpanel-ca.pem). Turning it on or off restarts the database for a few seconds; for MongoDB the linked " +
+			"apps restart too. Changing only the networks does not restart anything. A firewall in front of the " +
+			"server must open the port. Only call it when the user asked for it.",
+		Annotations: annotations("Reach a database from outside", false, false, true),
+	}, func(ctx context.Context, c call, in exposeDatabaseInput) (panel.Database, error) {
+		return p.ExposeDatabase(ctx, c.actor, in.Database, panel.ExposeRequest{Enabled: in.Enabled, Allow: in.Allow})
 	})
 }
