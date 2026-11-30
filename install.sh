@@ -594,30 +594,83 @@ check_release() {
   "$src/ownpaneld" version >/dev/null 2>&1 || die "$src/ownpaneld does not run on this machine"
 }
 
-# is_public_ip <addr>: roughly the rule ownpaneld applies to -server-ip. Only
-# used to choose the address the final message shows; the daemon decides.
-is_public_ip() {
-  local a=$1 o1 o2
-  case $a in
-    *:*)
-      a=$(printf '%s' "$a" | tr '[:upper:]' '[:lower:]')
-      [[ $a =~ ^[23][0-9a-f]{0,3}: ]] || return 1     # global unicast 2000::/3
-      [[ $a =~ ^2001:0?db8: ]] && return 1             # documentation
-      return 0 ;;
-    *.*.*.*)
-      IFS=. read -r o1 o2 _ <<<"$a"
-      case $o1 in
-        0 | 10 | 127) return 1 ;;
-        100) [ "$o2" -ge 64 ] && [ "$o2" -le 127 ] && return 1 ;;
-        169) [ "$o2" = 254 ] && return 1 ;;
-        172) [ "$o2" -ge 16 ] && [ "$o2" -le 31 ] && return 1 ;;
-        192) [ "$o2" = 168 ] && return 1; [[ $a =~ ^192\.0\.[02]\. ]] && return 1 ;;
-        198) [[ $o2 =~ ^1[89]$ ]] && return 1; [[ $a =~ ^198\.51\.100\. ]] && return 1 ;;
-        203) [[ $a =~ ^203\.0\.113\. ]] && return 1 ;;
-      esac
-      [ "$o1" -lt 224 ] ;;
-    *) return 1 ;;
+# ipv4_public <a.b.c.d>: the address is written as ownpaneld reads it and
+# is public (internal/panel/serverips.go, isPublicUnicast).
+ipv4_public() {
+  local o1 o2 o3 o4 o
+  [[ $1 =~ ^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]] || return 2
+  for o in "${BASH_REMATCH[@]:1}"; do [ "$o" -le 255 ] || return 2; done
+  IFS=. read -r o1 o2 o3 o4 <<<"$1"
+  [ "$1" = 0.0.0.0 ] && return 2                     # unspecified
+  [ "$o1" -ge 224 ] && [ "$o1" -le 239 ] && return 2 # multicast
+  case $o1 in
+    0 | 10 | 127) return 1 ;;
+    100) [ "$o2" -ge 64 ] && [ "$o2" -le 127 ] && return 1 ;;
+    169) [ "$o2" = 254 ] && return 1 ;;
+    172) [ "$o2" -ge 16 ] && [ "$o2" -le 31 ] && return 1 ;;
+    192) [ "$o2" = 168 ] && return 1; [ "$o2" = 0 ] && { [ "$o3" = 0 ] || [ "$o3" = 2 ]; } && return 1 ;;
+    198) { [ "$o2" = 18 ] || [ "$o2" = 19 ]; } && return 1; [ "$o2" = 51 ] && [ "$o3" = 100 ] && return 1 ;;
+    203) [ "$o2" = 0 ] && [ "$o3" = 113 ] && return 1 ;;
   esac
+  [ "$o1" -lt 224 ] || return 1 # reserved, broadcast
+  : "$o4"
+}
+
+# is_public_ip <addr>: the rule ownpaneld applies to -server-ip unless TLS
+# is internal or off (panel.ParseServerIPs): returns 0 for a public
+# address, 1 for one that is not public, 2 for one ownpaneld refuses in
+# any case (no address in the form it reads, unspecified or multicast).
+is_public_ip() {
+  local a=$1 head tail g n i
+  local -a hp tp groups=()
+  case $a in
+    *:*) ;;
+    *) ipv4_public "$a"; return ;;
+  esac
+  [[ $a =~ ^[0-9a-fA-F:.]+$ ]] || return 2 # no zone either
+  # An IPv4 address at the end counts as two groups.
+  if [[ $a =~ ^(.*:)([0-9]+\.[0-9.]*)$ ]]; then
+    head=${BASH_REMATCH[1]} tail=${BASH_REMATCH[2]} i=0
+    ipv4_public "$tail" || i=$?
+    [ "$i" = 2 ] && return 2
+    IFS=. read -r i n g tail <<<"$tail"
+    a="$head$(printf '%x:%x' $((i * 256 + n)) $((g * 256 + tail)))"
+  fi
+  case $a in
+    *::*::* | :[!:]* | *[!:]: | *:::*) return 2 ;;
+  esac
+  if [[ $a == *::* ]]; then
+    head=${a%%::*} tail=${a#*::}
+    IFS=: read -ra hp <<<"$head"
+    IFS=: read -ra tp <<<"$tail"
+    n=$((8 - ${#hp[@]} - ${#tp[@]}))
+    [ "$n" -ge 1 ] || return 2
+    groups=(${hp[@]+"${hp[@]}"})
+    for ((i = 0; i < n; i++)); do groups+=(0); done
+    groups+=(${tp[@]+"${tp[@]}"})
+  else
+    IFS=: read -ra groups <<<"$a"
+  fi
+  [ ${#groups[@]} = 8 ] || return 2
+  for i in "${!groups[@]}"; do
+    [[ ${groups[i]} =~ ^[0-9a-fA-F]{1,4}$ ]] || return 2
+    groups[i]=$((16#${groups[i]}))
+  done
+  # An IPv4 address mapped into IPv6 is judged as itself.
+  if [ "${groups[*]:0:6}" = "0 0 0 0 0 65535" ]; then
+    ipv4_public "$((groups[6] >> 8)).$((groups[6] & 255)).$((groups[7] >> 8)).$((groups[7] & 255))"
+    return
+  fi
+  g=${groups[0]}
+  [ "${groups[*]}" = "0 0 0 0 0 0 0 0" ] && return 2                                # unspecified
+  [ $((g & 0xff00)) = $((0xff00)) ] && return 2                                     # multicast
+  [ "${groups[*]}" = "0 0 0 0 0 0 0 1" ] && return 1                                # loopback
+  [ $((g & 0xffc0)) = $((0xfe80)) ] && return 1                                     # link-local
+  [ $((g & 0xffc0)) = $((0xfec0)) ] && return 1                                     # former site-local
+  [ $((g & 0xfe00)) = $((0xfc00)) ] && return 1                                     # unique local
+  [ "$g" = $((0x2001)) ] && [ "${groups[1]}" = $((0xdb8)) ] && return 1             # documentation
+  [ "${groups[*]:0:4}" = "256 0 0 0" ] && return 1                                  # discard
+  return 0
 }
 
 # Public addresses this server uses to reach the Internet, according to the
@@ -649,8 +702,20 @@ choose_settings() {
     IFS=, read -ra parts <<<"$v"
     ips+=("${parts[@]}")
   done
+  # Checked as ownpaneld will (internal/panel/serverips.go), before
+  # anything is written: an address it refuses would keep it from starting.
+  local tls rc
+  tls=$(flag_values "$base" tls | tail -n 1)
   for v in "${ips[@]}"; do
-    [[ $v =~ ^[0-9a-fA-F:.]+$ ]] || die "--server-ip '$v' is not an IPv4 or IPv6 address"
+    v=${v// /}
+    [ -n "$v" ] || continue
+    rc=0
+    is_public_ip "$v" || rc=$?
+    case $rc,$tls in
+      2,*) die "--server-ip '$v' is not an IPv4 or IPv6 address a server can have; nothing was changed" ;;
+      1,internal | 1,off) ;;
+      1,*) die "--server-ip $v is not a public address: domains must point at an address that is reachable from the Internet (the server's public address, not one of its private network); nothing was changed" ;;
+    esac
   done
 
   new_args=$base
