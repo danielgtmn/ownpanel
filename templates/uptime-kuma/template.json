@@ -1,0 +1,26 @@
+{
+  "id": "uptime-kuma",
+  "name": "Uptime Kuma",
+  "summary": "Uptime monitoring for websites and services, with status pages",
+  "category": "monitoring",
+  "website": "https://uptime.kuma.pet",
+  "license": "MIT",
+  "image": "docker.io/louislam/uptime-kuma:2.5.12-rootless",
+  "port": 3001,
+  "health": {
+    "path": "/api/entry-page",
+    "start_seconds": 120
+  },
+  "memory_mb": 512,
+  "env": {
+    "DATA_DIR": {
+      "value": "/data/"
+    },
+    "UPTIME_KUMA_PORT": {
+      "value": "3001"
+    },
+    "UPTIME_KUMA_DB_TYPE": {
+      "value": "sqlite"
+    }
+  }
+}

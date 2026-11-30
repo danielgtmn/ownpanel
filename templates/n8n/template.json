@@ -1,0 +1,61 @@
+{
+  "id": "n8n",
+  "name": "n8n",
+  "summary": "Workflow automation that connects your apps and services",
+  "category": "automation",
+  "website": "https://n8n.io",
+  "license": "LicenseRef-Sustainable-Use",
+  "image": "docker.io/n8nio/n8n:2.49.8",
+  "port": 5678,
+  "health": {
+    "path": "/healthz/readiness",
+    "start_seconds": 180
+  },
+  "memory_mb": 1024,
+  "databases": [
+    {
+      "name": "db",
+      "engine": "postgres",
+      "major": "17"
+    }
+  ],
+  "env": {
+    "DB_TYPE": {
+      "value": "postgresdb"
+    },
+    "N8N_USER_FOLDER": {
+      "value": "/data"
+    },
+    "N8N_ENCRYPTION_KEY": {
+      "generate": 32,
+      "secret": true
+    },
+    "N8N_HOST": {
+      "value": "{{site.domain}}"
+    },
+    "N8N_PROTOCOL": {
+      "value": "https"
+    },
+    "N8N_PORT": {
+      "value": "5678"
+    },
+    "WEBHOOK_URL": {
+      "value": "{{site.url}}/"
+    },
+    "N8N_PROXY_HOPS": {
+      "value": "1"
+    },
+    "GENERIC_TIMEZONE": {
+      "value": "UTC"
+    }
+  },
+  "links": {
+    "db": {
+      "DB_POSTGRESDB_HOST": "host",
+      "DB_POSTGRESDB_PORT": "port",
+      "DB_POSTGRESDB_USER": "user",
+      "DB_POSTGRESDB_PASSWORD": "password",
+      "DB_POSTGRESDB_DATABASE": "database"
+    }
+  }
+}

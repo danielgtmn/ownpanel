@@ -1,0 +1,77 @@
+{
+  "id": "directus",
+  "name": "Directus",
+  "summary": "Headless content management and data platform with an admin app",
+  "category": "content",
+  "website": "https://directus.io",
+  "license": "LicenseRef-MSCL-1.0-GPL",
+  "image": "docker.io/directus/directus:12.7.0",
+  "port": 8055,
+  "health": {
+    "path": "/server/ping",
+    "start_seconds": 180
+  },
+  "memory_mb": 1024,
+  "databases": [
+    {
+      "name": "db",
+      "engine": "postgres",
+      "major": "17"
+    }
+  ],
+  "env": {
+    "DB_CLIENT": {
+      "value": "pg"
+    },
+    "SECRET": {
+      "generate": 32,
+      "secret": true
+    },
+    "ADMIN_EMAIL": {
+      "value": "{{input.ADMIN_EMAIL}}"
+    },
+    "ADMIN_PASSWORD": {
+      "value": "{{input.ADMIN_PASSWORD}}",
+      "secret": true
+    },
+    "PUBLIC_URL": {
+      "value": "{{site.url}}"
+    },
+    "STORAGE_LOCATIONS": {
+      "value": "local"
+    },
+    "STORAGE_LOCAL_ROOT": {
+      "value": "/data/uploads"
+    },
+    "EXTENSIONS_PATH": {
+      "value": "/data/extensions"
+    },
+    "PM2_HOME": {
+      "value": "/tmp/pm2"
+    }
+  },
+  "links": {
+    "db": {
+      "DB_HOST": "host",
+      "DB_PORT": "port",
+      "DB_USER": "user",
+      "DB_PASSWORD": "password",
+      "DB_DATABASE": "database"
+    }
+  },
+  "inputs": [
+    {
+      "name": "ADMIN_EMAIL",
+      "label": "Admin e-mail",
+      "kind": "email",
+      "required": true,
+      "help": "Use a real address: Directus checks it on the first start and creates no admin if it is not valid."
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "label": "Admin password",
+      "kind": "password",
+      "required": true
+    }
+  ]
+}
