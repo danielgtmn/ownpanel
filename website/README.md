@@ -87,7 +87,8 @@ site and uploads `website/dist` with this repository's own action
 (`actions/publish`), which makes the new version live at once.
 
 **Alternative: let the server build it.** Sites can be built from a folder
-of a repository, so the server can build this site itself instead: link the site `ownpanel-dev` to this repository with the folder `website`,
+of a repository, so the server can build this site itself instead: link
+the site `ownpanel-dev` to this repository with the folder `website`,
 build command `npm ci && npm run build`, output `dist`, and drop the token and
 the workflow's variables. The build needs network access to GitHub for
 `/install.sh` (builds on ownpanel can reach the Internet), and a rebuild after

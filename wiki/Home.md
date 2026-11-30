@@ -6,7 +6,7 @@ What it does today:
 
 - **Static sites with automatic HTTPS.** Point a domain at the server, create a site for it, and the certificate is requested automatically.
 - **Versions and going back.** Every publish creates a new version and makes it live. Earlier versions are kept, and you can switch back at any time. A version can also be published as a preview first, on an address of its own.
-- **Builds from repositories.** Link a site to a GitHub repository or any Git server, a branch and optionally a folder: every push is built on the server in an isolated build environment and published, with previews for pull requests.
+- **Builds from repositories.** Link a site to a GitHub repository or any Git server, a branch and optionally a folder: every push is built on the server in an isolated build environment and published, with previews for pull requests on GitHub.
 - **Apps in containers.** A site can run a program of its own, built from its `Dockerfile` or recognised as Astro (Node adapter) or Next.js, isolated from the panel and from each other, with zero-downtime switching, variables and a data folder.
 - **Users and access tokens.** Admins and members sign in to a web interface. Scripts, CI and AI agents use access tokens that can be read-only and limited to some sites.
 - **One-command install and a setup wizard.** The installer sets up the panel, Caddy, the mail server and the isolated environments for builds and apps on a fresh server; in the browser you create the first account and choose the panel's own domain. Stable releases and nightly builds; updates with one click in the panel, with a backup first and an automatic rollback.

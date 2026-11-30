@@ -1,9 +1,9 @@
 # ownpanel
 
 An open-source hosting panel for one Linux server. It publishes static sites
-and runs apps in isolated containers, builds sites from Git on every push with
-previews for pull requests, manages DNS at Hetzner and redirects, and runs its
-own mail server with shared mailboxes, calendars and contacts. It makes
+and runs apps in isolated containers, builds sites from Git on every push
+(with previews for pull requests on GitHub), manages DNS at Hetzner and
+redirects, and runs its own mail server with shared mailboxes, calendars and contacts. It makes
 encrypted offsite backups to S3 or SFTP, signs people in with an optional
 second factor, and offers the same operations to AI agents over MCP.
 

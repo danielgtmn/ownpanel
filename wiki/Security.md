@@ -81,7 +81,7 @@ Updating replaces binaries and restarts services, which needs root; the panel ru
 
 ### Builds
 
-Sites will be built on the server from their source ([#58](https://github.com/danielgtmn/ownpanel/issues/58)). A build runs code nobody reviewed: the site's own build scripts and every package they download. This section describes the environment builds run in (issue #112) and how the panel publishes what they produce (#113). Builds start from a push to a site's linked repository, from **Build now**, or (administrators only) from an uploaded source archive. The owner of a site chooses its build command: the isolation below is what makes that safe for the server and the other sites.
+Sites linked to a repository are built on the server from their source ([#58](https://github.com/danielgtmn/ownpanel/issues/58)). A build runs code nobody reviewed: the site's own build scripts and every package they download. This section describes the environment builds run in (issue #112) and how the panel publishes what they produce (#113). Builds start from a push to a site's linked repository, from **Build now**, or (administrators only) from an uploaded source archive. The owner of a site chooses its build command: the isolation below is what makes that safe for the server and the other sites.
 
 **Threat model.** We assume the build command and everything it runs are hostile and try to read the panel's data or other sites, reach the server's own services or the networks behind it, use up the server's processors, memory, processes or disk, outlive their time, leave something behind, or publish files from outside their folder. We do not protect a site's build from itself: its own source, its own variables and its own cache are its to use.
 
