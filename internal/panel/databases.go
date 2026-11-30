@@ -1232,7 +1232,7 @@ func startFailure(msg string) string {
 // stoppedAppText says that an app was stopped because it did not start
 // without its database.
 func stoppedAppText(site, why string) string {
-	return site + " did not start without the database and was stopped (" + startFailure(why) + "); give it another database or change its settings, then start it again"
+	return "The app " + site + " did not start without the database and was stopped (" + startFailure(why) + "); give it another database or change its settings, then start it again"
 }
 
 // unlinkDatabase removes the link of d to site. With stop, an app that does
@@ -1269,7 +1269,7 @@ func (s *Service) unlinkDatabase(ctx context.Context, a Actor, d store.Database,
 		var pe *Error
 		if errors.As(err, &pe) && pe.Code == CodeAppUnhealthy && !stop {
 			return "", &Error{Kind: Conflict, Code: DatabaseCodeAppNeedsIt, Err: err,
-				Msg: fmt.Sprintf("%s did not start without the database (%s), so it stays linked. Confirm that the app is stopped to unlink it anyway", st.Name, startFailure(pe.Msg))}
+				Msg: fmt.Sprintf("the app %s did not start without the database (%s), so it stays linked. Confirm that the app is stopped to unlink it anyway", st.Name, startFailure(pe.Msg))}
 		}
 		return "", err
 	}
@@ -1633,7 +1633,7 @@ func (s *Service) DeleteDatabase(ctx context.Context, a Actor, name string, in D
 				if errors.As(err, &pe) && pe.Code == DatabaseCodeAppNeedsIt && errors.As(pe.Err, &cause) {
 					why := "" // what another's app printed is not shown
 					if seen[l.Site] {
-						why = " (" + startFailure(cause.Msg) + ")"
+						what, why = "the app "+l.Site, " ("+startFailure(cause.Msg)+")"
 					}
 					return &Error{Kind: Conflict, Code: DatabaseCodeAppNeedsIt, Err: err,
 						Msg: fmt.Sprintf("%s did not start without the database%s, so the database was not deleted. Confirm that the app is stopped to delete it anyway", what, why)}

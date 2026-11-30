@@ -392,14 +392,14 @@ func (s *Service) finishExpose(ctx context.Context, a Actor, r AppRunner, d stor
 			// database runs as before, and so do the apps that switched.
 			if uerr := s.undoExpose(ctx, r, d, before, switched); uerr != nil {
 				slog.Error("taking back the exposure of a database an app could not follow", "database", d.Name, "err", uerr)
-				return Database{}, errorf(KindOf(ferr), "%s could not start with the new connection (%s), and the change could not be taken back: %s; turn it back yourself", failed, errorMessage(ferr), errorMessage(uerr))
+				return Database{}, errorf(KindOf(ferr), "the app %s could not start with the new connection (%s), and the change could not be taken back: %s; turn it back yourself", failed, startFailure(errorMessage(ferr)), errorMessage(uerr))
 			}
 			s.record(ctx, a, "database.expose-failed", d.Name, failed)
 			what := "closed to the outside"
 			if was {
 				what = "reachable from outside"
 			}
-			return Database{}, errorf(KindOf(ferr), "%s could not start with the new connection, so the database stays %s as before: %s", failed, what, errorMessage(ferr))
+			return Database{}, errorf(KindOf(ferr), "the app %s could not start with the new connection (%s), so the database stays %s as before and the app keeps running", failed, startFailure(errorMessage(ferr)), what)
 		}
 	}
 	if now {

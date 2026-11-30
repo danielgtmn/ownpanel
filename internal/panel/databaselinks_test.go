@@ -80,7 +80,7 @@ func TestExposeTakenBackWhenAnAppCannotFollow(t *testing.T) {
 	crashNext(t, svc, r.fakeRunner, "shop")
 
 	_, err := svc.ExposeDatabase(ctx, admin, "mg", ExposeRequest{Enabled: true})
-	if KindOf(err) != Conflict || !strings.Contains(err.Error(), "shop could not start with the new connection") || !strings.Contains(err.Error(), "closed to the outside as before") {
+	if KindOf(err) != Conflict || !strings.Contains(err.Error(), "the app shop could not start with the new connection (it ended") || !strings.Contains(err.Error(), "closed to the outside as before") {
 		t.Fatalf("expose: %v", err)
 	}
 	d, _ := svc.store.Database(ctx, "mg")
@@ -211,7 +211,7 @@ func TestUnlinkAnAppThatNeedsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Links) != 0 || len(got.Problems) != 1 || !strings.Contains(got.Problems[0], "acme did not start without the database and was stopped") {
+	if len(got.Links) != 0 || len(got.Problems) != 1 || !strings.Contains(got.Problems[0], "The app acme did not start without the database and was stopped") {
 		t.Fatalf("unlinked: %+v %v", got.Links, got.Problems)
 	}
 	if strings.Contains(got.Problems[0], d.Password) {
