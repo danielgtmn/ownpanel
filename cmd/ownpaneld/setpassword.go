@@ -100,7 +100,7 @@ func runSetPassword(args []string) error {
 }
 
 // setPasswordChildCommand is the internal command that sets the password
-// as the owner of the data directory; the password comes on stdin.
+// as the owner of the panel database; the password comes on stdin.
 const setPasswordChildCommand = "set-password-as-owner"
 
 func setPasswordAsOwner(dataDir, user, password string, uid, gid uint32) error {
