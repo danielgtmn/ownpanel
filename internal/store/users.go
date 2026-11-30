@@ -172,6 +172,11 @@ func (s *Store) DeleteUser(ctx context.Context, id string) error {
 		if sites > 0 {
 			return conflictf("%s still owns sites; delete them first", u.Name)
 		}
+		if dbs, err := r.databases.Count(ctx, ablage.Eq("owner_id", id)); err != nil {
+			return err
+		} else if dbs > 0 {
+			return conflictf("%s still owns databases; delete them first", u.Name)
+		}
 		if err := ownsNoDomainRedirects(ctx, r, id, u.Name); err != nil {
 			return err
 		}

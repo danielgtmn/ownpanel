@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,6 +56,9 @@ type AppVariable struct {
 	Name   string `json:"name"`
 	Value  string `json:"value,omitempty"`
 	Secret bool   `json:"secret"`
+	// Database names the linked database that sets it (#241); such a
+	// variable is changed by its link only.
+	Database string `json:"database,omitempty"`
 }
 
 // AppVariableInput is a variable to save. Value nil keeps the value the
@@ -90,11 +94,14 @@ func (v appVar) GoString() string { return "appVar{" + v.Name + "}" }
 type appEnv struct {
 	Port int
 	Vars []appVar
+	// Links are the databases linked to the site (#241), with the
+	// variables they set.
+	Links []appLink
 }
 
 // String keeps values out of logs.
 func (e appEnv) String() string {
-	return fmt.Sprintf("app env (port %d, %d variables)", e.Port, len(e.Vars))
+	return fmt.Sprintf("app env (port %d, %d variables, %d databases)", e.Port, len(e.Vars), len(e.Links))
 }
 
 // GoString is String.
@@ -116,6 +123,15 @@ func (e appEnv) maps() (env, secrets map[string]string) {
 			put(&env, v.Name, v.Value)
 		}
 	}
+	for _, l := range e.Links {
+		for name, value := range l.Vars {
+			if l.Secret[name] {
+				put(&secrets, name, value)
+			} else {
+				put(&env, name, value)
+			}
+		}
+	}
 	if e.Port > 0 {
 		put(&env, "PORT", strconv.Itoa(e.Port))
 	}
@@ -130,12 +146,45 @@ func (e appEnv) secretValues() []string {
 			out = append(out, v.Value)
 		}
 	}
+	for _, l := range e.Links {
+		for name, value := range l.Vars {
+			if l.Secret[name] {
+				out = append(out, value)
+			}
+		}
+	}
+	return out
+}
+
+// uses are the databases the app is linked to (apps.Spec.Uses), sorted.
+func (e appEnv) uses() []string {
+	var out []string
+	for _, l := range e.Links {
+		out = append(out, l.Database)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// linkedNames maps the variables the links set to their database.
+func (e appEnv) linkedNames() map[string]string {
+	out := map[string]string{}
+	for _, l := range e.Links {
+		for name := range l.Vars {
+			out[name] = l.Database
+		}
+	}
 	return out
 }
 
 // sameRun tells whether two envs make the same container.
 func (e appEnv) sameRun(o appEnv) bool {
-	if e.Port != o.Port || len(e.Vars) != len(o.Vars) {
+	if e.Port != o.Port || len(e.Vars) != len(o.Vars) || !slices.Equal(e.uses(), o.uses()) {
+		return false
+	}
+	ea, es := e.maps()
+	oa, osec := o.maps()
+	if !maps.Equal(ea, oa) || !maps.Equal(es, osec) {
 		return false
 	}
 	a := map[string]appVar{}
@@ -236,6 +285,11 @@ func cleanAppVariables(in []AppVariableInput, old []appVar) ([]appVar, error) {
 // are entered again.
 func (s *Service) appEnvOf(row store.AppEnv) (appEnv, error) {
 	out := appEnv{Port: row.Port}
+	links, err := s.appLinksOf(row.Links)
+	if err != nil {
+		return out, err
+	}
+	out.Links = links
 	if len(row.Variables) == 0 {
 		return out, nil
 	}
@@ -293,6 +347,23 @@ func appVariablesView(vars []appVar) []AppVariable {
 		}
 		out = append(out, av)
 	}
+	return out
+}
+
+// linkedVariablesView shows the variables links set (#241), sorted by
+// name; values that hold the password never.
+func linkedVariablesView(links []store.AppLink) []AppVariable {
+	var out []AppVariable
+	for _, l := range links {
+		for name, f := range l.Vars {
+			av := AppVariable{Name: name, Secret: secretDatabaseField(f), Database: l.Database}
+			if !av.Secret {
+				av.Value = databaseConnection(l.Database, l.Engine, "").field(f)
+			}
+			out = append(out, av)
+		}
+	}
+	slices.SortFunc(out, func(a, b AppVariable) int { return strings.Compare(a.Name, b.Name) })
 	return out
 }
 
@@ -374,12 +445,18 @@ func (s *Service) SetSiteAppVariables(ctx context.Context, a Actor, name string,
 	if err != nil {
 		return Site{}, storeError(err)
 	}
-	if err := s.applyAppSettings(ctx, a, site.Name, set, true, func(have appEnv) (appEnv, error) {
+	if err := s.applyAppSettings(ctx, a, site.Name, set, appChange{newVars: true}, func(have appEnv) (appEnv, error) {
+		linked := have.linkedNames()
+		for _, v := range in {
+			if db, ok := linked[v.Name]; ok {
+				return appEnv{}, errorf(Invalid, "%s is set by the link to the database %s; unlink it to set the variable yourself", v.Name, db)
+			}
+		}
 		vars, err := cleanAppVariables(in, have.Vars)
 		if err != nil {
 			return appEnv{}, err
 		}
-		return appEnv{Port: have.Port, Vars: vars}, nil
+		return appEnv{Port: have.Port, Vars: vars, Links: have.Links}, nil
 	}); err != nil {
 		return Site{}, err
 	}
@@ -391,12 +468,13 @@ func (s *Service) SetSiteAppVariables(ctx context.Context, a Actor, name string,
 // version runs with, it is started again with them first (see the top of
 // this file); nothing is stored when that fails.
 //
-// newVars says that next replaces the variables with a list the caller
+// c.newVars says that next replaces the variables with a list the caller
 // sent in full. Stored variables that cannot be read are never replaced
 // by anything else (other changes are refused until they are entered
 // again), and the live version is then never changed in place: what it
 // runs with is not known.
-func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, set store.SiteApp, newVars bool, next func(appEnv) (appEnv, error)) error {
+func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, set store.SiteApp, c appChange, next func(appEnv) (appEnv, error)) error {
+	newVars := c.newVars
 	// Not left half done when the caller goes away.
 	ctx = context.WithoutCancel(ctx)
 	unlock := s.appLock(site)
@@ -418,13 +496,20 @@ func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, se
 	if err != nil {
 		return err
 	}
-	change := store.AppSettingsChange{App: &set, Port: env.Port, Variables: sealed, By: a.UserID}
-	detail := appSettingsDetail(set, env)
+	change := store.AppSettingsChange{App: &set, Port: env.Port, Variables: sealed, By: a.UserID, Link: c.link}
+	detail, action := appSettingsDetail(set, env), "site.app-settings"
+	if c.action != "" {
+		detail, action = c.detail, c.action
+	}
+	// same: the new settings make the same container as the stored ones;
+	// with force the live version runs with something else, so it is
+	// started again anyway.
+	same := !unreadable && !c.force && have.sameRun(env)
 	commit := func() error {
 		if err := s.store.CommitAppSettings(ctx, site, change); err != nil {
 			return storeError(err)
 		}
-		s.record(ctx, a, "site.app-settings", site, detail)
+		s.record(ctx, a, action, site, detail)
 		return nil
 	}
 
@@ -444,14 +529,14 @@ func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, se
 		// The app service does not run it now: the reconcile loop runs it
 		// again with what is stored.
 		return commit()
-	case err != nil && !unreadable && have.sameRun(env):
+	case err != nil && same:
 		return commit()
 	case err != nil:
 		return errorf(KindOf(appError(err)), "the app could not be started with the new settings, so nothing was changed: %s", errorMessage(appError(err)))
 	case in.Desired == apps.DesiredStopped:
 		// Stopped on purpose: it starts with these settings (RestartApp).
 		return commit()
-	case !unreadable && have.sameRun(env):
+	case same:
 		// Only the health check (or how it is built) changed: no restart.
 		if err := commit(); err != nil {
 			return err
@@ -495,7 +580,7 @@ func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, se
 		// the live one with new settings.
 		msg := strings.Replace(errorMessage(err), "the new version", "the app with the new settings", 1)
 		msg = apps.MaskSecrets(msg, append(env.secretValues(), have.secretValues()...))
-		s.record(ctx, a, "site.app-settings-failed", site, detail)
+		s.record(ctx, a, action+"-failed", site, detail)
 		return &Error{Kind: Conflict, Code: CodeAppUnhealthy, Msg: msg + "; the app keeps running with its previous settings, which were kept"}
 	}
 	change.Live, change.Instance, change.Upstream = cur, newInst, started.Upstream
@@ -510,7 +595,7 @@ func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, se
 	if err != nil {
 		// The web server still sends visitors to the old instance: put
 		// back what was stored.
-		back := store.AppSettingsChange{App: &oldSet, Port: row.Port, Variables: row.Variables, Live: cur, Instance: row.Instance, Upstream: v.Upstream}
+		back := store.AppSettingsChange{App: &oldSet, Port: row.Port, Variables: row.Variables, Live: cur, Instance: row.Instance, Upstream: v.Upstream, Link: c.undoLink}
 		if berr := s.store.CommitAppSettings(ctx, site, back); berr != nil {
 			slog.Error("putting back the settings of an app that could not be switched", "site", site, "err", berr)
 		}
@@ -520,14 +605,29 @@ func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, se
 		slog.Error("switching the web server to an app started with new settings failed", "site", site, "err", err)
 		endSwitch()
 		s.letGo(ctx, r, site, newInst)
-		s.record(ctx, a, "site.app-settings-failed", site, detail)
+		s.record(ctx, a, action+"-failed", site, detail)
 		return &Error{Kind: Unavailable, Code: CodeAppUnhealthy, Msg: "the web server could not be switched to the app with the new settings; it keeps running with its previous settings", Err: err}
 	}
-	s.record(ctx, a, "site.app-settings", site, detail)
+	s.record(ctx, a, action, site, detail)
 	if inst != newInst {
 		s.drain(site, inst)
 	}
 	return nil
+}
+
+// appChange says what kind of change applyAppSettings makes.
+type appChange struct {
+	newVars bool
+	// force starts the live version again even when the stored settings
+	// make the same container: what it runs with changed elsewhere (a
+	// database's new password).
+	force bool
+	// link is stored with the settings; undoLink puts it back when the
+	// web server cannot be switched.
+	link, undoLink *store.DatabaseLinkChange
+	// action and detail name the change in the activity log ("" for the
+	// app's settings).
+	action, detail string
 }
 
 // appSettingsDetail is the activity entry of new settings: names, never

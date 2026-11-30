@@ -1,0 +1,413 @@
+package panel
+
+import (
+	"context"
+	"io"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/danielgtmn/ownpanel/internal/apps"
+	"github.com/danielgtmn/ownpanel/internal/store"
+)
+
+// dbRunner is an app service with data that also runs databases: it keeps
+// the spec of every version and replaces a running one whose spec changes.
+type dbRunner struct {
+	*dataRunner
+	smu       sync.Mutex
+	specs     map[string]apps.Spec // app/version → spec
+	passwords map[string]string    // app → the password set inside
+	dumps     map[string][]byte
+	restores  map[string][]byte
+	// order records password changes and restores among the calls.
+	order []string
+}
+
+func newDBRunner(d *dataRunner) *dbRunner {
+	return &dbRunner{dataRunner: d, specs: map[string]apps.Spec{}, passwords: map[string]string{}, dumps: map[string][]byte{}, restores: map[string][]byte{}}
+}
+
+func (r *dbRunner) Run(ctx context.Context, app, version string, spec apps.Spec) (apps.Instance, error) {
+	if err := spec.Validate(); err != nil {
+		return apps.Instance{}, &apps.Error{Status: 400, Message: err.Error()}
+	}
+	for _, db := range spec.Uses {
+		if !r.runsDatabase(db) {
+			return apps.Instance{}, &apps.Error{Status: 400, Message: "there is no database " + db}
+		}
+	}
+	r.smu.Lock()
+	old, had := r.specs[app+"/"+version]
+	r.specs[app+"/"+version] = spec
+	r.smu.Unlock()
+	if had && !reflect.DeepEqual(old, spec) {
+		r.fakeRunner.mu.Lock()
+		delete(r.fakeRunner.instances, app+"/"+version)
+		r.fakeRunner.mu.Unlock()
+	}
+	return r.dataRunner.Run(ctx, app, version, spec)
+}
+
+func (r *dbRunner) runsDatabase(db string) bool {
+	r.smu.Lock()
+	defer r.smu.Unlock()
+	for k, s := range r.specs {
+		if strings.HasPrefix(k, db+"/") && s.Engine != "" && r.fakeRunner.running(db, strings.TrimPrefix(k, db+"/")) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *dbRunner) spec(app, version string) apps.Spec {
+	r.smu.Lock()
+	defer r.smu.Unlock()
+	return r.specs[app+"/"+version]
+}
+
+func (r *dbRunner) SetDatabasePassword(_ context.Context, app, pw string) error {
+	r.smu.Lock()
+	defer r.smu.Unlock()
+	r.passwords[app] = pw
+	r.order = append(r.order, "password "+app)
+	return nil
+}
+
+func (r *dbRunner) Dump(_ context.Context, app string) (io.ReadCloser, error) {
+	r.smu.Lock()
+	defer r.smu.Unlock()
+	return io.NopCloser(strings.NewReader(string(r.dumps[app]))), nil
+}
+
+func (r *dbRunner) Restore(_ context.Context, app string, in io.Reader) error {
+	b, err := io.ReadAll(in)
+	if err != nil {
+		return err
+	}
+	r.smu.Lock()
+	defer r.smu.Unlock()
+	r.restores[app] = b
+	r.order = append(r.order, "restore "+app)
+	return nil
+}
+
+func dbService(t *testing.T) (*Service, *dbRunner) {
+	t.Helper()
+	svc, dr := dataService(t)
+	r := newDBRunner(dr)
+	svc.apps = r
+	return svc, r
+}
+
+// createDB creates a database and waits until its creation ended.
+func createDB(t *testing.T, svc *Service, a Actor, name string) Database {
+	t.Helper()
+	d, err := svc.CreateDatabase(context.Background(), a, DatabaseInput{Name: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	svc.dbWork.waitCreated(ctx, name)
+	return d
+}
+
+func liveSpec(t *testing.T, svc *Service, r *dbRunner, site string) apps.Spec {
+	t.Helper()
+	inst, err := svc.appLiveInstance(context.Background(), site)
+	if err != nil || inst == "" {
+		t.Fatalf("no live instance: %q %v", inst, err)
+	}
+	return r.spec(site, inst)
+}
+
+func TestDatabaseLifecycle(t *testing.T) {
+	svc, r := dbService(t)
+	ctx := context.Background()
+	addUser(t, svc, "bob", store.RoleMember)
+
+	d := createDB(t, svc, admin, "pg")
+	if d.State != store.DatabaseCreating || len(d.Password) != 43 || !strings.Contains(d.Connection.URL, d.Password) {
+		t.Fatalf("created: %+v", d)
+	}
+	pw := d.Password
+	got, err := svc.Database(ctx, admin, "pg")
+	if err != nil || got.State != store.DatabaseReady || got.Status == nil || !got.Status.Ready || got.Password != "" {
+		t.Fatalf("after creating: %+v %v", got, err)
+	}
+	if got.Connection.Password != "" || strings.Contains(got.Connection.URL, pw) || got.Connection.Host != "/run/ownpanel/db/pg" ||
+		got.Connection.URL != "postgresql://postgres@localhost/postgres?host=%2Frun%2Fownpanel%2Fdb%2Fpg" {
+		t.Errorf("connection shown: %+v", got.Connection)
+	}
+	row, _ := svc.store.Database(ctx, "pg")
+	spec := r.spec("pg", row.Version)
+	if spec.Engine != "postgres" || spec.Secrets["POSTGRES_PASSWORD"] != pw || spec.DataKey != row.ID || spec.Health != nil {
+		t.Fatalf("spec %+v", spec)
+	}
+	if strings.Contains(string(row.Password), pw) {
+		t.Error("the password is stored in the clear")
+	}
+	// Names are shared with sites.
+	if _, err := svc.CreateDatabase(ctx, admin, DatabaseInput{Name: "acme"}); KindOf(err) != Conflict {
+		t.Errorf("site name: %v", err)
+	}
+	if _, err := svc.SaveSite(ctx, admin, "pg", nil); KindOf(err) != Conflict {
+		t.Errorf("database name for a site: %v", err)
+	}
+	if _, err := svc.CreateDatabase(ctx, admin, DatabaseInput{Name: "pg"}); KindOf(err) != Conflict {
+		t.Errorf("twice: %v", err)
+	}
+	for _, bad := range []DatabaseInput{{Name: "Bad Name"}, {Name: "x1", Engine: "mysql"}, {Name: "x2", Major: "9"}, {Name: "x3", DataMB: 1}} {
+		if _, err := svc.CreateDatabase(ctx, admin, bad); KindOf(err) != Invalid {
+			t.Errorf("%+v: %v", bad, err)
+		}
+	}
+	// Others see nothing of it.
+	if _, err := svc.Database(ctx, bob, "pg"); KindOf(err) != NotFound {
+		t.Errorf("bob: %v", err)
+	}
+	if list, _ := svc.Databases(ctx, bob); len(list.Databases) != 0 {
+		t.Errorf("bob sees %+v", list.Databases)
+	}
+	if _, err := svc.ResetDatabasePassword(ctx, bob, "pg"); KindOf(err) != NotFound {
+		t.Errorf("bob resets: %v", err)
+	}
+	ro := Actor{UserID: "1", Name: "root", Admin: true, Via: ViaToken, ReadOnly: true}
+	if _, err := svc.ResetDatabasePassword(ctx, ro, "pg"); KindOf(err) != Forbidden {
+		t.Errorf("read-only token: %v", err)
+	}
+	if _, err := svc.CreateDatabase(ctx, bob, DatabaseInput{Name: "big", MemoryMB: 1024}); KindOf(err) != Forbidden {
+		t.Errorf("bob chooses memory: %v", err)
+	}
+
+	// Link it to the app site.
+	if _, err := buildApp(t, svc, true); err != nil {
+		t.Fatal(err)
+	}
+	before := liveSpec(t, svc, r, "acme")
+	if len(before.Uses) != 0 {
+		t.Fatalf("uses before linking: %v", before.Uses)
+	}
+	if _, err := svc.LinkDatabase(ctx, bob, "pg", "acme", nil); KindOf(err) != NotFound {
+		t.Errorf("bob links: %v", err)
+	}
+	if _, err := svc.LinkDatabase(ctx, admin, "pg", "acme", map[string]string{"PGHOST": "socket"}); KindOf(err) != Invalid {
+		t.Errorf("unknown field: %v", err)
+	}
+	if _, err := svc.LinkDatabase(ctx, admin, "pg", "acme", map[string]string{"PATH": "url"}); KindOf(err) != Invalid {
+		t.Errorf("kept name: %v", err)
+	}
+	linked, err := svc.LinkDatabase(ctx, admin, "pg", "acme", map[string]string{"DATABASE_URL": "url", "PGHOST": "host", "PGPASSWORD": "password"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(linked.Links) != 1 || linked.Links[0].Site != "acme" || linked.Links[0].Vars["PGHOST"] != "host" {
+		t.Fatalf("links %+v", linked.Links)
+	}
+	after := liveSpec(t, svc, r, "acme")
+	if !slices.Equal(after.Uses, []string{"pg"}) || after.Secrets["PGPASSWORD"] != pw || !strings.Contains(after.Secrets["DATABASE_URL"], pw) ||
+		after.Env["PGHOST"] != "/run/ownpanel/db/pg" {
+		t.Fatalf("linked spec: %+v", after)
+	}
+	site, _ := svc.Site(ctx, admin, "acme")
+	var shown []AppVariable
+	for _, v := range site.App.Variables {
+		if v.Database == "pg" {
+			shown = append(shown, v)
+		}
+	}
+	if len(shown) != 3 || shown[0].Name != "DATABASE_URL" || shown[0].Value != "" || !shown[0].Secret || shown[1].Value != "/run/ownpanel/db/pg" {
+		t.Errorf("variables shown: %+v", shown)
+	}
+	// The link's names are its own.
+	if _, err := svc.SetSiteAppVariables(ctx, admin, "acme", []AppVariableInput{{Name: "DATABASE_URL", Value: ptr("x")}}); KindOf(err) != Invalid {
+		t.Errorf("hand-set linked variable: %v", err)
+	}
+	if _, err := svc.SetSiteAppVariables(ctx, admin, "acme", []AppVariableInput{{Name: "MODE", Value: ptr("prod")}}); err != nil {
+		t.Fatal(err)
+	}
+	if sp := liveSpec(t, svc, r, "acme"); sp.Env["MODE"] != "prod" || !slices.Equal(sp.Uses, []string{"pg"}) {
+		t.Errorf("variables changed, link kept: %+v", sp)
+	}
+	if _, err := svc.LinkDatabase(ctx, admin, "pg", "acme", nil); KindOf(err) != Conflict {
+		t.Errorf("twice: %v", err)
+	}
+
+	// A new password goes into the database and to the linked app.
+	reset, err := svc.ResetDatabasePassword(ctx, admin, "pg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reset.Password == "" || reset.Password == pw || len(reset.Problems) != 0 {
+		t.Fatalf("reset: %q %v", reset.Password, reset.Problems)
+	}
+	r.smu.Lock()
+	inside := r.passwords["pg"]
+	r.smu.Unlock()
+	if inside != reset.Password {
+		t.Errorf("inside %q", inside)
+	}
+	if sp := r.spec("pg", row.Version); sp.Secrets["POSTGRES_PASSWORD"] != reset.Password {
+		t.Error("the database does not run with the new password")
+	}
+	if sp := liveSpec(t, svc, r, "acme"); sp.Secrets["PGPASSWORD"] != reset.Password || !strings.Contains(sp.Secrets["DATABASE_URL"], reset.Password) {
+		t.Errorf("the app runs with the old password: %+v", sp)
+	}
+	acts, _ := svc.store.Activities(ctx, 200)
+	for _, e := range acts {
+		if strings.Contains(e.Detail, reset.Password) || strings.Contains(e.Detail, pw) {
+			t.Errorf("activity has a password: %+v", e)
+		}
+	}
+
+	// Deleting asks twice.
+	if err := svc.DeleteDatabase(ctx, admin, "pg", DeleteDatabaseInput{}); KindOf(err) != Invalid {
+		t.Errorf("without delete_data: %v", err)
+	}
+	err = svc.DeleteDatabase(ctx, admin, "pg", DeleteDatabaseInput{DeleteData: true})
+	var pe *Error
+	if KindOf(err) != Conflict || !asError(err, &pe) || pe.Code != DatabaseCodeLinked {
+		t.Errorf("linked: %v", err)
+	}
+	if err := svc.DeleteDatabase(ctx, admin, "pg", DeleteDatabaseInput{DeleteData: true, Unlink: true}); err != nil {
+		t.Fatal(err)
+	}
+	if sp := liveSpec(t, svc, r, "acme"); len(sp.Uses) != 0 || sp.Secrets["DATABASE_URL"] != "" || sp.Env["MODE"] != "prod" {
+		t.Errorf("still linked: %+v", sp)
+	}
+	if _, err := svc.Database(ctx, admin, "pg"); KindOf(err) != NotFound {
+		t.Errorf("still there: %v", err)
+	}
+	r.dmu.Lock()
+	removed := slices.Contains(r.removed, "pg")
+	r.dmu.Unlock()
+	if !removed || r.keeps("pg", row.Version) {
+		t.Error("the database's data or image is still there")
+	}
+	// The name is free again, for a site too.
+	if _, err := svc.SaveSite(ctx, admin, "pg", nil); err != nil {
+		t.Error(err)
+	}
+}
+
+func asError(err error, target **Error) bool {
+	e, ok := err.(*Error)
+	if ok {
+		*target = e
+	}
+	return ok
+}
+
+// The reconcile loop runs a database the app service lost, and never
+// takes a database for an app whose site is gone.
+func TestDatabaseReconcile(t *testing.T) {
+	svc, r := dbService(t)
+	ctx := context.Background()
+	createDB(t, svc, admin, "pg")
+	row, _ := svc.store.Database(ctx, "pg")
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.dmu.Lock()
+	removed := slices.Contains(r.removed, "pg")
+	r.dmu.Unlock()
+	if !r.running("pg", row.Version) || !r.keeps("pg", row.Version) || removed {
+		t.Fatal("the reconcile loop removed the database")
+	}
+	// The app service lost it.
+	r.fakeRunner.mu.Lock()
+	delete(r.fakeRunner.instances, "pg/"+row.Version)
+	r.fakeRunner.mu.Unlock()
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !r.running("pg", row.Version) {
+		t.Fatal("not run again")
+	}
+	// A linked app runs again after the database.
+	if _, err := buildApp(t, svc, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.LinkDatabase(ctx, admin, "pg", "acme", nil); err != nil {
+		t.Fatal(err)
+	}
+	inst, _ := svc.appLiveInstance(ctx, "acme")
+	r.fakeRunner.mu.Lock()
+	r.fakeRunner.instances = map[string]*apps.Instance{}
+	r.fakeRunner.mu.Unlock()
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !r.running("pg", row.Version) || !r.running("acme", inst) {
+		t.Fatal("not both run again")
+	}
+	if sp := r.spec("acme", inst); !slices.Equal(sp.Uses, []string{"pg"}) {
+		t.Errorf("app runs without its database: %+v", sp)
+	}
+	// Deleting the site takes its links along.
+	if err := svc.DeleteSite(ctx, admin, "acme"); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := svc.Database(ctx, admin, "pg"); len(d.Links) != 0 {
+		t.Errorf("links of a deleted site: %+v", d.Links)
+	}
+	if err := svc.DeleteDatabase(ctx, admin, "pg", DeleteDatabaseInput{DeleteData: true}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A database's owner sees and changes it; tokens limited to sites see it
+// only by name and never create or delete one.
+func TestDatabasePermissions(t *testing.T) {
+	svc, _ := dbService(t)
+	ctx := context.Background()
+	addUser(t, svc, "bob", store.RoleMember)
+	createDB(t, svc, bob, "bobs")
+	if d, err := svc.Database(ctx, bob, "bobs"); err != nil || !d.CanChange || d.CanSetLimits {
+		t.Fatalf("%+v %v", d, err)
+	}
+	if d, err := svc.Database(ctx, admin, "bobs"); err != nil || d.Owner != "bob" {
+		t.Fatalf("admin: %+v %v", d, err)
+	}
+	limited := Actor{UserID: "2", Name: "bob", Via: ViaToken, Sites: []string{"other"}}
+	if _, err := svc.Database(ctx, limited, "bobs"); KindOf(err) != NotFound {
+		t.Errorf("limited token: %v", err)
+	}
+	named := Actor{UserID: "2", Name: "bob", Via: ViaToken, Sites: []string{"bobs"}}
+	if _, err := svc.Database(ctx, named, "bobs"); err != nil {
+		t.Errorf("token naming it: %v", err)
+	}
+	if err := svc.DeleteDatabase(ctx, named, "bobs", DeleteDatabaseInput{DeleteData: true}); KindOf(err) != Forbidden {
+		t.Errorf("limited token deletes: %v", err)
+	}
+	if _, err := svc.CreateDatabase(ctx, named, DatabaseInput{Name: "x"}); KindOf(err) != Forbidden {
+		t.Errorf("limited token creates: %v", err)
+	}
+	mem := int64(256)
+	if _, err := svc.SetDatabaseLimits(ctx, bob, "bobs", DatabaseLimitsInput{MemoryMB: &mem}); KindOf(err) != Forbidden {
+		t.Errorf("bob sets limits: %v", err)
+	}
+	if d, err := svc.SetDatabaseLimits(ctx, admin, "bobs", DatabaseLimitsInput{MemoryMB: &mem}); err != nil || d.MemoryBytes != 0 && d.MemoryBytes != 256<<20 {
+		t.Errorf("admin sets limits: %+v %v", d, err)
+	}
+	// bob cannot link bob's database to the admin's site.
+	if _, err := svc.LinkDatabase(ctx, bob, "bobs", "acme", nil); KindOf(err) != NotFound {
+		t.Errorf("link to a site bob does not see: %v", err)
+	}
+	// A user who owns databases is not deleted.
+	users, _ := svc.store.Users(ctx)
+	for _, u := range users {
+		if u.Name == "bob" {
+			if err := svc.store.DeleteUser(ctx, u.ID); err == nil {
+				t.Error("deleted a user who owns a database")
+			}
+		}
+	}
+	if err := svc.DeleteDatabase(ctx, bob, "bobs", DeleteDatabaseInput{DeleteData: true}); err != nil {
+		t.Fatal(err)
+	}
+}

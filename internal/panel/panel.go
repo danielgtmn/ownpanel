@@ -223,6 +223,8 @@ type Service struct {
 	appKey   string
 
 	appSites appSites
+	// dbWork tracks databases being created (#241).
+	dbWork databaseWork
 
 	builds          BuildService
 	buildsStateFile string
