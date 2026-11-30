@@ -28,7 +28,8 @@ The archive is written with mode 0600. It can be made **while everything runs**:
 | `caddy/` | Caddy's storage (`/var/lib/ownpanel-caddy/storage`): certificates and their private keys |
 | `mail-tls/` | the mail server's certificate and its account at the certificate authority |
 | `mail/` | the mail service's data: a consistent copy of its index (`mail.db`), every stored message, calendar entry and contact, its last configuration (with mailbox password hashes and DKIM keys) and an empty file `restored` |
-| `app-data/` | the data of every app (what it keeps in `/data`, see [The data of apps](#the-data-of-apps)): `app-data/<site>/` with its files (`files/`), the format, the key of the data and its owners (format 1, see there) |
+| `app-data/` | the data of every app (what it keeps in `/data`, see [The data of apps](#the-data-of-apps)): `app-data/<site>/` with its files (`files/`), the format, the key of the data and its owners (format 1, see there). Databases are left out here |
+| `databases/` | every [[database|Databases]] as its dump (see [Databases](#databases)) |
 
 When apps are set up but the app service does not run, or the data of an app cannot be read, the archive is written without that data, the command says so and ends with an error (add `-no-app-data` to leave the apps' data out on purpose).
 
@@ -256,6 +257,7 @@ What it does:
 - **Never overwrites.** Before it writes anything, it checks from the list of files that none of what the backup holds exists yet: `ownpanel.db`, `secret.key`, `sites` and `mail-tls` in the data directory, the files and folders of Caddy's storage, and those of the mail data. A freshly installed server that ran once has its own database, key, certificates and mail index already, so the restore stops and names them. Remove them yourself, or add `-move-aside`: each one is then renamed to `<name>.before-restore-<UTC time>` next to where it was (a database together with its `-wal` and `-shm` files). Delete those copies once the restored server runs. Other files in these directories stay as they are.
 - **Owners.** Run as root, everything restored belongs to the owner of the directory it goes into (`ownpanel`, `ownpanel-mail`, `caddy`); a directory that does not exist yet is created for that user (mode 0700). Modes and times come from the backup.
 - **Stale journals.** `-wal`, `-shm` and `-journal` files of a database that is no longer there are removed, so SQLite does not apply them to the restored database.
+- **Databases** (`databases`) are not restored here either; restore each one on its page once the panel and the app service run ([Databases](#databases)).
 - **The data of the apps** (`app-data`) is not restored here: the apps need their app service and their place first. Once the panel runs and the apps are live again, restore each app's data on its page (see [The data of apps](#the-data-of-apps)); the command says so when the backup holds some.
 - **Backups that hold only some parts** (a target that backs up only some, see [What is backed up](#what-is-backed-up)) restore what they hold; the parts they lack are not touched. A site left out of backups comes back without its files, a mailbox left out without its mail, calendars and contacts (the mail service drops what its index lists without a file).
 - **Mail.** It leaves the empty file `restored` in the mail data, as the archive restore does: the mail service renumbers its folders at the next start, so mail programs load them again. Mail that arrived after the backup is lost unless the sending servers deliver it again.
@@ -284,7 +286,7 @@ Each target has its own choice of parts (like its schedule and retention), so on
 | Part | What |
 |---|---|
 | `panel` | the panel's database and `secret.key`; always backed up, it cannot be turned off |
-| `sites` | the files of the sites (`sites/` in the data directory) and the data of the apps (`app-data`) |
+| `sites` | the files of the sites (`sites/` in the data directory), the data of the apps (`app-data`) and the dumps of the databases (`databases`) |
 | `mail` | the mail service's data: messages, calendars, contacts and its index |
 | `certificates` | Caddy's certificate storage and the mail host's certificate (`mail-tls`) |
 
@@ -326,6 +328,14 @@ Every app has a folder of its own that it finds at `/data` and that outlives its
 - **From the panel.** On the app's page, **Stored data → Restore from a backup** lists the backups of every target that hold this site's data (they name the key of the site, and were made after it was created: in the panel, a new site with the name of a deleted one never gets the deleted one's data) and restores the one you choose. Whoever may change the site can do it (its owner and administrators; not a read-only token). The data is written next to the current data first (so it must fit within the app's limit next to it), then the app's versions stop for a moment, the folders are swapped and the versions start again: everything the app saved since the backup is gone. The activity log says so (`site.app-data-restored`, or `site.app-data-restore-failed`); changing the limit is `site.app-data-limit`. A site owner who is not an administrator sees why a restore failed in plain words; the server's log has the detail.
 - **From an archive.** `sudo ownpaneld restore-app-data -archive ownpanel-2026-01-31.tar.gz -app <site>` puts an app's data back from an archive of `ownpaneld backup`, the same way; `-from <other site>` takes the data of another app in the archive (after renaming a site). It is a tool for root and does not check whose data it is: data of a deleted site with the same name is restored too; it then warns that the data belongs to an earlier site.
 - After a whole-server restore, make each app's live version run (the panel does it by itself once the app service runs), then restore its data as above.
+
+### Databases
+
+Every backup with the sites holds each [[database|Databases]] as its **dump**, made by the app service with the engine's own export command while the database runs (`pg_dumpall --clean --if-exists` for PostgreSQL), never as a copy of its files. A database whose dump fails is left out and named in the warnings; the rest of the backup is written.
+
+- **The format (version 1).** The part `databases` holds, in this order: `databases/<name>/dump/00000000`, `…/00000001`, … the dump in pieces of at most 8 MB, in order; `databases/<name>/engine-<engine>`, an empty file naming the engine (`postgres`); `databases/<name>/format-1`, an empty file naming the version; `databases/<name>/key-<key>`, an empty file naming whose database it is (a new database with the name of a deleted one has another key); and `databases/<name>/size-<bytes>` last, an empty file written only when the dump ended without an error, naming its size. A dump without its size entry, with pieces out of order or whose pieces do not add up to the size is never restored.
+- **From the panel.** On the database's page, **Backups → Restore from a backup** lists the backups of every target that hold a complete dump of this database (its key, its engine, made after it was added) and restores the one you choose: the apps linked to it stop, the dump is read into the database, the database's current password is set again (a dump carries the password it had), and the apps start again. Whoever may change the database can do it. The activity log says so (`database.restored`, or `database.restore-failed`).
+- An archive of `ownpaneld backup` holds the same part; restoring a database from an archive is not offered yet.
 
 ### Restore one mailbox
 

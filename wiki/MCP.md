@@ -88,6 +88,20 @@ Version ids come from `get_site`; a version id starts with a UTC timestamp. Othe
 | `link_git_site_source` | `site`, `repository`, `branch`, `publish_on_push`, `host_key`, optional `folder` | Links the site to any Git repository by address, replacing its link (also to change the branch, `folder` or `publish_on_push`). `folder` as for `link_site_source`; whether it exists shows with `propose_site_build_settings` or the first build. For SSH, `host_key` is the confirmed fingerprint. The answer has the public `deploy_key` to add at the Git host with read access, and `notify_url`; the notification secret is only shown in the web interface. Members may use it for their own sites. Destructive (replaces the previous link), idempotent. |
 | `check_git_site_source` | `site` | Connects to the repository (with the deploy key over SSH) and lists its `branches`, with `ok` and `branch_found`; a failure is stored on the source. Idempotent; reaches the Git server. |
 
+### Databases
+
+See [[Databases|Databases]].
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `list_databases` | none | The databases you may see with `state`, `status` (`ready`: accepts connections), `data`, `links` and `connection` (without the password), and the `engines` that can be created; `offered` is false on a server without apps. Read-only. |
+| `get_database` | `database` | One database as `list_databases` shows it. Read-only. |
+| `create_database` | `name`, `engine` (optional, `postgres`), `major` (optional, the newest), `data_mb` (optional) | Adds a database; it is `creating` for a minute or two, then `ready`. The answer holds `password` once. Not idempotent. |
+| `link_database` | `database`, `site`, `vars` (optional, default `{"DATABASE_URL": "url"}`) | Links the database to an app site: the app starts again without downtime with the variables (`url`, `host`, `port`, `user`, `password`, `database`); those with the password are secret. |
+| `unlink_database` | `database`, `site` | Takes the database away from the app; it starts again without it. Destructive, idempotent. |
+| `reset_database_password` | `database` | Gives the database a new password inside, restarts it and the linked apps with it. The answer holds the new `password` once; `problems` lists apps that did not start. Destructive. |
+| `delete_database` | `database`, `confirm_name`, `delete_data`, `unlink` (optional) | Deletes the database and its data; `confirm_name` must be the name again and `delete_data` true; with linked apps also `unlink` true. Destructive. |
+
 ### GitHub
 
 | Tool | Arguments | What it does |

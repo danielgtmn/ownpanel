@@ -11,6 +11,7 @@
 **Using ownpanel**
 
 - [[Sites and Publishing|Sites-and-Publishing]]
+- [[Databases|Databases]]
 - [[GitHub Action|GitHub-Action]]
 - [[GitHub|GitHub]]
 - [[Git repositories|Git-Repositories]]
