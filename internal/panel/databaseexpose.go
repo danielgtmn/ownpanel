@@ -47,8 +47,16 @@ type DatabaseOutside struct {
 	// Allow are the networks that may connect; empty means everyone.
 	Allow []string `json:"allow"`
 	// CA is the certificate (PEM) of the authority that signed the
-	// database's certificate: what clients check it against.
+	// database's certificate (and, while it is renewed, of the next one):
+	// what clients check it against.
 	CA string `json:"ca,omitempty"`
+	// CANotice asks people to download CA again (it is being renewed or
+	// was replaced); empty otherwise.
+	CANotice string `json:"ca_notice,omitempty"`
+	// Problem says why it cannot be reached from outside right now (the
+	// server no longer offers its port); empty otherwise. The exposure
+	// is kept and comes back with the port.
+	Problem string `json:"problem,omitempty"`
 }
 
 // ExposeRequest turns reaching a database from outside on or off.
@@ -92,6 +100,10 @@ func cleanAllow(in []string) ([]string, error) {
 			out = append(out, s)
 		}
 	}
+	// Every IPv4 and every IPv6 address is everyone.
+	if slices.Contains(out, "0.0.0.0/0") && slices.Contains(out, "::/0") {
+		return nil, nil
+	}
 	if len(out) > apps.MaxPublicAllow {
 		return nil, errorf(Invalid, "at most %d allowed networks", apps.MaxPublicAllow)
 	}
@@ -108,6 +120,11 @@ func (s *Service) databasePublic(d store.Database) (*apps.Public, error) {
 	if err != nil {
 		return nil, err
 	}
+	return databasePublicWith(d, t)
+}
+
+// databasePublicWith is the exposure of d with the certificate t.
+func databasePublicWith(d store.Database, t databaseTLS) (*apps.Public, error) {
 	p := &apps.Public{Port: d.PublicPort, Cert: t.Cert, Key: t.Key}
 	for _, a := range d.PublicAllow {
 		pfx, err := netip.ParsePrefix(a)
@@ -154,19 +171,54 @@ func outsideURL(engine, host string, port int, pw string) string {
 }
 
 // databaseOutside is how clients elsewhere reach d (nil when it is not
-// exposed), with pw in the URL when it is shown once. caPEM "" reads the
-// authority's certificate.
-func (s *Service) databaseOutside(ctx context.Context, d store.Database, pw, caPEM string) *DatabaseOutside {
+// exposed), with pw in the URL when it is shown once. ca nil reads the
+// authority.
+func (s *Service) databaseOutside(ctx context.Context, d store.Database, pw string, ca *store.DatabaseCA) *DatabaseOutside {
 	if d.PublicPort == 0 {
 		return nil
 	}
-	if caPEM == "" {
-		caPEM, _, _ = s.store.DatabaseCA(ctx)
+	if ca == nil {
+		row, _ := s.store.DatabaseCA(ctx)
+		ca = &row
 	}
 	host := s.databaseOutsideHost()
 	return &DatabaseOutside{Host: host, Port: d.PublicPort, URL: outsideURL(d.Engine, host, d.PublicPort, pw),
-		Allow: append([]string{}, d.PublicAllow...), CA: caPEM}
+		Allow: append([]string{}, d.PublicAllow...), CA: databaseCABundle(*ca), CANotice: databaseCANoticeFor(*ca, time.Now())}
 }
+
+// publicRange is the range of ports the app service exposes databases on,
+// as far as it is known.
+type publicRange struct {
+	first, last int
+	// known: the app service said it (otherwise every port counts as
+	// offered, so nothing changes while it does not answer).
+	known bool
+}
+
+// offers tells whether a database can be exposed on port.
+func (p publicRange) offers(port int) bool {
+	return !p.known || port >= p.first && port <= p.last
+}
+
+// publicRangeOf asks the app service for its range when one of dbs is
+// exposed.
+func publicRangeOf(ctx context.Context, r AppRunner, dbs []store.Database) publicRange {
+	if !slices.ContainsFunc(dbs, func(d store.Database) bool { return d.PublicPort != 0 }) {
+		return publicRange{}
+	}
+	qctx, cancel := context.WithTimeout(ctx, buildStatusTimeout)
+	defer cancel()
+	st, err := r.Status(qctx)
+	if err != nil {
+		return publicRange{}
+	}
+	return publicRange{first: st.PublicFirst, last: st.PublicLast, known: true}
+}
+
+// errPublicGone: a database is exposed, but the server no longer offers
+// its port (it was set up again without public ports).
+const errPublicGone = "This server no longer makes databases reachable from outside, so for now only its apps reach this database. " +
+	"It is reachable from outside again as before once the server's administrator allows that again when setting up the server."
 
 // choosePublicPort picks the port of a database being exposed: the one it
 // has while it is in the range, else the lowest no other database has.
@@ -256,8 +308,18 @@ func (s *Service) ExposeDatabase(ctx context.Context, a Actor, name string, in E
 	}
 	before := store.DatabasePublic{Port: d.PublicPort, Allow: d.PublicAllow, TLS: d.TLS}
 	next := store.DatabasePublic{}
+	// Whether the authority is replaced below, to say so.
+	caBefore, _ := s.store.DatabaseCA(ctx)
+	caUnreadable := false
+	if caBefore.Cert != "" && s.secrets != nil {
+		_, oerr := s.secrets.Open(caBefore.Key, databaseCAPurpose)
+		caUnreadable = oerr != nil
+	}
 	if in.Enabled {
-		t, _, err := s.databaseCertFor(ctx, d, time.Now())
+		// Turning it on makes a new authority in place of one that cannot
+		// be read: there is no other way out, and no client can be
+		// served with the old one anyway.
+		t, _, err := s.databaseCertFor(ctx, d, time.Now(), caReplace)
 		if err != nil {
 			unlock()
 			return Database{}, err
@@ -284,7 +346,16 @@ func (s *Service) ExposeDatabase(ctx context.Context, a Actor, name string, in E
 		unlock()
 		return Database{}, storeError(err)
 	}
-	return s.finishExpose(ctx, a, r, d, pw, before, unlock)
+	view, err := s.finishExpose(ctx, a, r, d, pw, before, unlock)
+	if err != nil {
+		return view, err
+	}
+	if caAfter, _ := s.store.DatabaseCA(ctx); caUnreadable && caAfter.Cert != caBefore.Cert {
+		s.record(ctx, a, "database.ca", d.Name, "a new certificate authority")
+		view.Problems = append(view.Problems, "The certificate authority could not be read and was replaced. "+
+			"Download it again for every database reachable from outside; connections checked against the old one are refused.")
+	}
+	return view, nil
 }
 
 // finishExpose runs the database with its new exposure (stored already),
@@ -357,8 +428,10 @@ func (s *Service) restartLinkedApps(ctx context.Context, d store.Database) []str
 }
 
 // renewDatabaseCert gives a running exposed database a new certificate
-// when its own ends soon or no longer names the server (the reconcile
-// loop calls it), and runs it again with that.
+// when its own ends soon, no longer names the server or is not of the
+// authority that signs (the reconcile loop calls it), and runs it again
+// with that. The new certificate is stored only once the database runs
+// with it: until then the next pass tries again.
 func (s *Service) renewDatabaseCert(ctx context.Context, r AppRunner, d store.Database) {
 	if d.PublicPort == 0 {
 		return
@@ -366,41 +439,50 @@ func (s *Service) renewDatabaseCert(ctx context.Context, r AppRunner, d store.Da
 	unlock := s.appLock(d.Name)
 	defer unlock()
 	cur, err := s.sameDatabase(ctx, d)
-	if err != nil || cur.PublicPort == 0 || s.siteJobs.running(databaseRestoreJob(d.Name)) {
+	if err != nil || cur.PublicPort == 0 || cur.State != store.DatabaseReady || s.siteJobs.running(databaseRestoreJob(d.Name)) {
 		return
 	}
-	t, fresh, err := s.databaseCertFor(ctx, cur, time.Now())
+	t, fresh, err := s.databaseCertFor(ctx, cur, time.Now(), caCreate)
 	if err != nil {
 		s.warnOnce(d.Name+"#tls", "certificate", "the certificate of an exposed database cannot be renewed", "database", d.Name, "err", err)
 		return
 	}
 	if !fresh {
+		s.warnOnce(d.Name+"#tls", "", "")
 		return
 	}
-	sealed, err := s.sealDatabaseTLS(t)
-	if err != nil {
-		return
-	}
-	pub := store.DatabasePublic{Port: cur.PublicPort, Allow: cur.PublicAllow, TLS: sealed}
-	nd, err := s.store.UpdateDatabase(ctx, cur.Name, store.DatabaseChange{ID: cur.ID, Public: &pub})
-	if err != nil {
-		slog.Warn("storing the new certificate of a database", "database", d.Name, "err", err)
-		return
-	}
-	pw, err := s.openDatabasePassword(nd.Password)
-	if err != nil {
-		return
-	}
-	spec, err := s.databasePublic(nd)
-	if err != nil {
-		return
-	}
-	if _, err := r.Run(ctx, nd.Name, nd.Version, databaseSpec(nd, pw, spec)); err != nil {
-		slog.Warn("running a database with its new certificate", "database", d.Name, "err", err)
+	if err := s.runExposedWith(ctx, r, cur, t); err != nil {
+		s.warnOnce(d.Name+"#tls", "run", "running a database with its new certificate", "database", d.Name, "err", err)
 		return
 	}
 	s.warnOnce(d.Name+"#tls", "", "")
 	slog.Info("a database got a new certificate", "database", d.Name)
+}
+
+// runExposedWith runs d exposed with the certificate t and then stores t.
+// The caller holds the database's lock.
+func (s *Service) runExposedWith(ctx context.Context, r AppRunner, d store.Database, t databaseTLS) error {
+	pw, err := s.openDatabasePassword(d.Password)
+	if err != nil {
+		return err
+	}
+	pub, err := databasePublicWith(d, t)
+	if err != nil {
+		return err
+	}
+	sealed, err := s.sealDatabaseTLS(t)
+	if err != nil {
+		return err
+	}
+	if _, err := r.Run(ctx, d.Name, d.Version, databaseSpec(d, pw, pub)); err != nil {
+		return err
+	}
+	p := store.DatabasePublic{Port: d.PublicPort, Allow: d.PublicAllow, TLS: sealed}
+	if _, err := s.store.UpdateDatabase(ctx, d.Name, store.DatabaseChange{ID: d.ID, Public: &p}); err != nil {
+		// It runs with t; the stored one is renewed again next time.
+		return storeError(err)
+	}
+	return nil
 }
 
 // DatabaseCA returns the certificate (PEM) of the authority clients check
@@ -410,12 +492,12 @@ func (s *Service) DatabaseCA(ctx context.Context, a Actor, name string) (string,
 	if _, err := s.visibleDatabase(ctx, a, name); err != nil {
 		return "", err
 	}
-	cert, _, err := s.store.DatabaseCA(ctx)
+	ca, err := s.store.DatabaseCA(ctx)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return "", errorf(NotFound, "no database has been reachable from outside yet")
 		}
 		return "", storeError(err)
 	}
-	return cert, nil
+	return databaseCABundle(ca), nil
 }

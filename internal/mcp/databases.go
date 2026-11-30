@@ -25,7 +25,7 @@ type databasesOutput struct {
 
 type createDatabaseInput struct {
 	Name   string `json:"name" jsonschema:"lower-case letters, digits and -; sites and databases share their names"`
-	Engine string `json:"engine,omitempty" jsonschema:"postgres (the default) or mongodb (needs a processor with AVX on Intel/AMD servers)"`
+	Engine string `json:"engine,omitempty" jsonschema:"postgres (the default) or mongodb (on Intel/AMD servers it needs a processor with AVX, which most made since about 2011 have; otherwise it does not start)"`
 	Major  string `json:"major,omitempty" jsonschema:"major version, default the newest (see list_databases engines)"`
 	DataMB int64  `json:"data_mb,omitempty" jsonschema:"how much data it may keep in MB; default the server's default, above it administrators only"`
 }
@@ -55,7 +55,7 @@ type unlinkDatabaseInput struct {
 type exposeDatabaseInput struct {
 	Database string   `json:"database" jsonschema:"database name as shown by list_databases"`
 	Enabled  bool     `json:"enabled" jsonschema:"true makes it reachable from outside on a port of the server (with TLS), false closes it"`
-	Allow    []string `json:"allow,omitempty" jsonschema:"networks that may connect, like 203.0.113.0/24 or a single address; empty means everyone"`
+	Allow    []string `json:"allow,omitempty" jsonschema:"networks that may connect, like 203.0.113.0/24 or a single address; empty (or 0.0.0.0/0 with ::/0) means everyone"`
 }
 
 func addDatabaseTools(s *sdk.Server, p *panel.Service) {

@@ -54,7 +54,7 @@ func TestDatabaseCARoute(t *testing.T) {
 		t.Errorf("before any authority: %d %s", rec.Code, rec.Body)
 	}
 	const ca = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
-	if err := e.st.PutDatabaseCA(ctx, ca, []byte("sealed")); err != nil {
+	if err := e.st.PutDatabaseCA(ctx, store.DatabaseCA{Cert: ca, Key: []byte("sealed")}); err != nil {
 		t.Fatal(err)
 	}
 	rec := e.as("GET", "/api/databases/pg/ca.pem", "")

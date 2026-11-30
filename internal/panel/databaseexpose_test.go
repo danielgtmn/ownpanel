@@ -117,6 +117,13 @@ func TestCleanAllow(t *testing.T) {
 			t.Errorf("%q: %v", bad, err)
 		}
 	}
+	// Every IPv4 and every IPv6 address: everyone.
+	if got, err := cleanAllow([]string{"0.0.0.0/0", "::/0"}); err != nil || len(got) != 0 {
+		t.Errorf("everyone: %v %v", got, err)
+	}
+	if got, err := cleanAllow([]string{"0.0.0.0/0"}); err != nil || !slices.Equal(got, []string{"0.0.0.0/0"}) {
+		t.Errorf("every IPv4 address: %v %v", got, err)
+	}
 	var many []string
 	for i := range apps.MaxPublicAllow + 1 {
 		many = append(many, netip.AddrFrom4([4]byte{10, 0, byte(i / 256), byte(i % 256)}).String())
@@ -326,9 +333,7 @@ func TestDatabaseCertRenewal(t *testing.T) {
 		t.Fatal("renewed while current")
 	}
 	// It ends within the renewal window.
-	old := databaseCertRenew
-	databaseCertRenew = databaseCertLife + time.Hour
-	t.Cleanup(func() { databaseCertRenew = old })
+	storeAgedCert(t, svc, "pg", databaseCertLife-databaseCertRenew/2)
 	if err := svc.reconcileApps(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +341,9 @@ func TestDatabaseCertRenewal(t *testing.T) {
 	if renewed.Cert == first || renewed.Port != 15432 {
 		t.Fatal("not renewed")
 	}
-	databaseCertRenew = old
+	if leaf := parsePEMCert(t, renewed.Cert); time.Until(leaf.NotAfter) < databaseCertLife-time.Hour {
+		t.Errorf("renewed until %v", leaf.NotAfter)
+	}
 	// The panel's domain changed: a certificate for the new one.
 	svc.opts.PanelDomain = "db.example.org"
 	if err := svc.reconcileApps(ctx); err != nil {
@@ -365,5 +372,305 @@ func TestDatabaseCertRenewal(t *testing.T) {
 	}
 	if p := r.spec("pg", row.Version).Public; p == nil || p.Port != 15432 {
 		t.Errorf("run again without exposure: %+v", p)
+	}
+}
+
+// storeAgedCert stores for the exposed database name a certificate of the
+// panel's authority that was made age ago (without running it).
+func storeAgedCert(t *testing.T, svc *Service, name string, age time.Duration) databaseTLS {
+	t.Helper()
+	ctx := context.Background()
+	d, err := svc.store.Database(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, err := svc.databaseAuthority(ctx, caCreate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := issueDatabaseCert(ca, name, svc.databaseCertNames(), time.Now().Add(-age))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := svc.sealDatabaseTLS(cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := store.DatabasePublic{Port: d.PublicPort, Allow: d.PublicAllow, TLS: sealed}
+	if _, err := svc.store.UpdateDatabase(ctx, name, store.DatabaseChange{ID: d.ID, Public: &p}); err != nil {
+		t.Fatal(err)
+	}
+	return cert
+}
+
+// A renewal whose run fails is not stored: the next pass tries again.
+func TestDatabaseCertRenewalRetriedAfterFailedRun(t *testing.T) {
+	svc, r := exposeService(t)
+	ctx := context.Background()
+	createDB(t, svc, admin, "pg")
+	row, _ := svc.store.Database(ctx, "pg")
+	if _, err := svc.ExposeDatabase(ctx, admin, "pg", ExposeRequest{Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	aged := storeAgedCert(t, svc, "pg", databaseCertLife-databaseCertRenew/2)
+	r.fakeRunner.mu.Lock()
+	r.fakeRunner.failRun = true
+	r.fakeRunner.mu.Unlock()
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stored := func() databaseTLS {
+		d, _ := svc.store.Database(ctx, "pg")
+		got, err := svc.openDatabaseTLS(d.TLS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if stored().Cert != aged.Cert {
+		t.Fatal("the new certificate was stored although the database did not run with it")
+	}
+	r.fakeRunner.mu.Lock()
+	r.fakeRunner.failRun = false
+	r.fakeRunner.mu.Unlock()
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now := stored()
+	if now.Cert == aged.Cert {
+		t.Fatal("not renewed on the next pass")
+	}
+	if r.spec("pg", row.Version).Public.Cert != now.Cert {
+		t.Error("runs with another certificate than the stored one")
+	}
+}
+
+// The authority is renewed ahead of its end: first its successor is handed
+// out with it, then the successor signs and every exposed database gets a
+// certificate from it, once.
+func TestDatabaseCARenewal(t *testing.T) {
+	svc, r := exposeService(t)
+	ctx := context.Background()
+	createDB(t, svc, admin, "pg")
+	row, _ := svc.store.Database(ctx, "pg")
+	if _, err := svc.ExposeDatabase(ctx, admin, "pg", ExposeRequest{Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := svc.store.DatabaseCA(ctx)
+	oldNext, oldSwitch := databaseCANext, databaseCASwitch
+	t.Cleanup(func() { databaseCANext, databaseCASwitch = oldNext, oldSwitch })
+
+	// Within databaseCANext: a successor, handed out with it.
+	databaseCANext = databaseCALife
+	cert := r.spec("pg", row.Version).Public.Cert
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ca, _ := svc.store.DatabaseCA(ctx)
+	if ca.Cert != first.Cert || ca.Next == "" {
+		t.Fatal("no successor")
+	}
+	if r.spec("pg", row.Version).Public.Cert != cert {
+		t.Error("the database got a new certificate before the switch")
+	}
+	got, _ := svc.Database(ctx, admin, "pg")
+	if strings.Count(got.Connection.Outside.CA, "BEGIN CERTIFICATE") != 2 || !strings.Contains(got.Connection.Outside.CANotice, "renewed on") {
+		t.Errorf("outside %+v", got.Connection.Outside)
+	}
+	bundle, _ := svc.DatabaseCA(ctx, admin, "pg")
+	if bundle != got.Connection.Outside.CA {
+		t.Error("the download is not the bundle")
+	}
+
+	// Within databaseCASwitch: the successor signs (and, being new, needs
+	// no successor of its own).
+	databaseCANext, databaseCASwitch = 0, databaseCALife
+	successor := ca.Next
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ca, _ = svc.store.DatabaseCA(ctx)
+	if ca.Cert != successor || ca.Next != "" || ca.ChangedAt.IsZero() {
+		t.Fatalf("not switched: %+v", ca)
+	}
+	leaf := parsePEMCert(t, r.spec("pg", row.Version).Public.Cert)
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM([]byte(ca.Cert))
+	if _, err := leaf.Verify(x509.VerifyOptions{DNSName: "panel.example.com", Roots: roots}); err != nil {
+		t.Errorf("not signed by the successor: %v", err)
+	}
+	// And not again: no new certificate on every pass.
+	databaseCANext, databaseCASwitch = oldNext, oldSwitch
+	renewed := r.spec("pg", row.Version).Public.Cert
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r.spec("pg", row.Version).Public.Cert != renewed {
+		t.Error("renewed again")
+	}
+	got, _ = svc.Database(ctx, admin, "pg")
+	if !strings.Contains(got.Connection.Outside.CANotice, "replaced on") {
+		t.Errorf("notice %q", got.Connection.Outside.CANotice)
+	}
+}
+
+// An authority that ends too soon to sign a current certificate is
+// refused instead of signing one on every pass.
+func TestDatabaseCAEndsTooSoon(t *testing.T) {
+	svc, _ := exposeService(t)
+	ctx := context.Background()
+	createDB(t, svc, admin, "pg")
+	oldLife, oldNext, oldSwitch := databaseCALife, databaseCANext, databaseCASwitch
+	t.Cleanup(func() { databaseCALife, databaseCANext, databaseCASwitch = oldLife, oldNext, oldSwitch })
+	databaseCALife, databaseCANext, databaseCASwitch = 10*24*time.Hour, 0, 0
+	if _, err := svc.ExposeDatabase(ctx, admin, "pg", ExposeRequest{Enabled: true}); KindOf(err) != Conflict || !strings.Contains(errorMessage(err), "ends too soon") {
+		t.Errorf("got %v", err)
+	}
+}
+
+// A server set up again without public ports runs exposed databases
+// without exposure, says so, and exposes them again once it offers them.
+func TestExposedDatabaseWhenServerStopsOffering(t *testing.T) {
+	svc, r := exposeService(t)
+	ctx := context.Background()
+	createDB(t, svc, admin, "pg")
+	row, _ := svc.store.Database(ctx, "pg")
+	if _, err := svc.ExposeDatabase(ctx, admin, "pg", ExposeRequest{Enabled: true, Allow: []string{"203.0.113.0/24"}}); err != nil {
+		t.Fatal(err)
+	}
+	r.first, r.last = 0, 0
+	// Still running exposed, and lost after a restart: both run without.
+	for _, lost := range []bool{false, true} {
+		if lost {
+			r.fakeRunner.mu.Lock()
+			delete(r.fakeRunner.instances, "pg/"+row.Version)
+			r.fakeRunner.mu.Unlock()
+		}
+		if err := svc.reconcileApps(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if p := r.spec("pg", row.Version).Public; p != nil {
+			t.Fatalf("lost %v: runs exposed on a server that does not offer it: %+v", lost, p)
+		}
+	}
+	if d, _ := svc.store.Database(ctx, "pg"); d.PublicPort != 15432 || len(d.PublicAllow) != 1 {
+		t.Errorf("the exposure was not kept: %d %v", d.PublicPort, d.PublicAllow)
+	}
+	got, _ := svc.Database(ctx, admin, "pg")
+	if got.Connection.Outside == nil || !strings.Contains(got.Connection.Outside.Problem, "no longer makes databases reachable") {
+		t.Errorf("outside %+v", got.Connection.Outside)
+	}
+	// Back again.
+	r.first, r.last = 15432, 15433
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if p := r.spec("pg", row.Version).Public; p == nil || p.Port != 15432 {
+		t.Fatalf("not exposed again: %+v", p)
+	}
+	got, _ = svc.Database(ctx, admin, "pg")
+	if got.Connection.Outside.Problem != "" {
+		t.Errorf("problem %q", got.Connection.Outside.Problem)
+	}
+}
+
+// Running a database again reads it under its lock: a close made after
+// the reconcile loop read the list is not undone.
+func TestRunDatabaseAgainReadsUnderLock(t *testing.T) {
+	svc, r := exposeService(t)
+	ctx := context.Background()
+	createDB(t, svc, admin, "pg")
+	if _, err := svc.ExposeDatabase(ctx, admin, "pg", ExposeRequest{Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	stale, _ := svc.store.Database(ctx, "pg")
+	if _, err := svc.ExposeDatabase(ctx, admin, "pg", ExposeRequest{Enabled: false}); err != nil {
+		t.Fatal(err)
+	}
+	svc.runDatabaseAgain(ctx, r, stale, publicRange{first: 15432, last: 15433, known: true})
+	if p := r.spec("pg", stale.Version).Public; p != nil {
+		t.Errorf("the close was undone: %+v", p)
+	}
+}
+
+// An authority whose key cannot be unsealed blocks renewals; turning
+// exposure on makes a new one and says so.
+func TestDatabaseCAUnreadable(t *testing.T) {
+	svc, r := exposeService(t)
+	ctx := context.Background()
+	createDB(t, svc, admin, "pg")
+	row, _ := svc.store.Database(ctx, "pg")
+	if _, err := svc.ExposeDatabase(ctx, admin, "pg", ExposeRequest{Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := svc.store.DatabaseCA(ctx)
+	broken := old
+	broken.Key = svc.secrets.Seal([]byte("not a key"), "another purpose")
+	if err := svc.store.ReplaceDatabaseCA(ctx, old.Cert, broken); err != nil {
+		t.Fatal(err)
+	}
+	running := r.spec("pg", row.Version).Public.Cert
+	if err := svc.reconcileApps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r.spec("pg", row.Version).Public.Cert != running {
+		t.Error("changed without an authority")
+	}
+	if _, _, err := svc.databaseCertFor(ctx, row, time.Now(), caCreate); KindOf(err) != Conflict || !strings.Contains(errorMessage(err), "turn reaching a database from outside on again") {
+		t.Errorf("message: %v", err)
+	}
+	got, err := svc.ExposeDatabase(ctx, admin, "pg", ExposeRequest{Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, _ := svc.store.DatabaseCA(ctx)
+	if ca.Cert == old.Cert || ca.ChangedAt.IsZero() {
+		t.Fatal("no new authority")
+	}
+	if len(got.Problems) != 1 || !strings.Contains(got.Problems[0], "was replaced") || !strings.Contains(got.Connection.Outside.CANotice, "replaced on") {
+		t.Errorf("not said: %v %q", got.Problems, got.Connection.Outside.CANotice)
+	}
+	leaf := parsePEMCert(t, r.spec("pg", row.Version).Public.Cert)
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM([]byte(ca.Cert))
+	if _, err := leaf.Verify(x509.VerifyOptions{DNSName: "panel.example.com", Roots: roots}); err != nil {
+		t.Error(err)
+	}
+	// A second turn does not replace it again.
+	if got, err := svc.ExposeDatabase(ctx, admin, "pg", ExposeRequest{Enabled: true, Allow: []string{"203.0.113.0/24"}}); err != nil || len(got.Problems) != 0 {
+		t.Errorf("again: %v %v", err, got.Problems)
+	}
+	if again, _ := svc.store.DatabaseCA(ctx); again.Cert != ca.Cert {
+		t.Error("replaced again")
+	}
+}
+
+func TestExposeNeedsServerNames(t *testing.T) {
+	svc, _ := exposeService(t)
+	ctx := context.Background()
+	createDB(t, svc, admin, "pg")
+	svc.opts.PanelDomain = ""
+	svc.serverIPs = nil
+	svc.interfaces = func() ([]netip.Addr, error) { return nil, nil }
+	if _, err := svc.ExposeDatabase(ctx, admin, "pg", ExposeRequest{Enabled: true}); KindOf(err) != Conflict || !strings.Contains(errorMessage(err), "knows no domain or address") {
+		t.Errorf("got %v", err)
+	}
+	if d, _ := svc.store.Database(ctx, "pg"); d.PublicPort != 0 {
+		t.Error("stored")
+	}
+}
+
+func TestDatabasePublicUnknown(t *testing.T) {
+	svc, r := exposeService(t)
+	ctx := context.Background()
+	createDB(t, svc, admin, "pg")
+	if got, _ := svc.Database(ctx, admin, "pg"); got.PublicUnknown || !got.PublicOffered {
+		t.Errorf("answering: %+v", got)
+	}
+	r.fakeRunner.mu.Lock()
+	r.fakeRunner.down = true
+	r.fakeRunner.mu.Unlock()
+	if got, _ := svc.Database(ctx, admin, "pg"); !got.PublicUnknown || got.PublicOffered {
+		t.Errorf("down: %+v", got)
 	}
 }

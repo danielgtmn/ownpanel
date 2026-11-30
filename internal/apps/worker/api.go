@@ -86,6 +86,9 @@ func (w *Worker) view(v *version) apps.Instance {
 		Health: v.health.state, HealthSince: stamp(v.health.since), HealthFailures: v.health.failures, HealthMessage: v.health.message,
 		LongUnhealthy: v.health.state == apps.HealthUnhealthy && w.cfg.Now().Sub(v.health.since) >= apps.UnhealthyLong,
 	}
+	if v.spec.Public != nil {
+		in.PublicPort = v.spec.Public.Port
+	}
 	if v.state == apps.StateRunning {
 		in.Usage = w.usageOf(v.app, v.version)
 	}

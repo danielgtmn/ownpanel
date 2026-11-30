@@ -133,11 +133,16 @@ type databaseRow struct {
 
 // databaseCARow is the certificate authority that signs the certificates
 // of exposed databases (one row, id databaseCAID): its certificate (PEM,
-// public) and its key, sealed by the panel.
+// public) and its key, sealed by the panel. Next and NextKey are the one
+// that follows it, made ahead of its end; ChangedAt when the one that
+// signs was last replaced (zero: never).
 type databaseCARow struct {
 	ID        string
 	Cert      string
 	Key       []byte
+	Next      string
+	NextKey   []byte
+	ChangedAt time.Time
 	CreatedAt time.Time
 }
 
@@ -504,20 +509,46 @@ func applyLinkChange(ctx context.Context, r repos, now time.Time, site string, c
 	return err
 }
 
-// DatabaseCA returns the certificate authority of exposed databases: its
-// certificate (PEM) and its sealed key. ErrNotFound when there is none yet.
-func (s *Store) DatabaseCA(ctx context.Context) (cert string, sealedKey []byte, err error) {
+// DatabaseCA is the certificate authority of exposed databases: the
+// certificate (PEM) and sealed key of the one that signs, of the one that
+// follows it (empty until it is made ahead of the end of the first), and
+// when the one that signs was last replaced (zero: never).
+type DatabaseCA struct {
+	Cert      string
+	Key       []byte
+	Next      string
+	NextKey   []byte
+	ChangedAt time.Time
+}
+
+// DatabaseCA returns the certificate authority of exposed databases.
+// ErrNotFound when there is none yet.
+func (s *Store) DatabaseCA(ctx context.Context) (DatabaseCA, error) {
 	row, err := s.r.databaseCA.Get(ctx, databaseCAID)
 	if err != nil {
-		return "", nil, missing(err, notFoundf("no certificate authority for databases yet"))
+		return DatabaseCA{}, missing(err, notFoundf("no certificate authority for databases yet"))
 	}
-	return row.Cert, row.Key, nil
+	return DatabaseCA{Cert: row.Cert, Key: row.Key, Next: row.Next, NextKey: row.NextKey, ChangedAt: row.ChangedAt}, nil
 }
 
 // PutDatabaseCA stores the certificate authority of exposed databases,
 // unless there is one: then it answers ErrConflict and the stored one
 // stays.
-func (s *Store) PutDatabaseCA(ctx context.Context, cert string, sealedKey []byte) error {
-	row := databaseCARow{ID: databaseCAID, Cert: cert, Key: sealedKey, CreatedAt: s.now()}
+func (s *Store) PutDatabaseCA(ctx context.Context, ca DatabaseCA) error {
+	row := databaseCARow{ID: databaseCAID, Cert: ca.Cert, Key: ca.Key, Next: ca.Next, NextKey: ca.NextKey, ChangedAt: ca.ChangedAt, CreatedAt: s.now()}
 	return dup(s.r.databaseCA.Create(ctx, &row), conflictf("there is a certificate authority for databases already"))
+}
+
+// ReplaceDatabaseCA stores ca instead of the authority whose certificate
+// is was. ErrConflict when another one was stored meanwhile, ErrNotFound
+// when there is none.
+func (s *Store) ReplaceDatabaseCA(ctx context.Context, was string, ca DatabaseCA) error {
+	_, err := s.r.databaseCA.Update(ctx, databaseCAID, func(row *databaseCARow) error {
+		if row.Cert != was {
+			return conflictf("the certificate authority for databases was changed meanwhile")
+		}
+		row.Cert, row.Key, row.Next, row.NextKey, row.ChangedAt = ca.Cert, ca.Key, ca.Next, ca.NextKey, ca.ChangedAt
+		return nil
+	})
+	return missing(err, notFoundf("no certificate authority for databases yet"))
 }

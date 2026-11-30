@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"log/slog"
 	"math/big"
 	"net/netip"
 	"slices"
@@ -48,6 +49,14 @@ var (
 	databaseCertLife = 365 * 24 * time.Hour
 	// databaseCertRenew: a certificate that ends within this is renewed.
 	databaseCertRenew = 30 * 24 * time.Hour
+	// databaseCANext: an authority that ends within this gets its
+	// successor, handed out with it; databaseCASwitch: within this the
+	// successor signs. The year between is the time people have to
+	// download it again. databaseCANotice: how long a replaced authority
+	// is pointed out.
+	databaseCANext   = 2 * 365 * 24 * time.Hour
+	databaseCASwitch = 365 * 24 * time.Hour
+	databaseCANotice = 90 * 24 * time.Hour
 )
 
 // databaseCA is the authority, unsealed.
@@ -121,41 +130,149 @@ func parseDatabaseCA(certPEM string, keyDER []byte) (databaseCA, error) {
 }
 
 // errDatabaseCAUnreadable: the authority's key cannot be unsealed.
-const errDatabaseCAUnreadable = "the certificate authority of databases cannot be read (the server's secret key has changed or it is damaged)"
+const errDatabaseCAUnreadable = "the certificate authority of databases cannot be read (the server's secret key has changed or it is damaged); " +
+	"turn reaching a database from outside on again (or change its allowed networks) to make a new one, then download it again for every database reachable from outside"
 
-// databaseAuthority returns the panel's authority. With create, one is
-// made when there is none; otherwise NotFound.
-func (s *Service) databaseAuthority(ctx context.Context, create bool) (databaseCA, error) {
+// caMode says what databaseAuthority may do.
+type caMode int
+
+const (
+	// caCreate makes an authority when there is none.
+	caCreate caMode = iota
+	// caReplace also makes a new one in place of one whose key cannot be
+	// unsealed (a new secret key): someone turns exposing on.
+	caReplace
+)
+
+// databaseCACache is the authority as last unsealed, for the reconcile
+// loop; key is what it was read from.
+type databaseCACache struct {
+	key string
+	ca  databaseCA
+}
+
+// openDatabaseCA unseals the authority that signs. The caller holds
+// s.dbCA.
+func (s *Service) openDatabaseCA(row store.DatabaseCA) (databaseCA, error) {
+	key := row.Cert + "\x00" + string(row.Key)
+	if s.dbCACache.key == key {
+		return s.dbCACache.ca, nil
+	}
+	keyDER, err := s.secrets.Open(row.Key, databaseCAPurpose)
+	if err != nil {
+		return databaseCA{}, errorf(Conflict, "%s", errDatabaseCAUnreadable)
+	}
+	ca, err := parseDatabaseCA(row.Cert, keyDER)
+	if err != nil {
+		return databaseCA{}, errorf(Conflict, "%s", errDatabaseCAUnreadable)
+	}
+	s.dbCACache = databaseCACache{key: key, ca: ca}
+	return ca, nil
+}
+
+// newSealedDatabaseCA makes an authority, its key sealed.
+func (s *Service) newSealedDatabaseCA(now time.Time) (string, []byte, error) {
+	certPEM, keyDER, err := newDatabaseCA(now)
+	if err != nil {
+		return "", nil, newError(Internal, err)
+	}
+	return certPEM, s.secrets.Seal(keyDER, databaseCAPurpose), nil
+}
+
+// databaseAuthority returns the authority that signs the certificates of
+// databases, made when there is none. It renews it ahead of its end: a
+// databaseCANext before, the next one is made and handed out with it
+// (databaseCABundle), so clients that download it again trust both; a
+// databaseCASwitch before, the next one signs and the reconcile loop
+// gives every exposed database a certificate from it. With caReplace an
+// authority whose key cannot be unsealed is replaced by a new one.
+func (s *Service) databaseAuthority(ctx context.Context, mode caMode) (databaseCA, error) {
 	if s.secrets == nil {
 		return databaseCA{}, errorf(Internal, "no secret key configured; databases cannot be reached from outside")
 	}
 	s.dbCA.Lock()
 	defer s.dbCA.Unlock()
-	cert, sealed, err := s.store.DatabaseCA(ctx)
+	now := time.Now()
+	row, err := s.store.DatabaseCA(ctx)
 	switch {
-	case errors.Is(err, store.ErrNotFound) && create:
-		certPEM, keyDER, err := newDatabaseCA(time.Now())
+	case errors.Is(err, store.ErrNotFound):
+		certPEM, sealed, err := s.newSealedDatabaseCA(now)
 		if err != nil {
-			return databaseCA{}, newError(Internal, err)
+			return databaseCA{}, err
 		}
-		if err := s.store.PutDatabaseCA(ctx, certPEM, s.secrets.Seal(keyDER, databaseCAPurpose)); err != nil {
+		row = store.DatabaseCA{Cert: certPEM, Key: sealed}
+		if err := s.store.PutDatabaseCA(ctx, row); err != nil {
 			return databaseCA{}, storeError(err)
 		}
-		return parseDatabaseCA(certPEM, keyDER)
-	case errors.Is(err, store.ErrNotFound):
-		return databaseCA{}, errorf(NotFound, "no database has been reachable from outside yet")
+		return s.openDatabaseCA(row)
 	case err != nil:
 		return databaseCA{}, storeError(err)
 	}
-	keyDER, err := s.secrets.Open(sealed, databaseCAPurpose)
+	ca, err := s.openDatabaseCA(row)
 	if err != nil {
-		return databaseCA{}, errorf(Conflict, "%s", errDatabaseCAUnreadable)
+		if mode != caReplace {
+			return databaseCA{}, err
+		}
+		certPEM, sealed, nerr := s.newSealedDatabaseCA(now)
+		if nerr != nil {
+			return databaseCA{}, nerr
+		}
+		next := store.DatabaseCA{Cert: certPEM, Key: sealed, ChangedAt: now}
+		if err := s.store.ReplaceDatabaseCA(ctx, row.Cert, next); err != nil {
+			return databaseCA{}, storeError(err)
+		}
+		slog.Warn("the certificate authority of databases could not be read and was replaced; clients need the new one")
+		return s.openDatabaseCA(next)
 	}
-	ca, err := parseDatabaseCA(cert, keyDER)
-	if err != nil {
-		return databaseCA{}, errorf(Conflict, "%s", errDatabaseCAUnreadable)
+	switch {
+	case row.Next != "" && now.Add(databaseCASwitch).After(ca.Cert.NotAfter):
+		// The next one signs from now on.
+		next := store.DatabaseCA{Cert: row.Next, Key: row.NextKey, ChangedAt: now}
+		nca, err := s.openDatabaseCA(next)
+		if err != nil {
+			return databaseCA{}, err
+		}
+		if err := s.store.ReplaceDatabaseCA(ctx, row.Cert, next); err != nil {
+			return databaseCA{}, storeError(err)
+		}
+		slog.Info("the renewed certificate authority of databases signs from now on")
+		return nca, nil
+	case row.Next == "" && now.Add(databaseCANext).After(ca.Cert.NotAfter):
+		certPEM, sealed, err := s.newSealedDatabaseCA(now)
+		if err != nil {
+			return databaseCA{}, err
+		}
+		row.Next, row.NextKey = certPEM, sealed
+		if err := s.store.ReplaceDatabaseCA(ctx, row.Cert, row); err != nil {
+			return databaseCA{}, storeError(err)
+		}
+		slog.Info("the certificate authority of databases ends in a while; its successor was made")
 	}
 	return ca, nil
+}
+
+// databaseCABundle is what clients check exposed databases against: the
+// authority that signs and, while it is being renewed, the next one.
+func databaseCABundle(row store.DatabaseCA) string {
+	return row.Cert + row.Next
+}
+
+// databaseCANoticeFor tells people about a renewal or replacement of the
+// authority they have to download again for ("" when there is none).
+func databaseCANoticeFor(row store.DatabaseCA, now time.Time) string {
+	if row.Next != "" {
+		if b, _ := pem.Decode([]byte(row.Cert)); b != nil {
+			if c, err := x509.ParseCertificate(b.Bytes); err == nil {
+				return "The certificate authority is renewed on " + c.NotAfter.Add(-databaseCASwitch).UTC().Format("2 January 2006") +
+					". Download it again before then where you connect from; the new file works before and after."
+			}
+		}
+	}
+	if !row.ChangedAt.IsZero() && now.Before(row.ChangedAt.Add(databaseCANotice)) {
+		return "The certificate authority was replaced on " + row.ChangedAt.UTC().Format("2 January 2006") +
+			". Download it again where you connect from; connections checked against the old one are refused."
+	}
+	return ""
 }
 
 // databaseCertNames are the names a client reaches this server by: the
@@ -315,21 +432,35 @@ func (s *Service) openDatabaseTLS(sealed []byte) (databaseTLS, error) {
 
 // databaseCertFor returns the certificate an exposed database should run
 // with: the one it has while it is current, otherwise a new one. The bool
-// is true when it is new.
-func (s *Service) databaseCertFor(ctx context.Context, d store.Database, now time.Time) (databaseTLS, bool, error) {
-	ca, err := s.databaseAuthority(ctx, true)
+// is true when it is new. Checking a current one is cheap: the authority
+// is cached and the network interfaces are only read for a new one.
+func (s *Service) databaseCertFor(ctx context.Context, d store.Database, now time.Time, mode caMode) (databaseTLS, bool, error) {
+	ca, err := s.databaseAuthority(ctx, mode)
 	if err != nil {
 		return databaseTLS{}, false, err
 	}
-	names := s.databaseCertNames()
+	fixed := s.databaseFixedNames()
 	if len(d.TLS) > 0 {
-		if t, err := s.openDatabaseTLS(d.TLS); err == nil && databaseCertCurrent(t, ca, s.databaseFixedNames(), now) {
+		if t, err := s.openDatabaseTLS(d.TLS); err == nil && databaseCertCurrent(t, ca, fixed, now) {
 			return t, false, nil
 		}
+	}
+	names := s.databaseCertNames()
+	if len(names) == 0 {
+		return databaseTLS{}, false, errorf(Conflict, "%s", errNoServerNames)
 	}
 	t, err := issueDatabaseCert(ca, d.Name, names, now)
 	if err != nil {
 		return databaseTLS{}, false, newError(Internal, err)
 	}
+	// A certificate that is not current at once would be made again on
+	// every pass (an authority at its end): refuse instead.
+	if !databaseCertCurrent(t, ca, fixed, now) {
+		return databaseTLS{}, false, errorf(Conflict, "the certificate authority of databases ends too soon to sign a certificate")
+	}
 	return t, true, nil
 }
+
+// errNoServerNames: a certificate would name nothing clients reach.
+const errNoServerNames = "the panel knows no domain or address of this server to put in the database's certificate; " +
+	"set the panel's domain or the server's addresses in the settings first"

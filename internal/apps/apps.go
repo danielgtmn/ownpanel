@@ -607,6 +607,9 @@ type Instance struct {
 	Version string `json:"version"`
 	Image   string `json:"image"`
 	Port    int    `json:"port"`
+	// PublicPort is the public port it runs with (Spec.Public), 0 when it
+	// is not exposed.
+	PublicPort int `json:"public_port,omitempty"`
 	// Upstream is where the web server reaches the app while it runs (empty
 	// otherwise): an address on this server's loopback that only the web
 	// server's user may connect to and only the app may answer on.
