@@ -321,6 +321,7 @@ function RunDialog({
     <FormDialog
       open={run !== null}
       onOpenChange={(open) => (open ? null : onClose())}
+      size="wide"
       title={shown ? `Build of ${shown.short_commit}` : 'Build'}
       description={shown ? runDescription(shown) : ''}
     >
