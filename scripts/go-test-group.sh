@@ -21,11 +21,18 @@
 # out like cards in snake order (1 2 … N N … 2 1 1 2 …). A new test lands in
 # some shard by itself; panel_slow only balances the shards, `check` proves
 # that every test runs exactly once whatever it says.
+#
+# Every test binary gets test_timeout, well below the time limit of the CI
+# job: a test that hangs then fails with the stacks of every goroutine,
+# instead of the runner stopping the job without a trace (#264).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 panel_shards=5
+# Keep below timeout-minutes of go-test in .github/workflows/ci.yml, with
+# room for compiling.
+test_timeout=10m
 # The slowest tests of internal/panel, slowest first, as measured on the
 # GitHub runners (race detector): about 55, 55, 45, 43, 30, 14 and 10 s.
 panel_slow=(
@@ -107,14 +114,14 @@ run() {
 			echo "No tests in $group."
 			exit 0
 		fi
-		go test -race -count=1 -run "^($tests)\$" ./internal/panel
+		go test -race -count=1 -timeout "$test_timeout" -run "^($tests)\$" ./internal/panel
 		;;
 	*)
 		local pkgs
 		pkgs="$(list "$group")"
 		# Package paths contain no spaces.
 		# shellcheck disable=SC2086
-		go test -race -count=1 $pkgs
+		go test -race -count=1 -timeout "$test_timeout" $pkgs
 		;;
 	esac
 }
