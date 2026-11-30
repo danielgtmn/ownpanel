@@ -181,8 +181,12 @@ type updater struct {
 	recordMu sync.Mutex
 
 	// pending is the version the last request asks for, shown while it waits.
+	// pendingID and pendingAt identify that request: until status.json
+	// reports on it, an older status there belongs to the previous run.
 	pendingMu sync.Mutex
 	pending   string
+	pendingID string
+	pendingAt time.Time
 }
 
 func newUpdater(cfg UpdatesConfig) *updater {
@@ -426,17 +430,33 @@ func (u *updater) readStatus(now time.Time) UpdateStatus {
 	if u.cfg.Dir == "" {
 		return idle
 	}
+	u.pendingMu.Lock()
+	to, pendingID, pendingAt := u.pending, u.pendingID, u.pendingAt
+	u.pendingMu.Unlock()
+	requested := UpdateStatus{State: UpdateRequested, Step: "waiting", From: u.cfg.Version, To: to}
 	if _, err := os.Lstat(u.path(updateRequestFile)); err == nil {
-		u.pendingMu.Lock()
-		to := u.pending
-		u.pendingMu.Unlock()
-		return UpdateStatus{State: UpdateRequested, Step: "waiting", From: u.cfg.Version, To: to}
+		return requested
 	}
 	st, err := parseUpdateStatus(u.path(updateStatusFile))
-	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			slog.Warn("could not read the update status", "err", err)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		slog.Warn("could not read the update status", "err", err)
+	}
+	// The worker takes the request away before update.sh reports on it.
+	// In between, status.json still holds the previous run: the request is
+	// still waiting, not finished.
+	if pendingID != "" {
+		if !st.answers(pendingID, pendingAt) && now.Sub(pendingAt) < updateStaleAfter {
+			return requested
 		}
+		// Answered (or given up on): later statuses are about this run or a
+		// newer one, so the request is forgotten, unless a new one replaced it.
+		u.pendingMu.Lock()
+		if u.pendingID == pendingID {
+			u.pendingID = ""
+		}
+		u.pendingMu.Unlock()
+	}
+	if err != nil {
 		return idle
 	}
 	if st.State == UpdateRunning {
@@ -476,6 +496,20 @@ func parseUpdateStatus(path string) (UpdateStatus, error) {
 		return UpdateStatus{State: UpdateIdle}, nil
 	}
 	return st, nil
+}
+
+// answers reports whether the status is about the request with this id,
+// made at the given time: it carries the id, or it started no earlier (the
+// worker's report of a request it refused may carry no id).
+func (st UpdateStatus) answers(id string, at time.Time) bool {
+	if st.State == UpdateIdle {
+		return false
+	}
+	if st.id == id {
+		return true
+	}
+	t, err := time.Parse(time.RFC3339, st.StartedAt)
+	return err == nil && !t.Before(at.Truncate(time.Second))
 }
 
 func (st UpdateStatus) finished() bool {
@@ -688,18 +722,22 @@ func (s *Service) RequestUpdate(ctx context.Context, a Actor, r UpdateRequest) (
 	if _, err := rand.Read(idb); err != nil {
 		return UpdateInfo{}, newError(Internal, err)
 	}
+	reqID := hex.EncodeToString(idb)
 	body, err := json.Marshal(struct {
 		ID      string `json:"id"`
 		Channel string `json:"channel,omitempty"`
 		Version string `json:"version,omitempty"`
-	}{hex.EncodeToString(idb), r.Channel, r.Version})
+	}{reqID, r.Channel, r.Version})
 	if err != nil {
 		return UpdateInfo{}, newError(Internal, err)
 	}
 	u.pendingMu.Lock()
-	u.pending = target
+	u.pending, u.pendingID, u.pendingAt = target, reqID, now
 	u.pendingMu.Unlock()
 	if err := u.writeFile(updateRequestFile, body); err != nil {
+		u.pendingMu.Lock()
+		u.pendingID = ""
+		u.pendingMu.Unlock()
 		return UpdateInfo{}, newError(Internal, fmt.Errorf("write update request: %w", err))
 	}
 	detail := fmt.Sprintf("%s to %s (%s)", u.cfg.Version, target, channel)

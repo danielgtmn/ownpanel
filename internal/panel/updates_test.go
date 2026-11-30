@@ -2,6 +2,7 @@ package panel
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -330,5 +331,88 @@ func TestCheckFailsWithoutEarlierResult(t *testing.T) {
 	}
 	if !info.CheckFailed || info.CheckError == "" || info.Available.Stable != nil || info.Available.Nightly != nil || info.CheckedAt == "" {
 		t.Fatalf("%+v", info)
+	}
+}
+
+// The worker takes request.json away before update.sh reports "running".
+// In that gap status.json still holds the previous run's result: the new
+// request is still waiting, not finished, or the page stops refreshing
+// (issue #101).
+func TestRequestNotFinishedByPreviousRun(t *testing.T) {
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(releaseList))
+	}))
+	defer gh.Close()
+	s, _, _ := newService(t)
+	dir := t.TempDir()
+	rel := filepath.Join(dir, "release")
+	os.WriteFile(rel, []byte("channel=stable\nversion=v1.1.9\n"), 0o644)
+	upd := filepath.Join(dir, "update")
+	os.Mkdir(upd, 0o770)
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return now }
+	s.updates = newUpdater(UpdatesConfig{Version: "v1.1.9", Repo: "o/r", Arch: "amd64", APIURL: gh.URL, ReleaseFile: rel, Dir: upd})
+	ctx := context.Background()
+	status := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(upd, updateStatusFile), []byte(body), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status(`{"id":"0123456789abcdef0123456789abcdef","state":"succeeded","step":"","message":"",
+	  "started_at":"2026-11-25T10:00:00Z","finished_at":"2026-11-25T10:02:00Z","from":"v1.1.8","to":"v1.1.9"}`)
+
+	if _, err := s.RequestUpdate(ctx, admin, UpdateRequest{Version: "v1.2.0"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(upd, updateRequestFile))
+	var req struct{ ID string }
+	if err := json.Unmarshal(b, &req); err != nil || req.ID == "" {
+		t.Fatalf("request.json %s", b)
+	}
+
+	// The worker took the request; update.sh has not written yet.
+	now = now.Add(2 * time.Second)
+	os.Remove(filepath.Join(upd, updateRequestFile))
+	if st := s.updateInfo(ctx).Status; st.State != UpdateRequested || st.To != "v1.2.0" {
+		t.Fatalf("gap: %+v", st)
+	}
+	// Nor may another request start meanwhile.
+	if _, err := s.RequestUpdate(ctx, admin, UpdateRequest{Version: "v1.2.0"}); err == nil {
+		t.Fatal("a second request was accepted while the first waits")
+	}
+
+	// update.sh reports on the new request.
+	status(`{"id":"` + req.ID + `","state":"running","step":"downloading","message":"",
+	  "started_at":"2026-11-25T12:00:03Z","finished_at":"","from":"v1.1.9","to":"v1.2.0"}`)
+	if st := s.updateInfo(ctx).Status; st.State != UpdateRunning {
+		t.Fatalf("running: %+v", st)
+	}
+	status(`{"id":"` + req.ID + `","state":"succeeded","step":"","message":"",
+	  "started_at":"2026-11-25T12:00:03Z","finished_at":"2026-11-25T12:01:00Z","from":"v1.1.9","to":"v1.2.0"}`)
+	if st := s.updateInfo(ctx).Status; st.State != UpdateSucceeded {
+		t.Fatalf("succeeded: %+v", st)
+	}
+}
+
+// A refused request is reported without an id; its start time tells that
+// it answers the request. A request that was never answered stops counting
+// as waiting once an update would have been given up.
+func TestPendingRequestWithoutID(t *testing.T) {
+	dir := t.TempDir()
+	u := newUpdater(UpdatesConfig{Dir: dir})
+	at := time.Date(2026, 11, 25, 12, 0, 0, 500, time.UTC)
+	u.pending, u.pendingID, u.pendingAt = "v1.2.0", "0123456789abcdef0123456789abcdef", at
+	if st := u.readStatus(at.Add(time.Second)); st.State != UpdateRequested {
+		t.Fatalf("no status yet: %+v", st)
+	}
+	os.WriteFile(filepath.Join(dir, updateStatusFile), []byte(`{"id":"","state":"failed","message":"The update request was not valid and was ignored.",
+	  "started_at":"2026-11-25T12:00:00Z","finished_at":"2026-11-25T12:00:00Z"}`), 0o640)
+	if st := u.readStatus(at.Add(time.Second)); st.State != UpdateFailed {
+		t.Fatalf("refused: %+v", st)
+	}
+	os.Remove(filepath.Join(dir, updateStatusFile))
+	if st := u.readStatus(at.Add(updateStaleAfter)); st.State != UpdateIdle {
+		t.Fatalf("never answered: %+v", st)
 	}
 }
