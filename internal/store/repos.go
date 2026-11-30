@@ -622,7 +622,9 @@ type repos struct {
 	databases    *ablage.Repository[databaseRow]
 	dbLinks      *ablage.Repository[databaseLinkRow]
 	databaseCA   *ablage.Repository[databaseCARow]
-	format       *ablage.Repository[formatRow]
+	// templateInstalls: templateinstalls.go (#260).
+	templateInstalls *ablage.Repository[templateInstallRow]
+	format           *ablage.Repository[formatRow]
 }
 
 func newRepos(st ablage.Store) (repos, error) {
@@ -710,6 +712,8 @@ func newRepos(st ablage.Store) (repos, error) {
 	add(err)
 	r.databaseCA, err = ablage.NewRepository[databaseCARow](st, "database_ca")
 	add(err)
+	r.templateInstalls, err = ablage.NewRepository[templateInstallRow](st, "template_installs")
+	add(err)
 	r.format, err = ablage.NewRepository[formatRow](st, "store_format")
 	add(err)
 	return r, errors.Join(errs...)
@@ -718,44 +722,45 @@ func newRepos(st ablage.Store) (repos, error) {
 // with binds every repository to the transaction tx.
 func (r repos) with(tx ablage.Store) repos {
 	return repos{
-		users:        r.users.With(tx),
-		sessions:     r.sessions.With(tx),
-		tokens:       r.tokens.With(tx),
-		sites:        r.sites.With(tx),
-		siteDomains:  r.siteDomains.With(tx),
-		activity:     r.activity.With(tx),
-		settings:     r.settings.With(tx),
-		dnsConns:     r.dnsConns.With(tx),
-		dnsZones:     r.dnsZones.With(tx),
-		domains:      r.domains.With(tx),
-		redirects:    r.redirects.With(tx),
-		orgs:         r.orgs.With(tx),
-		mailDomains:  r.mailDomains.With(tx),
-		dkimKeys:     r.dkimKeys.With(tx),
-		mailboxes:    r.mailboxes.With(tx),
-		aliases:      r.aliases.With(tx),
-		pending:      r.pending.With(tx),
-		appPasswords: r.appPasswords.With(tx),
-		grants:       r.grants.With(tx),
-		noForwarding: r.noForwarding.With(tx),
-		githubApps:   r.githubApps.With(tx),
-		githubInsts:  r.githubInsts.With(tx),
-		sources:      r.sources.With(tx),
-		runs:         r.runs.With(tx),
-		runLogs:      r.runLogs.With(tx),
-		buildSets:    r.buildSets.With(tx),
-		deliveries:   r.deliveries.With(tx),
-		reposGone:    r.reposGone.With(tx),
-		gitDelivs:    r.gitDelivs.With(tx),
-		backupTgts:   r.backupTgts.With(tx),
-		backupRuns:   r.backupRuns.With(tx),
-		backupKeys:   r.backupKeys.With(tx),
-		siteApps:     r.siteApps.With(tx),
-		appVersions:  r.appVersions.With(tx),
-		appEnvs:      r.appEnvs.With(tx),
-		databases:    r.databases.With(tx),
-		dbLinks:      r.dbLinks.With(tx),
-		databaseCA:   r.databaseCA.With(tx),
-		format:       r.format.With(tx),
+		users:            r.users.With(tx),
+		sessions:         r.sessions.With(tx),
+		tokens:           r.tokens.With(tx),
+		sites:            r.sites.With(tx),
+		siteDomains:      r.siteDomains.With(tx),
+		activity:         r.activity.With(tx),
+		settings:         r.settings.With(tx),
+		dnsConns:         r.dnsConns.With(tx),
+		dnsZones:         r.dnsZones.With(tx),
+		domains:          r.domains.With(tx),
+		redirects:        r.redirects.With(tx),
+		orgs:             r.orgs.With(tx),
+		mailDomains:      r.mailDomains.With(tx),
+		dkimKeys:         r.dkimKeys.With(tx),
+		mailboxes:        r.mailboxes.With(tx),
+		aliases:          r.aliases.With(tx),
+		pending:          r.pending.With(tx),
+		appPasswords:     r.appPasswords.With(tx),
+		grants:           r.grants.With(tx),
+		noForwarding:     r.noForwarding.With(tx),
+		githubApps:       r.githubApps.With(tx),
+		githubInsts:      r.githubInsts.With(tx),
+		sources:          r.sources.With(tx),
+		runs:             r.runs.With(tx),
+		runLogs:          r.runLogs.With(tx),
+		buildSets:        r.buildSets.With(tx),
+		deliveries:       r.deliveries.With(tx),
+		reposGone:        r.reposGone.With(tx),
+		gitDelivs:        r.gitDelivs.With(tx),
+		backupTgts:       r.backupTgts.With(tx),
+		backupRuns:       r.backupRuns.With(tx),
+		backupKeys:       r.backupKeys.With(tx),
+		siteApps:         r.siteApps.With(tx),
+		appVersions:      r.appVersions.With(tx),
+		appEnvs:          r.appEnvs.With(tx),
+		databases:        r.databases.With(tx),
+		dbLinks:          r.dbLinks.With(tx),
+		databaseCA:       r.databaseCA.With(tx),
+		templateInstalls: r.templateInstalls.With(tx),
+		format:           r.format.With(tx),
 	}
 }

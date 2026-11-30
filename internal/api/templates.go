@@ -5,7 +5,6 @@ import (
 	"strconv"
 
 	"github.com/danielgtmn/ownpanel/internal/panel"
-	"github.com/danielgtmn/ownpanel/internal/timeouts"
 )
 
 // App templates (#243).
@@ -14,6 +13,8 @@ func (s *Server) templateRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/templates/{id}", s.getTemplate)
 	mux.HandleFunc("GET /api/templates/{id}/icon.svg", s.templateIcon)
 	mux.HandleFunc("POST /api/templates/{id}/install", s.installTemplate)
+	// How far an install got, also once its site is gone (#260).
+	mux.HandleFunc("GET /api/sites/{name}/install", s.templateInstall)
 }
 
 func (s *Server) listTemplates(w http.ResponseWriter, r *http.Request) {
@@ -50,8 +51,13 @@ func (s *Server) installTemplate(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body, `{"site": "analytics", "domain": "analytics.example.com", "inputs": {}}`) {
 		return
 	}
-	// Its databases are created and started before it answers.
-	timeouts.Extend(w)
+	// It answers once the site and its databases exist; the rest goes on
+	// (GET /api/sites/{name}/install).
 	v, err := s.Panel.InstallTemplate(r.Context(), actorOf(r), r.PathValue("id"), body)
 	answer(w, http.StatusCreated, v, err)
+}
+
+func (s *Server) templateInstall(w http.ResponseWriter, r *http.Request) {
+	v, err := s.Panel.TemplateInstallOf(r.Context(), actorOf(r), r.PathValue("name"))
+	answer(w, http.StatusOK, v, err)
 }

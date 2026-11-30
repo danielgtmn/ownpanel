@@ -226,6 +226,11 @@ type Service struct {
 	appSites appSites
 	// dbWork tracks databases being created (#241).
 	dbWork databaseWork
+	// installs are the installs of templates that run (#260);
+	// installPoll, when set (tests), how often one reads the state of a
+	// database it waits for.
+	installs    installWork
+	installPoll time.Duration
 	// templates is the catalog of app templates (#243); nil is the
 	// built-in one (tests set their own).
 	templates []templates.Template
@@ -407,6 +412,9 @@ type Site struct {
 	// (or take it in again) and it matters: a target backs up sites, or
 	// the site is left out already.
 	BackupExclusionOffered bool `json:"backup_exclusion_offered"`
+	// Install is how far the install of the template the site comes from
+	// got, while it runs (#260). Only set when a single site is read.
+	Install *TemplateInstallState `json:"install,omitempty"`
 }
 
 // Version is one kept release of a site.
@@ -518,6 +526,7 @@ func (s *Service) Site(ctx context.Context, a Actor, name string) (Site, error) 
 	}
 	v.BackupExclusionOffered = needWrite(a) == nil && (c.Sites || v.BackupExcluded)
 	s.withApp(ctx, &v)
+	v.Install = s.siteInstall(ctx, site)
 	return v, nil
 }
 
@@ -941,6 +950,7 @@ func (s *Service) Run(ctx context.Context, interval time.Duration) {
 	go s.runMail(ctx, interval)
 	go s.runApps(ctx)
 	go s.cleanUpAuth(ctx)
+	go s.resumeTemplateInstalls(ctx)
 	healthy := true
 	starting := true
 	graceEnd := time.Now().Add(s.startupGrace)

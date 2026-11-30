@@ -3,7 +3,7 @@ type: Decision
 title: App templates as folders compiled into the binary
 description: App templates are one folder each under templates/ (template.json, icon.svg, README.md), embedded into ownpaneld and validated all or nothing, instead of a downloadable catalog.
 tags: [decision, apps, templates]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:30:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:59:59Z }
 sources:
   - id: issue-243
     resource: https://github.com/danielgtmn/ownpanel/issues/243
@@ -17,6 +17,15 @@ sources:
   - id: panel-templates
     resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/templates.go
     title: internal/panel/templates.go
+  - id: issue-260
+    resource: https://github.com/danielgtmn/ownpanel/issues/260
+    title: "Issue #260: installing a template waits longer than the web server answers"
+  - id: panel-templateinstalls
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/templateinstalls.go
+    title: internal/panel/templateinstalls.go
+  - id: store-templateinstalls
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/store/templateinstalls.go
+    title: internal/store/templateinstalls.go
   - id: wiki-app-templates
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/App-Templates.md
     title: wiki/App-Templates.md
@@ -65,12 +74,33 @@ ships.[^templates-go] [^templates-readme]
 # Installing
 
 `InstallTemplate` (internal/panel/templates.go) checks name, domain and
-inputs first, then creates the app site (without its build), seals the
-rendered variables, creates the databases `<site>-<name>` and waits until
-they run, links them with the template's `links`, and only then starts the
-first build of the image. Any failing step deletes the site (its links go
-with it) and the databases; the build itself runs after the answer, like
-every build.[^panel-templates]
+inputs first, records the install (`template_installs`, step `site`),
+creates the app site (without its build), seals the rendered variables and
+creates the databases `<site>-<name>`, and answers. Starting a database can
+take longer than the web server waits for an answer (its image is fetched
+first), so the rest runs after the answer (#260,
+`continueInstall`): it waits until the databases run (step `databases`),
+links them with the template's `links` (`links`) and starts the first build
+of the image (`build`), then deletes the row. Any failing step, before or
+after the answer, deletes the site (its links go with it) and the
+databases; after the answer the row stays with state `failed` and the
+reason for a day, so the site's page (`GET /api/sites/{name}/install`, MCP
+`get_template_install`) can still say why once the site is
+gone.[^panel-templates] [^panel-templateinstalls] [^issue-260]
+
+* One install per name at a time (`installWork` in memory, the row in the
+  store): a retry while one runs answers `409` with code `installing`, not
+  "the name is taken".
+* A restart of the panel goes on with installs past their answer
+  (`resumeTemplateInstalls`, as the system actor; the reconcile loop starts
+  the databases again) and undoes one that stopped at step `site`. Undoing
+  removes only a site or database of the install's owner created after it
+  started.[^panel-templateinstalls]
+* The row has no reference to the site (it outlives it); it goes with the
+  user who installs.[^store-templateinstalls]
+* `Site.Install` carries the state while it runs (only for one site), and
+  the page polls every 2 seconds until it is gone. MCP `install_template`
+  takes `wait_seconds` (at most 180, below the web server's limits).
 
 * Permissions are those of creating a site and a database: write, not a
   site-limited token, not the system.
@@ -91,3 +121,6 @@ every build.[^panel-templates]
 [^templates-readme]: templates/README.md
 [^panel-templates]: internal/panel/templates.go
 [^wiki-app-templates]: wiki/App-Templates.md
+[^issue-260]: Issue #260: installing a template waits longer than the web server answers
+[^panel-templateinstalls]: internal/panel/templateinstalls.go
+[^store-templateinstalls]: internal/store/templateinstalls.go

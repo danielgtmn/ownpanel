@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-11-30
+* **Update**: template installs answer once the site and its databases exist (#260) — the databases start, are linked and the first build starts after the answer (`continueInstall`), recorded in `template_installs` (step, state, reason of a failure kept a day), resumed or undone after a restart, a retry while it runs answers code `installing`; `Site.Install`, `GET /api/sites/{name}/install`, MCP `get_template_install` and `wait_seconds` — [Templates in folders](/decisions/templates-in-folders.md).
 * **Update**: the app disk hidden from the panel, Caddy, the mail service and the backup worker (`InaccessiblePaths=-/var/lib/ownpanel-apps`, #249), `/var/lib/ownpanel-apps` made 0711; logins outside those units can still reach a database's socket — [Apps runtime](/subsystems/apps-runtime.md).
 * **Update**: an app's default share of the images area is half of it instead of a quarter (`OWNPANEL_APP_IMAGES_SIZE`), so large ready-made images fit on mid-size servers; since the copy of a running image is not counted, one app can now fill the area (documented in wiki/Security.md) — [Apps runtime](/subsystems/apps-runtime.md).
 * **Update**: an app's default share of the images area is half of it instead of a quarter (`OWNPANEL_APP_IMAGES_SIZE`), so ready-made images of about 1.7 GB fit with an images area of 3.5 GB — [Apps runtime](/subsystems/apps-runtime.md).

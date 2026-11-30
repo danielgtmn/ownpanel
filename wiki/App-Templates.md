@@ -10,11 +10,11 @@ A template is a ready-made app that ownpanel sets up in one step: an [[app site|
 - a **domain**: required for apps that need to know their own address (their links, sign-in cookies and e-mails use it); point it at this server now or later. Changing the domain later does not change what the app was told: change its variables too;
 - what the template asks for, such as the first administrator's e-mail and password.
 
-"Add" creates the site with the app's settings (port, the address the panel checks, how long the first start may take, memory, variables), creates the databases and waits until they run, and links them. If any of that fails, everything it created is removed again and the reason is shown. Then the first build fetches the app and the site's page shows it; it goes online once it answers. The first start of some apps sets up their database and takes a minute or two.
+"Add" creates the site with the app's settings (port, the address the panel checks, how long the first start may take, memory, variables) and its databases, and opens the site's page. There the steps that follow are shown while they run: the databases start (the first time, their software is downloaded, which can take a few minutes), are connected to the app, and the first build starts. You can leave the page meanwhile; setting up goes on, also when the panel restarts. If a step fails, everything it created is removed again, and the site's page says why (for a day). Adding the same name again while it is being set up opens its page instead of saying the name is taken. Then the first build fetches the app and the site's page shows it; it goes online once it answers. The first start of some apps sets up their database and takes a minute or two.
 
 Read the template's notes before you use the app: some apps start with a default login that you must change right away, and in others the first person who signs up becomes the administrator.
 
-The same works through the [[API|API#app-templates]] (`POST /api/templates/{id}/install`) and the [[MCP tools|MCP#app-templates]] `list_templates` and `install_template`. Who may add a site and a database may install a template; a read-only token or one limited to some sites may not.
+The same works through the [[API|API#app-templates]] (`POST /api/templates/{id}/install`, then `GET /api/sites/{name}/install` for how far it got) and the [[MCP tools|MCP#app-templates]] `list_templates`, `install_template` and `get_template_install`. Who may add a site and a database may install a template; a read-only token or one limited to some sites may not.
 
 ## The templates
 

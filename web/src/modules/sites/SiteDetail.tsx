@@ -64,6 +64,8 @@ import {
   type SiteTab,
 } from './sitePage.ts'
 import { getSiteSource } from './source.ts'
+import { InstallFailed, InstallProgress } from './InstallProgress.tsx'
+import { getTemplateInstall, templateInstallKey } from './templates.ts'
 import { SiteKindSection } from './SiteKindSection.tsx'
 import { SourceSection } from './SourceSection.tsx'
 import { UploadDialog } from './UploadDialog.tsx'
@@ -139,10 +141,9 @@ function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
     if (runLink) replaceHash(hrefWithQuery(tabSegments(site.name, 'builds'), Object.fromEntries(query)))
   }, [runLink, site.name, query])
 
-  const status = siteStatus(
-    site,
-    app ? appVersionsOf(appState) : undefined,
-  )
+  const status = site.install
+    ? { label: 'Being set up', tone: 'neutral' as const }
+    : siteStatus(site, app ? appVersionsOf(appState) : undefined)
   const address = mainAddress(site.domains)
   const published = publishedText(site)
   const actions = siteActions({
@@ -152,7 +153,9 @@ function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
     publishingAvailable: source.data?.publishing_available,
     buildSettings: buildSettings.data,
   })
-  const step = firstStep(site, known)
+  // While it is set up from a template, its page shows how far that got instead of what to do next.
+  const installing = site.install?.state === 'installing'
+  const step = installing ? null : firstStep(site, known)
 
   function openTab(next: SiteTab, replace = false) {
     const href = hrefFor(...tabSegments(site.name, next))
@@ -250,7 +253,7 @@ function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
             <h1>{site.name}</h1>
           </div>
           <div className="page-header-actions">
-            {actions.primary ? (
+            {actions.primary && !installing ? (
               <Button
                 data-variant="solid"
                 pendingAnnouncement={
@@ -261,7 +264,7 @@ function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
                 {actionLabels[actions.primary]}
               </Button>
             ) : null}
-            {actions.more.length > 0 ? (
+            {actions.more.length > 0 && !installing ? (
               <Menu>
                 <MenuTrigger render={<Button />}>
                   More<span className="visually-hidden"> actions</span>
@@ -308,6 +311,7 @@ function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
           <Fact label="Kind">{kindText(site)}</Fact>
           {isAdmin ? <Fact label="Owner">{site.owner}</Fact> : null}
         </dl>
+        {site.install ? <InstallProgress install={site.install} /> : null}
         {app ? <AppOverview site={site.name} /> : null}
         {step ? (
           <div className="site-first-step">
@@ -458,21 +462,20 @@ function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
   )
 }
 
+// How often the page reads the site again while it is being set up from a template.
+const INSTALL_REFRESH_MS = 2000
+
 export function SiteDetail({ name, tab }: { name: string; tab?: string }) {
-  const site = useQuery({ queryKey: ['sites', name], queryFn: () => getSite(name) })
+  const site = useQuery({
+    queryKey: ['sites', name],
+    queryFn: () => getSite(name),
+    refetchInterval: (query) => (query.state.status === 'success' && query.state.data?.install ? INSTALL_REFRESH_MS : false),
+  })
   usePageTitle(site.status === 'success' ? site.data.name : null)
 
   if (site.status === 'pending') return <LoadingState label="Loading site…" />
   if (site.status === 'error') {
-    if (isNotFound(site.error)) {
-      return (
-        <EmptyState
-          title="Site not found"
-          description={`There's no site called "${name}". It may have been deleted.`}
-          action={<a href={hrefFor('sites')}>Back to all sites</a>}
-        />
-      )
-    }
+    if (isNotFound(site.error)) return <MissingSite name={name} />
     return (
       <>
         {backLink}
@@ -481,4 +484,30 @@ export function SiteDetail({ name, tab }: { name: string; tab?: string }) {
     )
   }
   return <Loaded site={site.data} tab={tab} />
+}
+
+/** A site that isn't there: maybe setting it up from a template failed and it was removed again. */
+export function MissingSite({ name }: { name: string }) {
+  const install = useQuery({
+    queryKey: templateInstallKey(name),
+    queryFn: ({ signal }) => getTemplateInstall(name, signal).catch((error) => (isNotFound(error) ? null : Promise.reject(error))),
+    refetchInterval: (query) => (query.state.data?.state === 'installing' ? INSTALL_REFRESH_MS : false),
+  })
+  if (install.status === 'pending') return <LoadingState label="Loading site…" />
+  if (install.status === 'success' && install.data?.state === 'failed') return <InstallFailed install={install.data} />
+  if (install.status === 'success' && install.data?.state === 'installing') {
+    return (
+      <>
+        {backLink}
+        <InstallProgress install={install.data} />
+      </>
+    )
+  }
+  return (
+    <EmptyState
+      title="Site not found"
+      description={`There's no site called "${name}". It may have been deleted.`}
+      action={<a href={hrefFor('sites')}>Back to all sites</a>}
+    />
+  )
 }

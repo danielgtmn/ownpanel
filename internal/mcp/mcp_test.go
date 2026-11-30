@@ -49,6 +49,7 @@ func (f fakeResolver) LookupNetIP(_ context.Context, _, host string) ([]netip.Ad
 
 type env struct {
 	svc      *panel.Service
+	st       *store.Store
 	srv      *httptest.Server
 	sitesDir string
 	admin    panel.Actor // signed-in admin, unrestricted
@@ -98,7 +99,7 @@ func newEnvWith(t *testing.T, panelDomain string, change func(*panel.Config), op
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &env{svc: svc, sitesDir: sitesDir, admin: admin}
+	e := &env{svc: svc, st: st, sitesDir: sitesDir, admin: admin}
 	e.write = e.token(t, "write", "all-write", nil)
 	e.read = e.token(t, "read", "reader", nil)
 

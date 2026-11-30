@@ -3,6 +3,7 @@ package panel
 import (
 	"context"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,13 +14,30 @@ import (
 )
 
 // failingDBRunner is a dbRunner whose databases fail to start while
-// failDB is set.
+// failDB is set, and wait for hold to be closed while it is set.
 type failingDBRunner struct {
 	*dbRunner
 	failDB atomic.Bool
+	hold   atomic.Pointer[chan struct{}]
+}
+
+// holdDatabases keeps databases from starting until the returned function
+// is called.
+func (r *failingDBRunner) holdDatabases() func() {
+	ch := make(chan struct{})
+	r.hold.Store(&ch)
+	var once sync.Once
+	return func() { once.Do(func() { r.hold.Store(nil); close(ch) }) }
 }
 
 func (r *failingDBRunner) Run(ctx context.Context, app, version string, spec apps.Spec) (apps.Instance, error) {
+	if h := r.hold.Load(); spec.Engine != "" && h != nil {
+		select {
+		case <-*h:
+		case <-ctx.Done():
+			return apps.Instance{}, ctx.Err()
+		}
+	}
 	if spec.Engine != "" && r.failDB.Load() {
 		return apps.Instance{}, &apps.Error{Status: 400, Message: "no room for it"}
 	}
@@ -66,6 +84,16 @@ func templateService(t *testing.T) (*Service, *failingDBRunner) {
 	return svc, fr
 }
 
+// waitInstall waits until the install of site ended.
+func waitInstall(t *testing.T, svc *Service, site string) {
+	t.Helper()
+	svc.installs.wait(context.Background(), site, 30*time.Second)
+	if !svc.installs.start(site) {
+		t.Fatalf("the install of %s did not end", site)
+	}
+	svc.installs.end(site)
+}
+
 // notesPassword is made when the tests run, so the repository holds no
 // text that looks like a password.
 var notesPassword = strings.Join([]string{"correct", "horse", "battery"}, " ")
@@ -94,6 +122,10 @@ func TestInstallTemplate(t *testing.T) {
 	if got.Site.Name != "notes" || len(got.Databases) != 1 || got.Databases[0] != "notes-db" || got.Site.App == nil ||
 		got.Site.App.User != "10001:10001" || got.Site.App.MemoryBytes != 256<<20 || got.Site.App.HealthTimeoutSeconds != 30 {
 		t.Fatalf("installed: %+v", got)
+	}
+	waitInstall(t, svc, "notes")
+	if _, err := svc.store.TemplateInstall(ctx, "notes"); err == nil {
+		t.Error("the finished install is still recorded")
 	}
 	v := waitVersions(t, svc, bob, "notes", 1)
 	if v.Owner != "bob" {
@@ -211,7 +243,8 @@ func TestInstallTemplatePermissions(t *testing.T) {
 	}
 }
 
-// A step that fails removes what was created.
+// A step that fails, before or after the answer, removes what was
+// created, and the install keeps why.
 func TestInstallTemplateRollback(t *testing.T) {
 	svc, r := templateService(t)
 	ctx := context.Background()
@@ -228,14 +261,30 @@ func TestInstallTemplateRollback(t *testing.T) {
 			t.Errorf("%s: a build was started: %+v", step, runs)
 		}
 	}
+	// failedAfter installs, expects the answer, then the failure.
+	carol := addUser(t, svc, "carol", store.RoleMember)
+	other := Actor{UserID: carol.ID, Name: "carol", Via: ViaSession}
+	failedAfter := func(step, why string) {
+		t.Helper()
+		if _, err := svc.InstallTemplate(ctx, bob, "notes", in); err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		waitInstall(t, svc, "notes")
+		gone(step)
+		st, err := svc.TemplateInstallOf(ctx, bob, "notes")
+		if err != nil || st.State != store.TemplateInstallFailed || st.TemplateName != "Notes" ||
+			!strings.Contains(st.Message, "nothing of it was kept") || !strings.Contains(st.Message, why) ||
+			strings.Contains(st.Message, notesPassword) {
+			t.Errorf("%s: %+v %v", step, st, err)
+		}
+		if _, err := svc.TemplateInstallOf(ctx, other, "notes"); KindOf(err) != NotFound {
+			t.Errorf("%s: someone else sees the install: %v", step, err)
+		}
+	}
 
 	// The database does not start.
 	r.failDB.Store(true)
-	_, err := svc.InstallTemplate(ctx, bob, "notes", in)
-	if err == nil || !strings.Contains(err.Error(), "nothing of it was kept") || strings.Contains(err.Error(), notesPassword) {
-		t.Fatalf("database fails: %v", err)
-	}
-	gone("database")
+	failedAfter("database", "could not be created")
 	r.failDB.Store(false)
 
 	// The link is refused (more variables than a link may set).
@@ -245,13 +294,37 @@ func TestInstallTemplateRollback(t *testing.T) {
 		bad.Links["db"]["V"+string(rune('A'+i))] = "host"
 	}
 	svc.templates = []templates.Template{bad}
-	if _, err := svc.InstallTemplate(ctx, bob, "notes", in); err == nil {
-		t.Fatal("link fails: installed")
+	failedAfter("link", "variables")
+	svc.templates = []templates.Template{notesTemplate()}
+
+	// The person deletes the site while its database starts.
+	release := r.holdDatabases()
+	if _, err := svc.InstallTemplate(ctx, bob, "notes", in); err != nil {
+		t.Fatal(err)
 	}
-	gone("link")
+	if err := svc.DeleteSite(ctx, bob, "notes"); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	waitInstall(t, svc, "notes")
+	gone("site deleted")
+	if st, err := svc.TemplateInstallOf(ctx, bob, "notes"); err != nil || !strings.Contains(st.Message, "deleted while it was being installed") {
+		t.Errorf("site deleted: %+v %v", st, err)
+	}
+
+	// Installing again replaces the failed install.
+	if _, err := svc.InstallTemplate(ctx, bob, "notes", in); err != nil {
+		t.Fatal(err)
+	}
+	waitInstall(t, svc, "notes")
+	if _, err := svc.TemplateInstallOf(ctx, bob, "notes"); KindOf(err) != NotFound {
+		t.Errorf("after a good install: %v", err)
+	}
+	if err := svc.DeleteSiteWith(ctx, bob, "notes", DeleteSiteInput{Databases: []string{"notes-db"}, DeleteData: true}); err != nil {
+		t.Fatal(err)
+	}
 
 	// The site's domain is taken: nothing is created at all.
-	svc.templates = []templates.Template{notesTemplate()}
 	if _, err := svc.SaveSite(ctx, admin, "taken", []string{"notes.example.com"}); err != nil {
 		t.Fatal(err)
 	}
@@ -259,11 +332,140 @@ func TestInstallTemplateRollback(t *testing.T) {
 		t.Errorf("domain taken: %v", err)
 	}
 	gone("domain")
+	if _, err := svc.store.TemplateInstall(ctx, "notes"); err == nil {
+		t.Error("domain: an install was recorded")
+	}
 	acts, _ := svc.store.Activities(ctx, 50)
+	var failed int
 	for _, a := range acts {
 		if strings.Contains(a.Detail, notesPassword) {
 			t.Errorf("the password in the activity: %+v", a)
 		}
+		if a.Action == "template.install-failed" {
+			failed++
+		}
+	}
+	if failed != 3 {
+		t.Errorf("%d failed installs in the activity: %+v", failed, acts)
+	}
+}
+
+// The answer comes before the database runs; the site's page shows how
+// far it got, and a retry hears that it is being installed.
+func TestInstallTemplateInBackground(t *testing.T) {
+	svc, r := templateService(t)
+	ctx := context.Background()
+	in := InstallRequest{Site: "notes", Domain: "notes.example.com", Inputs: map[string]string{"ADMIN_PASSWORD": notesPassword}}
+	release := r.holdDatabases()
+	defer release()
+	got, err := svc.InstallTemplate(ctx, bob, "notes", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := got.Site.Install
+	if st == nil || st.State != store.TemplateInstalling || st.Step != InstallStepDatabases || st.Template != "notes" ||
+		len(st.Databases) != 1 || st.Databases[0].Name != "notes-db" || st.Databases[0].State != store.DatabaseCreating {
+		t.Fatalf("answer: %+v", st)
+	}
+	if _, err := svc.InstallTemplate(ctx, bob, "notes", in); KindOf(err) != Conflict || CodeOf(err) != CodeInstalling || !strings.Contains(err.Error(), "being installed") {
+		t.Errorf("retry: %v", err)
+	}
+	if v, err := svc.TemplateInstallOf(ctx, bob, "notes"); err != nil || v.State != store.TemplateInstalling {
+		t.Errorf("install: %+v %v", v, err)
+	}
+	if v, err := svc.WaitTemplateInstall(ctx, bob, "notes", 10*time.Millisecond); err != nil || v == nil || v.State != store.TemplateInstalling {
+		t.Errorf("wait while held: %+v %v", v, err)
+	}
+	if v, _ := svc.Site(ctx, admin, "notes"); v.Install == nil {
+		t.Error("an administrator does not see the install")
+	}
+	if v, _ := svc.Site(ctx, admin, "acme"); v.Install != nil {
+		t.Errorf("another site shows an install: %+v", v.Install)
+	}
+	release()
+	if v, err := svc.WaitTemplateInstall(ctx, bob, "notes", time.Minute); err != nil || v != nil {
+		t.Errorf("wait: %+v %v", v, err)
+	}
+	v := waitVersions(t, svc, bob, "notes", 1)
+	if v.Install != nil {
+		t.Errorf("still installing: %+v", v.Install)
+	}
+	if db, err := svc.Database(ctx, bob, "notes-db"); err != nil || len(db.Links) != 1 {
+		t.Errorf("database %+v %v", db, err)
+	}
+}
+
+// A restart of the panel goes on with an install after its answer, and
+// undoes one that stopped before it.
+func TestInstallTemplateResume(t *testing.T) {
+	svc, _ := templateService(t)
+	svc.installPoll = 10 * time.Millisecond
+	ctx := context.Background()
+	tpl := notesTemplate()
+	settings := AppSettings{HealthPath: "/health", HealthTimeoutSeconds: 30, Port: 3000, Image: tpl.Image}
+	// What a panel stopped after the answer left: the install, the site
+	// and its database, which the reconcile loop starts again.
+	if _, err := svc.store.StartTemplateInstall(ctx, store.TemplateInstall{Site: "notes", Template: "notes", OwnerID: bob.UserID,
+		Databases: []string{"notes-db"}, Step: InstallStepDatabases}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.saveSite(ctx, bob, "notes", []string{"notes.example.com"}, &settings); err != nil && KindOf(err) != NotSynced {
+		t.Fatal(err)
+	}
+	sealed, err := svc.sealDatabasePassword(generateDatabasePassword())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.store.CreateDatabase(ctx, store.Database{Name: "notes-db", OwnerID: bob.UserID, Engine: "postgres", Major: "17",
+		Version: "v17", Password: sealed}); err != nil {
+		t.Fatal(err)
+	}
+	svc.resumeTemplateInstalls(ctx)
+	if _, err := svc.InstallTemplate(ctx, bob, "notes", InstallRequest{Site: "notes", Domain: "n.example.com",
+		Inputs: map[string]string{"ADMIN_PASSWORD": notesPassword}}); KindOf(err) != Conflict || !strings.Contains(err.Error(), "being installed") {
+		t.Errorf("retry while it goes on: %v", err)
+	}
+	svc.startCreating("notes-db") // what reconcileDatabases does
+	waitInstall(t, svc, "notes")
+	waitVersions(t, svc, bob, "notes", 1)
+	if db, err := svc.Database(ctx, bob, "notes-db"); err != nil || len(db.Links) != 1 {
+		t.Errorf("database %+v %v", db, err)
+	}
+	if _, err := svc.store.TemplateInstall(ctx, "notes"); err == nil {
+		t.Error("the finished install is still recorded")
+	}
+
+	// Stopped before the answer: undone, except what is not its own.
+	if _, err := svc.SaveSite(ctx, admin, "half-db", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.store.StartTemplateInstall(ctx, store.TemplateInstall{Site: "half", Template: "notes", OwnerID: bob.UserID,
+		Databases: []string{"half-db"}, Step: InstallStepSite}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.saveSite(ctx, bob, "half", nil, &settings); err != nil && KindOf(err) != NotSynced {
+		t.Fatal(err)
+	}
+	svc.resumeTemplateInstalls(ctx)
+	waitInstall(t, svc, "half")
+	if _, err := svc.store.Site(ctx, "half"); err == nil {
+		t.Error("the half-made site is still there")
+	}
+	if _, err := svc.store.Site(ctx, "half-db"); err != nil {
+		t.Error("a site the install did not make was removed")
+	}
+	if st, err := svc.TemplateInstallOf(ctx, bob, "half"); err != nil || st.State != store.TemplateInstallFailed || !strings.Contains(st.Message, "panel stopped") {
+		t.Errorf("half: %+v %v", st, err)
+	}
+
+	// Failed installs are forgotten after a while.
+	svc.now = func() time.Time { return time.Now().Add(failedInstallKept + time.Hour) }
+	if _, err := svc.TemplateInstallOf(ctx, bob, "half"); KindOf(err) != NotFound {
+		t.Errorf("an old failure: %v", err)
+	}
+	svc.resumeTemplateInstalls(ctx)
+	if _, err := svc.store.TemplateInstall(ctx, "half"); err == nil {
+		t.Error("an old failure is kept")
 	}
 }
 

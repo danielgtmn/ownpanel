@@ -1,3 +1,5 @@
+import type { TemplateInstallState } from './templates.ts'
+
 /** How a site that runs as an app is checked and built. */
 export type AppSettings = {
   /** Asked for to see whether a new version answers, e.g. "/". */
@@ -75,6 +77,8 @@ export type Site = {
    * already. Older panels don't send it.
    */
   backup_exclusion_offered?: boolean
+  /** How far setting it up from a template got, while that goes on. Only in the answer for one site. */
+  install?: TemplateInstallState
 }
 
 export type Version = {
