@@ -104,7 +104,12 @@ var Postgres = Engine{
 	},
 	Password: []string{"POSTGRES_PASSWORD", "PGPASSWORD"},
 	Ready:    []string{"pg_isready", "-q", "-h", "/run/postgresql", "-U", "postgres"},
-	Dump:     []string{"pg_dumpall", "-h", "/run/postgresql", "-U", "postgres", "--clean", "--if-exists"},
+	// --no-role-passwords: a dump never carries a password. One with the
+	// superuser's password of its time would set that back on restore,
+	// and psql's \connect to each database (with the current password)
+	// would then fail halfway through the restore. Roles an app made
+	// itself come back without a password, too.
+	Dump: []string{"pg_dumpall", "-h", "/run/postgresql", "-U", "postgres", "--clean", "--if-exists", "--no-role-passwords"},
 	// Without ON_ERROR_STOP: a dump of pg_dumpall is meant to be restored
 	// like that (creating the role it connects as always fails).
 	Restore: []string{"psql", "-X", "-q", "-h", "/run/postgresql", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=0"},
@@ -168,8 +173,14 @@ func (e Engine) PasswordInput(pw string) ([]byte, bool) {
 	}
 	switch e.Name {
 	case "postgres":
-		// The server hashes it (scram-sha-256, its default).
-		return []byte("ALTER ROLE postgres WITH PASSWORD '" + pw + "';\n"), true
+		// The server hashes it (scram-sha-256, its default). The settings
+		// before it keep the statement out of the server's log, also when
+		// it fails (log_min_error_statement would quote it) or when
+		// statements are logged.
+		return []byte("SET log_statement = 'none';\n" +
+			"SET log_min_error_statement = panic;\n" +
+			"SET log_min_duration_statement = -1;\n" +
+			"ALTER ROLE postgres WITH PASSWORD '" + pw + "';\n"), true
 	}
 	return nil, false
 }

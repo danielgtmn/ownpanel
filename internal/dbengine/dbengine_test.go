@@ -110,12 +110,21 @@ func TestPostgresPublicRequiresTLS(t *testing.T) {
 func TestPasswordInput(t *testing.T) {
 	pw := "abcdefghijklmnopqrstuvwxyz-_09"
 	in, ok := Postgres.PasswordInput(pw)
-	if !ok || string(in) != "ALTER ROLE postgres WITH PASSWORD '"+pw+"';\n" {
+	if !ok || string(in) != "SET log_statement = 'none';\nSET log_min_error_statement = panic;\nSET log_min_duration_statement = -1;\nALTER ROLE postgres WITH PASSWORD '"+pw+"';\n" {
 		t.Fatalf("%q %v", in, ok)
 	}
 	for _, bad := range []string{"", "short", pw + "'", pw + `\`, pw + ";", pw + " ", pw + "\n", pw + "é"} {
 		if _, ok := Postgres.PasswordInput(bad); ok {
 			t.Errorf("%q taken", bad)
 		}
+	}
+}
+
+// A dump carries no password: restoring one must not change the
+// superuser's password (psql's \connect during the restore logs in with
+// the current one).
+func TestPostgresDumpHasNoPasswords(t *testing.T) {
+	if !strings.Contains(strings.Join(Postgres.Dump, " "), "--no-role-passwords") {
+		t.Errorf("dump %v carries the passwords of roles", Postgres.Dump)
 	}
 }

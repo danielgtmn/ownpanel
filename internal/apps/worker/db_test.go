@@ -513,7 +513,7 @@ func TestSetDatabasePassword(t *testing.T) {
 	rt.mu.Lock()
 	got := rt.passwordInput
 	rt.mu.Unlock()
-	if got != "ALTER ROLE postgres WITH PASSWORD '"+pw+"';\n" {
+	if got != "SET log_statement = 'none';\nSET log_min_error_statement = panic;\nSET log_min_duration_statement = -1;\nALTER ROLE postgres WITH PASSWORD '"+pw+"';\n" {
 		t.Errorf("input %q", got)
 	}
 	// Through the client and the route.
