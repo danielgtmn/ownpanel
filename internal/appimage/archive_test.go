@@ -69,6 +69,9 @@ func TestCopyRefuses(t *testing.T) {
 			i := bytes.Index(f["index.json"], []byte(`ref.name":"`)) + len(`ref.name":"`)
 			f["index.json"] = append(append(append([]byte{}, f["index.json"][:i]...), "docker.io/library/node:latest"...), f["index.json"][i+71:]...)
 		}},
+		"fetched from elsewhere": {Mutate: func(f map[string][]byte, _ *[]string) {
+			f["index.json"] = bytes.Replace(f["index.json"], []byte(`"manifests":[{`), []byte(`"manifests":[{"urls":["https://example.com/x"],`), 1)
+		}},
 		"symlink": {Extra: func(tw *tar.Writer) {
 			tw.WriteHeader(&tar.Header{Name: "blobs/sha256/link", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"})
 		}},

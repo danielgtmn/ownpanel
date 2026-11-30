@@ -248,6 +248,9 @@ func checkImage(layout, index []byte, blobs map[string]int64, small map[string][
 		Digest      string            `json:"digest"`
 		Size        int64             `json:"size"`
 		Annotations map[string]string `json:"annotations"`
+		// URLs would make the loader fetch a blob from elsewhere
+		// before it reads the file: refused (urlsIn).
+		URLs []string `json:"urls"`
 	}
 	var idx struct {
 		SchemaVersion int          `json:"schemaVersion"`
@@ -301,6 +304,13 @@ func checkImage(layout, index []byte, blobs map[string]int64, small map[string][
 	for d := range blobs {
 		if !used[d] {
 			return Info{}, refuse("it holds a file the image does not use")
+		}
+	}
+	// No descriptor may name places to fetch it from: the loader would ask
+	// them before it reads the checked file.
+	for _, d := range append([]descriptor{md, man.Config}, man.Layers...) {
+		if len(d.URLs) > 0 {
+			return Info{}, refuse("the image names places to fetch its parts from; only images whose parts are all in the archive are accepted")
 		}
 	}
 	for k, v := range md.Annotations {
