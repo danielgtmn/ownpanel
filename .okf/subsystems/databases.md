@@ -5,7 +5,7 @@ description: PostgreSQL and MongoDB databases as a resource of the panel next to
 resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/databases.go
 tags: [apps, databases, postgres, backup]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:59:50Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:59:59Z }
 stale_after: 2027-01-31
 sources:
   - id: issue-237
@@ -110,11 +110,20 @@ batched queries (no joins). Link changes are stored inside
   through: the copy started without the database is stopped and becomes the
   live instance, the change is stored, and the old copy, which still holds
   the password, goes (`stopForChange`). Nothing keeps running with a
-  database's password that is no longer the app's.[^databases-go]
+  database's password that is no longer the app's. Messages name only
+  the sites the person sees ("another app", without what it printed),
+  also when turning exposure on or off fails for another person's app;
+  `undoExpose` puts back only what that call stored and leaves a database
+  being restored alone.[^databases-go]
 * **Delete with a site:** `DeleteSiteWith(actor, site, {Databases,
   DeleteData})` deletes the site and then the named databases, each checked
   first to be linked to this site only (`SiteDatabases`, `only`) and
-  deletable by the actor; otherwise nothing is deleted.[^databases-go]
+  deletable by the actor; if a check fails, nothing is deleted. A database
+  that still cannot be deleted once the site is gone (linked again
+  meanwhile, a restore running) is kept, and so are the site's files that
+  could not be removed (`removeOrphanSites` takes them later): the error
+  then has code `site_deleted` and says what is left, and the web app
+  leaves the site's page.[^databases-go]
 * **New password:** changed inside through the engine's fixed `SetPassword`
   command (`PUT /databases/{app}/password` of the app service: one
   `ALTER ROLE` statement on standard input, password restricted to
@@ -127,7 +136,10 @@ batched queries (no joins). Link changes are stored inside
   `force`.[^dbengine-go] [^wiki-security]
 * **Delete:** needs `delete_data`; with links also `unlink` (the system
   unlinks them first; `stop_apps` for apps that do not start without it).
-  The version, its image and its data go.
+  Without `stop_apps`, each linked app is first started without it and the
+  copy let go again (`appChange.probe`, nothing stored), so a refusal
+  leaves every link in place. Refused while a restore runs. The version,
+  its image and its data go.
 
 # Backups
 

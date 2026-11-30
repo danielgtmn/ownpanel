@@ -40,7 +40,7 @@ The app starts again with the link, without a break for visitors, like after a c
 
 **Unlink** takes the database away from the app again: it starts again without the folder and the variables. Its data in the database stays. When the app does not start without the database, the link stays and the app keeps running with it; the panel says so and asks whether to unlink it anyway. Then the app is **stopped** (nothing keeps running with the old connection or its password) until you give it another database or change its settings and start it again.
 
-When an app site is deleted, or becomes a site of files, its links go with it. Deleting an app site that uses databases lists them: those no other app uses can be deleted with it (with their data, tick each one); the others stay.
+When an app site is deleted, or becomes a site of files, its links go with it. Deleting an app site that uses databases lists them: those no other app uses can be deleted with it (with their data, tick each one); the others stay. If a ticked database cannot be deleted after all once the site is gone (for example because a restore of it is running), the site is deleted, the database stays, and the panel says so.
 
 ## Reach it from outside
 
@@ -69,7 +69,7 @@ Known limits: connections reach the database over IPv4 only for now, and the dat
 - **Make a new password**: changes the password inside the database (the old one stops working at once), restarts the database for a few seconds with it and starts the linked apps again with the new variables. The new password is shown once. If an app does not start with it, the answer says which.
 - **Limits** (administrators only): memory and space. A new memory limit restarts the database for a few seconds.
 - **Backups → Restore from a backup**, see below.
-- **Delete database**: deletes it with all its data. A database with linked apps is unlinked first (they start again without it); the panel asks before. If one of them does not start without it, nothing is deleted unless you confirm that the app is stopped.
+- **Delete database**: deletes it with all its data. A database with linked apps is unlinked first (they start again without it); the panel asks before. Each one is tried without it first: if one of them does not start without it, nothing is unlinked or deleted unless you confirm that the app is stopped. Apps of other people are not named.
 
 ## Who may do what
 
