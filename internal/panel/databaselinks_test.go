@@ -336,3 +336,181 @@ func TestChangeOfAnAppThatDoesNotRun(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// mongoWithApps makes the MongoDB database "mg" owned by owner, linked to
+// the apps acme and shop (both admin's).
+func mongoWithApps(t *testing.T, svc *Service, owner Actor) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := svc.CreateDatabase(ctx, owner, DatabaseInput{Name: "mg", Engine: "mongodb"}); err != nil {
+		t.Fatal(err)
+	}
+	wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	svc.dbWork.waitCreated(wctx, "mg")
+	cancel()
+	svc.opts.PanelDomain = ""
+	if _, err := buildApp(t, svc, true); err != nil {
+		t.Fatal(err)
+	}
+	shopApp(t, svc)
+	for _, site := range []string{"acme", "shop"} {
+		if _, err := svc.LinkDatabase(ctx, admin, "mg", site, map[string]string{"MONGO_URL": "url"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Taking an exposure back leaves a database being restored alone, and
+// one whose exposure was changed again meanwhile.
+func TestUndoExposeOnlyWhatItDid(t *testing.T) {
+	svc, r := exposeService(t)
+	ctx := context.Background()
+	mongoWithApps(t, svc, admin)
+	if _, err := svc.ExposeDatabase(ctx, admin, "mg", ExposeRequest{Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := svc.store.Database(ctx, "mg")
+	if stored.PublicPort == 0 {
+		t.Fatal("not exposed")
+	}
+	closed := store.DatabasePublic{}
+
+	svc.siteJobs.start(databaseRestoreJob("mg"))
+	_, err := svc.undoExpose(ctx, r, stored, closed, nil)
+	svc.siteJobs.done(databaseRestoreJob("mg"))
+	if KindOf(err) != Conflict || !strings.Contains(err.Error(), "restored from a backup") {
+		t.Fatalf("restore: %v", err)
+	}
+	if d, _ := svc.store.Database(ctx, "mg"); d.PublicPort != stored.PublicPort {
+		t.Error("taken back during a restore")
+	}
+
+	// What this call stored is no longer what is stored.
+	mine := stored
+	mine.PublicPort++
+	if _, err := svc.undoExpose(ctx, r, mine, closed, nil); KindOf(err) != Conflict || !strings.Contains(err.Error(), "changed again meanwhile") {
+		t.Fatalf("changed: %v", err)
+	}
+	if d, _ := svc.store.Database(ctx, "mg"); d.PublicPort != stored.PublicPort {
+		t.Error("another change was overwritten")
+	}
+
+	// What it stored itself goes back, and the apps start again with the
+	// old connection; one that does not is named to restart.
+	crashNext(t, svc, r.fakeRunner, "shop")
+	restart, err := svc.undoExpose(ctx, r, stored, closed, []string{"acme", "shop"})
+	if err != nil || !slices.Equal(restart, []string{"shop"}) {
+		t.Fatalf("undo: %v %v", restart, err)
+	}
+	if d, _ := svc.store.Database(ctx, "mg"); d.PublicPort != 0 {
+		t.Error("still exposed")
+	}
+}
+
+// When an app cannot follow the exposure and is not the person's, the
+// error neither names it nor shows what it printed; when only starting an
+// app again with the old connection fails, the error says to restart it
+// and not that the change could not be taken back.
+func TestExposeFailureOfAnotherOnesApp(t *testing.T) {
+	svc, r := exposeService(t)
+	ctx := context.Background()
+	addUser(t, svc, "bob", store.RoleMember)
+	mongoWithApps(t, svc, bob)
+	crashNext(t, svc, r.fakeRunner, "shop")
+	_, err := svc.ExposeDatabase(ctx, bob, "mg", ExposeRequest{Enabled: true})
+	if KindOf(err) != Conflict || !strings.HasPrefix(err.Error(), "another app could not start with the new connection, so the database stays closed") {
+		t.Fatalf("bob: %v", err)
+	}
+	if strings.Contains(err.Error(), "shop") || strings.Contains(err.Error(), "acme") || strings.Contains(err.Error(), "ended") {
+		t.Errorf("names another's app: %v", err)
+	}
+
+	// acme switches, shop fails, and acme then fails to switch back.
+	row, _ := svc.store.AppEnv(ctx, "acme")
+	cur := svc.deploys.Current("acme")
+	r.fakeRunner.mu.Lock()
+	r.fakeRunner.behave[appInstanceName(cur, row.Runs+2)] = "crash"
+	r.fakeRunner.mu.Unlock()
+	crashNext(t, svc, r.fakeRunner, "shop")
+	_, err = svc.ExposeDatabase(ctx, admin, "mg", ExposeRequest{Enabled: true})
+	if KindOf(err) != Conflict || !strings.Contains(err.Error(), "the app shop could not start with the new connection (") ||
+		!strings.Contains(err.Error(), "stays closed to the outside as before; restart acme: it did not start again") ||
+		strings.Contains(err.Error(), "could not be taken back") {
+		t.Fatalf("admin: %v", err)
+	}
+	if d, _ := svc.store.Database(ctx, "mg"); d.PublicPort != 0 {
+		t.Error("still exposed")
+	}
+}
+
+// Deleting a database finds out which linked apps need it before it
+// unlinks any: an app that runs without it keeps its link when another
+// one refuses.
+func TestDeleteDatabaseChecksEveryAppFirst(t *testing.T) {
+	svc, r := dbService(t)
+	ctx := context.Background()
+	createDB(t, svc, admin, "pg")
+	if _, err := buildApp(t, svc, true); err != nil {
+		t.Fatal(err)
+	}
+	shopApp(t, svc)
+	for _, site := range []string{"acme", "shop"} {
+		if _, err := svc.LinkDatabase(ctx, admin, "pg", site, map[string]string{"URL": "url"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	acmeBefore, _ := svc.appLiveInstance(ctx, "acme")
+	crashNext(t, svc, r.fakeRunner, "shop")
+	err := svc.DeleteDatabase(ctx, admin, "pg", DeleteDatabaseInput{DeleteData: true, Unlink: true})
+	if CodeOf(err) != DatabaseCodeAppNeedsIt || !strings.HasPrefix(err.Error(), "the app shop (it ended") ||
+		!strings.Contains(err.Error(), "so nothing was unlinked and the database was not deleted") {
+		t.Fatalf("%v", err)
+	}
+	if l := linkedSites(t, svc, "pg"); !slices.Equal(l, []string{"acme", "shop"}) {
+		t.Errorf("links %v", l)
+	}
+	if now, _ := svc.appLiveInstance(ctx, "acme"); now != acmeBefore || !r.running("acme", acmeBefore) {
+		t.Errorf("acme was changed: %s → %s", acmeBefore, now)
+	}
+	if row, _ := svc.store.AppEnv(ctx, "acme"); len(row.Links) != 1 {
+		t.Errorf("acme's stored links %+v", row.Links)
+	}
+	acts, _ := svc.store.Activities(ctx, 50)
+	if slices.ContainsFunc(acts, func(a store.Activity) bool {
+		return a.Action == "database.unlink" || strings.HasSuffix(a.Action, "-failed")
+	}) {
+		t.Error("the check left activity entries")
+	}
+	// Once nothing needs it, it goes.
+	if err := svc.DeleteDatabase(ctx, admin, "pg", DeleteDatabaseInput{DeleteData: true, Unlink: true}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Deleting a site with a database that cannot go once the site is gone
+// says that the site was deleted and which database was kept.
+func TestDeleteSiteWithADatabaseThatStays(t *testing.T) {
+	svc, _ := dbService(t)
+	ctx := context.Background()
+	createDB(t, svc, admin, "own-db")
+	if _, err := buildApp(t, svc, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.LinkDatabase(ctx, admin, "own-db", "acme", nil); err != nil {
+		t.Fatal(err)
+	}
+	// A restore of the database runs: it cannot be deleted meanwhile.
+	svc.siteJobs.start(databaseRestoreJob("own-db"))
+	defer svc.siteJobs.done(databaseRestoreJob("own-db"))
+	err := svc.DeleteSiteWith(ctx, admin, "acme", DeleteSiteInput{Databases: []string{"own-db"}, DeleteData: true})
+	if CodeOf(err) != CodeSiteDeleted || !strings.HasPrefix(err.Error(), "the site was deleted, but the database own-db (") ||
+		!strings.Contains(err.Error(), "was kept") {
+		t.Fatalf("%v", err)
+	}
+	if _, err := svc.Site(ctx, admin, "acme"); KindOf(err) != NotFound {
+		t.Errorf("site: %v", err)
+	}
+	if _, err := svc.Database(ctx, admin, "own-db"); err != nil {
+		t.Errorf("database: %v", err)
+	}
+}

@@ -509,6 +509,9 @@ func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, se
 	// started again anyway.
 	same := !unreadable && !c.force && have.sameRun(env)
 	commit := func() error {
+		if c.probe {
+			return nil
+		}
 		if err := s.store.CommitAppSettings(ctx, site, change); err != nil {
 			return storeError(err)
 		}
@@ -539,6 +542,8 @@ func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, se
 	case in.Desired == apps.DesiredStopped:
 		// Stopped on purpose: it starts with these settings (RestartApp).
 		return commit()
+	case same && c.probe:
+		return nil
 	case same:
 		// Only the health check (or how it is built) changed: no restart.
 		if err := commit(); err != nil {
@@ -586,13 +591,20 @@ func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, se
 		}
 		endSwitch()
 		s.letGo(ctx, r, site, newInst)
-		s.record(ctx, a, action+"-failed", site, detail)
+		if !c.probe {
+			s.record(ctx, a, action+"-failed", site, detail)
+		}
 		if in.State != apps.StateRunning || in.Health == apps.HealthUnhealthy {
 			// Nothing ran well before: say so instead of promising that
 			// the app keeps running.
 			return &Error{Kind: Conflict, Code: CodeAppUnhealthy, Msg: msg + "; nothing was changed, and the app is still not running as it did not before either: look at its log and settings"}
 		}
 		return &Error{Kind: Conflict, Code: CodeAppUnhealthy, Msg: msg + "; the app keeps running with its previous settings, which were kept"}
+	}
+	if c.probe {
+		endSwitch()
+		s.letGo(ctx, r, site, newInst)
+		return nil
 	}
 	change.Live, change.Instance, change.Upstream = cur, newInst, started.Upstream
 	s.syncMu.Lock()
@@ -687,6 +699,10 @@ type appChange struct {
 	// purpose): the live version is stopped instead of keeping what it ran
 	// with, the change is stored, and *stopped says why it did not start.
 	stopped *string
+	// probe only finds out whether the app starts with the change: the
+	// copy started with it goes again, and nothing is stored or switched
+	// (nil when it would start or there is nothing to start).
+	probe bool
 	// action and detail name the change in the activity log ("" for the
 	// app's settings).
 	action, detail string
