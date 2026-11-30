@@ -321,8 +321,9 @@ func runArgs(s Start, cgroupParent, seccomp string) []string {
 		"--read-only-tmpfs=false",
 		// A VOLUME of the image becomes memory (counted against the
 		// memory limit), never a volume on the disk that would outlive
-		// the container and fill the images area.
-		"--image-volume", "tmpfs",
+		// the container and fill the images area; an engine whose image
+		// has its VOLUMEs below the data folder gets none (imageVolumes).
+		"--image-volume", imageVolumes(s.Engine),
 		// /tmp is memory, counted against the memory limit.
 		"--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777,size="+strconv.FormatInt(l.MemoryBytes, 10),
 		// The app's data (#147): its own folder only, on the app disk
@@ -383,12 +384,17 @@ func runArgs(s Start, cgroupParent, seccomp string) []string {
 		strings.TrimPrefix(s.Image, "sha256:"),
 	)
 	if isEngine {
-		args = append(args, engine.Args...)
-	}
-	if public {
-		args = append(args, engine.PublicArgs...)
+		args = append(args, engine.ServerArgs(l.MemoryBytes, public)...)
 	}
 	return args
+}
+
+// imageVolumes is how the image's VOLUMEs of a version are mounted.
+func imageVolumes(engine string) string {
+	if e, ok := dbengine.Get(engine); ok && e.NoImageVolumes {
+		return "ignore"
+	}
+	return "tmpfs"
 }
 
 // specHash is what makes a container the one the service wants: the image,

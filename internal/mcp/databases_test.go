@@ -18,7 +18,7 @@ func TestDatabaseTools(t *testing.T) {
 	cs := e.connect(t, e.write)
 	var list databasesOutput
 	ok(t, call_(t, cs, "list_databases", map[string]any{}), &list)
-	if len(list.Databases) != 0 || list.Offered || len(list.Engines) != 1 || list.Engines[0].Name != "postgres" {
+	if len(list.Databases) != 0 || list.Offered || len(list.Engines) < 1 || list.Engines[0].Name != "postgres" || list.Engines[0].Label != "PostgreSQL" {
 		t.Fatalf("%+v", list)
 	}
 	refused(t, call_(t, cs, "create_database", map[string]any{"name": "shop-db"}), "cannot run databases")

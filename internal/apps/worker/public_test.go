@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
@@ -324,5 +325,84 @@ func TestRunArgsPublic(t *testing.T) {
 	ms := s.mounts()
 	if last := ms[len(ms)-1]; last.source != "/m/tls/db" || last.target != "/run/ownpanel/tls" || last.write {
 		t.Errorf("mounts: %+v", ms)
+	}
+}
+
+// MongoDB exposed: its key and certificate in one file (server.pem),
+// nothing else in the TLS folder, given to its user.
+func TestMongoDBExposed(t *testing.T) {
+	work := t.TempDir()
+	e := startPublic(t, work)
+	cert, key := testTLS(t)
+	s := apps.Spec{
+		Image: testImage, Port: 27017, Engine: "mongodb",
+		Secrets: map[string]string{"MONGO_INITDB_ROOT_PASSWORD": "a-long-password"},
+		Public:  &apps.Public{Port: 15434, Cert: cert, Key: key},
+	}
+	if in, err := e.w.RunVersion(context.Background(), "mdb", "v1", s); err != nil || in.State != apps.StateRunning {
+		t.Fatalf("%+v %v", in, err)
+	}
+	dir := filepath.Join(work, dirTLS, "mdb")
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 || entries[0].Name() != "server.pem" {
+		t.Fatalf("the TLS folder holds %v", entries)
+	}
+	fi, _ := os.Lstat(filepath.Join(dir, "server.pem"))
+	data, _ := os.ReadFile(filepath.Join(dir, "server.pem"))
+	if fi.Mode().Perm() != 0o600 || string(data) != strings.TrimRight(key, "\n")+"\n"+cert {
+		t.Errorf("server.pem: %v %q", fi.Mode().Perm(), data)
+	}
+	if _, err := tls.X509KeyPair(data, data); err != nil {
+		t.Errorf("server.pem is no key pair: %v", err)
+	}
+	if got := e.rt.tlsOwners["mdb"]; got != idBaseOf(0)+dbengine.MongoDB.UID {
+		t.Errorf("TLS folder given to %d", got)
+	}
+	if !slices.Equal(tlsFiles(), []string{"cert.pem", "key.pem", "pg_hba.conf", "server.pem"}) {
+		t.Errorf("the agent gives %v", tlsFiles())
+	}
+}
+
+// MongoDB's command: socket only or exposed with TLS, its cache from the
+// memory limit, no image volumes (they would be below /data).
+func TestRunArgsMongoDB(t *testing.T) {
+	s := Start{
+		Name: containerName("mdb", "v1"), App: "mdb", Version: "v1", Image: testImage, Port: 27017, HostPort: 20001, IDBase: 1,
+		Limits: apps.Limits{MemoryBytes: 2 << 30, CPUMillis: 1000, Processes: 256}, LogPath: "/w/apps/mdb/logs/v1.log", EnvFile: "/w/state/env/mdb_v1.env",
+		DataDir: "/m/data/mdb/files", Engine: "mongodb",
+		Sockets: []SocketMount{{Source: "/m/sockets/mdb", Target: "/run/mongodb", Write: true}},
+	}
+	plain := strings.Join(runArgs(s, "/cg", "/seccomp.json"), "\x00")
+	for _, want := range []string{
+		"\x00--image-volume\x00ignore\x00",
+		"\x00--user\x00999:999\x00",
+		"\x00--volume\x00/m/sockets/mdb:/run/mongodb:rw,",
+		"\x00mongod\x00--dbpath\x00/data/mongodb\x00--auth\x00--filePermissions\x000777\x00--wiredTigerEngineConfigString\x00log=(file_max=20MB)\x00--bind_ip\x00/run/mongodb/mongodb-27017.sock\x00--wiredTigerCacheSizeGB\x000.5",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("args lack %q:\n%q", want, plain)
+		}
+	}
+	if strings.Contains(plain, "tls") || strings.Contains(plain, "0.0.0.0") {
+		t.Errorf("a database without a public port: %q", plain)
+	}
+	s.Public = &PublicStart{Port: 15432, TLS: "/m/tls/mdb"}
+	pub := strings.Join(runArgs(s, "/cg", "/seccomp.json"), "\x00")
+	for _, want := range []string{
+		"--publish\x0015432:27017/tcp\x00",
+		"--volume\x00/m/tls/mdb:/run/ownpanel/tls:ro,",
+		"\x00--bind_ip\x00/run/mongodb/mongodb-27017.sock,0.0.0.0\x00--tlsMode\x00requireTLS\x00",
+	} {
+		if !strings.Contains(pub, want) {
+			t.Errorf("exposed args lack %q:\n%q", want, pub)
+		}
+	}
+	if strings.Count(pub, "--bind_ip") != 1 {
+		t.Error("--bind_ip twice")
+	}
+	// PostgreSQL keeps the image's volumes as memory.
+	s.Engine = "postgres"
+	if !strings.Contains(strings.Join(runArgs(s, "/cg", "/seccomp.json"), " "), "--image-volume tmpfs") {
+		t.Error("postgres lost its image volumes")
 	}
 }

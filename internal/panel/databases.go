@@ -96,13 +96,6 @@ var (
 	databaseBuildWait = 20 * time.Minute
 )
 
-// databaseUser and databaseName are who apps connect as and to: the
-// superuser and its database (#241 gives every database one of each).
-const (
-	databaseUser = "postgres"
-	databaseName = "postgres"
-)
-
 // databasePort is the port of an engine's server: libpq names the socket
 // file after it, and the app service gives every version a container port.
 func databasePort(engine string) int {
@@ -114,9 +107,8 @@ func databasePort(engine string) int {
 
 // databaseEngineLabel is the engine's product name as people know it.
 func databaseEngineLabel(engine string) string {
-	switch engine {
-	case "postgres":
-		return "PostgreSQL"
+	if e, ok := dbengine.Get(engine); ok && e.Label != "" {
+		return e.Label
 	}
 	return engine
 }
@@ -264,13 +256,16 @@ func (c DatabaseConnection) field(f string) string {
 func databaseConnection(name, engine, pw string) DatabaseConnection {
 	e, _ := dbengine.Get(engine)
 	host := apps.SocketsPath + "/" + name
-	u := e.URL(host, databaseName, databaseUser, pw)
+	// Who apps connect as and to: the engine's superuser and database
+	// (#241 gives every database one of each).
+	user, db := e.Superuser, e.Database
+	u := e.URL(host, db, user, pw)
 	if pw == "" {
 		// user:@host means an empty password; the URL without one names
 		// only the user.
-		u = strings.Replace(u, databaseUser+":@", databaseUser+"@", 1)
+		u = strings.Replace(u, user+":@", user+"@", 1)
 	}
-	return DatabaseConnection{URL: u, Host: host, Port: databasePort(engine), User: databaseUser, Password: pw, Database: databaseName}
+	return DatabaseConnection{URL: u, Host: host, Port: databasePort(engine), User: user, Password: pw, Database: db}
 }
 
 // DatabaseEngine is an engine people can choose.

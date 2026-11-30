@@ -72,6 +72,9 @@ sources:
     resource: https://github.com/danielgtmn/ownpanel/tree/main/deploy
     title: deploy/ (systemd units, incl. ownpanel-apps-runtime.service)
     last_modified: 2026-11-28
+  - id: issue-242
+    resource: https://github.com/danielgtmn/ownpanel/issues/242
+    title: "Issue #242: MongoDB engine for databases"
 ---
 
 # Status
@@ -332,6 +335,32 @@ Part of epic #237; the panel's side is #241.
   the forwarder's address, so only root's filter tells clients apart; an
   external firewall must open the range.[^wiki-security]
 
+# MongoDB as an engine (#242)
+
+* `dbengine.MongoDB` (8.0, pinned by digest) shows the engine description is
+  general enough, with small additions to `Engine`: `LocalArgs` (args only
+  when not exposed: mongod takes `--bind_ip` once), `CacheArg` (the service
+  appends `--wiredTigerCacheSizeGB` computed from the memory limit,
+  `ServerArgs`; adoption compares that command), `NoImageVolumes`
+  (`--image-volume ignore`: its VOLUMEs are below `/data`), `KeyWithCert`
+  (one `server.pem` with key and certificate; empty file names are not
+  written) and `SocketTLS` (mongod requires TLS on its socket too while
+  exposed, so `PublicURL` adds `tls=true&tlsInsecure=true`). Postgres sets
+  none of them: its command, hash and TLS files are unchanged.[^dbengine-go]
+* Runs as `999:999`; a fixed `sh -c` makes `/data/mongodb` and execs the
+  image's entrypoint, which makes the root user from
+  `MONGO_INITDB_ROOT_PASSWORD` (works as non-root). Socket only:
+  `--bind_ip /run/mongodb/mongodb-27017.sock`, `--auth`,
+  `--filePermissions 0777`; journal files 20 MB. Ready / Dump / Restore are
+  fixed `sh -c` scripts; the password comes from the container's
+  environment (mongosh `process.env`, a 0600 tools config in `/tmp`).[^dbengine-go]
+* The agent's `POST /tls` chowns the engines' TLS file names present in
+  the folder (no protocol change).[^worker-public-go]
+* App URL: `mongodb://user:pw@%2Frun%2Fownpanel%2Fdb%2F<db>%2Fmongodb-27017.sock/<name>?authSource=admin`.
+  amd64 needs AVX; loading the image needs about twice its size in the
+  images area.[^wiki-security]
+
+[^issue-242]: Issue #242: MongoDB engine for databases
 [^issue-240]: Issue #240: exposing a database on a public port (design comment on the issue)
 [^worker-public-go]: internal/apps/worker/public.go
 
