@@ -107,3 +107,7 @@
     grid-template-columns: 1fr;
   }
 }
+
+.database-facts + .database-row {
+  margin-top: 1rem;
+}
