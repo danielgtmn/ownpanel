@@ -3,7 +3,7 @@ type: Convention
 title: Testing and "done means tested"
 description: What has to run before a change counts as done, how CI splits Go tests, and the habits for flaky, concurrent and security-relevant code.
 tags: [testing, ci, quality]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T22:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T09:15:00Z }
 sources:
   - id: contributing
     resource: https://github.com/danielgtmn/ownpanel/blob/main/CONTRIBUTING.md
@@ -31,7 +31,11 @@ sources:
   - id: go-test-group
     resource: https://github.com/danielgtmn/ownpanel/blob/main/scripts/go-test-group.sh
     title: scripts/go-test-group.sh
-    last_modified: 2026-11-28
+    last_modified: 2026-11-30
+  - id: apps-db-test
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/apps/worker/db_test.go
+    title: internal/apps/worker/db_test.go
+    last_modified: 2026-11-30
 ---
 
 # Commands
@@ -60,6 +64,9 @@ systemd container. Say explicitly what could not be tested end to end.[^agents]
 every package and every `internal/panel` test exactly once. `go (<group>)`
 jobs run `scripts/go-test-group.sh` in parallel: `internal/panel` in 5 shards
 (slow tests dealt first), `internal/mail/...`, and the rest.[^go-test-group]
+Each test binary gets `-timeout 10m`, below the jobs' 15-minute limit, so a
+test that hangs fails with the stacks of every goroutine instead of the job
+being stopped without a trace.[^go-test-group]
 A `changes` job skips jobs whose files did not change.[^ci-yml]
 
 # Habits
@@ -74,6 +81,12 @@ A `changes` job skips jobs whose files did not change.[^ci-yml]
   panel's own timers from calling it meanwhile: the app service fakes drain
   replaced copies after 30 ms, so such tests set `appDrain = time.Hour`
   (#226). Wait for an event instead of sleeping; no retries.[^appsettings-test]
+* A test of a size bound sets the smallest limit first and streams the
+  oversized input (`io.LimitReader` of zeros) instead of building it in
+  memory or keeping it in a fake. Under the race detector, with other
+  packages in parallel, a test that held a few GB made the CI runner swap
+  until the job's time limit, and the job could not even be cancelled
+  (#264).[^apps-db-test]
 
 [^agents]: AGENTS.md, Commands and "Done means tested"
 [^go-test-group]: scripts/go-test-group.sh
@@ -83,3 +96,4 @@ A `changes` job skips jobs whose files did not change.[^ci-yml]
 [^permissions-test]: internal/panel/permissions_test.go
 [^mcp-test]: internal/mcp/mcp_test.go
 [^appsettings-test]: internal/panel/appsettings_test.go
+[^apps-db-test]: internal/apps/worker/db_test.go
