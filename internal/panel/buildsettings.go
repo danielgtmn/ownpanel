@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -120,7 +121,25 @@ type BuildSettingsProposal struct {
 	// most maxProposedDockerfiles, those in the site's folder first: the
 	// choices for AppSettings.Dockerfile.
 	Dockerfiles []string `json:"dockerfiles"`
+	// EnvExample is the example file of the variables the site expects
+	// (.env.example and the like, in the site's folder, else at the root):
+	// its path and the names in it, never its values (envExampleNames).
+	// Nil without one.
+	EnvExample *EnvExample `json:"env_example,omitempty"`
 }
+
+// EnvExample is an example file of variables found in the repository.
+type EnvExample struct {
+	Path  string   `json:"path"`
+	Names []string `json:"names"`
+}
+
+// envExampleFiles are the names of example files of variables, in the
+// order they are looked for.
+var envExampleFiles = []string{".env.example", ".env.sample", ".env.template", ".env.dist", "example.env", ".env.local.example"}
+
+// maxEnvExampleNames bounds EnvExample.Names.
+const maxEnvExampleNames = 200
 
 // maxProposedDockerfiles bounds BuildSettingsProposal.Dockerfiles.
 const maxProposedDockerfiles = 50
@@ -381,7 +400,7 @@ func (s *Service) DetectBuildSettings(ctx context.Context, a Actor, site string)
 		return BuildSettingsProposal{}, githubError(app.Name, err)
 	}
 	defer rc.Close()
-	res, dockerfiles, err := detectTree(rc, 1, src.Folder, "")
+	res, dockerfiles, envExample, err := detectTree(rc, 1, src.Folder, "")
 	if err != nil {
 		if pe := (*Error)(nil); errors.As(err, &pe) {
 			return BuildSettingsProposal{}, err
@@ -395,7 +414,7 @@ func (s *Service) DetectBuildSettings(ctx context.Context, a Actor, site string)
 		slog.Info("reading a repository to propose build settings failed", "site", st.Name, "err", err)
 		return BuildSettingsProposal{}, errorf(Unavailable, "the repository's files could not be read")
 	}
-	return BuildSettingsProposal{Site: st.Name, Branch: src.Branch, Commit: br.SHA, Result: res, Dockerfiles: dockerfiles}, nil
+	return BuildSettingsProposal{Site: st.Name, Branch: src.Branch, Commit: br.SHA, Result: res, Dockerfiles: dockerfiles, EnvExample: envExample}, nil
 }
 
 // detectTree proposes settings from a tar.gz tree (strip leading folders)
@@ -404,43 +423,90 @@ func (s *Service) DetectBuildSettings(ctx context.Context, a Actor, site string)
 // ("" for the system's), which presets.DetectIn reads through os.Root.
 // Errors of the panel's own (a folder that is missing or not valid) say
 // so; any other is the stream's.
-func detectTree(r io.Reader, strip int, folder, tmp string) (presets.Result, []string, error) {
+func detectTree(r io.Reader, strip int, folder, tmp string) (presets.Result, []string, *EnvExample, error) {
 	folder, err := build.CleanFolder(folder)
 	if err != nil {
-		return presets.Result{}, nil, errorf(Conflict, "the site's folder in its repository is not valid (%v); link the site again", err)
+		return presets.Result{}, nil, nil, errorf(Conflict, "the site's folder in its repository is not valid (%v); link the site again", err)
 	}
 	dir, err := os.MkdirTemp(tmp, "ownpanel-detect-")
 	if err != nil {
-		return presets.Result{}, nil, newError(Internal, err)
+		return presets.Result{}, nil, nil, newError(Internal, err)
 	}
 	defer os.RemoveAll(dir)
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return presets.Result{}, nil, newError(Internal, err)
+		return presets.Result{}, nil, nil, newError(Internal, err)
 	}
 	defer root.Close()
 	found, dockerfiles, err := topFiles(r, root, strip, folder)
 	if err != nil {
-		return presets.Result{}, nil, err
+		return presets.Result{}, nil, nil, err
 	}
 	site := root
 	if folder != "" {
 		if !found {
-			return presets.Result{}, nil, errorf(Conflict, "the repository has no folder %q", folder)
+			return presets.Result{}, nil, nil, errorf(Conflict, "the repository has no folder %q", folder)
 		}
 		if err := root.MkdirAll(folder, 0o700); err != nil {
-			return presets.Result{}, nil, newError(Internal, err)
+			return presets.Result{}, nil, nil, newError(Internal, err)
 		}
 		if site, err = root.OpenRoot(folder); err != nil {
-			return presets.Result{}, nil, newError(Internal, err)
+			return presets.Result{}, nil, nil, newError(Internal, err)
 		}
 		defer site.Close()
 	}
 	res, err := presets.DetectIn(root.FS(), site.FS(), folder, build.Images)
 	if err != nil {
-		return presets.Result{}, nil, newError(Internal, err)
+		return presets.Result{}, nil, nil, newError(Internal, err)
 	}
-	return res, sortDockerfiles(dockerfiles, folder), nil
+	return res, sortDockerfiles(dockerfiles, folder), findEnvExample(root, folder), nil
+}
+
+// findEnvExample reads the first example file of variables in the site's
+// folder, else at the root of the tree written by topFiles. Only names
+// are kept: such files sometimes hold real values.
+func findEnvExample(root *os.Root, folder string) *EnvExample {
+	dirs := []string{"."}
+	if folder != "" {
+		dirs = []string{folder, "."}
+	}
+	for _, dir := range dirs {
+		for _, name := range envExampleFiles {
+			p := path.Join(dir, name)
+			data, err := root.ReadFile(p)
+			if err != nil {
+				continue
+			}
+			return &EnvExample{Path: p, Names: envExampleNames(data)}
+		}
+	}
+	return nil
+}
+
+var envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// envExampleNames are the names an example file of variables sets
+// (NAME=…, also after "export "), in order, without repeats, at most
+// maxEnvExampleNames. Comments, empty lines, continued quoted values and
+// anything else are skipped.
+func envExampleNames(data []byte) []string {
+	names := []string{}
+	seen := map[string]bool{}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+		line = strings.TrimSpace(strings.TrimPrefix(line, "export "))
+		name, _, ok := strings.Cut(line, "=")
+		name = strings.TrimSpace(name)
+		if !ok || !envNameRe.MatchString(name) || len(name) > 128 || seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+		if len(names) == maxEnvExampleNames {
+			break
+		}
+	}
+	return names
 }
 
 // sortDockerfiles puts the Dockerfiles in the site's folder (and below)
@@ -583,12 +649,12 @@ func (s *Service) detectGitBuildSettings(ctx context.Context, a Actor, src store
 		return BuildSettingsProposal{}, err
 	}
 	defer rc.Close()
-	res, dockerfiles, err := detectTree(rc, 0, src.Folder, s.gitTempDir)
+	res, dockerfiles, envExample, err := detectTree(rc, 0, src.Folder, s.gitTempDir)
 	if err != nil {
 		if pe := (*Error)(nil); errors.As(err, &pe) {
 			return BuildSettingsProposal{}, err
 		}
 		return BuildSettingsProposal{}, errorf(Unavailable, "the repository's files could not be read")
 	}
-	return BuildSettingsProposal{Site: src.Site, Branch: src.Branch, Commit: tip, Result: res, Dockerfiles: dockerfiles}, nil
+	return BuildSettingsProposal{Site: src.Site, Branch: src.Branch, Commit: tip, Result: res, Dockerfiles: dockerfiles, EnvExample: envExample}, nil
 }

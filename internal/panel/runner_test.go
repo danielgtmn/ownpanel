@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -466,6 +468,7 @@ func TestDetectBuildSettings(t *testing.T) {
 		".github/Dockerfile":        {Body: "FROM x\n"},
 		"docs/Dockerfile.md":        {Body: "notes"},
 		"apps/api/Dockerfile":       {Link: "../web/Dockerfile"},
+		".env.example":              {Body: "# keys\nexport API_KEY=sk-live-should-not-leak\nMODE=dev # comment\n\nlower_ok=1\nAPI_KEY=again\n1BAD=x\nNOEQUALS\n"},
 	})
 	p, err := b.svc.DetectBuildSettings(ctx, bobSess, "bobsite")
 	if err != nil {
@@ -478,11 +481,45 @@ func TestDetectBuildSettings(t *testing.T) {
 	if got := strings.Join(p.Dockerfiles, " "); got != "Containerfile apps/web/Dockerfile deploy/web.Dockerfile" {
 		t.Errorf("dockerfiles %q", got)
 	}
+	if p.EnvExample == nil || p.EnvExample.Path != ".env.example" || strings.Join(p.EnvExample.Names, " ") != "API_KEY MODE lower_ok" {
+		t.Errorf("env example %+v", p.EnvExample)
+	}
+	if strings.Contains(asJSON(t, p), "should-not-leak") {
+		t.Error("a value of the example file is in the proposal")
+	}
 	if _, err := b.svc.DetectBuildSettings(ctx, bobRead, "bobsite"); KindOf(err) != Forbidden {
 		t.Errorf("read token: %v", err)
 	}
 	if _, err := b.svc.DetectBuildSettings(ctx, bobSess, "bobother"); KindOf(err) != Conflict {
 		t.Errorf("not linked: %v", err)
+	}
+}
+
+func TestFindEnvExample(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if findEnvExample(root, "apps/web") != nil {
+		t.Fatal("found one in an empty tree")
+	}
+	os.WriteFile(filepath.Join(dir, ".env.example"), []byte("ROOT=1\n"), 0o600)
+	os.MkdirAll(filepath.Join(dir, "apps/web"), 0o700)
+	if e := findEnvExample(root, "apps/web"); e == nil || e.Path != ".env.example" || e.Names[0] != "ROOT" {
+		t.Fatalf("root: %+v", e)
+	}
+	os.WriteFile(filepath.Join(dir, "apps/web/.env.sample"), []byte("WEB=1\r\nexport  SECOND = 2\r\n"), 0o600)
+	if e := findEnvExample(root, "apps/web"); e == nil || e.Path != "apps/web/.env.sample" || strings.Join(e.Names, " ") != "WEB SECOND" {
+		t.Fatalf("folder first: %+v", e)
+	}
+	var many strings.Builder
+	for i := range maxEnvExampleNames + 10 {
+		fmt.Fprintf(&many, "V%d=x\n", i)
+	}
+	if got := envExampleNames([]byte(many.String())); len(got) != maxEnvExampleNames {
+		t.Errorf("%d names", len(got))
 	}
 }
 
