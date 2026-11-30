@@ -197,6 +197,7 @@ previous_files() {
     "$UNITS/ownpanel-mail.service" "$UNITS/ownpanel-build.service" "$UNITS/ownpanel-build-setup.service" \
     "$UNITS/ownpanel-apps.service" "$UNITS/ownpanel-apps-runtime.service" "$UNITS/ownpanel-apps-setup.service" \
     "$UNITS/ownpanel-apps-data.service" "$UNITS/ownpanel-apps-data.path" \
+    "$UNITS/ownpanel-apps-public.service" "$UNITS/ownpanel-apps-public.path" \
     "$UNITS/ownpanel-backup.service" "$UNITS/ownpanel-backup.path" "$UNITS/ownpanel-backup.timer" \
     "$ETC/caddy-bootstrap.json" "$RELEASE_FILE" "$ENV_FILE"
 }
@@ -287,6 +288,11 @@ rollback() {
   if [ ! -f "$UNITS/ownpanel-apps-data.path.previous" ] && [ -f "$UNITS/ownpanel-apps-data.path" ]; then
     systemctl disable --now ownpanel-apps-data.path 2>/dev/null || true
     rm -f -- "${UNITS:?}/ownpanel-apps-data.path" "${UNITS:?}/ownpanel-apps-data.service"
+  fi
+  # Nor a version from before public ports of databases their watch.
+  if [ ! -f "$UNITS/ownpanel-apps-public.path.previous" ] && [ -f "$UNITS/ownpanel-apps-public.path" ]; then
+    systemctl disable --now ownpanel-apps-public.path 2>/dev/null || true
+    rm -f -- "${UNITS:?}/ownpanel-apps-public.path" "${UNITS:?}/ownpanel-apps-public.service"
   fi
   # Nor a version from before scheduled backups the backup worker.
   if [ ! -f "$UNITS/ownpanel-backup.service.previous" ] && [ -f "$UNITS/ownpanel-backup.service" ]; then

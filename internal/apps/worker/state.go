@@ -85,6 +85,10 @@ func (w *Worker) load() error {
 			sv.Spec.Validate() != nil,
 			sv.Desired != apps.DesiredRunning && sv.Desired != apps.DesiredStopped,
 			sv.HostPort < w.cfg.FirstPort || sv.HostPort > w.cfg.LastPort || usedPort[sv.HostPort],
+			// A public port the server no longer has (the administrator
+			// changed the range or turned exposing off), or one another
+			// app has.
+			w.checkPublicLocked(sv.App, sv.Spec) != nil,
 			w.versions[key{sv.App, sv.Version}] != nil:
 			w.log.Warn("leaving out a version of the state file", "app", sv.App, "version", sv.Version)
 			continue
@@ -140,7 +144,10 @@ func (w *Worker) saveLocked() error {
 	if err := os.Rename(tmp, w.statePath()); err != nil {
 		return err
 	}
-	return w.writeDataQuotasLocked()
+	if err := w.writeDataQuotasLocked(); err != nil {
+		return err
+	}
+	return w.writePublicAllowLocked()
 }
 
 func writeSynced(path string, data []byte) error {

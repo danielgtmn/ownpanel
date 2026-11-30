@@ -62,6 +62,12 @@ sources:
   - id: appsitesimage-go
     resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/appsitesimage.go
     title: internal/panel/appsitesimage.go
+  - id: issue-240
+    resource: https://github.com/danielgtmn/ownpanel/issues/240
+    title: "Issue #240: exposing a database on a public port (design comment on the issue)"
+  - id: worker-public-go
+    resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/apps/worker/public.go
+    title: internal/apps/worker/public.go
   - id: deploy-dir
     resource: https://github.com/danielgtmn/ownpanel/tree/main/deploy
     title: deploy/ (systemd units, incl. ownpanel-apps-runtime.service)
@@ -287,10 +293,44 @@ Part of epic #237; the panel's side is #241.
   as the engine's user, fixed argv; exit code and a count of error lines
   in HTTP trailers, stderr never passed on). `GET|PUT /apps/{app}/dump`
   stream dump (≤ `apps.DumpLimit`) and restore (≤ data limit); the version
-  name `dump` is reserved. Agent protocol 5.[^worker-db-go]
+  name `dump` is reserved.[^worker-db-go]
 * Known gap: the socket is reachable by unconfined local users through
   the 0711/0755 folders (they meet the password check); see
   wiki/Security.md.[^wiki-security]
+
+# Databases on a public port (#240)
+
+* `Spec.Public` (only with an `Engine`): port from
+  `OWNPANEL_APPS_PUBLIC_PORTS` (default 15432-15531, empty = off,
+  `install.sh --db-public-ports` / `--no-db-public`, must not overlap the
+  app ports), allowed networks (empty = everyone), certificate and key in
+  PEM (never in `String()` or logs). A port belongs to one app; a saved
+  version whose port left the range is not loaded.[^issue-240] [^worker-public-go]
+* Published with `--publish <port>:5432/tcp` (every IPv4 address, Podman's
+  port forwarder) besides the loopback port. `tls/<db>` on the app disk
+  (cert, key 0600, `pg_hba.conf`; folder 0700, chowned to the engine's user
+  of the range via agent `POST /tls`, agent protocol 6) is written at every
+  start and mounted read-only at `/run/ownpanel/tls`; the engine's
+  `PublicArgs` add `listen_addresses=*`, `ssl=on`, TLS 1.2 minimum and
+  `hba_file` from that folder (`hostssl` + scram only, `hostnossl` rejected).[^dbengine-go] [^worker-public-go]
+* The service writes `state/public-allow` (`<port> <prefix>`, everyone as
+  `0.0.0.0/0` and `::/0`, only versions that should run);
+  `ownpanel-apps-public.path` → `ownpanel-apps-setup public` →
+  `ownpaneld apps-public-allow` (no links followed, strict lines, ports of
+  the range, nested prefixes merged) → nft sets `public4`/`public6`. The
+  input rule for the range drops a SYN unless port and source are in the
+  set, the receiving socket is in the runtime's control group, and the
+  source stays under 10 new connections/s (burst 30, IPv6 per /64).[^deploy-dir] [^wiki-security]
+* `specHash` adds the port and a hash of cert and key only when `Public`
+  is set (other containers keep their label); the allowed networks are not
+  in it, so changing them only rewrites the file. `Verify` checks both
+  bindings, the TLS mount and the public args.[^worker-public-go]
+* Known gaps: IPv4 only (the forwarder binds `0.0.0.0`); PostgreSQL sees
+  the forwarder's address, so only root's filter tells clients apart; an
+  external firewall must open the range.[^wiki-security]
+
+[^issue-240]: Issue #240: exposing a database on a public port (design comment on the issue)
+[^worker-public-go]: internal/apps/worker/public.go
 
 [^issue-239]: Issue #239: database engines, socket links, readiness, dump and restore (design comment on the issue)
 [^dbengine-go]: internal/dbengine/dbengine.go

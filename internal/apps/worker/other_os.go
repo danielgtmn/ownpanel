@@ -107,6 +107,9 @@ func checkDataMountPoint(string, string) error { return errNotLinux }
 // PrepareSocket implements Runtime.
 func (p *Podman) PrepareSocket(context.Context, string, int64) error { return errNotLinux }
 
+// PrepareTLS implements Runtime.
+func (p *Podman) PrepareTLS(context.Context, string, int64) error { return errNotLinux }
+
 // Exec implements Runtime.
 func (p *Podman) Exec(context.Context, string, string, string, io.Reader, io.Writer) (ExecResult, error) {
 	return ExecResult{}, errNotLinux

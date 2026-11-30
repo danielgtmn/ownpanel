@@ -12,6 +12,7 @@
 //	ownpaneld build-worker [flags]               run the build service
 //	ownpaneld app-service [flags]                run the app service
 //	ownpaneld apps-data-quotas [flags]           the limits of the apps' data for setquota (root)
+//	ownpaneld apps-public-allow [flags]          the networks allowed on public ports of databases (root)
 //	ownpaneld seccomp-profile -out FILE          write the system call filter of builds and apps (root)
 //	ownpaneld version                            print the version
 package main
@@ -105,6 +106,8 @@ func main() {
 		err = runAppData(args)
 	case "apps-data-quotas":
 		err = runAppsDataQuotas(args)
+	case "apps-public-allow":
+		err = runAppsPublicAllow(args)
 	case "restore-app-data":
 		err = runRestoreAppData(args)
 	case "seccomp-profile":

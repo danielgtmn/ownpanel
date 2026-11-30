@@ -76,6 +76,12 @@ func pgQuery(socket, user, password, query string) ([]string, error) {
 		return nil, err
 	}
 	defer c.Close()
+	return pgSession(c, user, password, query)
+}
+
+// pgSession logs in on an open connection with SCRAM-SHA-256 and runs
+// one simple query.
+func pgSession(c net.Conn, user, password, query string) ([]string, error) {
 	c.SetDeadline(time.Now().Add(30 * time.Second))
 	send := func(typ byte, body []byte) error {
 		var b []byte

@@ -64,3 +64,45 @@ func TestPostgresURL(t *testing.T) {
 		t.Fatalf("%s", raw)
 	}
 }
+
+func TestPostgresPublicRequiresTLS(t *testing.T) {
+	e := Postgres
+	if e.Port != 5432 || !strings.HasPrefix(e.TLS, "/run/") || e.CertFile == "" || e.KeyFile == "" || e.HBAFile == "" {
+		t.Fatalf("incomplete: %+v", e)
+	}
+	args := strings.Join(e.PublicArgs, " ") + " "
+	for _, want := range []string{
+		"listen_addresses=* ", "ssl=on ", "ssl_min_protocol_version=TLSv1.2 ",
+		"ssl_cert_file=" + e.TLS + "/" + e.CertFile + " ",
+		"ssl_key_file=" + e.TLS + "/" + e.KeyFile + " ",
+		"hba_file=" + e.TLS + "/" + e.HBAFile + " ",
+	} {
+		if !strings.Contains(args, want) {
+			t.Errorf("public args %q lack %q", args, want)
+		}
+	}
+	// Every line of the hba either asks for a password over the socket,
+	// for TLS and a password over the network, or refuses.
+	for _, line := range strings.Split(strings.TrimSpace(e.HBA), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 0 || strings.HasPrefix(f[0], "#") {
+			continue
+		}
+		method := f[len(f)-1]
+		switch f[0] {
+		case "local", "hostssl":
+			if method != "scram-sha-256" {
+				t.Errorf("hba line %q does not ask for a password", line)
+			}
+		case "hostnossl":
+			if method != "reject" {
+				t.Errorf("hba line %q lets connections without TLS in", line)
+			}
+		default:
+			t.Errorf("hba line %q: plain host lines must not exist", line)
+		}
+	}
+	if !strings.Contains(e.HBA, "hostnossl all all all reject") {
+		t.Error("connections without TLS are not refused")
+	}
+}

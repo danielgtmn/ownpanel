@@ -46,6 +46,39 @@ func execTimeout(op string) time.Duration {
 func (a *Agent) dbRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /socket", a.handleSocket)
 	mux.HandleFunc("POST /exec", a.handleExec)
+	mux.HandleFunc("POST /tls", a.handleTLS)
+}
+
+// handleTLS gives the new TLS folder tls/A.new of a database (made by the
+// app service: cert.pem, key.pem, pg_hba.conf and nothing else) to the
+// id N of the app user's namespace (#240). Nothing is followed: chown
+// changes the folder and the three names in it, never what a link
+// points to.
+func (a *Agent) handleTLS(rw http.ResponseWriter, r *http.Request) {
+	app := r.URL.Query().Get("app")
+	owner, err := strconv.ParseInt(r.URL.Query().Get("owner"), 10, 64)
+	if err != nil || owner < 1 || owner >= int64(MaxApps)*IDsPerApp+1 || !apps.ValidApp(app) || a.Work == "" {
+		writeError(rw, errorf(statusBadRequest, "not the TLS folder of a database"))
+		return
+	}
+	dir := filepath.Join(a.Work, dirTLS, app+".new")
+	id := strconv.FormatInt(owner, 10)
+	args := []string{"unshare", "chown", "--no-dereference", id + ":" + id, "--", dir}
+	for _, f := range tlsFiles() {
+		args = append(args, filepath.Join(dir, f))
+	}
+	if _, err := a.Podman.Run(r.Context(), time.Minute, args...); err != nil {
+		writeError(rw, errorf(statusUnavailable, "%v", err))
+		return
+	}
+	writeJSON(rw, struct{}{})
+}
+
+// tlsFiles are the names of the files in a TLS folder (the same for every
+// engine so far).
+func tlsFiles() []string {
+	e := dbengine.Postgres
+	return []string{e.CertFile, e.KeyFile, e.HBAFile}
 }
 
 func (a *Agent) handleSocket(rw http.ResponseWriter, r *http.Request) {
@@ -140,6 +173,12 @@ func (c *errorCounter) count() {
 func (c *agentClient) prepareSocket(ctx context.Context, app string, owner int64) error {
 	q := url.Values{"app": {app}, "owner": {strconv.FormatInt(owner, 10)}}
 	return c.dataStream(ctx, "/socket?"+q.Encode(), nil, nil, nil)
+}
+
+// prepareTLS has the agent give a new TLS folder to owner.
+func (c *agentClient) prepareTLS(ctx context.Context, app string, owner int64) error {
+	q := url.Values{"app": {app}, "owner": {strconv.FormatInt(owner, 10)}}
+	return c.dataStream(ctx, "/tls?"+q.Encode(), nil, nil, nil)
 }
 
 // exec runs a command of an engine through the agent.

@@ -210,6 +210,12 @@ func (p *Podman) Start(ctx context.Context, s Start) error {
 			return errors.New("unknown database engine")
 		}
 	}
+	if s.Public != nil {
+		inDisk := sandbox.InDir(p.Work, s.Public.TLS) || p.DataMount != "" && sandbox.InDir(p.DataMount, s.Public.TLS)
+		if s.Engine == "" || !inDisk || strings.ContainsAny(s.Public.TLS, ":,=") || s.Public.Port < 1024 || s.Public.Port > 65535 {
+			return errors.New("the public port or the TLS folder of the database is not valid")
+		}
+	}
 	if s.Name != containerName(s.App, s.Version) || !apps.ValidApp(s.App) || !apps.ValidVersion(s.Version) || !apps.ValidImage(s.Image) {
 		return errors.New("the app's names are not valid")
 	}
@@ -284,28 +290,25 @@ type inspected struct {
 		Cmd         []string     `json:"Cmd"`
 	} `json:"Config"`
 	HostConfig struct {
-		ReadonlyRootfs bool     `json:"ReadonlyRootfs"`
-		SecurityOpt    []string `json:"SecurityOpt"`
-		NetworkMode    string   `json:"NetworkMode"`
-		PortBindings   map[string][]struct {
-			HostIP   string `json:"HostIp"`
-			HostPort string `json:"HostPort"`
-		} `json:"PortBindings"`
-		CgroupParent string            `json:"CgroupParent"`
-		Tmpfs        map[string]string `json:"Tmpfs"`
-		Binds        []string          `json:"Binds"`
-		CapAdd       []string          `json:"CapAdd"`
-		CapDrop      []string          `json:"CapDrop"`
-		Privileged   bool              `json:"Privileged"`
-		PidMode      string            `json:"PidMode"`
-		IpcMode      string            `json:"IpcMode"`
-		UTSMode      string            `json:"UTSMode"`
-		UsernsMode   string            `json:"UsernsMode"`
-		Memory       int64             `json:"Memory"`
-		MemorySwap   int64             `json:"MemorySwap"`
-		PidsLimit    int64             `json:"PidsLimit"`
-		Devices      []json.RawMessage `json:"Devices"`
-		Ulimits      []struct {
+		ReadonlyRootfs bool                     `json:"ReadonlyRootfs"`
+		SecurityOpt    []string                 `json:"SecurityOpt"`
+		NetworkMode    string                   `json:"NetworkMode"`
+		PortBindings   map[string][]portBinding `json:"PortBindings"`
+		CgroupParent   string                   `json:"CgroupParent"`
+		Tmpfs          map[string]string        `json:"Tmpfs"`
+		Binds          []string                 `json:"Binds"`
+		CapAdd         []string                 `json:"CapAdd"`
+		CapDrop        []string                 `json:"CapDrop"`
+		Privileged     bool                     `json:"Privileged"`
+		PidMode        string                   `json:"PidMode"`
+		IpcMode        string                   `json:"IpcMode"`
+		UTSMode        string                   `json:"UTSMode"`
+		UsernsMode     string                   `json:"UsernsMode"`
+		Memory         int64                    `json:"Memory"`
+		MemorySwap     int64                    `json:"MemorySwap"`
+		PidsLimit      int64                    `json:"PidsLimit"`
+		Devices        []json.RawMessage        `json:"Devices"`
+		Ulimits        []struct {
 			Name string `json:"Name"`
 			Soft int64  `json:"Soft"`
 			Hard int64  `json:"Hard"`
@@ -334,8 +337,6 @@ func (p *Podman) Verify(ctx context.Context, c Container, s Start) error {
 	}
 	in := list[0]
 	hc := in.HostConfig
-	port := fmt.Sprintf("%d/tcp", s.Port)
-	binding := hc.PortBindings[port]
 	var nofile bool
 	for _, u := range hc.Ulimits {
 		if u.Name == "RLIMIT_NOFILE" && u.Soft == 65536 && u.Hard == 65536 {
@@ -351,11 +352,11 @@ func (p *Podman) Verify(ctx context.Context, c Container, s Start) error {
 		{hc.ReadonlyRootfs, "a writable root"},
 		{sameSet(hc.SecurityOpt, []string{"no-new-privileges", "seccomp=" + p.seccomp}), "other security options"},
 		{strings.HasPrefix(hc.NetworkMode, "slirp4netns"), "another network"},
-		{len(hc.PortBindings) == 1 && len(binding) == 1 && binding[0].HostIP == "127.0.0.1" && binding[0].HostPort == strconv.Itoa(s.HostPort), "another port"},
+		{portsOK(hc.PortBindings, s), "other ports"},
 		{hc.CgroupParent == p.parent+"/"+s.Name, "another control group"},
 		{len(hc.Tmpfs) == 1 && hc.Tmpfs["/tmp"] != "", "other memory file systems"},
 		{mountsOK(in.Mounts, hc.Binds, s.mounts()), "mounts other than its data and socket folders"},
-		{engineOK(in.Config.User, in.Config.Cmd, s.Engine), "another user or command than its database engine's"},
+		{engineOK(in.Config.User, in.Config.Cmd, s.Engine, s.Public != nil), "another user or command than its database engine's"},
 		{len(hc.CapAdd) == 0 && !hc.Privileged && containsAll(hc.CapDrop, defaultCapabilities), "capabilities"},
 		// Podman 4.3 calls a private IPC namespace "shareable": still the
 		// container's own, never the server's or another container's.
@@ -381,6 +382,9 @@ func (p *Podman) Verify(ctx context.Context, c Container, s Start) error {
 	// read-only.
 	if err := p.checkDataMount(in.State.Pid, s); err != nil {
 		return err
+	}
+	if s.Public != nil && !sandbox.InDir(p.Work, s.Public.TLS) && (p.DataMount == "" || !sandbox.InDir(p.DataMount, s.Public.TLS)) {
+		return errors.New("the TLS folder of the database is not on the app disk")
 	}
 	// Its user ids on the server: the app's own range.
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/uid_map", in.State.Pid))
@@ -629,12 +633,54 @@ func mountsOK(mounts []inspectedMount, binds []string, want []wantMount) bool {
 
 // engineOK: a database runs as its engine's user with its arguments; an
 // app as its image says (no user of the service's choosing).
-func engineOK(user string, cmd []string, engine string) bool {
+func engineOK(user string, cmd []string, engine string, public bool) bool {
 	if engine == "" {
-		return true
+		return !public
 	}
 	e, ok := dbengine.Get(engine)
-	return ok && user == e.User && slices.Equal(cmd, e.Args)
+	want := e.Args
+	if public {
+		want = append(slices.Clip(want), e.PublicArgs...)
+	}
+	return ok && user == e.User && slices.Equal(cmd, want)
+}
+
+// portBinding is a published port as `podman inspect` lists it.
+type portBinding struct {
+	HostIP   string `json:"HostIp"`
+	HostPort string `json:"HostPort"`
+}
+
+// portsOK: the container is published on exactly its port on the
+// server's loopback and, for an exposed database, on its public port of
+// every address of the server (#240), nothing else.
+func portsOK(bindings map[string][]portBinding, s Start) bool {
+	type pub struct{ container, ip, host string }
+	want := []pub{{fmt.Sprintf("%d/tcp", s.Port), "127.0.0.1", strconv.Itoa(s.HostPort)}}
+	if e, ok := dbengine.Get(s.Engine); ok && s.Public != nil {
+		want = append(want, pub{fmt.Sprintf("%d/tcp", e.Port), "", strconv.Itoa(s.Public.Port)})
+	} else if s.Public != nil {
+		return false
+	}
+	var have []pub
+	for port, list := range bindings {
+		for _, b := range list {
+			ip := b.HostIP
+			if ip == "0.0.0.0" || ip == "::" {
+				ip = ""
+			}
+			have = append(have, pub{port, ip, b.HostPort})
+		}
+	}
+	if len(have) != len(want) {
+		return false
+	}
+	for _, w := range want {
+		if !slices.Contains(have, w) {
+			return false
+		}
+	}
+	return true
 }
 
 // checkDataMount reads the mounts of the container's first process: those

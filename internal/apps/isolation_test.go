@@ -237,6 +237,16 @@ func serve() {
 	// Databases it uses (#239): /pg?socket=&password=&q=, /pg/write.
 	mux.HandleFunc("/pg", pgHandler)
 	mux.HandleFunc("/pg/write", pgHandler)
+	// /dial?addr=: one TCP connection from inside the app (#240).
+	mux.HandleFunc("/dial", func(w http.ResponseWriter, r *http.Request) {
+		c, err := net.DialTimeout("tcp", r.URL.Query().Get("addr"), 3*time.Second)
+		if err != nil {
+			fmt.Fprint(w, "ERROR ", err)
+			return
+		}
+		c.Close()
+		fmt.Fprint(w, "CONNECTED")
+	})
 	mux.HandleFunc("/sick", func(w http.ResponseWriter, r *http.Request) {
 		os.WriteFile("/tmp/sick", nil, 0o644)
 	})

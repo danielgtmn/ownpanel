@@ -102,14 +102,55 @@ func TestMountsOK(t *testing.T) {
 }
 
 func TestEngineOK(t *testing.T) {
-	if !engineOK("", nil, "") || !engineOK("1000", []string{"x"}, "") {
+	pg := dbengine.Postgres
+	if !engineOK("", nil, "", false) || !engineOK("1000", []string{"x"}, "", false) {
 		t.Error("an app was refused")
 	}
-	if !engineOK("999:999", dbengine.Postgres.Args, "postgres") {
+	if !engineOK("999:999", pg.Args, "postgres", false) {
 		t.Error("postgres was refused")
 	}
-	if engineOK("", dbengine.Postgres.Args, "postgres") || engineOK("999:999", []string{"postgres"}, "postgres") || engineOK("999:999", dbengine.Postgres.Args, "nope") {
+	exposed := append(slices.Clone(pg.Args), pg.PublicArgs...)
+	if !engineOK("999:999", exposed, "postgres", true) {
+		t.Error("an exposed postgres was refused")
+	}
+	if engineOK("", pg.Args, "postgres", false) || engineOK("999:999", []string{"postgres"}, "postgres", false) || engineOK("999:999", pg.Args, "nope", false) {
 		t.Error("accepted")
+	}
+	// An exposed database without TLS, a database with TLS arguments it
+	// should not have, an app that is "exposed".
+	if engineOK("999:999", pg.Args, "postgres", true) || engineOK("999:999", exposed, "postgres", false) || engineOK("", nil, "", true) {
+		t.Error("accepted other arguments")
+	}
+}
+
+func TestPortsOK(t *testing.T) {
+	app := Start{Port: 3000, HostPort: 20001}
+	db := Start{Port: 5432, HostPort: 20002, Engine: "postgres", Public: &PublicStart{Port: 15432, TLS: "/m/tls/db"}}
+	loop := func(c string, p string) map[string][]portBinding {
+		return map[string][]portBinding{c: {{HostIP: "127.0.0.1", HostPort: p}}}
+	}
+	if !portsOK(loop("3000/tcp", "20001"), app) {
+		t.Error("an app was refused")
+	}
+	both := map[string][]portBinding{"5432/tcp": {{HostIP: "127.0.0.1", HostPort: "20002"}, {HostIP: "", HostPort: "15432"}}}
+	if !portsOK(both, db) {
+		t.Error("an exposed database was refused")
+	}
+	for name, c := range map[string]struct {
+		b map[string][]portBinding
+		s Start
+	}{
+		"app on all addresses":    {map[string][]portBinding{"3000/tcp": {{HostIP: "", HostPort: "20001"}}}, app},
+		"app with a second port":  {map[string][]portBinding{"3000/tcp": {{HostIP: "127.0.0.1", HostPort: "20001"}, {HostIP: "", HostPort: "15432"}}}, app},
+		"database without public": {loop("5432/tcp", "20002"), db},
+		"public port on loopback": {map[string][]portBinding{"5432/tcp": {{HostIP: "127.0.0.1", HostPort: "20002"}, {HostIP: "127.0.0.1", HostPort: "15432"}}}, db},
+		"another public port":     {map[string][]portBinding{"5432/tcp": {{HostIP: "127.0.0.1", HostPort: "20002"}, {HostIP: "", HostPort: "15433"}}}, db},
+		"public to another port":  {map[string][]portBinding{"5432/tcp": {{HostIP: "127.0.0.1", HostPort: "20002"}}, "22/tcp": {{HostIP: "", HostPort: "15432"}}}, db},
+		"exposed app (no engine)": {loop("3000/tcp", "20001"), Start{Port: 3000, HostPort: 20001, Public: db.Public}},
+	} {
+		if portsOK(c.b, c.s) {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }
 
