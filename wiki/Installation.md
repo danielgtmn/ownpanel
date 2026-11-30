@@ -52,6 +52,8 @@ The installer never asks questions, except to confirm `--uninstall --purge`.
 | `--build-disk SIZE` | Disk space reserved for builds, e.g. `20G`. Default: 15 % of the disk, at least 8 GB, at most 32 GB, and never so much that less than 4 GB stay free. Changing it later makes a new build disk (the build caches are lost). |
 | `--no-apps` | Do not set up running apps on this server; upgrades keep it off. Stops the app service and every app if it runs; the app disk is kept. |
 | `--apps` | Set it up again after `--no-apps`; the apps that should run start again. |
+| `--db-public-ports A-B` | Ports databases may be exposed on, on every address of the server (default `15432-15531`; upgrades keep the setting). A database is exposed only when you turn it on for it, with TLS and its password, from the networks it allows. If a firewall sits in front of the server (ufw, your provider's), open the range there too. |
+| `--no-db-public` | No database can be exposed on this server; upgrades keep it. |
 | `--apps-disk SIZE` | Disk space reserved for apps, e.g. `20G`. Default: 10 % of the disk, at least 6 GB, at most 64 GB, and never so much that less than 4 GB stay free (at least 4 GB when given). Given later, a larger size grows the app disk and keeps what is on it; a smaller one is refused. |
 | `-y`, `--yes` | Do not ask for confirmation (only `--purge` asks). |
 | `--uninstall` | Remove services and binaries, keep data and settings. |
@@ -130,6 +132,7 @@ Values given as installer options (`--panel-domain`, `--server-ip`, `--acme-emai
 | `/etc/systemd/system/ownpanel-apps-setup.service`, `ownpanel-apps-runtime.service`, `ownpanel-apps.service` | the root unit that mounts the app disk and sets the packet filter and the system call filter for apps, the runtime every app runs below, and the app service (both run as `ownpanel-apps`), see [Running apps](#running-apps) |
 | `/etc/systemd/system/ownpanel-apps-resolvers.{path,service}` | sets the packet filter and the name servers for apps again when the server's name servers change |
 | `/etc/systemd/system/ownpanel-apps-data.{path,service}` | sets the size limits of the apps' data (as root) when the app service asks for new ones |
+| `/etc/systemd/system/ownpanel-apps-public.{path,service}` | loads the networks allowed on the public ports of databases into the packet filter (as root) when the app service changes them |
 | `/etc/systemd/system/nftables.service.d/ownpanel-apps.conf` | puts the packet filter for apps back when nftables restarts |
 | `/etc/ownpanel/apps.env` | the app settings ([[Configuration\|Configuration#apps]]) |
 | `/etc/ownpanel/apps` | whether apps were set up, and why not; the panel reads it |

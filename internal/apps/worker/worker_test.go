@@ -58,6 +58,7 @@ type fakeRuntime struct {
 	// commands run (container op), the exit of Ready, the dump Dump writes
 	// and what Restore read.
 	socketOwners map[string]int64
+	tlsOwners    map[string]int64
 	execs        []string
 	readyExit    int
 	dump         []byte
@@ -394,6 +395,10 @@ type env struct {
 	done  chan struct{}
 }
 
+// publicRange is the public range of the next service a test starts
+// (public_test.go); zero: none.
+var publicRange [2]int
+
 func testConfig(t *testing.T, work string) Config {
 	t.Helper()
 	resolv := filepath.Join(t.TempDir(), "resolvers")
@@ -403,6 +408,7 @@ func testConfig(t *testing.T, work string) Config {
 	return Config{
 		Work: work, Resolvers: resolv, MaxApps: 3, AppBytes: 64 << 20, ImagesBytes: 1 << 30, DataBytes: 2 << 30,
 		FirstPort: 20000, LastPort: 20004,
+		FirstPublic: publicRange[0], LastPublic: publicRange[1],
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Every: 5 * time.Millisecond, StartWait: 5 * time.Second,
 		HealthAddr: func(port int) string {
 			healthMu.Lock()

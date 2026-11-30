@@ -1,0 +1,45 @@
+[Unit]
+Description=Load the networks allowed on the public ports of ownpanel databases
+Documentation=https://github.com/danielgtmn/ownpanel/wiki/Security#apps
+ConditionPathExists=/etc/ownpanel/apps.env
+# The file may change many times a second; a start limit would stop the
+# watch, and with it every change, until the next start of the setup.
+StartLimitIntervalSec=0
+
+# Started by ownpanel-apps-public.path. ownpanel-apps-setup reads the
+# networks the app service allows (ownpaneld apps-public-allow checks them:
+# only ports of OWNPANEL_APPS_PUBLIC_PORTS, only network addresses) and
+# loads them into root's packet filter in one transaction. An invalid file
+# changes nothing.
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/ownpanel/ownpanel-apps-setup public
+UMask=0077
+TimeoutStartSec=2min
+
+# It reads a file of the app user and changes the packet filter, nothing
+# else: CAP_NET_ADMIN for nftables, CAP_DAC_READ_SEARCH/CAP_DAC_OVERRIDE to
+# read the file. Its network is the server's (the filter lives there), but
+# only netlink and Unix sockets.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+MemoryMax=256M
+CPUQuota=50%
+TasksMax=32

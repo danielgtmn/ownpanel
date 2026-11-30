@@ -30,8 +30,11 @@
 package apps
 
 import (
+	"crypto/tls"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
@@ -281,6 +284,78 @@ type Spec struct {
 	// Uses are databases (apps whose versions have an Engine) whose socket
 	// folder is mounted read-only at SocketsPath+"/"+name in this version.
 	Uses []string `json:"uses,omitempty"`
+	// Public publishes the engine's TCP port on every address of the
+	// server (#240; only for versions with an Engine). nil: the database
+	// is reached only over its socket.
+	Public *Public `json:"public,omitempty"`
+}
+
+// Public is how a database is exposed on a public port of the server.
+type Public struct {
+	// Port on the server, from the service's public range
+	// (OWNPANEL_APPS_PUBLIC_PORTS, default DefaultPublicPorts; empty
+	// disables exposing). The panel chooses it; the service refuses one
+	// outside the range or taken by another app.
+	Port int `json:"port"`
+	// Allow are the source networks that may connect; empty means
+	// everyone. Root's packet filter enforces them.
+	Allow []netip.Prefix `json:"allow,omitempty"`
+	// Cert and Key (PEM) are the server's TLS certificate (with its chain)
+	// and key; both are required. Key is a secret: it is never logged nor
+	// part of an error message or of String, and the service writes it to
+	// a file only the database's user can read, mounted read-only.
+	Cert string `json:"cert"`
+	Key  string `json:"key"`
+}
+
+// DefaultPublicPorts is the public range of databases unless the
+// administrator chose another one (install.sh --db-public-ports).
+const DefaultPublicPorts = "15432-15531"
+
+// Bounds of Public.
+const (
+	MaxPublicAllow = 64
+	MaxPEMBytes    = 16 << 10
+)
+
+// String and GoString keep the key out of logs.
+func (p Public) String() string {
+	return fmt.Sprintf("public port %d (%d allowed networks)", p.Port, len(p.Allow))
+}
+
+// GoString is String.
+func (p Public) GoString() string { return "apps.Public{" + p.String() + "}" }
+
+// Validate checks a Public apart from the service's range; the messages
+// never quote the certificate or the key.
+func (p Public) Validate() error {
+	if p.Port < 1024 || p.Port > 65535 {
+		return errors.New("the public port must be between 1024 and 65535")
+	}
+	if len(p.Allow) > MaxPublicAllow {
+		return fmt.Errorf("at most %d allowed networks", MaxPublicAllow)
+	}
+	for i, a := range p.Allow {
+		if !a.IsValid() || a.Addr().Zone() != "" || a.Addr().Is4In6() || a != a.Masked() {
+			return errors.New("an allowed network is not a network address with its prefix length (like 203.0.113.0/24)")
+		}
+		if slices.Contains(p.Allow[:i], a) {
+			return errors.New("an allowed network is named twice")
+		}
+	}
+	if len(p.Cert) > MaxPEMBytes || len(p.Key) > MaxPEMBytes {
+		return fmt.Errorf("the certificate and the key must each be at most %d KB", MaxPEMBytes>>10)
+	}
+	if b, _ := pem.Decode([]byte(p.Cert)); b == nil || b.Type != "CERTIFICATE" {
+		return errors.New("the certificate must be in PEM")
+	}
+	if b, _ := pem.Decode([]byte(p.Key)); b == nil || !strings.HasSuffix(b.Type, "PRIVATE KEY") {
+		return errors.New("the key must be a private key in PEM")
+	}
+	if _, err := tls.X509KeyPair([]byte(p.Cert), []byte(p.Key)); err != nil {
+		return errors.New("the certificate and the key do not belong together")
+	}
+	return nil
 }
 
 // HealthCheck is an HTTP check of a running version: the service asks
@@ -367,7 +442,11 @@ func (h HealthCheck) Validate() error {
 // String and GoString keep the variables out of logs and error messages
 // that print a Spec.
 func (s Spec) String() string {
-	return fmt.Sprintf("app spec (image %s, port %d, %d variables)", s.Image, s.Port, len(s.Env)+len(s.Secrets))
+	out := fmt.Sprintf("app spec (image %s, port %d, %d variables", s.Image, s.Port, len(s.Env)+len(s.Secrets))
+	if s.Public != nil {
+		out += ", " + s.Public.String()
+	}
+	return out + ")"
 }
 
 // GoString is String.
@@ -449,6 +528,9 @@ func (s Spec) Validate() error {
 	if s.Engine != "" {
 		return s.validateEngine()
 	}
+	if s.Public != nil {
+		return errors.New("only a database can have a public port")
+	}
 	return nil
 }
 
@@ -474,6 +556,9 @@ func (s Spec) validateEngine() error {
 				return fmt.Errorf("the variable %s is set by the database engine", name)
 			}
 		}
+	}
+	if s.Public != nil {
+		return s.Public.Validate()
 	}
 	return nil
 }

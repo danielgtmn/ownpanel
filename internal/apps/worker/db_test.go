@@ -428,3 +428,13 @@ func TestClientDumpRestore(t *testing.T) {
 		t.Error("the client sent an invalid name")
 	}
 }
+
+func (f *fakeRuntime) PrepareTLS(_ context.Context, dir string, owner int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.tlsOwners == nil {
+		f.tlsOwners = map[string]int64{}
+	}
+	f.tlsOwners[strings.TrimSuffix(filepath.Base(dir), ".new")] = owner
+	return nil
+}

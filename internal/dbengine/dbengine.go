@@ -47,6 +47,20 @@ type Engine struct {
 	// server accepts connections; Dump writes the dump to stdout, Restore
 	// reads one from stdin.
 	Ready, Dump, Restore []string
+
+	// Exposing the database on a public port of the server (#240).
+	//
+	// Port is the TCP port the server listens on in its container when it
+	// is exposed. TLS is the folder in the container the service mounts
+	// read-only with the files of TLSFiles: CertFile, KeyFile (the
+	// server's certificate and key, the key readable only by User) and
+	// HBAFile with the content HBA. PublicArgs follow Args when the
+	// database is exposed (later options win).
+	Port                       int
+	TLS                        string
+	CertFile, KeyFile, HBAFile string
+	HBA                        string
+	PublicArgs                 []string
 }
 
 // Version is one major version of an engine.
@@ -90,6 +104,31 @@ var Postgres = Engine{
 	// Without ON_ERROR_STOP: a dump of pg_dumpall is meant to be restored
 	// like that (creating the role it connects as always fails).
 	Restore: []string{"psql", "-X", "-q", "-h", "/run/postgresql", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=0"},
+
+	Port:     5432,
+	TLS:      "/run/ownpanel/tls",
+	CertFile: "cert.pem",
+	KeyFile:  "key.pem",
+	HBAFile:  "pg_hba.conf",
+	// Connections over the network reach the server through the runtime's
+	// port forwarder, so it never sees the client's address: which
+	// networks may connect is root's packet filter's to decide. Every
+	// connection over the network must use TLS and a password; the socket
+	// of linked apps keeps asking for the password.
+	HBA: "# Written by the ownpanel app service; read-only for the server.\n" +
+		"local all all scram-sha-256\n" +
+		"hostssl all all 0.0.0.0/0 scram-sha-256\n" +
+		"hostssl all all ::/0 scram-sha-256\n" +
+		"hostnossl all all all reject\n",
+	PublicArgs: []string{
+		"-c", "listen_addresses=*",
+		"-c", "ssl=on",
+		"-c", "ssl_cert_file=/run/ownpanel/tls/cert.pem",
+		"-c", "ssl_key_file=/run/ownpanel/tls/key.pem",
+		"-c", "ssl_min_protocol_version=TLSv1.2",
+		"-c", "password_encryption=scram-sha-256",
+		"-c", "hba_file=/run/ownpanel/tls/pg_hba.conf",
+	},
 }
 
 var engines = []Engine{Postgres}

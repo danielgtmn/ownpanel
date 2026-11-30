@@ -94,6 +94,10 @@ type Runtime interface {
 	// PrepareSocket gives the new socket folder dir (sockets/<app>) to
 	// owner, an id of the database's range in the app user's namespace.
 	PrepareSocket(ctx context.Context, dir string, owner int64) error
+	// PrepareTLS gives the new TLS folder dir (tls/<app>.new) and its
+	// files to owner, an id of the database's range in the app user's
+	// namespace (#240).
+	PrepareTLS(ctx context.Context, dir string, owner int64) error
 	// Exec runs a command of a database engine (an ExecOp) in the running
 	// container name as the engine's user: in is its standard input (nil
 	// for none), out receives its standard output (nil: discarded). It
@@ -201,8 +205,18 @@ type Start struct {
 	// database's own (writable, at its engine's Socket), or those of the
 	// databases an app uses (read-only, at apps.SocketsPath/<database>).
 	Sockets []SocketMount
+	// Public is set when a database is exposed on a public port (#240).
+	Public *PublicStart
 	// Spec is specHash of the version, kept as a label of the container.
 	Spec string
+}
+
+// PublicStart is how a database version is exposed: published on Port of
+// every address of the server, its TLS folder (tls/<db> below the mount
+// without programs) mounted read-only at its engine's TLS folder.
+type PublicStart struct {
+	Port int
+	TLS  string
 }
 
 // Labels of the service's containers.
@@ -238,6 +252,9 @@ func (s Start) mounts() []wantMount {
 	for _, m := range s.Sockets {
 		out = append(out, wantMount{m.Source, m.Target, m.Write})
 	}
+	if e, ok := dbengine.Get(s.Engine); ok && s.Public != nil {
+		out = append(out, wantMount{s.Public.TLS, e.TLS, false})
+	}
 	return out
 }
 
@@ -269,6 +286,15 @@ func runArgs(s Start, cgroupParent, seccomp string) []string {
 		// Published on loopback only; the packet filter lets only the web
 		// server's user connect to the service's ports.
 		"--publish", fmt.Sprintf("127.0.0.1:%d:%d/tcp", s.HostPort, s.Port),
+	}
+	engine, isEngine := dbengine.Get(s.Engine)
+	public := isEngine && s.Public != nil
+	if public {
+		// A database exposed on a public port (#240): on every address of
+		// the server. Root's packet filter lets connections to it reach
+		// only the runtime's port forwarder, only from the allowed
+		// networks.
+		args = append(args, "--publish", fmt.Sprintf("%d:%d/tcp", s.Public.Port, engine.Port))
 	}
 	for _, a := range s.Resolvers {
 		args = append(args, "--dns", a.String())
@@ -311,7 +337,11 @@ func runArgs(s Start, cgroupParent, seccomp string) []string {
 		}
 		args = append(args, "--volume", m.Source+":"+m.Target+":"+opts)
 	}
-	engine, isEngine := dbengine.Get(s.Engine)
+	if public {
+		// Its certificate, key and access rules: read-only, the key
+		// readable only by the engine's user.
+		args = append(args, "--volume", s.Public.TLS+":"+engine.TLS+":"+socketOptions)
+	}
 	if isEngine {
 		// The engine's server runs as its own user of the range: with
 		// every capability dropped, root in the container could not switch
@@ -350,6 +380,9 @@ func runArgs(s Start, cgroupParent, seccomp string) []string {
 	if isEngine {
 		args = append(args, engine.Args...)
 	}
+	if public {
+		args = append(args, engine.PublicArgs...)
+	}
 	return args
 }
 
@@ -364,8 +397,21 @@ func specHash(spec apps.Spec, hostPort int, idBase int64) string {
 		}
 		return m
 	}
-	// Engine and Uses only when set: the hash of every other app stays
-	// what it was, so an update does not make their containers again.
+	// The public port and a hash of the certificate and key (#240), not
+	// the allowed networks: root's filter changes those without a new
+	// container.
+	type public struct {
+		Port int
+		TLS  string
+	}
+	var pub *public
+	if spec.Public != nil {
+		sum := sha256.Sum256([]byte(spec.Public.Cert + "\x00" + spec.Public.Key))
+		pub = &public{spec.Public.Port, hex.EncodeToString(sum[:])}
+	}
+	// Engine, Uses and Public only when set: the hash of every other app
+	// stays what it was, so an update does not make their containers
+	// again.
 	data, _ := json.Marshal(struct {
 		Image    string
 		Port     int
@@ -376,7 +422,8 @@ func specHash(spec apps.Spec, hostPort int, idBase int64) string {
 		Secrets  map[string]string
 		Engine   string   `json:",omitempty"`
 		Uses     []string `json:",omitempty"`
-	}{spec.Image, spec.Port, hostPort, idBase, spec.Limits, norm(spec.Env), norm(spec.Secrets), spec.Engine, spec.Uses})
+		Public   *public  `json:",omitempty"`
+	}{spec.Image, spec.Port, hostPort, idBase, spec.Limits, norm(spec.Env), norm(spec.Secrets), spec.Engine, spec.Uses, pub})
 	sum := sha256.Sum256(append([]byte("ownpanel app spec 1\n"), data...))
 	return hex.EncodeToString(sum[:])
 }

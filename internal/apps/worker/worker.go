@@ -97,6 +97,9 @@ type Config struct {
 	// are published on; the packet filter lets only the web server reach
 	// them.
 	FirstPort, LastPort int
+	// FirstPublic and LastPublic are the public ports databases may be
+	// exposed on (#240, public.go); both 0: none.
+	FirstPublic, LastPublic int
 
 	Runtime Runtime
 	Disk    Disk
@@ -135,7 +138,7 @@ func (c Config) Validate() error {
 	case c.Runtime == nil || c.Disk == nil || c.Guard == nil:
 		return errors.New("runtime, disk and guard are needed")
 	}
-	return nil
+	return c.validatePublic()
 }
 
 type key struct{ app, version string }
@@ -176,20 +179,23 @@ type Worker struct {
 	data  map[string]*appData
 	// quotasWritten is the limits file as written last (data.go).
 	quotasWritten []byte
-	versions      map[key]*version
-	clearing      map[string]bool // apps whose folder is being removed
-	ready         bool
-	down          *Unavailable
-	info          RuntimeInfo
-	defaults      apps.Limits
-	maxima        apps.Limits
-	resolv        []netip.Addr
-	changed       chan struct{} // closed and replaced when a version changes
-	loaded        bool
-	preparing     atomic.Bool
-	prepared      atomic.Bool
-	wake          chan struct{}
-	busy          sync.Mutex // one pass of reconcile at a time
+	// allowWritten is the allow file of public ports as written last
+	// (public.go).
+	allowWritten []byte
+	versions     map[key]*version
+	clearing     map[string]bool // apps whose folder is being removed
+	ready        bool
+	down         *Unavailable
+	info         RuntimeInfo
+	defaults     apps.Limits
+	maxima       apps.Limits
+	resolv       []netip.Addr
+	changed      chan struct{} // closed and replaced when a version changes
+	loaded       bool
+	preparing    atomic.Bool
+	prepared     atomic.Bool
+	wake         chan struct{}
+	busy         sync.Mutex // one pass of reconcile at a time
 	// logs reads the apps' output (logs.go); usage is what running
 	// versions use (status.go).
 	logs     *logHub
@@ -353,6 +359,9 @@ func (w *Worker) prepare(ctx context.Context) error {
 	// brought them).
 	w.mu.Lock()
 	err = w.writeDataQuotasLocked()
+	if err == nil {
+		err = w.writePublicAllowLocked()
+	}
 	w.mu.Unlock()
 	if err != nil {
 		return unavailable(apps.UnavailableDisk, "writing the limits of the apps' data: %v", err)
@@ -441,6 +450,7 @@ func (w *Worker) startLocked(v *version) Start {
 		DataDir: w.dataMountFiles(v.app),
 		Engine:  v.spec.Engine,
 		Sockets: w.socketsLocked(v),
+		Public:  w.publicStartLocked(v),
 		Spec:    w.wantedHashLocked(v),
 	}
 }
@@ -918,6 +928,9 @@ func (w *Worker) start(ctx context.Context, v *version) {
 	}
 	if err == nil {
 		err = w.ensureSockets(ctx, v)
+	}
+	if err == nil {
+		err = w.ensureTLS(ctx, v)
 	}
 	if err == nil {
 		err = writeEnvFile(s.EnvFile, spec)

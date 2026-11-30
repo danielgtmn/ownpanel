@@ -1,0 +1,22 @@
+[Unit]
+Description=Watch the networks the ownpanel app service allows on the public ports of databases
+Documentation=https://github.com/danielgtmn/ownpanel/wiki/Security#apps
+# The app disk must be mounted first (the setup mounts it and restarts
+# this unit afterwards, so it watches the mounted disk).
+After=ownpanel-apps-setup.service
+
+[Path]
+# The app service writes the networks it allows on each public port of a
+# database here (a new file renamed into place); only root changes the
+# packet filter, so ownpanel-apps-public.service has ownpanel-apps-setup
+# check the file and load it. A port that is not in the file is closed.
+PathChanged=/var/lib/ownpanel-apps/work/state/public-allow
+Unit=ownpanel-apps-public.service
+# No limit on how often it starts the service: a limit that is hit would
+# stop the watch for good, and with it every change, until the setup
+# starts again.
+TriggerLimitIntervalSec=0
+TriggerLimitBurst=0
+
+[Install]
+WantedBy=paths.target

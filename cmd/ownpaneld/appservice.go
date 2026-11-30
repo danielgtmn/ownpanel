@@ -46,6 +46,7 @@ func runAppService(args []string) error {
 	dataMount := fs.String("data-mount", "", "the app disk mounted once more without programs (by ownpanel-apps-setup); the apps' data is mounted from there")
 	dataSize := fs.String("data-size", "", "room for the data of all apps together (OWNPANEL_APPS_DATA_SIZE; the quotas ownpanel-apps-setup sets)")
 	ports := fs.String("ports", "20000-20999", "ports on the server's loopback apps are published on (the range of ownpanel-apps-setup's packet filter)")
+	publicPorts := fs.String("public-ports", "", "public ports databases may be exposed on (OWNPANEL_APPS_PUBLIC_PORTS, e.g. "+apps.DefaultPublicPorts+"); empty: none")
 	runtimeMode := fs.Bool("runtime", false, "run the runtime agent")
 	seccomp := fs.String("seccomp", "/run/ownpanel-apps-setup/seccomp.json", "with -runtime: the system call filter of containers (written by ownpanel-apps-setup, root's)")
 	load := fs.String("load-image", "", "load this image archive into the app service's store and exit")
@@ -98,6 +99,12 @@ func runAppService(args []string) error {
 	if err != nil {
 		return fmt.Errorf("-ports: %w", err)
 	}
+	var firstPublic, lastPublic int
+	if strings.TrimSpace(*publicPorts) != "" {
+		if firstPublic, lastPublic, err = parsePorts(*publicPorts); err != nil {
+			return fmt.Errorf("-public-ports: %w", err)
+		}
+	}
 	w, err := worker.New(worker.Config{
 		Work:           *work,
 		Resolvers:      *resolvers,
@@ -109,6 +116,8 @@ func runAppService(args []string) error {
 		DataMount:      *dataMount,
 		FirstPort:      first,
 		LastPort:       last,
+		FirstPublic:    firstPublic,
+		LastPublic:     lastPublic,
 		Runtime:        rt,
 		Disk:           worker.NewDisk(),
 		Guard:          worker.FilterGuard{},

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"os"
 	"reflect"
 	"slices"
 	"strconv"
@@ -193,6 +194,10 @@ func (w *Worker) RunVersion(ctx context.Context, app, ver string, spec apps.Spec
 		w.mu.Unlock()
 		return apps.Instance{}, err
 	}
+	if err := w.checkPublicLocked(app, spec); err != nil {
+		w.mu.Unlock()
+		return apps.Instance{}, err
+	}
 	created, err := w.claimDataLocked(app, spec.DataKey, spec.DataSince)
 	if err != nil {
 		w.mu.Unlock()
@@ -215,8 +220,11 @@ func (w *Worker) RunVersion(ctx context.Context, app, ver string, spec apps.Spec
 		w.mu.Unlock()
 		return out, nil
 	case v != nil && v.desired == apps.DesiredRunning && sameContainer(v.spec, spec):
-		// Only the health check changed: no new container.
+		// Only the health check or the allowed networks changed: no new
+		// container (root's filter takes the networks from the allow file
+		// saveLocked writes).
 		v.spec.Health = spec.Health
+		v.spec.Public = spec.Public
 		w.resetHealthLocked(v, v.started)
 		if v.state != apps.StateRunning {
 			clearHealthLocked(v)
@@ -352,6 +360,13 @@ func sameSpec(a, b apps.Spec) bool {
 	if len(b.Uses) == 0 {
 		b.Uses = nil
 	}
+	for _, s := range []*apps.Spec{&a, &b} {
+		if s.Public != nil && len(s.Public.Allow) == 0 {
+			p := *s.Public
+			p.Allow = nil
+			s.Public = &p
+		}
+	}
 	return reflect.DeepEqual(a, b)
 }
 
@@ -359,6 +374,13 @@ func sameSpec(a, b apps.Spec) bool {
 // in their health check).
 func sameContainer(a, b apps.Spec) bool {
 	a.Health, b.Health = nil, nil
+	for _, s := range []*apps.Spec{&a, &b} {
+		if s.Public != nil {
+			p := *s.Public
+			p.Allow = nil
+			s.Public = &p
+		}
+	}
 	return sameSpec(a, b)
 }
 
@@ -596,6 +618,10 @@ func (w *Worker) removeVersion(ctx context.Context, app, ver string, keepImage b
 		return nil
 	}
 	err = w.cfg.Runtime.RemoveTree(context.WithoutCancel(ctx), w.appDir(app))
+	if _, lerr := os.Lstat(w.tlsDir(app)); err == nil && lerr == nil {
+		// The certificate and key of a database go with its last version.
+		err = w.cfg.Runtime.RemoveTree(context.WithoutCancel(ctx), w.tlsDir(app))
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	delete(w.clearing, app)

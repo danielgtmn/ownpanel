@@ -54,6 +54,11 @@ func (p *Podman) PrepareSocket(ctx context.Context, dir string, owner int64) err
 	return p.agent().prepareSocket(ctx, strings.TrimSuffix(filepath.Base(dir), ".new"), owner)
 }
 
+// PrepareTLS implements Runtime.
+func (p *Podman) PrepareTLS(ctx context.Context, dir string, owner int64) error {
+	return p.agent().prepareTLS(ctx, strings.TrimSuffix(filepath.Base(dir), ".new"), owner)
+}
+
 // Exec implements Runtime.
 func (p *Podman) Exec(ctx context.Context, name, engine, op string, in io.Reader, out io.Writer) (ExecResult, error) {
 	return p.agent().exec(ctx, name, engine, op, in, out)

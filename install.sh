@@ -92,8 +92,11 @@ APPS_HOME=$APPS_BASE/home
 APPS_ENV=$ETC/apps.env
 APPS_STATE=$ETC/apps
 APPS_UNITS=(ownpanel-apps-setup.service ownpanel-apps-runtime.service ownpanel-apps.service ownpanel-apps-resolvers.service ownpanel-apps-resolvers.path
-  ownpanel-apps-data.service ownpanel-apps-data.path)
-APPS_ENABLE=(ownpanel-apps-setup.service ownpanel-apps-runtime.service ownpanel-apps.service ownpanel-apps-resolvers.path ownpanel-apps-data.path)
+  ownpanel-apps-data.service ownpanel-apps-data.path ownpanel-apps-public.service ownpanel-apps-public.path)
+APPS_ENABLE=(ownpanel-apps-setup.service ownpanel-apps-runtime.service ownpanel-apps.service ownpanel-apps-resolvers.path ownpanel-apps-data.path ownpanel-apps-public.path)
+# The public ports databases may be exposed on, unless --db-public-ports or
+# --no-db-public says otherwise (the same as apps.DefaultPublicPorts).
+DB_PUBLIC_PORTS_DEFAULT=15432-15531
 NFT_APPS_DROPIN=$NFT_DROPIN_DIR/ownpanel-apps.conf
 # Every app gets 65536 ids of its own; the most apps the service allows.
 APPS_MAX_LIMIT=200
@@ -114,7 +117,8 @@ RELEASE_FILES=(ownpaneld caddy VERSION install.sh update.sh
   deploy/ownpanel-build-resolvers.service deploy/ownpanel-build-resolvers.path deploy/nftables-ownpanel-build.conf
   deploy/ownpanel-apps-setup deploy/ownpanel-apps-setup.service deploy/ownpanel-apps-runtime.service deploy/ownpanel-apps.service
   deploy/ownpanel-apps-resolvers.service deploy/ownpanel-apps-resolvers.path deploy/nftables-ownpanel-apps.conf
-  deploy/ownpanel-apps-data.service deploy/ownpanel-apps-data.path)
+  deploy/ownpanel-apps-data.service deploy/ownpanel-apps-data.path
+  deploy/ownpanel-apps-public.service deploy/ownpanel-apps-public.path)
 
 usage() {
   cat <<'EOF'
@@ -140,6 +144,10 @@ Options:
   --apps                    set it up again after --no-apps
   --apps-disk SIZE          space reserved for apps, e.g. 20G (default: 10% of the disk,
                             6G to 64G); it can grow later, not shrink
+  --db-public-ports A-B     ports databases may be exposed on, on every address of this
+                            server (default 15432-15531; kept on upgrades). Open them in
+                            a firewall in front of the server too.
+  --no-db-public            databases cannot be exposed on this server (kept on upgrades)
   -y, --yes                 do not ask for confirmation (only --purge asks)
   --uninstall               stop and remove services and binaries; keeps data and settings
   --purge                   with --uninstall: also delete /var/lib/ownpanel, /var/lib/ownpanel-mail
@@ -172,6 +180,7 @@ opt_builds=""
 opt_build_disk=""
 opt_apps=""
 opt_apps_disk=""
+opt_db_public=""
 
 parse_args() {
   while [ $# -gt 0 ]; do
@@ -188,7 +197,9 @@ parse_args() {
       --apps-disk) need_value "$@"; opt_apps_disk=$2; shift ;;
       --no-apps) opt_apps=off ;;
       --apps) opt_apps=on ;;
-      --channel=* | --version=* | --panel-domain=* | --server-ip=* | --acme-email=* | --from-dir=* | --build-disk=* | --apps-disk=*)
+      --db-public-ports) need_value "$@"; opt_db_public=$2; shift ;;
+      --no-db-public) opt_db_public=off ;;
+      --channel=* | --version=* | --panel-domain=* | --server-ip=* | --acme-email=* | --from-dir=* | --build-disk=* | --apps-disk=* | --db-public-ports=*)
         set -- "${1%%=*}" "${1#*=}" "${@:2}"
         continue ;;
       -y | --yes) opt_yes=1 ;;
@@ -223,10 +234,21 @@ parse_args() {
   if [ -n "$opt_apps_disk" ]; then
     [[ $opt_apps_disk =~ ^[0-9]{1,5}[GT]$ ]] || die "--apps-disk '$opt_apps_disk' is not a size like 20G"
   fi
+  if [ -n "$opt_db_public" ] && [ "$opt_db_public" != off ]; then
+    valid_public_ports "$opt_db_public" || die "--db-public-ports '$opt_db_public' must be a range like 15432-15531 within 1024-65535 that does not overlap 20000-20999 (the ports of apps)"
+  fi
   return 0
 }
 
 need_value() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
+
+# valid_public_ports <a-b>: a range of ports within 1024-65535, not
+# overlapping the apps' own ports (20000-20999).
+valid_public_ports() {
+  [[ $1 =~ ^([0-9]{4,5})-([0-9]{4,5})$ ]] || return 1
+  local a=${BASH_REMATCH[1]} b=${BASH_REMATCH[2]}
+  [ "$a" -ge 1024 ] && [ "$b" -le 65535 ] && [ "$a" -le "$b" ] && { [ "$b" -lt 20000 ] || [ "$a" -gt 20999 ]; }
+}
 
 valid_domain() {
   [[ $1 =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] && [ ${#1} -le 253 ]
@@ -748,6 +770,11 @@ plan_changes() {
       changes+=("running apps on this server: set up again")
     elif [ -n "$opt_apps_disk" ]; then
       changes+=("disk space for apps: $opt_apps_disk")
+    fi
+    local want_public=$opt_db_public
+    [ "$want_public" != off ] || want_public=""
+    if [ -n "$opt_db_public" ] && [ -f "$APPS_ENV" ] && [ "$(sed -n 's/^OWNPANEL_APPS_PUBLIC_PORTS=//p' "$APPS_ENV")" != "$want_public" ]; then
+      changes+=("public ports of databases: ${want_public:-none}")
     fi
   elif [ "$apps_reason" = off ]; then
     [ -f "$UNITS/ownpanel-apps.service" ] && changes+=("running apps on this server: turned off")
@@ -1458,7 +1485,21 @@ OWNPANEL_APP_SIZE=${ad_app}M
 OWNPANEL_APPS_IMAGES_SIZE=${ad_images}M
 OWNPANEL_APPS_DATA_SIZE=${ad_data}M
 OWNPANEL_APPS_PORTS=20000-20999
+# Ports databases may be exposed on, on every address of this server
+# (TLS only, the networks each database allows); empty: none. A firewall
+# in front of the server must open them too.
+OWNPANEL_APPS_PUBLIC_PORTS=$DB_PUBLIC_PORTS_DEFAULT
 END
+}
+
+# set_db_public: --db-public-ports and --no-db-public replace the stored
+# range; settings from before #240 get the default.
+set_db_public() {
+  case $opt_db_public in
+    off) set_apps_env_value OWNPANEL_APPS_PUBLIC_PORTS "" ;;
+    "") grep -q '^OWNPANEL_APPS_PUBLIC_PORTS=' "$APPS_ENV" || set_apps_env_value OWNPANEL_APPS_PUBLIC_PORTS "$DB_PUBLIC_PORTS_DEFAULT" ;;
+    *) set_apps_env_value OWNPANEL_APPS_PUBLIC_PORTS "$opt_db_public" ;;
+  esac
 }
 
 # set_apps_env_value <key> <value>: in $APPS_ENV, replaced or added.
@@ -1539,7 +1580,7 @@ setup_apps() {
       "$LIB/ownpanel-apps-setup" teardown || true
     fi
     local s
-    for s in ownpanel-apps-data.path ownpanel-apps-resolvers.path ownpanel-apps-setup.service; do
+    for s in ownpanel-apps-data.path ownpanel-apps-public.path ownpanel-apps-resolvers.path ownpanel-apps-setup.service; do
       if [ -f "$UNITS/$s" ]; then
         systemctl disable --now "$s" 2>&1 | grep -v '^Removed' || true
       fi
@@ -1567,7 +1608,9 @@ setup_apps() {
       return 0
     fi
     apps_env_content >"$APPS_ENV.new" && chmod 0644 "$APPS_ENV.new" && mv -f "$APPS_ENV.new" "$APPS_ENV"
+    set_db_public
   else
+    set_db_public
     set_apps_env_value OWNPANEL_APPS on
     if ! add_apps_data_size; then
       apps_unavailable disk "$apps_detail"
@@ -1625,8 +1668,14 @@ setup_apps() {
   systemctl restart ownpanel-apps-resolvers.path || warn "ownpanel-apps-resolvers.path did not start: changed name servers of this server reach apps only after a restart of ownpanel-apps-setup"
   systemctl restart ownpanel-apps-data.path || warn "ownpanel-apps-data.path did not start: new limits of the apps' data are set only at the next start of ownpanel-apps-setup"
   systemctl start ownpanel-apps-data.service || warn "the limits of the apps' data could not be set (journalctl -u ownpanel-apps-data)"
+  systemctl restart ownpanel-apps-public.path || warn "ownpanel-apps-public.path did not start: the networks allowed on the public ports of databases change only at the next start of ownpanel-apps-setup"
   write_apps_state ready
   say "Apps: up to $(sed -n 's/^OWNPANEL_APPS_MAX=//p' "$APPS_ENV"), $(sed -n 's/^OWNPANEL_APPS_DISK_SIZE=//p' "$APPS_ENV") of disk reserved (Podman $podman_version)."
+  local public
+  public=$(sed -n 's/^OWNPANEL_APPS_PUBLIC_PORTS=//p' "$APPS_ENV")
+  if [ -n "$public" ]; then
+    say "Databases can be exposed on ports $public (TLS only). If a firewall sits in front of this server (ufw, your provider's), open those ports there too."
+  fi
 }
 
 # runtime_current: the running app runtime runs the installed binary. The
@@ -1663,7 +1712,7 @@ remove_apps() {
   if [ -x "$LIB/ownpanel-apps-setup" ]; then
     "$LIB/ownpanel-apps-setup" teardown || warn "stopping every app did not finish; see above"
   fi
-  for s in ownpanel-apps-data.path ownpanel-apps-data.service ownpanel-apps-resolvers.path ownpanel-apps-resolvers.service ownpanel-apps.service ownpanel-apps-runtime.service ownpanel-apps-setup.service; do
+  for s in ownpanel-apps-data.path ownpanel-apps-data.service ownpanel-apps-public.path ownpanel-apps-public.service ownpanel-apps-resolvers.path ownpanel-apps-resolvers.service ownpanel-apps.service ownpanel-apps-runtime.service ownpanel-apps-setup.service; do
     if [ -f "$UNITS/$s" ]; then
       systemctl disable --now "$s" 2>&1 | grep -v '^Removed' || true
       rm -f -- "${UNITS:?}/${s:?}"
@@ -1704,7 +1753,7 @@ do_install() {
       systemctl start ownpanel-build-setup.service ownpanel-build.service ownpanel-build-resolvers.path 2>/dev/null || true
     fi
     if [ "$apps_ok" = 1 ] && [ -f "$UNITS/ownpanel-apps.service" ]; then
-      systemctl start ownpanel-apps-setup.service ownpanel-apps-runtime.service ownpanel-apps.service ownpanel-apps-resolvers.path ownpanel-apps-data.path 2>/dev/null || true
+      systemctl start ownpanel-apps-setup.service ownpanel-apps-runtime.service ownpanel-apps.service ownpanel-apps-resolvers.path ownpanel-apps-data.path ownpanel-apps-public.path 2>/dev/null || true
     fi
     wait_ready
     print_result
