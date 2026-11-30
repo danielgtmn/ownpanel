@@ -42,8 +42,13 @@ type AppImage struct {
 	// Bytes is its size in the app service; Ports the ports it declares.
 	Bytes int64 `json:"bytes"`
 	Ports []int `json:"ports,omitempty"`
-	// Recipe is build.RecipeDockerfile or the preset it was built with.
+	// Recipe is build.RecipeDockerfile, build.RecipeImage or the preset
+	// it was built with.
 	Recipe string `json:"recipe"`
+	// From and FromDigest: the ready-made image it was fetched from and
+	// the digest the registry gave for it (#238).
+	From       string `json:"from,omitempty"`
+	FromDigest string `json:"from_digest,omitempty"`
 }
 
 // appImageServices returns the two services in the roles the hand-over
@@ -98,7 +103,8 @@ func (r *buildRun) handOver(ctx context.Context) (BuildResult, error) {
 		return r.fail(build.ReasonInternal, "the image could not be handed to the app service")
 	}
 	b, _ := src.Get(ctx, r.spec.ID)
-	ai := &AppImage{ID: img.ID, Version: r.req.App.Version, Bytes: img.Bytes, Ports: b.ImagePorts, Recipe: b.Recipe}
+	ai := &AppImage{ID: img.ID, Version: r.req.App.Version, Bytes: img.Bytes, Ports: b.ImagePorts, Recipe: b.Recipe,
+		From: r.spec.From, FromDigest: b.FromDigest}
 	if r.req.App.record {
 		return r.addAppVersion(ctx, ai)
 	}

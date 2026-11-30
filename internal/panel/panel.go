@@ -599,7 +599,7 @@ func (s *Service) createSite(ctx context.Context, name string, domains []string,
 	}
 	if app != nil {
 		return s.store.CreateAppSite(ctx, name, domains, owner, store.SiteApp{HealthPath: app.HealthPath,
-			HealthTimeoutSeconds: app.HealthTimeoutSeconds, Preset: app.Preset, Dockerfile: app.Dockerfile}, app.Port)
+			HealthTimeoutSeconds: app.HealthTimeoutSeconds, Preset: app.Preset, Dockerfile: app.Dockerfile, Image: app.Image}, app.Port)
 	}
 	return s.store.CreateSite(ctx, name, domains, owner)
 }

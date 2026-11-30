@@ -920,3 +920,60 @@ func TestBuildWithoutFilter(t *testing.T) {
 	run(t, "systemctl", "reload", "ownpanel-build-setup.service")
 	fmt.Println("packet filter restored")
 }
+
+// busyboxRef is a ready-made image pinned to the digest of its
+// multi-platform index (busybox 1.37.0).
+const busyboxRef = "docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
+
+// TestBuildReadyMadeImage fetches a ready-made image (#238): no source
+// tree, the image goes through the same pipeline as a Dockerfile's base
+// (fetched in the isolated view, ONBUILD checked, --pull=never) and the
+// build names the digest it got.
+func TestBuildReadyMadeImage(t *testing.T) {
+	c := client(t)
+	ctx := context.Background()
+	spec := build.Spec{ID: nextID.Add(1), Site: "isolation-image", Image: "node-22", Kind: build.KindImage, From: busyboxRef}
+	b, err := c.Create(ctx, spec)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	t.Cleanup(func() { c.Remove(context.Background(), spec.ID) })
+	if !b.HasSource {
+		t.Fatalf("a ready-made image waits for a source tree: %+v", b)
+	}
+	if _, err := c.Source(ctx, spec.ID, bytes.NewReader(tarball(t, map[string]string{"a": "b"})), 0); err == nil {
+		t.Error("a ready-made image took a source tree")
+	}
+	if _, err := c.Start(ctx, spec.ID); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	for {
+		if b, err = c.Get(ctx, spec.ID); err != nil {
+			t.Fatal(err)
+		}
+		if build.Finished(b.State) {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	rc, err := c.Log(ctx, spec.ID, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, _ := io.ReadAll(rc)
+	rc.Close()
+	t.Logf("build %d: %s %s %q\n--- log ---\n%s--- end ---", b.ID, b.State, b.Reason, b.Message, log)
+	_, pinned, _ := strings.Cut(busyboxRef, "@")
+	if b.State != build.StateSucceeded || b.Recipe != build.RecipeImage || b.FromDigest != pinned || b.ImageArchiveBytes == 0 {
+		t.Fatalf("%+v", b)
+	}
+	img, err := c.Image(ctx, spec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, _ := io.Copy(io.Discard, img)
+	img.Close()
+	if n != b.ImageArchiveBytes {
+		t.Errorf("archive of %d bytes, %d announced", n, b.ImageArchiveBytes)
+	}
+}

@@ -31,6 +31,8 @@ type versionInfo struct {
 	AppState     string `json:"app_state,omitempty" jsonschema:"apps only: ready, switching (being made live) or failed (making it live failed, see app_message)"`
 	AppMessage   string `json:"app_message,omitempty" jsonschema:"apps only: why making the version live failed"`
 	AppImageGone bool   `json:"app_needs_build,omitempty" jsonschema:"apps only: the version was removed to make room and must be built again before it can go live"`
+	AppImage     string `json:"app_image,omitempty" jsonschema:"apps only: the ready-made image the version was fetched from"`
+	AppDigest    string `json:"app_image_digest,omitempty" jsonschema:"apps only: the digest the registry gave for that image (sha256:…); pin it with image@digest to run exactly this version again"`
 }
 
 type appSettingsInfo struct {
@@ -39,6 +41,7 @@ type appSettingsInfo struct {
 	Preset               string `json:"preset" jsonschema:"how a source without a Dockerfile is built: astro, nextjs, or empty to recognise it"`
 	Dockerfile           string `json:"dockerfile,omitempty" jsonschema:"path in the repository of the Dockerfile the app is built from, one of the dockerfiles propose_site_build_settings lists (e.g. apps/web/Dockerfile); the build still runs from the root of the repository. Empty: the Dockerfile in the site's folder, else the one at the root, else a preset"`
 	Port                 int    `json:"port,omitempty" jsonschema:"port the app listens on; it is also given to the app as PORT. Omit (0) to take the one the app's image declares, else 8080"`
+	Image                string `json:"image,omitempty" jsonschema:"ready-made image the app runs instead of being built from a repository, e.g. nginx:1.27, ghcr.io/acme/app:1.2 or with @sha256:… to pin it; public registries only. Empty: the app is built from its linked repository"`
 }
 
 // appSettingsView is appSettingsInfo as shown, with the app's variables.
@@ -72,7 +75,7 @@ func siteView(s panel.Site) siteInfo {
 		BackupExcluded: s.BackupExcluded, BackupExclusionOffered: s.BackupExclusionOffered, Kind: s.Kind}
 	if s.App != nil {
 		out.App = &appSettingsView{appSettingsInfo: appSettingsInfo{HealthPath: s.App.HealthPath,
-			HealthTimeoutSeconds: s.App.HealthTimeoutSeconds, Preset: s.App.Preset, Dockerfile: s.App.Dockerfile, Port: s.App.Port},
+			HealthTimeoutSeconds: s.App.HealthTimeoutSeconds, Preset: s.App.Preset, Dockerfile: s.App.Dockerfile, Port: s.App.Port, Image: s.App.Image},
 			Variables: appVariablesOut(s.App.Variables)}
 	}
 	if out.Domains == nil {
@@ -83,6 +86,7 @@ func siteView(s panel.Site) siteInfo {
 		v := versionInfo{ID: id, Kind: pv.Kind, Live: pv.Live, NeverLive: pv.Pending, PreviewURL: pv.PreviewURL, RestoredFrom: pv.RestoredFrom}
 		if pv.App != nil {
 			v.AppState, v.AppMessage, v.AppImageGone = pv.App.State, pv.App.Message, pv.App.ImageGone
+			v.AppImage, v.AppDigest = pv.App.From, pv.App.FromDigest
 		}
 		if len(id) >= len(stampLayout) {
 			if t, err := time.Parse(stampLayout, id[:len(stampLayout)]); err == nil {
@@ -162,8 +166,14 @@ type siteInput struct {
 type createSiteInput struct {
 	Name    string           `json:"name" jsonschema:"new site name: lowercase letters, digits and hyphens, at most 63 characters; it identifies the site in every other tool and is not a domain"`
 	Domains []string         `json:"domains" jsonschema:"domains to serve the site on, e.g. example.com and www.example.com; may be empty. Each domain can belong to only one site and must point at this server through DNS"`
-	Kind    string           `json:"kind,omitempty" jsonschema:"static (default): files are published to it; app: a program built from the site's source (its Dockerfile, or an Astro or Next.js project) that keeps running. Apps exist only when the server can run them"`
+	Kind    string           `json:"kind,omitempty" jsonschema:"static (default): files are published to it; app: a program built from the site's source (its Dockerfile, or an Astro or Next.js project) or a ready-made image (image) that keeps running. Apps exist only when the server can run them"`
+	Image   string           `json:"image,omitempty" jsonschema:"kind app only: a ready-made image to run instead of building a repository, e.g. nginx:1.27 or ghcr.io/acme/app:1.2 (public registries only); it is fetched at once and goes live when it answers"`
 	App     *appSettingsInfo `json:"app,omitempty" jsonschema:"settings of an app site (kind app only); empty fields get their defaults"`
+}
+
+type setSiteImageInput struct {
+	Site  string `json:"site" jsonschema:"name of an app site"`
+	Image string `json:"image" jsonschema:"ready-made image to run, e.g. nginx:1.27, ghcr.io/acme/app:1.2, or name@sha256:… to pin one version; public registries only. Empty removes the image, so the app is built from a repository linked to it later"`
 }
 
 type appVariableInfo struct {
@@ -333,13 +343,19 @@ func newServer(p *panel.Service, version string) *sdk.Server {
 		}
 		switch in.Kind {
 		case "", "static":
-			if in.App != nil {
-				return siteOutput{}, plainError(`app settings are only for kind "app"`)
+			if in.App != nil || in.Image != "" {
+				return siteOutput{}, plainError(`app settings and images are only for kind "app"`)
 			}
 		case "app":
 			var set panel.AppSettings
 			if in.App != nil {
-				set = panel.AppSettings{HealthPath: in.App.HealthPath, HealthTimeoutSeconds: in.App.HealthTimeoutSeconds, Preset: in.App.Preset, Dockerfile: in.App.Dockerfile, Port: in.App.Port}
+				set = panel.AppSettings{HealthPath: in.App.HealthPath, HealthTimeoutSeconds: in.App.HealthTimeoutSeconds, Preset: in.App.Preset, Dockerfile: in.App.Dockerfile, Port: in.App.Port, Image: in.App.Image}
+			}
+			if in.Image != "" {
+				if set.Image != "" && set.Image != in.Image {
+					return siteOutput{}, plainError("give the image once, as image")
+				}
+				set.Image = in.Image
 			}
 			site, err := p.CreateAppSite(ctx, c.actor, in.Name, in.Domains, set)
 			return siteOutput{siteView(site)}, err
@@ -347,6 +363,20 @@ func newServer(p *panel.Service, version string) *sdk.Server {
 			return siteOutput{}, plainError(`kind must be "static" or "app"`)
 		}
 		site, err := p.SaveSite(ctx, c.actor, in.Name, in.Domains)
+		return siteOutput{siteView(site)}, err
+	})
+
+	add(s, &sdk.Tool{
+		Name:  "set_site_image",
+		Title: "Run a ready-made image as an app",
+		Description: "Make an app site run a ready-made image (e.g. nginx:1.27 or ghcr.io/acme/app:1.2, from a public registry) " +
+			"instead of building a repository, and fetch it now: like every build it becomes a new version that goes live once " +
+			"it answers its health check. Refused while a repository is linked to the site. start_site_build fetches the tag " +
+			"again later; each version records the digest it got (get_site), so going back works as usual. An empty image " +
+			"removes it. Returns the site.",
+		Annotations: annotations("Run a ready-made image as an app", false, false, false),
+	}, func(ctx context.Context, c call, in setSiteImageInput) (siteOutput, error) {
+		site, err := p.SetSiteImage(ctx, c.actor, in.Site, in.Image)
 		return siteOutput{siteView(site)}, err
 	})
 

@@ -196,8 +196,9 @@ type job struct {
 	imageBytes   int64
 	imageArchive int64
 	imagePorts   []int
-	imageSent    bool // handed over in full; the archive is gone
-	imageServing bool // being handed over
+	fromDigest   string // of a ready-made image (Spec.From), after success
+	imageSent    bool   // handed over in full; the archive is gone
+	imageServing bool   // being handed over
 }
 
 // New returns a worker; Prepare makes it ready.
@@ -681,6 +682,8 @@ func (w *Worker) Create(spec build.Spec) (build.Build, error) {
 	}
 	spec.Limits = limits
 	j := &job{spec: spec, limits: limits, state: build.StateCreated, created: w.cfg.Now(), slot: -1, done: make(chan struct{})}
+	// A ready-made image has no source tree to wait for.
+	j.hasSource = spec.FromImage()
 	w.builds[spec.ID] = j
 	w.log.Info("build created", "build", spec.ID, "site", spec.Site, "image", spec.Image)
 	return j.view(), nil
@@ -693,7 +696,7 @@ func (j *job) view() build.Build {
 		Limits: j.limits, CreatedAt: stamp(j.created), StartedAt: stamp(j.started), FinishedAt: stamp(j.finished),
 		LogBytes: j.logSize, LogTruncated: j.logCut, OutputBytes: j.outBytes, OutputFiles: j.outFiles,
 		Recipe: j.recipe, ImageID: j.imageID, ImageBytes: j.imageBytes, ImageArchiveBytes: j.imageArchive,
-		ImagePorts: slices.Clone(j.imagePorts),
+		ImagePorts: slices.Clone(j.imagePorts), From: j.spec.From, FromDigest: j.fromDigest,
 	}
 	b.Kind = build.KindFiles
 	if j.spec.IsImage() {

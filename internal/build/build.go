@@ -47,7 +47,9 @@ const StateFile = "/etc/ownpanel/builds"
 //
 //	GET    /status                 Status
 //	GET    /builds                 []Build, oldest first
-//	POST   /builds                 body Spec → Build (created)
+//	POST   /builds                 body Spec → Build (created); a build of a
+//	                               ready-made image (Spec.From) has no source
+//	                               tree and can be started at once
 //	PUT    /builds/{id}/source     body: the source tree as tar or tar.gz → Build;
 //	                               ?strip=N drops N leading folders of every name
 //	POST   /builds/{id}/start      Build (queued or running)
@@ -345,7 +347,20 @@ type Spec struct {
 	// else, with the whole tree as context. "" looks in Folder, then at
 	// the root, then uses Preset.
 	Dockerfile string `json:"dockerfile,omitempty"`
+	// From (image builds only) is a ready-made image: a registry
+	// reference, optionally pinned ("name[:tag][@sha256:<64 hex>]"),
+	// checked like a FROM line (ValidFrom: no variables, no local
+	// transports, no localhost or IP address; short names mean Docker
+	// Hub). When set the build has no source tree: the worker writes
+	// "FROM <From>" as the Dockerfile and builds it like any image (base
+	// fetched first, ONBUILD refused, --pull=never). Preset, Folder and
+	// Dockerfile must be empty. No cache is mounted.
+	From string `json:"from,omitempty"`
 }
+
+// FromImage tells whether the build fetches a ready-made image (Spec.From)
+// instead of building a source tree.
+func (s Spec) FromImage() bool { return s.IsImage() && s.From != "" }
 
 // IsImage tells whether the build makes an app image.
 func (s Spec) IsImage() bool { return s.Kind == KindImage }
@@ -353,6 +368,9 @@ func (s Spec) IsImage() bool { return s.Kind == KindImage }
 // String and GoString keep the command and the variables out of logs and
 // error messages that print a Spec.
 func (s Spec) String() string {
+	if s.FromImage() {
+		return fmt.Sprintf("app image build %d (site %s, ready-made image)", s.ID, s.Site)
+	}
 	if s.IsImage() {
 		return fmt.Sprintf("app image build %d (site %s, image %s)", s.ID, s.Site, s.Image)
 	}
@@ -401,6 +419,9 @@ func (s Spec) Validate() error {
 		if s.Folder != "" || s.Dockerfile != "" {
 			return errors.New("only app images have a folder or a Dockerfile")
 		}
+		if s.From != "" {
+			return errors.New("only app images can be a ready-made image")
+		}
 	case KindImage:
 		if !ValidPreset(s.Preset) {
 			return errors.New("the preset is not known")
@@ -413,6 +434,17 @@ func (s Spec) Validate() error {
 		}
 		if d, err := CleanDockerfile(s.Dockerfile); err != nil || d != s.Dockerfile {
 			return errors.New("the path of the Dockerfile is not valid")
+		}
+		if s.From != "" {
+			if s.Preset != "" || s.Folder != "" || s.Dockerfile != "" {
+				return errors.New("a ready-made image has no preset, folder or Dockerfile")
+			}
+			if err := ValidFrom(s.From); err != nil {
+				return err
+			}
+			if len(s.Env)+len(s.Secrets) > 0 {
+				return errors.New("a ready-made image takes no build variables")
+			}
 		}
 		return s.validateEnv()
 	default:
@@ -518,6 +550,11 @@ type Build struct {
 	ImageBytes        int64  `json:"image_bytes,omitempty"`
 	ImageArchiveBytes int64  `json:"image_archive_bytes,omitempty"`
 	ImagePorts        []int  `json:"image_ports,omitempty"`
+	// From is the Spec's ready-made image; FromDigest the digest the
+	// registry gave for it ("sha256:<64 hex>"), set when an image build
+	// with From succeeded.
+	From       string `json:"from,omitempty"`
+	FromDigest string `json:"from_digest,omitempty"`
 }
 
 // ImageStatus is one image of the list and whether the worker has it.

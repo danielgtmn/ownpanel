@@ -28,6 +28,7 @@ func (s *Server) siteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+panel.PreviewPermissionPath, s.previewCertificateAllowed)
 	mux.HandleFunc("PUT /api/sites/{name}/app/settings", s.putSiteAppSettings)
 	mux.HandleFunc("PUT /api/sites/{name}/app/variables", s.putSiteAppVariables)
+	mux.HandleFunc("PUT /api/sites/{name}/image", s.putSiteImage)
 	mux.HandleFunc("GET /api/apps/offered", s.appsOffered)
 }
 
@@ -86,6 +87,23 @@ func (s *Server) putSiteAppVariables(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	site, err := s.Panel.SetSiteAppVariables(r.Context(), actorOf(r), r.PathValue("name"), body.Variables)
+	answer(w, http.StatusOK, site, err)
+}
+
+// putSiteImage sets the ready-made image an app site runs and starts a
+// build that fetches it; "" removes it (#238).
+func (s *Server) putSiteImage(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Image *string `json:"image"`
+	}
+	if !decodeJSON(w, r, &body, `{"image": "ghcr.io/acme/app:1.2"}`) {
+		return
+	}
+	if body.Image == nil {
+		writeError(w, http.StatusBadRequest, `name the image, or "" to remove it: {"image": "ghcr.io/acme/app:1.2"}`)
+		return
+	}
+	site, err := s.Panel.SetSiteImage(r.Context(), actorOf(r), r.PathValue("name"), *body.Image)
 	answer(w, http.StatusOK, site, err)
 }
 
@@ -173,6 +191,9 @@ func (s *Server) putSite(w http.ResponseWriter, r *http.Request) {
 		// settings; "" or "static" a site of files.
 		Kind string             `json:"kind"`
 		App  *panel.AppSettings `json:"app"`
+		// Image (kind "app") is a ready-made image the app runs (#238),
+		// the same as app.image.
+		Image string `json:"image"`
 	}
 	if !decodeJSON(w, r, &body, `{"domains": ["example.com"]}`) {
 		return
@@ -181,8 +202,8 @@ func (s *Server) putSite(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch body.Kind {
 	case "", "static":
-		if body.App != nil {
-			writeError(w, http.StatusBadRequest, `app settings are only for "kind": "app"`)
+		if body.App != nil || body.Image != "" {
+			writeError(w, http.StatusBadRequest, `app settings and images are only for "kind": "app"`)
 			return
 		}
 		site, err = s.Panel.SaveSite(r.Context(), actorOf(r), r.PathValue("name"), body.Domains)
@@ -190,6 +211,13 @@ func (s *Server) putSite(w http.ResponseWriter, r *http.Request) {
 		var set panel.AppSettings
 		if body.App != nil {
 			set = *body.App
+		}
+		if body.Image != "" {
+			if set.Image != "" && set.Image != body.Image {
+				writeError(w, http.StatusBadRequest, "give the image once, as image")
+				return
+			}
+			set.Image = body.Image
 		}
 		site, err = s.Panel.CreateAppSite(r.Context(), actorOf(r), r.PathValue("name"), body.Domains, set)
 	default:

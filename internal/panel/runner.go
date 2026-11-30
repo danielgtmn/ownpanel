@@ -183,6 +183,46 @@ func (s *Service) buildQueuedRun(ctx context.Context, run store.Run, ar *activeR
 	}
 	s.setCommitStatus(bg, run, github.StatusPending, pending)
 
+	var err error
+	if run.SourceKind == store.SourceImage {
+		// A ready-made image (#238): no settings, no source.
+		err = s.buildImageRun(ctx, run)
+	} else {
+		err = s.buildSourceRun(ctx, run)
+	}
+	// Every run the runner took ends, also when its build never started.
+	cur, gerr := s.store.Run(bg, run.ID)
+	if gerr == nil && !store.RunFinished(cur.Status) {
+		status, detail := store.RunFailed, "the build could not start"
+		if err != nil {
+			detail = errorMessage(err)
+		}
+		if ctx.Err() != nil {
+			status, detail = store.RunCancelled, s.cancelDetail(run.ID)
+		}
+		if _, ferr := s.store.FinishRun(bg, run.ID, status, plainText(detail, runMessageMax)); ferr != nil && !errors.Is(ferr, store.ErrConflict) {
+			slog.Error("could not end a run", "site", run.Site, "run", run.ID, "err", ferr)
+		}
+	}
+	if cur, gerr = s.store.Run(bg, run.ID); gerr != nil {
+		return // the site went away meanwhile
+	}
+	if cur.Preview != "" {
+		s.reportPreview(bg, cur)
+		return
+	}
+	switch cur.Status {
+	case store.RunSucceeded:
+		s.setCommitStatus(bg, cur, github.StatusSuccess, "Published as version "+cur.Release)
+	case store.RunCancelled, store.RunSkipped:
+		s.setCommitStatus(bg, cur, github.StatusError, "Cancelled: "+cur.Detail)
+	default:
+		s.setCommitStatus(bg, cur, github.StatusFailure, "Failed: "+cur.Detail)
+	}
+}
+
+// buildSourceRun builds a run of a commit of the site's source.
+func (s *Service) buildSourceRun(ctx context.Context, run store.Run) error {
 	b, ok, err := s.siteBuildSettings(ctx, run.Site)
 	isApp := false
 	if st, serr := s.store.Site(ctx, run.Site); serr == nil && st.Kind == store.SiteKindApp {
@@ -214,35 +254,7 @@ func (s *Service) buildQueuedRun(ctx context.Context, run store.Run, ar *activeR
 			_, err = s.buildCommit(ctx, System, ref, req)
 		}
 	}
-	// Every run the runner took ends, also when its build never started.
-	cur, gerr := s.store.Run(bg, run.ID)
-	if gerr == nil && !store.RunFinished(cur.Status) {
-		status, detail := store.RunFailed, "the build could not start"
-		if err != nil {
-			detail = errorMessage(err)
-		}
-		if ctx.Err() != nil {
-			status, detail = store.RunCancelled, s.cancelDetail(run.ID)
-		}
-		if _, ferr := s.store.FinishRun(bg, run.ID, status, plainText(detail, runMessageMax)); ferr != nil && !errors.Is(ferr, store.ErrConflict) {
-			slog.Error("could not end a run", "site", run.Site, "run", run.ID, "err", ferr)
-		}
-	}
-	if cur, gerr = s.store.Run(bg, run.ID); gerr != nil {
-		return // the site went away meanwhile
-	}
-	if cur.Preview != "" {
-		s.reportPreview(bg, cur)
-		return
-	}
-	switch cur.Status {
-	case store.RunSucceeded:
-		s.setCommitStatus(bg, cur, github.StatusSuccess, "Published as version "+cur.Release)
-	case store.RunCancelled, store.RunSkipped:
-		s.setCommitStatus(bg, cur, github.StatusError, "Cancelled: "+cur.Detail)
-	default:
-		s.setCommitStatus(bg, cur, github.StatusFailure, "Failed: "+cur.Detail)
-	}
+	return err
 }
 
 // errorMessage is an error for people: the panel's own message (which
@@ -367,6 +379,12 @@ func (s *Service) StartSiteBuild(ctx context.Context, a Actor, site string) (Run
 	}
 	if !s.PublishingAvailable() {
 		return Run{}, errorf(Unavailable, "this server does not build sites")
+	}
+	// An app site that runs a ready-made image fetches it again (#238).
+	if image, err := s.siteImage(ctx, st); err != nil {
+		return Run{}, err
+	} else if image != "" {
+		return s.startImageBuild(ctx, a, st.Name, image)
 	}
 	if _, ok, err := s.siteBuildSettings(ctx, st.Name); err != nil {
 		return Run{}, err

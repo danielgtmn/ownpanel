@@ -14,6 +14,10 @@ import (
 const (
 	SourceGitHub = "github" // a repository of a GitHub App installation
 	SourceGit    = "git"    // any Git host with a deploy key (#111)
+	// SourceImage is the source of a run that fetches the ready-made image
+	// of an app site (#238; Run.Repository names the image). Never the
+	// kind of a SiteSource.
+	SourceImage = "image"
 )
 
 // SiteSource is where a site's code comes from.
@@ -188,6 +192,12 @@ func (s *Store) PutSiteSource(ctx context.Context, src SiteSource, by string) (S
 			return err
 		} else if !ok {
 			return errSiteNotFound
+		}
+		// An app site has either a linked source or a ready-made image (#238).
+		if app, err := r.siteApps.First(ctx, ablage.Query{Where: ablage.Eq("site_name", src.Site)}); err == nil && app.Image != "" {
+			return conflictf("the site runs a ready-made image; remove the image before linking a repository")
+		} else if err != nil && !errors.Is(err, ablage.ErrNotFound) {
+			return err
 		}
 		have, err := sourceRowOf(ctx, r, src.Site)
 		switch {

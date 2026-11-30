@@ -184,6 +184,7 @@ func (p *Podman) BuildImage(ctx context.Context, r ImageRun) (ImageResult, error
 
 	// The images it builds on, fetched first and checked: then the build
 	// runs without fetching anything (--pull=never).
+	digests := map[string]string{}
 	for _, ref := range r.Bases {
 		fmt.Fprintf(r.Output, "ownpanel: fetching %s\n", ref)
 		pres, err := p.runInGroup(ctx, isolated("pull", "--quiet", "--", ref), store, procs, r.Output)
@@ -193,18 +194,23 @@ func (p *Podman) BuildImage(ctx context.Context, r ImageRun) (ImageResult, error
 			}
 			return pres, err
 		}
-		out, err := p.outputInGroup(ctx, "image inspect", isolated("image", "inspect", "--format", "{{.ID}}", "--", ref), store, procs)
+		out, err := p.outputInGroup(ctx, "image inspect", isolated("image", "inspect", "--format", "{{.ID}} {{.Digest}}", "--", ref), store, procs)
 		if err != nil {
 			return ImageResult{}, err
 		}
-		if config, err := imageConfig(store.Storage, strings.TrimSpace(string(out))); err != nil || hasOnBuild(config) {
+		id, digest, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+		if config, err := imageConfig(store.Storage, id); err != nil || hasOnBuild(config) {
 			return ImageResult{Refused: fmt.Sprintf("the image %s has ONBUILD triggers (or they could not be read); builds on this server do not run them", ref)}, nil
+		}
+		if build.ImageIDRe.MatchString(digest) {
+			digests[ref] = digest
 		}
 	}
 
 	// The steps.
 	iid := filepath.Join(r.Control, "image-id")
 	res, err := p.runInGroup(ctx, isolated(p.imageBuildArgs(r, parent, iid)...), store, procs, r.Output)
+	res.BaseDigests = digests
 	if err == nil && !res.Killed && p.cgroups.OOMKills(group) > 0 {
 		res.OutOfMemory = true
 		return res, nil

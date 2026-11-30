@@ -94,6 +94,10 @@ type AppSettings struct {
 	// Port is the port the app listens on (it is also told it in PORT); 0
 	// takes the one its image declares, else 8080 (#144).
 	Port int `json:"port"`
+	// Image is the ready-made image the app runs ("name[:tag][@sha256:…]",
+	// #238), "" when it is built from its source. Creating a site takes
+	// it; SetSiteImage changes it.
+	Image string `json:"image,omitempty"`
 	// Variables are the environment variables of the running app, in
 	// answers only (SetSiteAppVariables changes them); secret values are
 	// never shown (#144).
@@ -125,8 +129,13 @@ type AppVersionState struct {
 	// ImageGone: it was removed to make room and needs a new build to go
 	// live.
 	ImageGone bool `json:"image_gone,omitempty"`
-	// Recipe is how it was built: "dockerfile" or a preset.
+	// Recipe is how it was built: "dockerfile", "image" (a ready-made
+	// image) or a preset.
 	Recipe string `json:"recipe,omitempty"`
+	// From and FromDigest: the ready-made image the version was fetched
+	// from and the digest the registry gave for it (#238).
+	From       string `json:"from,omitempty"`
+	FromDigest string `json:"from_digest,omitempty"`
 }
 
 // AppRunner is what the panel uses of the app service to run app sites.
@@ -257,11 +266,14 @@ func cleanAppSettings(in AppSettings) (AppSettings, error) {
 		return AppSettings{}, errorf(Invalid, "%v", err)
 	}
 	out.Dockerfile = d
+	if out.Image, err = cleanAppImage(out.Image); err != nil {
+		return AppSettings{}, err
+	}
 	return out, nil
 }
 
 func appSettingsOf(a store.SiteApp) AppSettings {
-	return AppSettings{HealthPath: a.HealthPath, HealthTimeoutSeconds: a.HealthTimeoutSeconds, Preset: a.Preset, Dockerfile: a.Dockerfile}
+	return AppSettings{HealthPath: a.HealthPath, HealthTimeoutSeconds: a.HealthTimeoutSeconds, Preset: a.Preset, Dockerfile: a.Dockerfile, Image: a.Image}
 }
 
 // AppsOffered tells whether sites that run as an app can be created on
@@ -310,7 +322,13 @@ func (s *Service) CreateAppSite(ctx context.Context, a Actor, name string, domai
 	if !s.appsOffered(ctx) {
 		return Site{}, errorf(Unavailable, "this server cannot run apps right now")
 	}
-	return s.saveSite(ctx, a, name, domains, &clean)
+	view, err = s.saveSite(ctx, a, name, domains, &clean)
+	if err != nil {
+		return Site{}, err
+	}
+	// A ready-made image is fetched at once (#238).
+	s.startAppImageBuild(ctx, a, view.Name, clean.Image)
+	return view, nil
 }
 
 // SetSiteAppSettings changes the settings of an app site. A new health
@@ -327,6 +345,7 @@ func (s *Service) SetSiteAppSettings(ctx context.Context, a Actor, name string, 
 	if site.Kind != store.SiteKindApp {
 		return Site{}, errorf(NotFound, "app not found: this site does not run as an app")
 	}
+	// The image is changed by SetSiteImage only.
 	settings := AppSettings{HealthPath: in.HealthPath, HealthTimeoutSeconds: in.HealthTimeoutSeconds, Preset: in.Preset}
 	if in.Dockerfile != nil {
 		settings.Dockerfile = *in.Dockerfile
@@ -446,7 +465,8 @@ func (s *Service) withApp(ctx context.Context, views ...*Site) {
 				v.Versions[i].App = &AppVersionState{State: store.AppVersionFailed, Message: "this version is not complete; build it again", ImageGone: true}
 				continue
 			}
-			v.Versions[i].App = &AppVersionState{State: av.State, Message: av.Message, ImageGone: av.ImageGone, Recipe: av.Recipe}
+			v.Versions[i].App = &AppVersionState{State: av.State, Message: av.Message, ImageGone: av.ImageGone, Recipe: av.Recipe,
+				From: av.From, FromDigest: av.FromDigest}
 		}
 	}
 }
@@ -484,7 +504,7 @@ func (s *Service) appVersionAdded(ctx context.Context, site, version, tag string
 		port = img.Ports[0]
 	}
 	if err := s.store.AddAppVersion(ctx, store.AppVersion{Site: site, Version: version, Image: img.ID, Port: port,
-		Recipe: img.Recipe, State: store.AppVersionReady}); err != nil {
+		Recipe: img.Recipe, State: store.AppVersionReady, From: img.From, FromDigest: img.FromDigest}); err != nil {
 		return storeError(err)
 	}
 	if err := s.deploys.AddApp(site, version, tag); err != nil {
