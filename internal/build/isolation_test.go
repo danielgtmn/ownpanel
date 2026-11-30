@@ -929,10 +929,20 @@ const busyboxRef = "docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930d
 // tree, the image goes through the same pipeline as a Dockerfile's base
 // (fetched in the isolated view, ONBUILD checked, --pull=never) and the
 // build names the digest it got.
-func TestBuildReadyMadeImage(t *testing.T) {
+func TestBuildReadyMadeImage(t *testing.T) { readyMadeImage(t, busyboxRef) }
+
+// busyboxDockerRef is a ready-made image in Docker's format (a manifest
+// list of v2 schema 2 manifests, busybox 1.33.1): saved as an OCI archive,
+// its configuration is converted and its ID changes; the build must still
+// recognise it as the image it made (appimage.SameConfig).
+const busyboxDockerRef = "docker.io/library/busybox@sha256:f7ca5a32c10d51aeda3b4d01c61c6061f497893d7f6628b92f822f7117182a57"
+
+func TestBuildReadyMadeDockerImage(t *testing.T) { readyMadeImage(t, busyboxDockerRef) }
+
+func readyMadeImage(t *testing.T, ref string) {
 	c := client(t)
 	ctx := context.Background()
-	spec := build.Spec{ID: nextID.Add(1), Site: "isolation-image", Image: "node-22", Kind: build.KindImage, From: busyboxRef}
+	spec := build.Spec{ID: nextID.Add(1), Site: "isolation-image", Image: "node-22", Kind: build.KindImage, From: ref}
 	b, err := c.Create(ctx, spec)
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -963,7 +973,7 @@ func TestBuildReadyMadeImage(t *testing.T) {
 	log, _ := io.ReadAll(rc)
 	rc.Close()
 	t.Logf("build %d: %s %s %q\n--- log ---\n%s--- end ---", b.ID, b.State, b.Reason, b.Message, log)
-	_, pinned, _ := strings.Cut(busyboxRef, "@")
+	_, pinned, _ := strings.Cut(ref, "@")
 	if b.State != build.StateSucceeded || b.Recipe != build.RecipeImage || b.FromDigest != pinned || b.ImageArchiveBytes == 0 {
 		t.Fatalf("%+v", b)
 	}

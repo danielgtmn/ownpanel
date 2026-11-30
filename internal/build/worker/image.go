@@ -2,6 +2,8 @@ package worker
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,7 +70,11 @@ type ImageResult struct {
 	// than build.MaxImageArchiveBytes, and was not written.
 	ImageID    string
 	ImageBytes int64
-	TooLarge   bool
+	// ImageConfig is the image's configuration as the runtime holds it
+	// (its digest is ImageID): an image in Docker's format is saved with
+	// its configuration rewritten for the OCI format, under another ID.
+	ImageConfig []byte
+	TooLarge    bool
 	// Refused says for people why a base image was not used.
 	Refused string
 	// BaseDigests are the digests the registries gave for Bases
@@ -191,7 +197,7 @@ func (w *Worker) checkImage(j *job, res ImageResult) outcome {
 	}
 	defer f.Close()
 	info, err := appimage.Copy(io.Discard, f, appimage.Limits{MaxBytes: build.MaxImageArchiveBytes, MaxLayers: build.MaxImageLayers})
-	if err == nil && info.ID != res.ImageID {
+	if err == nil && info.ID != res.ImageID && !sameImage(info, res) {
 		err = errors.New("the archive holds another image than was built")
 	}
 	if err != nil {
@@ -224,6 +230,18 @@ func (w *Worker) checkImage(j *job, res ImageResult) outcome {
 	j.fromDigest = digest
 	w.mu.Unlock()
 	return outcome{state: build.StateSucceeded}
+}
+
+// sameImage: the archive holds the image that was built, saved under
+// another ID because its configuration (in Docker's format) was rewritten
+// for the OCI format. The configuration the runtime reported must be the
+// one with the built image's ID, and the archive's must say the same in
+// the OCI format: the same layers, settings and history. The build's image
+// is then the archive's, the ID the app service will load it under.
+func sameImage(info appimage.Info, res ImageResult) bool {
+	sum := sha256.Sum256(res.ImageConfig)
+	return res.ImageConfig != nil && "sha256:"+hex.EncodeToString(sum[:]) == res.ImageID &&
+		appimage.SameConfig(info.Config, res.ImageConfig)
 }
 
 // imageRecipe finds what the image is built from: a ready-made image

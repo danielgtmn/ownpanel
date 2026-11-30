@@ -190,6 +190,8 @@ func TestImageRefused(t *testing.T) {
 func TestImageOutcomes(t *testing.T) {
 	e := newEnv(t, 1)
 	good, id := appimagetest.Archive(appimagetest.Image{})
+	docker, _ := appimagetest.DockerConfig(appimagetest.Image{})
+	otherDocker, otherID := appimagetest.DockerConfig(appimagetest.Image{Ports: []int{22}})
 	for name, c := range map[string]struct {
 		res     ImageResult
 		archive []byte
@@ -201,6 +203,10 @@ func TestImageOutcomes(t *testing.T) {
 		"onbuild":   {ImageResult{Refused: "the image x has ONBUILD triggers"}, nil, build.ReasonImage},
 		"tampered":  {ImageResult{ImageID: id}, bytes.Replace(good, []byte("layer of acme"), []byte("layer of evil"), 1), build.ReasonInternal},
 		"other id":  {ImageResult{ImageID: "sha256:" + strings.Repeat("ab", 32)}, good, build.ReasonInternal},
+		// Docker's format, with a configuration that is not the built
+		// image's, or that says something else.
+		"docker unbound": {ImageResult{ImageID: "sha256:" + strings.Repeat("ab", 32), ImageConfig: docker}, good, build.ReasonInternal},
+		"docker other":   {ImageResult{ImageID: otherID, ImageConfig: otherDocker}, good, build.ReasonInternal},
 	} {
 		e.rt.buildImage = func(_ context.Context, r ImageRun) (ImageResult, error) {
 			if c.archive != nil {
@@ -218,6 +224,24 @@ func TestImageOutcomes(t *testing.T) {
 			t.Errorf("%s: the archive of a failed build stayed", name)
 		}
 		e.w.Remove(s.ID)
+	}
+}
+
+// A ready-made image in Docker's format: the archive holds its
+// configuration rewritten for the OCI format, under another ID, which is
+// the build's image from then on (the app service loads it so).
+func TestImageDockerFormat(t *testing.T) {
+	e := newEnv(t, 1)
+	archive, id := appimagetest.Archive(appimagetest.Image{Ports: []int{3000}})
+	config, dockerID := appimagetest.DockerConfig(appimagetest.Image{Ports: []int{3000}})
+	e.rt.buildImage = func(_ context.Context, r ImageRun) (ImageResult, error) {
+		return ImageResult{ImageID: dockerID, ImageConfig: config}, os.WriteFile(r.Archive, archive, 0o600)
+	}
+	s := imageSpec("acme-docker")
+	e.startWith(t, s, map[string]string{"Dockerfile": "FROM x\n"})
+	b := e.wait(t, s.ID)
+	if b.State != build.StateSucceeded || b.ImageID != id || len(b.ImagePorts) != 1 {
+		t.Fatalf("%+v", b)
 	}
 }
 

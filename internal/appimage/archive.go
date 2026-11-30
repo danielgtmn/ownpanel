@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Limits of an archive.
@@ -52,6 +53,9 @@ type Info struct {
 	Layers int
 	// Ports are the TCP ports its configuration declares (EXPOSE).
 	Ports []int
+	// Config is the configuration as the archive holds it (its digest is
+	// ID).
+	Config []byte
 }
 
 // Error is an archive that is refused; the message is for people and
@@ -345,7 +349,7 @@ func checkImage(layout, index []byte, blobs map[string]int64, small map[string][
 			return Info{}, refuse("the layers of the image do not match its configuration")
 		}
 	}
-	info := Info{ID: man.Config.Digest, Layers: len(man.Layers)}
+	info := Info{ID: man.Config.Digest, Layers: len(man.Layers), Config: cfgRaw}
 	for p := range cfg.Config.ExposedPorts {
 		num, proto, _ := strings.Cut(p, "/")
 		n, err := strconv.Atoi(num)
@@ -435,4 +439,83 @@ func sparse(h *tar.Header) bool {
 		}
 	}
 	return false
+}
+
+// ociImage is an image configuration as the OCI image specification (1.1)
+// describes it: the fields a configuration in Docker's format is reduced
+// to when an image is saved as an OCI archive.
+type ociImage struct {
+	Created      *json.RawMessage `json:"created,omitempty"`
+	Author       string           `json:"author,omitempty"`
+	Architecture string           `json:"architecture"`
+	OS           string           `json:"os"`
+	OSVersion    string           `json:"os.version,omitempty"`
+	OSFeatures   []string         `json:"os.features,omitempty"`
+	Variant      string           `json:"variant,omitempty"`
+	Config       struct {
+		User         string              `json:"User,omitempty"`
+		ExposedPorts map[string]struct{} `json:"ExposedPorts,omitempty"`
+		Env          []string            `json:"Env,omitempty"`
+		Entrypoint   []string            `json:"Entrypoint,omitempty"`
+		Cmd          []string            `json:"Cmd,omitempty"`
+		Volumes      map[string]struct{} `json:"Volumes,omitempty"`
+		WorkingDir   string              `json:"WorkingDir,omitempty"`
+		Labels       map[string]string   `json:"Labels,omitempty"`
+		StopSignal   string              `json:"StopSignal,omitempty"`
+		ArgsEscaped  bool                `json:"ArgsEscaped,omitempty"`
+	} `json:"config,omitempty"`
+	RootFS struct {
+		Type    string   `json:"type"`
+		DiffIDs []string `json:"diff_ids"`
+	} `json:"rootfs"`
+	History []struct {
+		Created    *json.RawMessage `json:"created,omitempty"`
+		CreatedBy  string           `json:"created_by,omitempty"`
+		Author     string           `json:"author,omitempty"`
+		Comment    string           `json:"comment,omitempty"`
+		EmptyLayer bool             `json:"empty_layer,omitempty"`
+	} `json:"history,omitempty"`
+}
+
+// SameConfig tells whether the configuration of a checked archive (Info's
+// Config) is built, the configuration the runtime holds for the image (in
+// Docker's format, or already OCI's), as saving it for an archive writes
+// it: the same layers (their diff IDs), the same settings for running it
+// and the same history, with only what the OCI format has no place for
+// left out. An image in Docker's format gets another ID in the archive,
+// since its configuration is written anew; that is the only difference
+// this allows. The archive's configuration may hold nothing the OCI format
+// does not describe.
+func SameConfig(archive, built []byte) bool {
+	var a, b ociImage
+	dec := json.NewDecoder(bytes.NewReader(archive))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&a) != nil || dec.More() || json.Unmarshal(built, &b) != nil {
+		return false
+	}
+	// Times are compared as the instants they name.
+	if !sameTime(a.Created, b.Created) || len(a.History) != len(b.History) {
+		return false
+	}
+	a.Created, b.Created = nil, nil
+	for i := range a.History {
+		if !sameTime(a.History[i].Created, b.History[i].Created) {
+			return false
+		}
+		a.History[i].Created, b.History[i].Created = nil, nil
+	}
+	ra, err1 := json.Marshal(a)
+	rb, err2 := json.Marshal(b)
+	return err1 == nil && err2 == nil && bytes.Equal(ra, rb)
+}
+
+func sameTime(a, b *json.RawMessage) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	var ta, tb time.Time
+	if json.Unmarshal(*a, &ta) != nil || json.Unmarshal(*b, &tb) != nil {
+		return false
+	}
+	return ta.Equal(tb)
 }
