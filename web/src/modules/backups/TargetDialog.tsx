@@ -113,8 +113,9 @@ function HostKeyHelp({ draft }: { draft: Draft }) {
   return (
     <div className="backup-help">
       <p>
-        The fingerprint lets the panel make sure it talks to your storage and not to someone pretending to be it. On
-        your own computer, open a terminal, run this and paste everything it prints:
+        These lines let the panel make sure it talks to your storage and not to someone pretending to be it. On your
+        own computer, open a terminal, run this and paste everything it prints, the whole lines (each names the server,
+        then a kind like ssh-ed25519 and a long code):
       </p>
       <div className="backup-command">
         <code>{command}</code>
@@ -124,10 +125,10 @@ function HostKeyHelp({ draft }: { draft: Draft }) {
       </div>
       {draft.provider === 'storagebox' ? (
         <p className="muted">
-          Compare it with the fingerprints Hetzner lists in its Storage Box documentation before you trust it.
+          Compare them with the keys Hetzner lists in its Storage Box documentation before you trust them.
         </p>
       ) : (
-        <p className="muted">If you can, compare it with what the provider or the server itself shows.</p>
+        <p className="muted">If you can, compare them with what the provider or the server itself shows.</p>
       )}
     </div>
   )
@@ -233,7 +234,7 @@ function ServerFields({ draft, errors, editing, change }: FieldsProps) {
         </>
       )}
       <Field name="hostKeys" invalid={errors.hostKeys ? true : undefined}>
-        <FieldLabel>Server fingerprint</FieldLabel>
+        <FieldLabel>Lines that identify the server</FieldLabel>
         <Textarea
           className="backup-mono"
           value={draft.hostKeys}

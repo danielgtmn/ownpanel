@@ -7,6 +7,7 @@ import {
   pruneProblem,
   formatDuration,
   formatSize,
+  partLabel,
   partsText,
   placeText,
   providerLabel,
@@ -61,6 +62,13 @@ describe('words', () => {
     expect(partsText(['ownpanel.db', 'secret.key', 'sites', 'caddy', 'mail-tls', 'mail'])).toBe(
       'Holds panel settings, sites, certificates and e-mail',
     )
+    expect(partsText(['sites', 'app-data', 'databases'])).toBe('Holds sites, data of apps and databases')
+  })
+
+  it('names the data of apps and the databases in the sizes of a run', () => {
+    expect(partLabel('sites')).toBe('Sites')
+    expect(partLabel('app-data')).toBe('Data of apps')
+    expect(partLabel('databases')).toBe('Databases')
   })
 
   it('describes the place without technical names', () => {
@@ -86,7 +94,7 @@ describe('errors in plain words', () => {
       'Nothing answered at this address. Check the server name and port, and that the storage is turned on.',
     )
     expect(explainError('the target refused the sign-in; check the user name, password or key')).toMatch(/refused the sign-in/)
-    expect(explainError("the server's host key does not match the one given; check the host key")).toMatch(/fingerprint/)
+    expect(explainError("the server's host key does not match the one given; check the host key")).toMatch(/identify it/)
     expect(explainError('the backups there were made with another recovery key')).toMatch(/another server/)
   })
 

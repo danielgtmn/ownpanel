@@ -24,7 +24,8 @@ import {
   Section,
   StatusBadge,
 } from '../../shared/ui/index.ts'
-import { deleteSite, getSite, saveSite } from './api.ts'
+import { deleteSite, getSite, getSiteDatabases, saveSite, type SiteDatabase } from './api.ts'
+import { DeleteSiteDialog } from './DeleteSiteDialog.tsx'
 import { AppImageSection } from './AppImageSection.tsx'
 import { siteImage } from './appImage.ts'
 import { AppOutputSection, AppOverview } from './AppSection.tsx'
@@ -96,6 +97,7 @@ function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
   const [editing, setEditing] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [settingUpBuild, setSettingUpBuild] = useState(false)
+  const [deleting, setDeleting] = useState<{ dataText: string; databases: SiteDatabase[] } | null>(null)
   const { isAdmin } = useSession()
   const app = isApp(site)
   const image = siteImage(site)
@@ -115,7 +117,7 @@ function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
   // Leaves the page as soon as the site is gone, before the refresh after the change would load it again
   // and find nothing. Saved but not applied yet: the site is gone anyway.
   const removeSite = useMutation({
-    mutationFn: () => deleteSite(site.name),
+    mutationFn: (databases: string[]) => deleteSite(site.name, databases),
     meta: { errorToast: true },
     onSuccess: () => navigate('sites'),
     onError: (error) => {
@@ -187,8 +189,15 @@ function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
   }
 
   async function remove() {
-    // An app's stored data goes with it: say how much.
-    const data = app ? await getAppData(site.name).catch(() => null) : null
+    // An app's stored data goes with it: say how much. Databases it uses can go with it (a dialog of
+    // its own); without any, a plain confirmation.
+    const [data, databases] = app
+      ? await Promise.all([getAppData(site.name).catch(() => null), getSiteDatabases(site.name).catch(() => [])])
+      : [null, []]
+    if (databases.length > 0) {
+      setDeleting({ dataText: deleteDataText(data), databases })
+      return
+    }
     const yes = await confirm({
       title: `Delete ${site.name}?`,
       description: app
@@ -198,7 +207,15 @@ function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    if (await wentThrough(removeSite.mutateAsync())) toast.success(`${site.name} was deleted.`)
+    if (await wentThrough(removeSite.mutateAsync([]))) toast.success(`${site.name} was deleted.`)
+  }
+
+  async function removeWith(databases: string[]) {
+    if (!(await wentThrough(removeSite.mutateAsync(databases)))) return
+    setDeleting(null)
+    toast.success(
+      databases.length > 0 ? `${site.name} was deleted with ${databases.join(', ')}.` : `${site.name} was deleted.`,
+    )
   }
 
   let sourceFact: ReactNode
@@ -392,6 +409,17 @@ function Loaded({ site, tab: requestedTab }: { site: Site; tab?: string }) {
         </TabsPanel>
       </Tabs>
 
+      <DeleteSiteDialog
+        site={site.name}
+        open={deleting !== null}
+        dataText={deleting?.dataText ?? ''}
+        databases={deleting?.databases ?? []}
+        pending={removeSite.isPending}
+        onOpenChange={(open) => {
+          if (!open) setDeleting(null)
+        }}
+        onDelete={removeWith}
+      />
       <SiteFormDialog
         open={editing}
         onOpenChange={setEditing}

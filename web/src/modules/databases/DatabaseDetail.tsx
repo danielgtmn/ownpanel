@@ -4,13 +4,14 @@ import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
 import { Input } from '@ui-sdk/react/input'
 import { toast } from '@ui-sdk/react/toast'
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { errorMessage } from '../../shared/api/index.ts'
+import { ApiError, errorMessage } from '../../shared/api/index.ts'
 import { formatDateTime, isoTimestamp } from '../../shared/format/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
 import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
 import { hrefFor, navigate } from '../../shared/routing/index.ts'
 import { ArrowLeftIcon, copyText, ErrorState, LoadingState, PageHeader, Section, StatusBadge } from '../../shared/ui/index.ts'
 import {
+  APP_NEEDS_DATABASE,
   databaseKey,
   deleteDatabase,
   getDatabase,
@@ -216,9 +217,30 @@ function ConnectionSection({ db, onPassword }: { db: Database; onPassword: (p: S
   )
 }
 
+// needsDatabase: the change failed because an app doesn't start without the database.
+function needsDatabase(err: unknown): err is ApiError {
+  return err instanceof ApiError && err.code === APP_NEEDS_DATABASE
+}
+
+// Asks whether apps that don't start without the database may be stopped; reason is the server's
+// refusal, which names the app.
+function confirmStop(reason: string, what: 'unlink' | 'delete') {
+  return confirm({
+    title: what === 'unlink' ? 'Unlink and stop the app?' : 'Delete the database and stop the app?',
+    description: `${reason}. ${
+      what === 'unlink' ? 'Unlinking it anyway' : 'Deleting the database anyway'
+    } stops the app until you give it another database or change its settings; nothing keeps the old connection.`,
+    confirmLabel: what === 'unlink' ? 'Unlink and stop app' : 'Delete and stop app',
+    cancelLabel: 'Cancel',
+  })
+}
+
 function LinksSection({ db }: { db: Database }) {
   const [linking, setLinking] = useState(false)
-  const unlink = useMutation({ mutationFn: (site: string) => unlinkDatabase(db.name, site), meta: { errorToast: true } })
+  const unlink = useMutation({
+    mutationFn: (v: { site: string; stop: boolean }) => unlinkDatabase(db.name, v.site, v.stop),
+    meta: { errorToast: (err) => (needsDatabase(err) ? null : undefined) },
+  })
 
   async function remove(site: string) {
     const yes = await confirm({
@@ -228,7 +250,20 @@ function LinksSection({ db }: { db: Database }) {
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    if (await wentThrough(unlink.mutateAsync(site))) toast.success(`${site} was unlinked.`)
+    let got: Database
+    try {
+      got = await unlink.mutateAsync({ site, stop: false })
+    } catch (err) {
+      if (!needsDatabase(err) || !(await confirmStop(firstSentence(err.message), 'unlink'))) return
+      try {
+        got = await unlink.mutateAsync({ site, stop: true })
+      } catch {
+        return // The toast is already shown.
+      }
+    }
+    const problems = got.problems ?? []
+    if (problems.length > 0) toast.warning(problems.join(' '))
+    else toast.success(`${site} was unlinked.`)
   }
 
   const canLink = db.can_change && db.state === 'ready'
@@ -274,6 +309,12 @@ function LinksSection({ db }: { db: Database }) {
       <LinkDialog open={linking} onOpenChange={setLinking} db={db} />
     </Section>
   )
+}
+
+// A refusal without what it asks to do next (". Confirm that…"), which the dialog asks itself.
+function firstSentence(message: string): string {
+  const i = message.lastIndexOf('. Confirm')
+  return i < 0 ? message.replace(/\.$/, '') : message.slice(0, i)
 }
 
 function LimitsSection({ db }: { db: Database }) {
@@ -414,8 +455,8 @@ function BackupsSection({ db }: { db: Database }) {
 
 function DeleteSection({ db }: { db: Database }) {
   const remove = useMutation({
-    mutationFn: (unlink: boolean) => deleteDatabase(db.name, unlink),
-    meta: { errorToast: true },
+    mutationFn: (v: { unlink: boolean; stop: boolean }) => deleteDatabase(db.name, v.unlink, v.stop),
+    meta: { errorToast: (err) => (needsDatabase(err) ? null : undefined) },
     onSuccess: () => navigate('databases'),
   })
 
@@ -431,7 +472,13 @@ function DeleteSection({ db }: { db: Database }) {
       cancelLabel: 'Cancel',
     })
     if (!yes) return
-    if (await wentThrough(remove.mutateAsync(apps > 0))) toast.success(`${db.name} was deleted.`)
+    try {
+      await remove.mutateAsync({ unlink: apps > 0, stop: false })
+    } catch (err) {
+      if (!needsDatabase(err) || !(await confirmStop(firstSentence(err.message), 'delete'))) return
+      if (!(await wentThrough(remove.mutateAsync({ unlink: true, stop: true })))) return
+    }
+    toast.success(`${db.name} was deleted.`)
   }
 
   return (

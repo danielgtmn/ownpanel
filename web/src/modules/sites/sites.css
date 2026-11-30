@@ -985,3 +985,31 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Databases that can go with a site (DeleteSiteDialog). */
+.delete-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.delete-choice legend {
+  margin-bottom: 0.5rem;
+  padding: 0;
+  font-weight: 500;
+}
+
+.delete-choice-item[data-slot='field'] {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.delete-choice-item > [data-slot='checkbox'] {
+  flex: none;
+  margin-top: 0.125rem;
+}
