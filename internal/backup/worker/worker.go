@@ -309,7 +309,7 @@ type Result struct {
 	Skipped      int64         `json:"skipped,omitempty"`
 	SkippedFirst []SkippedFile `json:"skipped_first,omitempty"`
 	// Parts are the sizes of the parts backed up, in the order of
-	// AllParts; ExcludedSites and ExcludedMailboxes how many sites and
+	// ResultParts; ExcludedSites and ExcludedMailboxes how many sites and
 	// mailboxes were left out of it.
 	Parts             []PartResult `json:"parts,omitempty"`
 	ExcludedSites     int          `json:"excluded_sites,omitempty"`

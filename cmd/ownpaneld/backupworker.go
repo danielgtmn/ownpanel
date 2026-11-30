@@ -576,7 +576,8 @@ func (t *progressTracker) line(b []byte) {
 }
 
 // partResults sums the sizes of the parts of a snapshot by the parts
-// people choose, in their order. The sizes come from the child: if any
+// people choose, with the data of apps and the databases apart
+// (worker.ResultParts), in their order. The sizes come from the child: if any
 // names a part that was not sent or has a negative size, none are kept.
 func partResults(list []backuprepo.PartSummary, sent []string) []worker.PartResult {
 	sums := map[string]*worker.PartResult{}
@@ -585,7 +586,7 @@ func partResults(list []backuprepo.PartSummary, sent []string) []worker.PartResu
 			p.Files < 0 || p.Bytes < 0 || p.NewBytes < 0 || p.Files > maxProgressCount || p.Bytes > maxProgressCount || p.NewBytes > maxProgressCount {
 			return nil
 		}
-		name := worker.PartOf(p.Name)
+		name := worker.ResultPartOf(p.Name)
 		r := sums[name]
 		if r == nil {
 			r = &worker.PartResult{Name: name}
@@ -596,7 +597,7 @@ func partResults(list []backuprepo.PartSummary, sent []string) []worker.PartResu
 		r.NewBytes += p.NewBytes
 	}
 	var out []worker.PartResult
-	for _, name := range worker.AllParts {
+	for _, name := range worker.ResultParts {
 		if r := sums[name]; r != nil {
 			out = append(out, *r)
 		}

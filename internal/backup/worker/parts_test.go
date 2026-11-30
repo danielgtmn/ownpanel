@@ -102,6 +102,12 @@ func TestParseStatusProgressAndParts(t *testing.T) {
 	if r := st.Runs[0]; len(r.Parts) != 2 || r.Parts[1].Name != "mail" || r.ExcludedSites != 2 {
 		t.Fatalf("run %+v", r)
 	}
+	// The data of apps and the databases are counted apart.
+	st = status(`null`, run(`[{"name":"sites","files":1,"bytes":1,"new_bytes":1},{"name":"app-data","files":1,"bytes":2,"new_bytes":0},`+
+		`{"name":"databases","files":2,"bytes":3,"new_bytes":3},{"name":"mail","files":1,"bytes":1,"new_bytes":1}]`, 0))
+	if r := st.Runs[0]; len(r.Parts) != 4 || r.Parts[2].Name != "databases" {
+		t.Fatalf("apart: %+v", r)
+	}
 	// No progress yet: null.
 	if st := status(`null`); st.Running == nil || st.Running.Progress != nil {
 		t.Fatalf("%+v", st.Running)
@@ -126,6 +132,7 @@ func TestParseStatusProgressAndParts(t *testing.T) {
 		`[{"name":"mail","files":1,"bytes":1,"new_bytes":1},{"name":"panel","files":1,"bytes":1,"new_bytes":1}]`,
 		`[{"name":"mail","files":1,"bytes":1,"new_bytes":1},{"name":"mail","files":1,"bytes":1,"new_bytes":1}]`,
 		`[{"name":"mail","files":-1,"bytes":1,"new_bytes":1}]`,
+		`[{"name":"databases","files":1,"bytes":1,"new_bytes":1},{"name":"app-data","files":1,"bytes":1,"new_bytes":1}]`,
 	} {
 		if st := status(`null`, run(bad, -3)); len(st.Runs) != 1 || st.Runs[0].Parts != nil || st.Runs[0].ExcludedSites != 0 {
 			t.Errorf("kept %s: %+v", bad, st.Runs)

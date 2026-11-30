@@ -39,14 +39,32 @@ const (
 	// RepoAppData is the data of the apps (#147), backed up with the
 	// sites.
 	RepoAppData = "app-data"
+	// RepoDatabases are the dumps of the databases (#241), backed up with
+	// the sites.
+	RepoDatabases = "databases"
 )
 
 // RepoParts are the parts of a snapshot each part stands for.
 var RepoParts = map[string][]string{
 	PartPanel:        {RepoDB, RepoKey},
-	PartSites:        {RepoSites, RepoAppData},
+	PartSites:        {RepoSites, RepoAppData, RepoDatabases},
 	PartMail:         {RepoMail},
 	PartCertificates: {RepoCaddy, RepoMailTLS},
+}
+
+// ResultParts are the names of the sizes of a finished run (PartResult),
+// in their order: the parts, with the data of the apps and the databases
+// apart from the sites they are backed up with, so people see what takes
+// the room.
+var ResultParts = []string{PartPanel, PartSites, RepoAppData, RepoDatabases, PartMail, PartCertificates}
+
+// ResultPartOf returns the name a part of a snapshot is counted under in
+// a run's sizes ("" if none).
+func ResultPartOf(repoPart string) string {
+	if repoPart == RepoAppData || repoPart == RepoDatabases {
+		return repoPart
+	}
+	return PartOf(repoPart)
 }
 
 // PartOf returns the part a part of a snapshot belongs to ("" if none).
@@ -170,14 +188,15 @@ type PartResult struct {
 	NewBytes int64  `json:"new_bytes"`
 }
 
-// validPartResults: known parts in order, each once, no negative sizes.
+// validPartResults: known parts (ResultParts) in order, each once, no
+// negative sizes.
 func validPartResults(list []PartResult) bool {
-	if len(list) > len(AllParts) {
+	if len(list) > len(ResultParts) {
 		return false
 	}
 	last := -1
 	for _, p := range list {
-		i := slices.Index(AllParts, p.Name)
+		i := slices.Index(ResultParts, p.Name)
 		if i <= last || p.Files < 0 || p.Bytes < 0 || p.NewBytes < 0 {
 			return false
 		}
