@@ -28,6 +28,9 @@ func TestDatabaseRoutes(t *testing.T) {
 		{"DELETE", "/api/databases/none?delete_data=true", ""},
 		{"POST", "/api/databases/none/links", `{"site":"shop"}`},
 		{"DELETE", "/api/databases/none/links/shop", ""},
+		{"DELETE", "/api/databases/none/links/shop?stop_app=true", ""},
+		{"POST", "/api/databases/none/links", `{"site":"shop","replace":"old-db"}`},
+		{"GET", "/api/sites/none/databases", ""},
 		{"POST", "/api/databases/none/password", ""},
 		{"PUT", "/api/databases/none/limits", `{"memory_mb":256}`},
 		{"GET", "/api/databases/none/backups", ""},
@@ -41,6 +44,26 @@ func TestDatabaseRoutes(t *testing.T) {
 	}
 	if rec := e.do(req{method: "GET", path: "/api/databases"}); rec.Code != 401 {
 		t.Errorf("anonymous: %d", rec.Code)
+	}
+}
+
+// A site's databases, and deleting it with them.
+func TestSiteDatabasesRoutes(t *testing.T) {
+	e := newEnv(t)
+	if rec := e.as("PUT", "/api/sites/blog", `{"domains":[]}`); rec.Code != 200 {
+		t.Fatalf("site: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.as("GET", "/api/sites/blog/databases", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"databases":[]`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if rec := e.as("DELETE", "/api/sites/blog?database=pg", ""); rec.Code != 400 {
+		t.Errorf("without delete_data: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.as("DELETE", "/api/sites/blog?database=pg&delete_data=true", ""); rec.Code != 404 {
+		t.Errorf("not linked: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.as("DELETE", "/api/sites/blog", ""); rec.Code != 204 && rec.Code != 502 {
+		t.Errorf("delete: %d %s", rec.Code, rec.Body)
 	}
 }
 

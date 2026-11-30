@@ -16,17 +16,25 @@ export function createDatabase(db: NewDatabase): Promise<Database> {
   return request<Database>('/databases', { method: 'POST', body: db })
 }
 
-export function deleteDatabase(name: string, unlink: boolean): Promise<void> {
-  const query = `delete_data=true${unlink ? '&unlink=true' : ''}`
+// The code of the answer when an app does not start without the database: it stays linked unless the
+// request confirms that the app is stopped (stop_app / stop_apps).
+export const APP_NEEDS_DATABASE = 'app_needs_database'
+
+export function deleteDatabase(name: string, unlink: boolean, stopApps = false): Promise<void> {
+  const query = `delete_data=true${unlink ? '&unlink=true' : ''}${stopApps ? '&stop_apps=true' : ''}`
   return request<void>(`/databases/${encodeSegment(name)}?${query}`, { method: 'DELETE' })
 }
 
-export function linkDatabase(name: string, site: string, vars: Record<string, string>): Promise<Database> {
-  return request<Database>(`/databases/${encodeSegment(name)}/links`, { method: 'POST', body: { site, vars } })
+// replace: the database the site is linked to now; its link moves to this one (its variables stay
+// unless vars names others).
+export function linkDatabase(name: string, site: string, vars: Record<string, string>, replace = ''): Promise<Database> {
+  const body = replace ? { site, vars, replace } : { site, vars }
+  return request<Database>(`/databases/${encodeSegment(name)}/links`, { method: 'POST', body })
 }
 
-export function unlinkDatabase(name: string, site: string): Promise<Database> {
-  return request<Database>(`/databases/${encodeSegment(name)}/links/${encodeSegment(site)}`, { method: 'DELETE' })
+export function unlinkDatabase(name: string, site: string, stopApp = false): Promise<Database> {
+  const query = stopApp ? '?stop_app=true' : ''
+  return request<Database>(`/databases/${encodeSegment(name)}/links/${encodeSegment(site)}${query}`, { method: 'DELETE' })
 }
 
 export function resetDatabasePassword(name: string): Promise<Database> {

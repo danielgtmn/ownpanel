@@ -19,6 +19,7 @@ func (s *Server) siteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/sites/{name}/icon", s.siteIcon)
 	mux.HandleFunc("PUT /api/sites/{name}", s.putSite)
 	mux.HandleFunc("DELETE /api/sites/{name}", s.deleteSite)
+	mux.HandleFunc("GET /api/sites/{name}/databases", s.siteDatabases)
 	mux.HandleFunc("POST /api/sites/{name}/deployments", s.deploy)
 	mux.HandleFunc("POST /api/sites/{name}/rollback", s.rollback)
 	mux.HandleFunc("GET /api/sites/{name}/backup-versions", s.siteBackupVersions)
@@ -232,11 +233,28 @@ func (s *Server) putSite(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteSite(w http.ResponseWriter, r *http.Request) {
-	if err := s.Panel.DeleteSite(r.Context(), actorOf(r), r.PathValue("name")); err != nil {
+	// ?database=a&database=b deletes those databases with it (linked only
+	// to it), which needs ?delete_data=true.
+	q := r.URL.Query()
+	in := panel.DeleteSiteInput{Databases: q["database"]}
+	in.DeleteData, _ = strconv.ParseBool(q.Get("delete_data"))
+	if len(in.Databases) > 0 {
+		timeouts.Extend(w)
+	}
+	if err := s.Panel.DeleteSiteWith(r.Context(), actorOf(r), r.PathValue("name"), in); err != nil {
 		writeFailure(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) siteDatabases(w http.ResponseWriter, r *http.Request) {
+	v, err := s.Panel.SiteDatabases(r.Context(), actorOf(r), r.PathValue("name"))
+	if err != nil {
+		writeFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"databases": v})
 }
 
 // deploy publishes the raw archive in the body. ?live=false adds the new

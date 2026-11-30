@@ -8,7 +8,7 @@ import { useMutation, wentThrough } from "../../shared/query/index.ts";
 import { useSession } from "../../shared/session/index.ts";
 import { Section, StatusBadge } from "../../shared/ui/index.ts";
 import { getAppLog, type AppLogLine } from "./app.ts";
-import { shortDigest } from "./appImage.ts";
+import { shortDigest, siteImage } from "./appImage.ts";
 import { OutputLines } from "./AppSection.tsx";
 import { makeLive } from "./api.ts";
 import {
@@ -151,9 +151,11 @@ export function VersionsSection({ site }: VersionsSectionProps) {
     >
       {versions.length === 0 ? (
         <p className="muted">
-          {app
-            ? "Nothing built yet. Once the source is linked, every change you push becomes a version."
-            : "Nothing published yet. Upload files or link a repository to create the first version."}
+          {!app
+            ? "Nothing published yet. Upload files or link a repository to create the first version."
+            : siteImage(site)
+              ? "No version yet. Fetching the image makes the first one; every time it is fetched again becomes a new version."
+              : "Nothing built yet. Once the source is linked, every change you push becomes a version."}
         </p>
       ) : (
         <>

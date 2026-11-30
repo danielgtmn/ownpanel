@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -253,8 +254,9 @@ const errPublicOff = "this server does not make databases reachable from outside
 // turns that off. Who may change the database may do it. Changing only the
 // networks keeps the database running; turning it on or off starts it
 // again (a few seconds), and for MongoDB its linked apps too (they then
-// connect with TLS on the socket as well). Apps that could not be started
-// again are named in Problems.
+// connect with TLS on the socket as well). When one of them does not start
+// with the new connection, the change is taken back (the database and the
+// apps run as before) and the error names the app.
 func (s *Service) ExposeDatabase(ctx context.Context, a Actor, name string, in ExposeRequest) (Database, error) {
 	d, err := s.changeableDatabase(ctx, a, name)
 	if err != nil {
@@ -360,7 +362,8 @@ func (s *Service) ExposeDatabase(ctx context.Context, a Actor, name string, in E
 
 // finishExpose runs the database with its new exposure (stored already),
 // takes the change back when it does not start, and starts the linked
-// apps again when their URL changed. It releases the database's lock.
+// apps again when their URL changed, taking everything back when one of
+// them does not start with it. It releases the database's lock.
 func (s *Service) finishExpose(ctx context.Context, a Actor, r AppRunner, d store.Database, pw string, before store.DatabasePublic, unlock func()) (Database, error) {
 	was, now := before.Port != 0, d.PublicPort != 0
 	if _, err := s.runDatabase(ctx, r, d, pw); err != nil {
@@ -380,6 +383,39 @@ func (s *Service) finishExpose(ctx context.Context, a Actor, r AppRunner, d stor
 		return Database{}, errorf(KindOf(err), "the database could not be %s, so nothing was changed: %s", what, errorMessage(err))
 	}
 	unlock()
+	var problems []string
+	if was != now {
+		// Only sites the person sees are named, and only their apps' output
+		// is shown.
+		seen := s.visibleSiteNames(ctx, a)
+		switched, p, failed, ferr := s.restartLinkedApps(ctx, d, seen)
+		problems = p
+		if ferr != nil {
+			// An app that cannot follow would fail on every call to the
+			// database (the socket wants what it does not speak): the
+			// database runs as before, and so do the apps that switched.
+			app, why := "another app", ""
+			if seen[failed] {
+				app, why = "the app "+failed, " ("+startFailure(errorMessage(ferr))+")"
+			}
+			restart, uerr := s.undoExpose(ctx, r, d, before, switched)
+			if uerr != nil {
+				slog.Error("taking back the exposure of a database an app could not follow", "database", d.Name, "err", uerr)
+				return Database{}, errorf(KindOf(ferr), "%s could not start with the new connection%s, and the change could not be taken back: %s", app, why, errorMessage(uerr))
+			}
+			s.record(ctx, a, "database.expose-failed", d.Name, strings.TrimPrefix(app, "the app "))
+			what := "closed to the outside"
+			if was {
+				what = "reachable from outside"
+			}
+			if len(restart) > 0 {
+				names, others := visibleOnly(restart, seen)
+				return Database{}, errorf(KindOf(ferr), "%s could not start with the new connection%s, so the database stays %s as before; restart %s: %s not start again with the connection %s had",
+					app, why, what, appsList(names, others), pick(len(restart) == 1, "it did", "they did"), pick(len(restart) == 1, "it", "they"))
+			}
+			return Database{}, errorf(KindOf(ferr), "%s could not start with the new connection%s, so the database stays %s as before and the app keeps running", app, why, what)
+		}
+	}
 	if now {
 		detail := fmt.Sprintf("port %d, everyone", d.PublicPort)
 		if n := len(d.PublicAllow); n > 0 {
@@ -388,10 +424,6 @@ func (s *Service) finishExpose(ctx context.Context, a Actor, r AppRunner, d stor
 		s.record(ctx, a, "database.expose", d.Name, plainText(detail, 300))
 	} else {
 		s.record(ctx, a, "database.unexpose", d.Name, "")
-	}
-	var problems []string
-	if was != now {
-		problems = s.restartLinkedApps(ctx, d)
 	}
 	view, err := s.Database(ctx, a, d.Name)
 	if err != nil {
@@ -403,28 +435,93 @@ func (s *Service) finishExpose(ctx context.Context, a Actor, r AppRunner, d stor
 
 // restartLinkedApps starts the apps linked to d again with the variables
 // it gives them now, for engines whose URL changes with the exposure. It
-// returns what did not work.
-func (s *Service) restartLinkedApps(ctx context.Context, d store.Database) []string {
+// stops at the first app that does not start with them (it keeps running
+// as before): failed names it, err says why, and switched are the apps
+// that did start with them. problems are what did not work otherwise.
+func (s *Service) restartLinkedApps(ctx context.Context, d store.Database, seen map[string]bool) (switched, problems []string, failed string, err error) {
 	if e, _ := dbengine.Get(d.Engine); !e.SocketTLS {
-		return nil
+		return nil, nil, "", nil
 	}
 	dl, err := s.store.DatabaseLinksOf(ctx, d.Name)
 	if err != nil {
-		return []string{"the linked apps could not be read; restart them"}
+		return nil, []string{"the linked apps could not be read; restart them"}, "", nil
 	}
-	var problems []string
 	for _, l := range dl[d.Name] {
 		set, err := s.store.SiteApp(ctx, l.Site)
 		if err != nil {
-			problems = append(problems, l.Site+": "+errorMessage(storeError(err)))
+			if seen[l.Site] {
+				problems = append(problems, l.Site+": "+errorMessage(storeError(err)))
+			} else {
+				problems = append(problems, "another app linked to it could not be read; its owner restarts it")
+			}
 			continue
 		}
-		if err := s.applyAppSettings(ctx, System, l.Site, set, appChange{force: true, action: "site.database-exposure", detail: d.Name},
-			func(have appEnv) (appEnv, error) { return have, nil }); err != nil {
-			problems = append(problems, l.Site+" did not start again with the new connection: "+errorMessage(err))
+		if err := s.restartLinkedApp(ctx, d, l.Site, set); err != nil {
+			return switched, problems, l.Site, err
+		}
+		switched = append(switched, l.Site)
+	}
+	return switched, problems, "", nil
+}
+
+// restartLinkedApp starts an app linked to d again with what is stored.
+func (s *Service) restartLinkedApp(ctx context.Context, d store.Database, site string, set store.SiteApp) error {
+	return s.applyAppSettings(ctx, System, site, set, appChange{force: true, action: "site.database-exposure", detail: d.Name},
+		func(have appEnv) (appEnv, error) { return have, nil })
+}
+
+// undoExpose puts the exposure of d (as this call stored it) back to
+// before, runs it like that, and starts the apps that had switched to its
+// new connection again with the old one. err says why the database's
+// exposure was not taken back: a restore from a backup runs, or it was
+// changed again meanwhile (then the apps are left as they are); restart
+// are the apps that did not start again with the old connection.
+func (s *Service) undoExpose(ctx context.Context, r AppRunner, d store.Database, before store.DatabasePublic, switched []string) (restart []string, err error) {
+	unlock := s.appLock(d.Name)
+	cur, err := s.sameDatabase(ctx, d)
+	if err != nil {
+		unlock()
+		return nil, err
+	}
+	if s.siteJobs.running(databaseRestoreJob(d.Name)) {
+		unlock()
+		return nil, errorf(Conflict, "the database is being restored from a backup; once that is done, change its exposure again")
+	}
+	if cur.PublicPort != d.PublicPort || !slices.Equal(cur.PublicAllow, d.PublicAllow) || !bytes.Equal(cur.TLS, d.TLS) {
+		unlock()
+		return nil, errorf(Conflict, "its exposure was changed again meanwhile and is kept as that change left it")
+	}
+	if cur, err = s.store.UpdateDatabase(ctx, cur.Name, store.DatabaseChange{ID: cur.ID, Public: &before}); err != nil {
+		unlock()
+		return nil, storeError(err)
+	}
+	pw, err := s.openDatabasePassword(cur.Password)
+	if err == nil {
+		_, err = s.runDatabase(ctx, r, cur, pw)
+	}
+	unlock()
+	if err != nil {
+		return nil, err
+	}
+	for _, site := range switched {
+		set, err := s.store.SiteApp(ctx, site)
+		if err == nil {
+			err = s.restartLinkedApp(ctx, cur, site, set)
+		}
+		if err != nil {
+			slog.Warn("starting an app again with the connection it had", "site", site, "database", d.Name, "err", err)
+			restart = append(restart, site)
 		}
 	}
-	return problems
+	return restart, nil
+}
+
+// pick is a when yes, else b.
+func pick(yes bool, a, b string) string {
+	if yes {
+		return a
+	}
+	return b
 }
 
 // renewDatabaseCert gives a running exposed database a new certificate

@@ -1,6 +1,6 @@
 # App Templates
 
-A template is a ready-made app that ownpanel sets up in one step: an [[app site|Sites-and-Publishing#sites-that-run-as-an-app]] that runs the app's published image, the [[databases|Databases]] it needs, the connection between them, and secrets it needs generated. Afterwards they are an ordinary site and ordinary databases: change, link, back up or delete them like any other.
+A template is a ready-made app that ownpanel sets up in one step: an [[app site|Sites-and-Publishing#sites-that-run-as-an-app]] that runs the app's published image, the [[databases|Databases]] it needs, the connection between them, and secrets it needs generated. Afterwards they are an ordinary site and ordinary databases: change, link, back up or delete them like any other. Deleting the site offers to delete its databases with it (with their data); left unticked, they stay.
 
 ## Adding an app from a template
 

@@ -42,8 +42,18 @@ export async function appsOffered(): Promise<boolean> {
   return answer.offered
 }
 
-export function deleteSite(name: string): Promise<void> {
-  return request<void>(sitePath(name), { method: 'DELETE' })
+// databases: databases linked only to this site that go with it, with their data.
+export function deleteSite(name: string, databases: string[] = []): Promise<void> {
+  const query = databases.length ? `?delete_data=true&${databases.map((d) => `database=${encodeURIComponent(d)}`).join('&')}` : ''
+  return request<void>(`${sitePath(name)}${query}`, { method: 'DELETE' })
+}
+
+// A database linked to a site. only: no other site uses it; can_delete: it can go with the site.
+export type SiteDatabase = { name: string; engine_label: string; only: boolean; can_delete: boolean }
+
+export async function getSiteDatabases(name: string): Promise<SiteDatabase[]> {
+  const answer = await request<{ databases: SiteDatabase[] }>(`${sitePath(name)}/databases`)
+  return answer.databases
 }
 
 export function publishArchive(name: string, file: Blob, live = true): Promise<Publication> {

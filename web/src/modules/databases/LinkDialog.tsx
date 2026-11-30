@@ -8,9 +8,11 @@ import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { useMutation, useQuery } from '../../shared/query/index.ts'
 import { FormDialog } from '../../shared/ui/index.ts'
-import { linkDatabase, listAppSites } from './api.ts'
+import { databasesKey, linkDatabase, listAppSites, listDatabases } from './api.ts'
 import { DEFAULT_VARIABLE, FIELDS, linkVars, type VarRow } from './rules.ts'
 import type { Database } from './types.ts'
+
+const KEEP = '+keep' // no database is named so
 
 type Props = {
   open: boolean
@@ -18,25 +20,40 @@ type Props = {
   db: Database
 }
 
-function LinkForm({ db, onDone }: { db: Database; onDone: () => void }) {
+export function LinkForm({ db, onDone }: { db: Database; onDone: () => void }) {
   const sites = useQuery({ queryKey: ['databases', 'app-sites'], queryFn: ({ signal }) => listAppSites(signal) })
   const linked = new Set(db.links.map((l) => l.site))
   const choices = (sites.data ?? []).filter((s) => !linked.has(s))
   const [site, setSite] = useState('')
   const [rows, setRows] = useState<VarRow[]>([{ name: DEFAULT_VARIABLE, field: 'url' }])
   const [error, setError] = useState<string | null>(null)
-  const link = useMutation({ mutationFn: (v: { site: string; vars: Record<string, string> }) => linkDatabase(db.name, v.site, v.vars) })
+  // The other databases of the same engine the chosen app uses: it can move from one of them to this one.
+  const all = useQuery({ queryKey: databasesKey, queryFn: ({ signal }) => listDatabases(signal) })
+  const link = useMutation({
+    mutationFn: (v: { site: string; vars: Record<string, string>; replace: string }) => linkDatabase(db.name, v.site, v.vars, v.replace),
+  })
   const chosen = site || choices[0] || ''
+  const current = (all.data?.databases ?? []).flatMap((d) =>
+    d.name !== db.name && d.engine === db.engine ? d.links.filter((l) => l.site === chosen).map((l) => ({ db: d.name, vars: l.vars })) : [],
+  )
+  // KEEP adds this database next to the ones it uses; moving is the default, an app mostly uses one.
+  const [move, setMove] = useState<string | null>(null)
+  const replace = move ?? current[0]?.db ?? KEEP
+  const moving = current.find((c) => c.db === replace)
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!chosen) return setError('Choose an app.')
-    const got = linkVars(rows)
-    if ('error' in got) return setError(got.error)
+    let vars: Record<string, string> = {}
+    if (!moving) {
+      const got = linkVars(rows)
+      if ('error' in got) return setError(got.error)
+      vars = got.vars
+    }
     setError(null)
     try {
-      await link.mutateAsync({ site: chosen, vars: got.vars })
-      toast.success(`${chosen} is linked and runs with the database.`)
+      await link.mutateAsync({ site: chosen, vars, replace: moving ? moving.db : '' })
+      toast.success(moving ? `${chosen} runs with ${db.name} now instead of ${moving.db}.` : `${chosen} is linked and runs with the database.`)
       onDone()
     } catch (err) {
       setError(errorMessage(err))
@@ -58,7 +75,15 @@ function LinkForm({ db, onDone }: { db: Database; onDone: () => void }) {
           <p className="muted">No other site of yours runs as an app.</p>
         ) : null}
         {choices.length > 0 ? (
-          <Select value={chosen} onValueChange={(v) => v && setSite(v as string)}>
+          <Select
+            value={chosen}
+            onValueChange={(v) => {
+              if (!v) return
+              setSite(v as string)
+              setMove(null)
+              setError(null)
+            }}
+          >
             <SelectTrigger>
               <SelectValue />
             </SelectTrigger>
@@ -72,6 +97,31 @@ function LinkForm({ db, onDone }: { db: Database; onDone: () => void }) {
           </Select>
         ) : null}
       </Field>
+      {current.length > 0 ? (
+        <Field name="move">
+          <FieldLabel>Database it uses now</FieldLabel>
+          <Select value={replace} onValueChange={(v) => v && setMove(v as string)}>
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {current.map((c) => (
+                <SelectItem key={c.db} value={c.db}>
+                  Switch from {c.db} to {db.name}
+                </SelectItem>
+              ))}
+              <SelectItem value={KEEP}>Keep it and add {db.name} too</SelectItem>
+            </SelectContent>
+          </Select>
+          {moving ? (
+            <FieldDescription>
+              {chosen} gets {db.name} in the same variables ({Object.keys(moving.vars).sort().join(', ')}) and starts again once.{' '}
+              {moving.db} and its data stay; its content is not copied over.
+            </FieldDescription>
+          ) : null}
+        </Field>
+      ) : null}
+      {moving ? null : (
       <fieldset className="database-vars">
         <legend>Variables the app gets</legend>
         <p className="muted">Most apps read the connection address from one variable. Some want its parts one by one.</p>
@@ -108,6 +158,7 @@ function LinkForm({ db, onDone }: { db: Database; onDone: () => void }) {
         ) : null}
         <FieldDescription>Variables that hold the password are kept secret.</FieldDescription>
       </fieldset>
+      )}
       {error ? (
         <p className="form-error" role="alert">
           {error}
@@ -116,7 +167,7 @@ function LinkForm({ db, onDone }: { db: Database; onDone: () => void }) {
       <div className="form-actions">
         <DialogClose disabled={link.isPending}>Cancel</DialogClose>
         <Button type="submit" data-variant="solid" disabled={link.isPending || !chosen}>
-          {link.isPending ? 'Linking…' : 'Link app'}
+          {link.isPending ? (moving ? 'Switching…' : 'Linking…') : moving ? 'Switch database' : 'Link app'}
         </Button>
       </div>
     </form>

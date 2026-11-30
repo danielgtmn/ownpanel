@@ -142,9 +142,10 @@ type AppSettingsChange struct {
 	Live     string
 	Instance string
 	Upstream string
-	// Link, when not nil, adds or removes a link of a database to the
-	// site (#241) in the same transaction.
-	Link *DatabaseLinkChange
+	// Links add or remove links of databases to the site (#241) in the
+	// same transaction, in order (moving a link removes one and adds
+	// another).
+	Links []DatabaseLinkChange
 }
 
 // CommitAppSettings stores new settings of an app site in one
@@ -164,8 +165,8 @@ func (s *Store) CommitAppSettings(ctx context.Context, site string, c AppSetting
 				return err
 			}
 		}
-		if c.Link != nil {
-			if err := applyLinkChange(ctx, r, now, site, *c.Link); err != nil {
+		for _, l := range c.Links {
+			if err := applyLinkChange(ctx, r, now, site, l); err != nil {
 				return err
 			}
 		}

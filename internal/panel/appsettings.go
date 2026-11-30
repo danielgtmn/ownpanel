@@ -499,7 +499,7 @@ func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, se
 	if err != nil {
 		return err
 	}
-	change := store.AppSettingsChange{App: &set, Port: env.Port, Variables: sealed, By: a.UserID, Link: c.link}
+	change := store.AppSettingsChange{App: &set, Port: env.Port, Variables: sealed, By: a.UserID, Links: c.links}
 	detail, action := appSettingsDetail(set, env), "site.app-settings"
 	if c.action != "" {
 		detail, action = c.detail, c.action
@@ -509,6 +509,9 @@ func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, se
 	// started again anyway.
 	same := !unreadable && !c.force && have.sameRun(env)
 	commit := func() error {
+		if c.probe {
+			return nil
+		}
 		if err := s.store.CommitAppSettings(ctx, site, change); err != nil {
 			return storeError(err)
 		}
@@ -539,6 +542,8 @@ func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, se
 	case in.Desired == apps.DesiredStopped:
 		// Stopped on purpose: it starts with these settings (RestartApp).
 		return commit()
+	case same && c.probe:
+		return nil
 	case same:
 		// Only the health check (or how it is built) changed: no restart.
 		if err := commit(); err != nil {
@@ -577,14 +582,29 @@ func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, se
 	nv.Version = newInst // the name in the app service
 	started, err := s.startHealthy(ctx, r, site, nv, set, env)
 	if err != nil {
-		endSwitch()
-		s.letGo(ctx, r, site, newInst)
 		// The reason speaks of a new version (startHealthy); here it is
 		// the live one with new settings.
 		msg := strings.Replace(errorMessage(err), "the new version", "the app with the new settings", 1)
 		msg = apps.MaskSecrets(msg, append(env.secretValues(), have.secretValues()...))
-		s.record(ctx, a, action+"-failed", site, detail)
+		if c.stopped != nil {
+			return s.stopForChange(ctx, a, r, site, cur, inst, newInst, msg, change, c, endSwitch)
+		}
+		endSwitch()
+		s.letGo(ctx, r, site, newInst)
+		if !c.probe {
+			s.record(ctx, a, action+"-failed", site, detail)
+		}
+		if in.State != apps.StateRunning || in.Health == apps.HealthUnhealthy {
+			// Nothing ran well before: say so instead of promising that
+			// the app keeps running.
+			return &Error{Kind: Conflict, Code: CodeAppUnhealthy, Msg: msg + "; nothing was changed, and the app is still not running as it did not before either: look at its log and settings"}
+		}
 		return &Error{Kind: Conflict, Code: CodeAppUnhealthy, Msg: msg + "; the app keeps running with its previous settings, which were kept"}
+	}
+	if c.probe {
+		endSwitch()
+		s.letGo(ctx, r, site, newInst)
+		return nil
 	}
 	change.Live, change.Instance, change.Upstream = cur, newInst, started.Upstream
 	s.syncMu.Lock()
@@ -598,7 +618,7 @@ func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, se
 	if err != nil {
 		// The web server still sends visitors to the old instance: put
 		// back what was stored.
-		back := store.AppSettingsChange{App: &oldSet, Port: row.Port, Variables: row.Variables, Live: cur, Instance: row.Instance, Upstream: v.Upstream, Link: c.undoLink}
+		back := store.AppSettingsChange{App: &oldSet, Port: row.Port, Variables: row.Variables, Live: cur, Instance: row.Instance, Upstream: v.Upstream, Links: c.undoLinks}
 		if berr := s.store.CommitAppSettings(ctx, site, back); berr != nil {
 			slog.Error("putting back the settings of an app that could not be switched", "site", site, "err", berr)
 		}
@@ -618,6 +638,52 @@ func (s *Service) applyAppSettings(ctx context.Context, a Actor, site string, se
 	return nil
 }
 
+// stopForChange handles a change the app must take even though it did
+// not start with it (appChange.stopped): the copy started with the new
+// settings (newInst) is stopped and becomes what the live version cur runs
+// as, the change is stored with it, and the old copy (inst), which still
+// runs with what was taken away, goes. Nothing keeps running with a
+// database's password that is no longer the app's; once started again, the
+// app runs with the stored settings. The caller holds the site's lock.
+func (s *Service) stopForChange(ctx context.Context, a Actor, r AppRunner, site, cur, inst, newInst, why string, change store.AppSettingsChange, c appChange, endSwitch func()) error {
+	defer endSwitch()
+	ctl := s.appControl()
+	if ctl == nil {
+		s.letGo(ctx, r, site, newInst)
+		return errorf(Unavailable, "%s; the app cannot be stopped here, so nothing was changed", why)
+	}
+	if _, err := ctl.Stop(ctx, site, newInst); err != nil {
+		endSwitch()
+		s.letGo(ctx, r, site, newInst)
+		return errorf(KindOf(appError(err)), "%s, and it could not be stopped, so nothing was changed: %s", why, errorMessage(appError(err)))
+	}
+	change.Live, change.Instance, change.Upstream = cur, newInst, ""
+	s.syncMu.Lock()
+	err := s.store.CommitAppSettings(ctx, site, change)
+	if err == nil {
+		if serr := s.syncLocked(ctx); serr != nil {
+			// Visitors get no answer from the app either way; the next
+			// sync catches up.
+			slog.Warn("updating the web server for an app stopped after a change", "site", site, "err", serr)
+		}
+	}
+	s.syncMu.Unlock()
+	if err != nil {
+		endSwitch()
+		s.letGo(ctx, r, site, newInst)
+		return storeError(err)
+	}
+	action, detail := c.action, c.detail
+	s.record(ctx, a, action, site, detail)
+	s.record(ctx, a, "app.stop", site, newInst)
+	endSwitch()
+	if inst != newInst {
+		s.letGo(ctx, r, site, inst)
+	}
+	*c.stopped = why
+	return nil
+}
+
 // appChange says what kind of change applyAppSettings makes.
 type appChange struct {
 	newVars bool
@@ -625,9 +691,18 @@ type appChange struct {
 	// make the same container: what it runs with changed elsewhere (a
 	// database's new password).
 	force bool
-	// link is stored with the settings; undoLink puts it back when the
-	// web server cannot be switched.
-	link, undoLink *store.DatabaseLinkChange
+	// links are stored with the settings; undoLinks put them back when
+	// the web server cannot be switched.
+	links, undoLinks []store.DatabaseLinkChange
+	// stopped, when not nil, lets the change go through even when the app
+	// does not start with it (a database it needs is taken away on
+	// purpose): the live version is stopped instead of keeping what it ran
+	// with, the change is stored, and *stopped says why it did not start.
+	stopped *string
+	// probe only finds out whether the app starts with the change: the
+	// copy started with it goes again, and nothing is stored or switched
+	// (nil when it would start or there is nothing to start).
+	probe bool
 	// action and detail name the change in the activity log ("" for the
 	// app's settings).
 	action, detail string

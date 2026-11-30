@@ -10,6 +10,7 @@ var _ = expectTools(map[string]toolWant{
 	"set_site_app_variables": {destructive: true, idempotent: true},
 	"set_site_image":         {},
 	"delete_site":            {destructive: true},
+	"list_site_databases":    {readOnly: true, idempotent: true},
 	"make_version_live":      {idempotent: true},
 	"publish_files":          {},
 	"check_site_domains":     {readOnly: true, idempotent: true},

@@ -20,7 +20,8 @@ import (
 // The worker package repeats the names of the parts of a snapshot.
 func TestRepoPartNames(t *testing.T) {
 	if worker.RepoDB != backup.DBFile || worker.RepoKey != panzerschrank.KeyFile || worker.RepoCaddy != backup.CaddyDir ||
-		worker.RepoMail != backup.MailDir || worker.RepoSites != backup.SitesDir || worker.RepoMailTLS != backup.MailTLSDir || worker.RepoAppData != backup.AppDataDir {
+		worker.RepoMail != backup.MailDir || worker.RepoSites != backup.SitesDir || worker.RepoMailTLS != backup.MailTLSDir || worker.RepoAppData != backup.AppDataDir ||
+		worker.RepoDatabases != backup.DatabasesDir {
 		t.Fatal("the names of the parts differ")
 	}
 }
@@ -70,13 +71,14 @@ func TestProgressTracker(t *testing.T) {
 }
 
 func TestPartResults(t *testing.T) {
-	sent := []string{"ownpanel.db", "secret.key", "caddy", "mail-tls", "mail"}
+	sent := []string{"ownpanel.db", "secret.key", "caddy", "mail-tls", "mail", "app-data", "databases"}
 	got := partResults([]backuprepo.PartSummary{
 		{Name: "ownpanel.db", Files: 1, Bytes: 100, NewBytes: 100}, {Name: "secret.key", Files: 1, Bytes: 32},
 		{Name: "caddy", Files: 3, Bytes: 30, NewBytes: 3}, {Name: "mail-tls", Files: 2, Bytes: 20}, {Name: "mail", Files: 5, Bytes: 50, NewBytes: 1},
+		{Name: "databases", Files: 2, Bytes: 70}, {Name: "app-data", Files: 4, Bytes: 40, NewBytes: 4},
 	}, sent)
-	want := []worker.PartResult{{Name: "panel", Files: 2, Bytes: 132, NewBytes: 100}, {Name: "mail", Files: 5, Bytes: 50, NewBytes: 1},
-		{Name: "certificates", Files: 5, Bytes: 50, NewBytes: 3}}
+	want := []worker.PartResult{{Name: "panel", Files: 2, Bytes: 132, NewBytes: 100}, {Name: "app-data", Files: 4, Bytes: 40, NewBytes: 4},
+		{Name: "databases", Files: 2, Bytes: 70}, {Name: "mail", Files: 5, Bytes: 50, NewBytes: 1}, {Name: "certificates", Files: 5, Bytes: 50, NewBytes: 3}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("%+v", got)
 	}

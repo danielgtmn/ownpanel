@@ -36,9 +36,11 @@ The app starts again with the link, without a break for visitors, like after a c
 
 **How the app reaches the database.** Not over the network: the database listens only on a socket in a folder of its own, and only the apps linked to it see that folder (read-only, at `/run/ownpanel/db/<name>`). libpq, node-postgres and Prisma read the folder from the `host` parameter of the address. Unless you turn on reaching it from outside (below), a database cannot be reached from outside the server.
 
-**Unlink** takes the database away from the app again: it starts again without the folder and the variables. Its data in the database stays.
+**Switch to another database.** To move an app to another database of the same kind, open the new database's page and **Link an app**: when the app already uses a database of that kind, the dialog offers **Switch from <old> to <new>** (the default). The app gets the new database in the variables the old link set and starts again once, without a break for visitors; the old database and its data stay, and nothing is copied between them. If the app does not start with the new database, nothing changes. **Keep it and add <new> too** links both instead (with variables of other names).
 
-When an app site is deleted, or becomes a site of files, its links go with it.
+**Unlink** takes the database away from the app again: it starts again without the folder and the variables. Its data in the database stays. When the app does not start without the database, the link stays and the app keeps running with it; the panel says so and asks whether to unlink it anyway. Then the app is **stopped** (nothing keeps running with the old connection or its password) until you give it another database or change its settings and start it again.
+
+When an app site is deleted, or becomes a site of files, its links go with it. Deleting an app site that uses databases lists them: those no other app uses can be deleted with it (with their data, tick each one); the others stay. If a ticked database cannot be deleted after all once the site is gone (for example because a restore of it is running), the site is deleted, the database stays, and the panel says so.
 
 ## Reach it from outside
 
@@ -53,7 +55,7 @@ Off by default. A database tool on your computer, or a program on another server
 - If the server's secret key changed (a restore without it) the authority cannot be read any more, and certificates cannot be renewed. Turning reaching it from outside on again (or changing its allowed networks) makes a new authority; every exposed database gets a certificate from it, and the page asks you to download the new file for each of them.
 - A firewall in front of the server (ufw, the firewall of your hosting provider) must open the port too; the page names it.
 
-Turning it on or off restarts the database for a few seconds (MongoDB's linked apps restart too, without a break for visitors). Changing only the allowed networks restarts nothing. Turning it off closes the port at once.
+Turning it on or off restarts the database for a few seconds (MongoDB's linked apps restart too, without a break for visitors). If one of MongoDB's linked apps does not start with the new connection address (some apps set encryption options of their own that clash with it), the change is taken back: the database runs as before, the apps that already switched start again with the old address, and the page names the app. Changing only the allowed networks restarts nothing. Turning it off closes the port at once.
 
 If the server is set up again without ports for databases, exposed databases keep running, reachable only from their apps; the page says why. They become reachable from outside again as before, on the same port and with the same networks, once the server offers the ports again.
 
@@ -67,7 +69,7 @@ Known limits: connections reach the database over IPv4 only for now, and the dat
 - **Make a new password**: changes the password inside the database (the old one stops working at once), restarts the database for a few seconds with it and starts the linked apps again with the new variables. The new password is shown once. If an app does not start with it, the answer says which.
 - **Limits** (administrators only): memory and space. A new memory limit restarts the database for a few seconds.
 - **Backups → Restore from a backup**, see below.
-- **Delete database**: deletes it with all its data. A database with linked apps is unlinked first (they start again without it); the panel asks before.
+- **Delete database**: deletes it with all its data. A database with linked apps is unlinked first (they start again without it); the panel asks before. Each one is tried without it first: if one of them does not start without it, nothing is unlinked or deleted unless you confirm that the app is stopped. Apps of other people are not named.
 
 ## Who may do what
 
@@ -78,7 +80,7 @@ Known limits: connections reach the database over IPv4 only for now, and the dat
 | Link, unlink, new password, reach it from outside, restore, delete | who may see it, not with a read-only token; linking also needs the right to change the site. A token limited to sites cannot delete one |
 | Limits | administrators |
 
-The activity log records every change (`database.create`, `database.link`, `database.unlink`, `database.password-reset`, `database.data-limit`, `database.memory-limit`, `database.expose` (with the port and the allowed networks), `database.unexpose`, `database.restored`, `database.delete`), never a password or a key.
+The activity log records every change (`database.create`, `database.link`, `database.unlink` (a switch records both, and `site.database-switch` on the site), `database.password-reset`, `database.data-limit`, `database.memory-limit`, `database.expose` (with the port and the allowed networks), `database.expose-failed` (an app could not follow), `database.unexpose`, `database.restored`, `database.delete`), never a password or a key.
 
 ## Backups
 

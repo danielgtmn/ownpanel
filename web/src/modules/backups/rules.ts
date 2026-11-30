@@ -160,7 +160,7 @@ export function validateDraft(draft: Draft, stored: string[] | null): DraftError
     errors.privateKey = 'Paste the whole private key, from the line with BEGIN to the line with END.'
   }
   const keys = cleanLines(draft.hostKeys)
-  if (keys.length === 0) errors.hostKeys = "Paste the server's fingerprint so the panel can recognize it."
+  if (keys.length === 0) errors.hostKeys = "Paste the lines that identify the server (run the command below on your computer) so the panel can recognize it."
   else if (keys.length > 32) errors.hostKeys = 'Paste at most 32 lines.'
   else if (!keys.every((line) => /\b(ssh-[a-z0-9-]+|ecdsa-[a-z0-9-]+|sk-[a-z0-9@.-]+)\s+[A-Za-z0-9+/=]{20,}/.test(line))) {
     errors.hostKeys = 'Each line must hold a key type and the key, like "ssh-ed25519 AAAAC3Nza…".'
@@ -234,7 +234,7 @@ export const PART_INFO: Record<BackupPart, { label: string; word: string; descri
     description:
       'People, sites, domains, mailboxes and the key that unlocks stored passwords. Always included: nothing else can be brought back without them.',
   },
-  sites: { label: 'Sites', word: 'sites', description: 'The files of every version of every site.' },
+  sites: { label: 'Sites', word: 'sites', description: 'The files of every version of every site, the data apps keep and the databases.' },
   mail: { label: 'E-mail', word: 'e-mail', description: 'The messages, calendars and contacts of every mailbox.' },
   certificates: {
     label: 'Certificates',
@@ -258,8 +258,11 @@ export function initialParts(target: BackupTarget | null): BackupPart[] {
   return normalParts(target ? target.parts : ALL_PARTS)
 }
 
+// The sizes of a run count the data of apps and the databases apart from the sites they are backed up with.
+const RESULT_LABEL: Record<string, string> = { 'app-data': 'Data of apps', databases: 'Databases' }
+
 export function partLabel(name: string): string {
-  return isPart(name) ? PART_INFO[name].label : name
+  return isPart(name) ? PART_INFO[name].label : (RESULT_LABEL[name] ?? name)
 }
 
 // What a target backs up, in words: "Everything" or "Panel settings and e-mail".
@@ -453,6 +456,8 @@ export function partsText(parts: string[] | null): string {
     'secret.key': 'panel settings',
     certificates: 'certificates',
     sites: 'sites',
+    'app-data': 'data of apps',
+    databases: 'databases',
     mail: 'e-mail',
     caddy: 'certificates',
     'mail-tls': 'certificates',
@@ -476,7 +481,7 @@ export function explainError(message: string): string {
     [/no backups there|not set up/, 'The backups are no longer there. Check that the settings still point at the right place.'],
     [/using the target right now/, 'Another backup or clean-up was using this place. The next one will try again.'],
     [/did not answer in time/, "The storage didn't answer in time. Check the server name and port, and that it is reachable."],
-    [/host key does not match/, "The server's fingerprint doesn't match the one you entered. Check it again before you continue."],
+    [/host key does not match/, "The server doesn't match the lines that identify it, which you entered. Check them again before you continue."],
     [/refused the sign-in/, 'The storage refused the sign-in. Check the user name, password or key.'],
     [/cannot be reached/, "Nothing answered at this address. Check the server name and port, and that the storage is turned on."],
     [/broke off/, "The connection to the storage broke off. Check that it's reachable and try again."],
