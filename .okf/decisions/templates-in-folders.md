@@ -3,7 +3,7 @@ type: Decision
 title: App templates as folders compiled into the binary
 description: App templates are one folder each under templates/ (template.json, icon.svg, README.md), embedded into ownpaneld and validated all or nothing, instead of a downloadable catalog.
 tags: [decision, apps, templates]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T16:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T20:00:00Z }
 sources:
   - id: issue-243
     resource: https://github.com/danielgtmn/ownpanel/issues/243
@@ -44,6 +44,15 @@ ships.[^templates-go] [^templates-readme]
   line.
 * Icons are an allowlist of SVG shape elements and attributes parsed as
   XML (no href, styles, scripts, entities or outside references).
+* Images that start as root and switch users cannot run as an app (no
+  privileges); a template's optional `user` ("UID:GID", 1 to 65535 each,
+  never root) starts the app as that user instead.[^templates-go]
+* Database links give either the whole connection `url` or its separate
+  fields. The URL form works only for clients that honour `?host=` with
+  `localhost` as the host; most use the fields (libpq's `PGHOST`, … or the
+  app's own names).[^issue-243]
+* Source-available apps carry a `LicenseRef-…` license id, so the panel can
+  tell them from open-source ones.
 * New templates arrive with panel releases; a person cannot add one at
   runtime (catalogs from elsewhere are out of scope).
 

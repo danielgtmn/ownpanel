@@ -148,6 +148,68 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+func TestUser(t *testing.T) {
+	for _, s := range []string{"1:1", "10001:10001", "65535:65535", "999:1000"} {
+		if !ValidUser(s) {
+			t.Errorf("%q refused", s)
+		}
+		v := valid()
+		v.User = s
+		if err := v.Validate(); err != nil {
+			t.Errorf("%q: %v", s, err)
+		}
+	}
+	for _, s := range []string{"0:0", "0:1", "1:0", "65536:1", "1:65536", "99999:1", "100000:1", "01:1", "+1:1", "-1:1",
+		"1", "1:", ":1", "1:1:1", "1 :1", " 1:1", "1:1\n", "root:root", "app", "1000:root", "0x10:1", "１:1"} {
+		if ValidUser(s) {
+			t.Errorf("%q accepted", s)
+		}
+		v := valid()
+		v.User = s
+		if err := v.Validate(); err == nil {
+			t.Errorf("%q: validated", s)
+		}
+	}
+	v := valid()
+	v.User = ""
+	if err := v.Validate(); err != nil {
+		t.Errorf("no user: %v", err)
+	}
+}
+
+// Source-available licenses have no SPDX id of their own: LicenseRef-….
+func TestLicenseRef(t *testing.T) {
+	for _, l := range []string{"LicenseRef-Sustainable-Use", "LicenseRef-MSCL-1.0-GPL", "AGPL-3.0", "MIT OR Apache-2.0"} {
+		v := valid()
+		v.License = l
+		if err := v.Validate(); err != nil {
+			t.Errorf("%q: %v", l, err)
+		}
+	}
+}
+
+func TestLoadUser(t *testing.T) {
+	tpl := `{"id":"demo","name":"Demo","summary":"A demo","category":"other","website":"https://example.com",
+		"license":"MIT","image":"docker.io/library/nginx:1.27","port":8080,"user":"%s","health":{"path":"/"}}`
+	for user, ok := range map[string]bool{"10001:10001": true, "0:0": false, "root": false} {
+		fsys := fstest.MapFS{
+			"demo/template.json": {Data: []byte(strings.Replace(tpl, "%s", user, 1))},
+			"demo/icon.svg":      {Data: []byte(icon)},
+			"demo/README.md":     {Data: []byte("Hello")},
+		}
+		all, err := Load(fsys)
+		if ok && (err != nil || all[0].User != user) {
+			t.Errorf("%s: %v %v", user, all, err)
+		}
+		if !ok && err == nil {
+			t.Errorf("%s: loaded", user)
+		}
+	}
+	if got, _ := Get("memos"); got.User != "10001:10001" {
+		t.Errorf("memos user = %q", got.User)
+	}
+}
+
 func TestIconAllowsGradients(t *testing.T) {
 	ok := `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><title>x</title><defs><linearGradient id="g"><stop offset="0" stop-color="#fff"/></linearGradient></defs><rect width="10" height="10" fill="url(#g)"/></svg>`

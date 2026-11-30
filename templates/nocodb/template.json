@@ -1,0 +1,70 @@
+{
+  "id": "nocodb",
+  "name": "NocoDB",
+  "summary": "Databases you work with like a spreadsheet",
+  "category": "productivity",
+  "website": "https://nocodb.com",
+  "license": "LicenseRef-Sustainable-Use",
+  "image": "docker.io/nocodb/nocodb:2026.11.0",
+  "port": 8080,
+  "health": {
+    "path": "/api/v1/health",
+    "start_seconds": 180
+  },
+  "memory_mb": 1024,
+  "databases": [
+    {
+      "name": "db",
+      "engine": "postgres",
+      "major": "17"
+    }
+  ],
+  "env": {
+    "NC_DB_JSON": {
+      "value": "{\"client\":\"pg\",\"connection\":{\"user\":\"postgres\",\"database\":\"postgres\"}}"
+    },
+    "NC_AUTH_JWT_SECRET": {
+      "generate": 32,
+      "secret": true
+    },
+    "NC_PUBLIC_URL": {
+      "value": "{{site.url}}"
+    },
+    "NC_TOOL_DIR": {
+      "value": "/data/nc"
+    },
+    "NC_DISABLE_TELE": {
+      "value": "true"
+    },
+    "NC_ADMIN_EMAIL": {
+      "value": "{{input.ADMIN_EMAIL}}"
+    },
+    "NC_ADMIN_PASSWORD": {
+      "value": "{{input.ADMIN_PASSWORD}}",
+      "secret": true
+    }
+  },
+  "links": {
+    "db": {
+      "PGHOST": "host",
+      "PGPORT": "port",
+      "PGUSER": "user",
+      "PGPASSWORD": "password",
+      "PGDATABASE": "database"
+    }
+  },
+  "inputs": [
+    {
+      "name": "ADMIN_EMAIL",
+      "label": "Admin e-mail",
+      "kind": "email",
+      "required": true
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "label": "Admin password",
+      "kind": "password",
+      "required": true
+    }
+  ]
+}

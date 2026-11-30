@@ -1,0 +1,24 @@
+{
+  "id": "memos",
+  "name": "Memos",
+  "summary": "Lightweight notes, like a private timeline of thoughts",
+  "category": "productivity",
+  "website": "https://usememos.com",
+  "license": "MIT",
+  "image": "docker.io/neosmemo/memos:26.11.3",
+  "port": 5230,
+  "user": "10001:10001",
+  "health": {
+    "path": "/healthz",
+    "start_seconds": 60
+  },
+  "memory_mb": 256,
+  "env": {
+    "MEMOS_DATA": {
+      "value": "/data"
+    },
+    "MEMOS_PORT": {
+      "value": "5230"
+    }
+  }
+}

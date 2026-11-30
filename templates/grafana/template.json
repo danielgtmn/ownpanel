@@ -1,0 +1,44 @@
+{
+  "id": "grafana",
+  "name": "Grafana",
+  "summary": "Dashboards and alerts for metrics, logs and other data",
+  "category": "monitoring",
+  "website": "https://grafana.com",
+  "license": "AGPL-3.0",
+  "image": "docker.io/grafana/grafana:13.3.2",
+  "port": 3000,
+  "health": {
+    "path": "/api/health",
+    "start_seconds": 120
+  },
+  "memory_mb": 768,
+  "env": {
+    "GF_PATHS_DATA": {
+      "value": "/data"
+    },
+    "GF_PATHS_LOGS": {
+      "value": "/data/log"
+    },
+    "GF_PATHS_PLUGINS": {
+      "value": "/data/plugins"
+    },
+    "GF_SERVER_ROOT_URL": {
+      "value": "{{site.url}}"
+    },
+    "GF_SECURITY_ADMIN_USER": {
+      "value": "admin"
+    },
+    "GF_SECURITY_ADMIN_PASSWORD": {
+      "value": "{{input.ADMIN_PASSWORD}}",
+      "secret": true
+    }
+  },
+  "inputs": [
+    {
+      "name": "ADMIN_PASSWORD",
+      "label": "Admin password",
+      "kind": "password",
+      "required": true
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "id": "miniflux",
+  "name": "Miniflux",
+  "summary": "Minimalist feed reader for news sites and blogs",
+  "category": "productivity",
+  "website": "https://miniflux.app",
+  "license": "Apache-2.0",
+  "image": "docker.io/miniflux/miniflux:2.3.6",
+  "port": 8080,
+  "health": {
+    "path": "/healthcheck",
+    "start_seconds": 120
+  },
+  "memory_mb": 256,
+  "databases": [
+    {
+      "name": "db",
+      "engine": "postgres",
+      "major": "17"
+    }
+  ],
+  "env": {
+    "DATABASE_URL": {
+      "value": "sslmode=disable"
+    },
+    "RUN_MIGRATIONS": {
+      "value": "1"
+    },
+    "CREATE_ADMIN": {
+      "value": "1"
+    },
+    "ADMIN_USERNAME": {
+      "value": "{{input.ADMIN_USERNAME}}"
+    },
+    "ADMIN_PASSWORD": {
+      "value": "{{input.ADMIN_PASSWORD}}",
+      "secret": true
+    },
+    "BASE_URL": {
+      "value": "{{site.url}}/"
+    },
+    "LISTEN_ADDR": {
+      "value": "0.0.0.0:8080"
+    }
+  },
+  "links": {
+    "db": {
+      "PGHOST": "host",
+      "PGPORT": "port",
+      "PGUSER": "user",
+      "PGPASSWORD": "password",
+      "PGDATABASE": "database"
+    }
+  },
+  "inputs": [
+    {
+      "name": "ADMIN_USERNAME",
+      "label": "Admin user name",
+      "kind": "text",
+      "required": true,
+      "default": "admin"
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "label": "Admin password",
+      "kind": "password",
+      "required": true
+    }
+  ]
+}

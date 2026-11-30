@@ -1,0 +1,33 @@
+{
+  "id": "vaultwarden",
+  "name": "Vaultwarden",
+  "summary": "Password manager that works with the Bitwarden apps",
+  "category": "security",
+  "website": "https://github.com/dani-garcia/vaultwarden",
+  "license": "AGPL-3.0",
+  "image": "docker.io/vaultwarden/server:1.37.5",
+  "port": 8080,
+  "health": {
+    "path": "/alive",
+    "start_seconds": 60
+  },
+  "memory_mb": 256,
+  "env": {
+    "DATA_FOLDER": {
+      "value": "/data"
+    },
+    "ROCKET_PORT": {
+      "value": "8080"
+    },
+    "DOMAIN": {
+      "value": "{{site.url}}"
+    },
+    "SIGNUPS_ALLOWED": {
+      "value": "true"
+    },
+    "ADMIN_TOKEN": {
+      "generate": 32,
+      "secret": true
+    }
+  }
+}

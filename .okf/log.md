@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-11-30
+* **Update**: the first ten app templates (Umami, Miniflux, n8n, Directus, Vaultwarden, Uptime Kuma, Grafana, Memos, Mealie, NocoDB), an optional `user` for images that would switch users, `LicenseRef-…` licenses; Gitea, Forgejo and Linkding left out (#243) — [Templates in folders](/decisions/templates-in-folders.md).
 * **Add**: app templates as folders compiled into the binary (#243) — `templates/<id>/{template.json,icon.svg,README.md}`, validated with the panel's own rules — [Templates in folders](/decisions/templates-in-folders.md).
 * **Update**: ready-made images as the source of an app (#238) — `build.Spec.From` builds a one-line `FROM <image>` Dockerfile with no source tree through the existing pipeline and reports `Build.FromDigest`; `siteAppRow.Image` (source or image, never both, enforced in the store), runs of kind `image`, versions record `From`/`FromDigest`; `PUT /api/sites/{name}/image`, MCP `set_site_image` — [Build isolation](/subsystems/build-isolation.md), [Apps runtime](/subsystems/apps-runtime.md).
 * **Update**: databases in the app service (#239) — `internal/dbengine` (PostgreSQL 17), `Spec.Engine`/`Spec.Uses`, socket folders `sockets/<db>` mounted read-only into linked apps, readiness, dump and restore through `podman exec` — [Apps runtime](/subsystems/apps-runtime.md).

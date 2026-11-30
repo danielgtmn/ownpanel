@@ -29,6 +29,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -57,6 +58,11 @@ type Template struct {
 	Image string `json:"image"`
 	// Port is the port the app listens on in its container.
 	Port int `json:"port"`
+	// User is "UID:GID" (1 to 65535 each) for an image that would
+	// otherwise start as root and switch users, which an app cannot do
+	// (no privileges): the app then starts as that user right away. ""
+	// keeps the image's own user.
+	User string `json:"user,omitempty"`
 	// Health is the app's HTTP check.
 	Health Health `json:"health"`
 	// MemoryMB is the memory limit the app needs (0: the default).
@@ -144,6 +150,7 @@ var (
 	dbNameRe = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
 	inputRe  = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 	placeRe  = regexp.MustCompile(`\{\{\s*([^{}]*?)\s*\}\}`)
+	userRe   = regexp.MustCompile(`^([1-9][0-9]{0,4}):([1-9][0-9]{0,4})$`)
 	spdxRe   = regexp.MustCompile(`^[A-Za-z0-9.+-]+(?: (?:OR|AND|WITH) [A-Za-z0-9.+-]+)*$`)
 )
 
@@ -179,6 +186,8 @@ func (t *Template) Validate() error {
 		return errors.New("license: an SPDX identifier")
 	case t.Port < 1 || t.Port > 65535:
 		return errors.New("port: 1 to 65535")
+	case t.User != "" && !ValidUser(t.User):
+		return errors.New("user: UID:GID, numbers from 1 to 65535")
 	case t.Health.StartSeconds < 0 || t.Health.StartSeconds > 600:
 		return errors.New("health.start_seconds: 0 to 600")
 	case t.MemoryMB < 0 || t.MemoryMB > 4096 || (t.MemoryMB != 0 && t.MemoryMB < 64):
@@ -289,6 +298,23 @@ func (t *Template) Validate() error {
 		return fmt.Errorf("README.md: 1 byte to %d KB of text", MaxReadmeBytes>>10)
 	}
 	return nil
+}
+
+// ValidUser tells whether s is "UID:GID" with both numbers from 1 to
+// 65535, written plainly (no sign, no leading zeros): root (0) is not
+// something a template asks for.
+func ValidUser(s string) bool {
+	m := userRe.FindStringSubmatch(s)
+	if m == nil {
+		return false
+	}
+	for _, n := range m[1:] {
+		v, err := strconv.Atoi(n)
+		if err != nil || v < 1 || v > 65535 {
+			return false
+		}
+	}
+	return true
 }
 
 // imageTag is the tag of an image reference ("" without one).
