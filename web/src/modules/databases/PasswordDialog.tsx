@@ -4,7 +4,15 @@ import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
 import { Input } from '@ui-sdk/react/input'
 import { copyText } from '../../shared/ui/index.ts'
 
-export type ShownPassword = { name: string; password: string; address: string; isNew: boolean; problems?: string[] }
+export type ShownPassword = {
+  name: string
+  password: string
+  address: string
+  // The connection address from outside, while the database is reachable from there.
+  outsideAddress?: string
+  isNew: boolean
+  problems?: string[]
+}
 
 type Props = {
   shown: ShownPassword | null
@@ -44,6 +52,13 @@ export function PasswordDialog({ shown, onClose }: Props) {
             <Input readOnly value={shown?.address ?? ''} spellCheck={false} autoComplete="off" onFocus={(e) => e.currentTarget.select()} />
             <FieldDescription>For apps on this server that are linked to the database.</FieldDescription>
           </Field>
+          {shown?.outsideAddress ? (
+            <Field name="outside-address">
+              <FieldLabel>Connection address from outside with the password</FieldLabel>
+              <Input readOnly value={shown.outsideAddress} spellCheck={false} autoComplete="off" onFocus={(e) => e.currentTarget.select()} />
+              <FieldDescription>For programs elsewhere, with the certificate authority saved next to them.</FieldDescription>
+            </Field>
+          ) : null}
           {shown?.problems?.map((p) => (
             <p key={p} className="form-error" role="alert">
               {p}

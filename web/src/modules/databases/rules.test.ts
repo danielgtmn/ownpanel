@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { databaseState, describeVars, formatSize, linkVars, nameError } from './rules.ts'
+import { databaseState, describeVars, engineNote, formatSize, linkVars, nameError, parseNetworks } from './rules.ts'
 import type { Database } from './types.ts'
 
 const base: Database = {
@@ -13,6 +13,7 @@ const base: Database = {
   connection: { url: '', host: '', port: 5432, user: 'postgres', database: 'postgres' },
   can_change: true,
   can_set_limits: false,
+  public_offered: false,
   created_at: '2026-11-30T10:00:00Z',
 }
 
@@ -51,5 +52,21 @@ describe('names and sizes', () => {
     expect(formatSize(5 << 20)).toBe('5 MB')
     expect(formatSize(1536 << 20)).toBe('1.5 GB')
     expect(formatSize(10)).toBe('less than 1 MB')
+  })
+})
+
+describe('networks allowed from outside', () => {
+  it('takes one per line, commas and spaces too, each once', () => {
+    expect(parseNetworks(' 203.0.113.0/24\n\n198.51.100.7, 2001:db8::/32  203.0.113.0/24 ')).toEqual([
+      '203.0.113.0/24',
+      '198.51.100.7',
+      '2001:db8::/32',
+    ])
+    expect(parseNetworks('  \n ')).toEqual([])
+  })
+
+  it('notes what MongoDB needs of the server', () => {
+    expect(engineNote('mongodb')).toContain('AVX')
+    expect(engineNote('postgres')).toBeNull()
   })
 })

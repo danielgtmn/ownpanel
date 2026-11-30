@@ -21,6 +21,16 @@ export type DatabaseLink = {
   created_at: string
 }
 
+// How clients elsewhere reach a database that is reachable from outside.
+export type DatabaseOutside = {
+  host: string
+  port: number
+  url: string
+  // Empty: everyone may connect.
+  allow: string[]
+  ca?: string
+}
+
 export type DatabaseConnection = {
   url: string
   host: string
@@ -28,6 +38,7 @@ export type DatabaseConnection = {
   user: string
   password?: string
   database: string
+  outside?: DatabaseOutside
 }
 
 export type Database = {
@@ -48,6 +59,8 @@ export type Database = {
   problems?: string[]
   can_change: boolean
   can_set_limits: boolean
+  // This server can make databases reachable from outside.
+  public_offered: boolean
   created_at: string
 }
 

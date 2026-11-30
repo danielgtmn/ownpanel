@@ -21,8 +21,9 @@ import {
   unlinkDatabase,
 } from './api.ts'
 import { LinkDialog } from './LinkDialog.tsx'
+import { OutsideSection } from './OutsideSection.tsx'
 import { PasswordDialog, type ShownPassword } from './PasswordDialog.tsx'
-import { databaseState, describeVars, formatSize, usedPercent } from './rules.ts'
+import { databaseState, describeVars, engineNote, formatSize, usedPercent } from './rules.ts'
 import type { Database, DatabaseBackup, DatabaseBackups } from './types.ts'
 
 const MB = 1 << 20
@@ -80,6 +81,7 @@ export function DatabaseDetail({ name }: { name: string }) {
       />
       <StatusSection db={db} />
       <ConnectionSection db={db} onPassword={setShown} />
+      <OutsideSection key={`${db.connection.outside?.port ?? 0}/${db.connection.outside?.allow.join(',') ?? ''}`} db={db} />
       <LinksSection db={db} />
       {db.can_set_limits && db.state === 'ready' ? <LimitsSection key={`${db.memory_bytes}/${db.data?.limit_bytes}`} db={db} /> : null}
       {db.can_change && db.state === 'ready' ? <BackupsSection db={db} /> : null}
@@ -93,8 +95,10 @@ function StatusSection({ db }: { db: Database }) {
   const st = db.status
   const message = db.message || st?.message
   const percent = db.data ? usedPercent(db.data.used_bytes, db.data.limit_bytes) : 0
+  const note = engineNote(db.engine)
   return (
     <Section title="How it runs">
+      {note ? <p className="muted">{note}</p> : null}
       {db.state === 'creating' ? (
         <p className="muted">The database is being set up. The first start takes a minute or two.</p>
       ) : null}
@@ -167,7 +171,14 @@ function ConnectionSection({ db, onPassword }: { db: Database; onPassword: (p: S
     if (!yes) return
     try {
       const got = await reset.mutateAsync()
-      onPassword({ name: got.name, password: got.password ?? '', address: got.connection.url, isNew: false, problems: got.problems })
+      onPassword({
+        name: got.name,
+        password: got.password ?? '',
+        address: got.connection.url,
+        outsideAddress: got.connection.outside?.url,
+        isNew: false,
+        problems: got.problems,
+      })
     } catch {
       // The toast is already shown (meta.errorToast).
     }
@@ -176,7 +187,11 @@ function ConnectionSection({ db, onPassword }: { db: Database; onPassword: (p: S
   return (
     <Section
       title="Connecting"
-      description="Apps on this server that are linked to the database reach it through a folder only they see. It can't be reached from outside the server."
+      description={
+        c.outside
+          ? 'Apps on this server that are linked to the database reach it through a folder only they see.'
+          : "Apps on this server that are linked to the database reach it through a folder only they see. It can't be reached from outside the server."
+      }
     >
       <dl className="database-facts">
         <CopyValue label="Connection address" value={c.url} />

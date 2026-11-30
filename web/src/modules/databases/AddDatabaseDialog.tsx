@@ -7,7 +7,7 @@ import { useState, type FormEvent } from 'react'
 import { errorMessage } from '../../shared/api/index.ts'
 import { ADD } from '../../shared/areas/index.ts'
 import { FormDialog } from '../../shared/ui/index.ts'
-import { nameError } from './rules.ts'
+import { engineNote, nameError } from './rules.ts'
 import type { DatabaseList, NewDatabase } from './types.ts'
 
 type Props = {
@@ -18,9 +18,11 @@ type Props = {
 }
 
 function AddForm({ list, onSubmit }: { list: DatabaseList; onSubmit: (db: NewDatabase) => Promise<void> }) {
-  const engine = list.engines[0]
+  const [engineName, setEngineName] = useState(list.engines[0]?.name ?? 'postgres')
+  const engine = list.engines.find((e) => e.name === engineName) ?? list.engines[0]
   const [name, setName] = useState('')
   const [major, setMajor] = useState(engine?.majors[0] ?? '')
+  const note = engine ? engineNote(engine.name) : null
   const [size, setSize] = useState('')
   const [errors, setErrors] = useState<{ name?: string; size?: string; form?: string }>({})
   const [busy, setBusy] = useState(false)
@@ -68,6 +70,32 @@ function AddForm({ list, onSubmit }: { list: DatabaseList; onSubmit: (db: NewDat
         <FieldDescription>Lower-case letters, digits and -. A site can't have the same name.</FieldDescription>
         {errors.name ? <FieldError match>{errors.name}</FieldError> : null}
       </Field>
+      {list.engines.length > 1 ? (
+        <Field name="engine">
+          <FieldLabel>Kind</FieldLabel>
+          <Select
+            value={engineName}
+            onValueChange={(value) => {
+              if (!value) return
+              const next = list.engines.find((e) => e.name === value)
+              setEngineName(value as string)
+              setMajor(next?.majors[0] ?? '')
+            }}
+          >
+            <SelectTrigger>
+              <SelectValue>{engine?.label}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {list.engines.map((e) => (
+                <SelectItem key={e.name} value={e.name}>
+                  {e.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {note ? <FieldDescription>{note}</FieldDescription> : null}
+        </Field>
+      ) : null}
       {engine ? (
         <Field name="major">
           <FieldLabel>Version of {engine.label}</FieldLabel>
