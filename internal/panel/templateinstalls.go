@@ -129,7 +129,7 @@ func (w *installWork) wait(ctx context.Context, name string, d time.Duration) {
 const CodeInstalling = "installing"
 
 func errInstalling(name string) error {
-	return &Error{Kind: Conflict, Code: CodeInstalling, Msg: name + " is being installed; its page shows how far it got"}
+	return &Error{Kind: Conflict, Code: CodeInstalling, Msg: "the site " + name + " is being installed; its page shows how far it got"}
 }
 
 func installFailed(template string, cause error) error {

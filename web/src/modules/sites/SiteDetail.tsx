@@ -3,7 +3,7 @@ import { Button } from '@ui-sdk/react/button'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu'
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs'
 import { toast } from '@ui-sdk/react/toast'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   errorMessage,
   isNotFound,
@@ -12,7 +12,7 @@ import {
   listSiteRedirects,
 } from '../../shared/api/index.ts'
 import { usePageTitle } from '../../shared/hooks/index.ts'
-import { useMutation, useQuery, wentThrough } from '../../shared/query/index.ts'
+import { useMutation, useQuery, useQueryClient, wentThrough } from '../../shared/query/index.ts'
 import { hrefFor, hrefWithQuery, navigate, navigateTo, replaceHash, useSearchParams } from '../../shared/routing/index.ts'
 import { useSession } from '../../shared/session/index.ts'
 import {
@@ -472,6 +472,15 @@ export function SiteDetail({ name, tab }: { name: string; tab?: string }) {
     refetchInterval: (query) => (query.state.status === 'success' && query.state.data?.install ? INSTALL_REFRESH_MS : false),
   })
   usePageTitle(site.status === 'success' ? site.data.name : null)
+  // Setting it up from a template ended (it finished, or failed and the site was removed): what else is
+  // shown, like the sidebar, changed without a request from this page, so it is loaded again.
+  const client = useQueryClient()
+  const installing = site.status === 'success' && site.data.install !== undefined
+  const wasInstalling = useRef(false)
+  useEffect(() => {
+    if (wasInstalling.current && !installing) void client.invalidateQueries()
+    wasInstalling.current = installing
+  }, [installing, client])
 
   if (site.status === 'pending') return <LoadingState label="Loading site…" />
   if (site.status === 'error') {
