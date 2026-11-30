@@ -534,11 +534,19 @@ func TestRestoreDatabase(t *testing.T) {
 	got := string(r.restores["pg"])
 	order := slices.Clone(r.order)
 	r.smu.Unlock()
-	if got != "-- mine\n\n" || !slices.Equal(order, []string{"stop acme", "restore pg", "start acme"}) {
+	if got != "-- mine\n\n" || !slices.Equal(order, []string{"stop acme", "restore pg", "password pg", "start acme"}) {
 		t.Errorf("restored %q %v", got, order)
 	}
 	inst, _ := svc.appLiveInstance(ctx, "acme")
 	if !r.running("acme", inst) {
 		t.Error("the linked app does not run again")
+	}
+	// The current password is set again (a dump carries the one it had).
+	pw, _ := svc.openDatabasePassword(row.Password)
+	r.smu.Lock()
+	inside := r.passwords["pg"]
+	r.smu.Unlock()
+	if inside != pw {
+		t.Error("the restored database keeps the password of the dump")
 	}
 }

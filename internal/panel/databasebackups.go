@@ -246,6 +246,14 @@ func (s *Service) RestoreDatabase(ctx context.Context, a Actor, name string, in 
 		s.record(ctx, a, "database.restore-failed", d.Name, t.Name)
 		return Database{}, appError(rerr)
 	}
+	// A dump carries the superuser's password as it was then: the current
+	// one is put back, so the database, its dumps and the linked apps keep
+	// working.
+	if pw, err := s.openDatabasePassword(d.Password); err == nil {
+		if err := dr.SetDatabasePassword(ctx, d.Name, pw); err != nil {
+			slog.Error("setting the password of a restored database again", "database", d.Name, "err", err)
+		}
+	}
 	slog.Info("restored a database from a backup", "database", d.Name, "backup", in.Backup)
 	s.record(ctx, a, "database.restored", d.Name, in.Backup+" ("+t.Name+")")
 	return s.Database(ctx, a, d.Name)
