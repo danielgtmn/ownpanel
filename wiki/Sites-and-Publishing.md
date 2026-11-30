@@ -169,7 +169,7 @@ A site can be an **app** instead of files: a server program (for example an Astr
   - **Port** (`port`): the port the app listens on; the app also gets it as `PORT`. Empty: the port its image declares (`EXPOSE`, the first one), or 8080 (the presets listen on `PORT`, 8080 unless set).
   - **Dockerfile** (`dockerfile`): the Dockerfile of the repository the app is built from, such as `apps/web/Dockerfile`. The site page looks through the newest commit of the linked branch and offers the Dockerfiles it finds (files named `Dockerfile`, `Containerfile`, `Dockerfile.prod` or `web.Dockerfile`, not in hidden folders or `node_modules`; those in the site's folder first; at most 50 shown). The same list is in the build settings proposal (`dockerfiles`, MCP `propose_site_build_settings`). Empty: the one in the site's folder, else the one at the root, else a preset. It is used from the next build on. Left out of a change through the API or MCP, the chosen one stays.
   - **Kind of app** (`preset`): Astro or Next.js for a source without a `Dockerfile`; empty to recognise it.
-- **Variables of the running app** (on the site page, `PUT /api/sites/{name}/app/variables`, MCP `set_site_app_variables`): values the app reads while it runs, such as keys of other services or the address mail is sent from. They are not the build's variables (those reach only the build). A variable without a value keeps the value it has, except a secret one that is made plain: that needs its value again, so a stored secret is never shown. A variable can be **secret**: its value is stored encrypted with the server's key, never shown again (only its name), never written to the activity log or an error, and hidden as `***` in the app's output. Names the server sets for every app cannot be used (`PORT`, `HOSTNAME`, `HOME`, `PATH`, `LD_…`, `OWNPANEL_…`); at most 50 variables, each one line of up to 32 KB.
+- **Variables of the running app** (on the site page, `PUT /api/sites/{name}/app/variables`, MCP `set_site_app_variables`): values the app reads while it runs, such as keys of other services or the address mail is sent from. They are not the build's variables (those reach only the build). A variable without a value keeps the value it has, except a secret one that is made plain: that needs its value again, so a stored secret is never shown. A variable can be **secret**: its value is stored encrypted with the server's key, never shown again (only its name), never written to the activity log or an error, and hidden as `***` in the app's output. Names the server sets for every app cannot be used (`PORT`, `HOSTNAME`, `HOME`, `PATH`, `LD_…`, `OWNPANEL_…`); at most 50 variables, each one line of up to 32 KB. Entering them is described [below](#entering-variables).
 
 ### Changing between website and app
 
@@ -347,7 +347,7 @@ Several sites can come from one repository, each from its own folder, as in a mo
 
 Each site has its own build settings, kept apart from its link to a repository (unlinking keeps them). Change them on the site page under **Settings → Build** (or **Set up the build** at the top, before the first build), with `PUT /api/sites/{name}/build-settings` or MCP `set_site_build_settings`. Until they are saved, runs of the site fail and ask for them.
 
-- **Variables** are stored encrypted as a whole. Values of **secret** variables are never shown again, in the web interface, the API or MCP: only their names. To keep a stored value, save the variable without a value; to change it, enter a new one. Changes appear in the activity log with the variable names only.
+- **Variables** are stored encrypted as a whole. Values of **secret** variables are never shown again, in the web interface, the API or MCP: only their names. To keep a stored value, save the variable without a value; to change it, enter a new one. Changes appear in the activity log with the variable names only. Entering them is described [below](#entering-variables).
 
 | Setting | Rule |
 |---|---|
@@ -357,6 +357,17 @@ Each site has its own build settings, kept apart from its link to a repository (
 | Environment variables | Up to 100; names of capital letters, digits and `_`, not starting with a digit; values up to 32 KB, 256 KB together. Secret values must be at least 4 characters long and are hidden as `***` in the build log. |
 
 Some variable names are refused because the build environment sets them itself or because they would change what runs before your command does: `PATH`, `HOME`, `PWD`, `OLDPWD`, `TMPDIR`, `IFS`, `ENV`, `BASH_ENV`, `SHELLOPTS`, `PS4`, `CDPATH`, `GCONV_PATH`, everything starting with `LD_` and everything starting with `OWNPANEL_`. To use a different search path for programs, set it in the build command itself.
+
+### Entering variables
+
+The variables of a build and those of a running app are entered the same way on the site page:
+
+- **From the repository:** when the site is linked and the repository has an example file of variables (`.env.example`, `.env.sample`, `.env.template`, `.env.dist`, `example.env` or `.env.local.example`, in the site's folder, else at the root), the names in it that are not set yet are added as empty rows, marked with the file (in the build settings once the repository was looked at: for a site without build settings when the dialog opens, otherwise with **Suggest from the repository**). Only the names are read, never the values in the file. Rows from it left empty are not saved. The build settings proposal lists the names too (`env_example`, MCP `propose_site_build_settings`).
+- **Pasting:** pasting `API_KEY=abc` into a name field, or several such lines into any field, adds them as variables; a name that is already there gets the new value. One line pasted into a value field stays that value, also one with `=` in it.
+- **A file:** a file in that form (such as `.env`) can be chosen; it is read in the browser and its variables are added the same way. Nothing is sent until you save.
+- **As text:** the list can be switched to text, one `NAME=value` per line, like a file. A stored secret shows as `NAME=` with nothing after it, which keeps its value. A removed line removes the variable; a name may appear only once.
+
+In all of them, empty lines and lines starting with `#` are skipped, `export ` before a name is allowed, values in single quotes are taken as they are and values in double quotes understand `\n`; a value must stay on one line.
 
 ## Deleting
 

@@ -55,7 +55,12 @@ export type BuildProposal = {
   turbo?: boolean
   /** Dockerfiles in the repository, the ones in the site's folder first. Older panels don't send it. */
   dockerfiles?: string[]
+  /** Names (never values) from an example variables file in the site's folder, else the root. Older panels don't send it. */
+  env_example?: EnvExample
 }
+
+/** An example variables file in the repository: where it is and the names it lists. */
+export type EnvExample = { path: string; names: string[] }
 
 /** A part of a run's log. text is what the build printed: show it as text only. */
 export type RunLog = {
@@ -149,6 +154,8 @@ export type VariableRow = {
   secret: boolean
   /** Stored before: an empty value keeps the stored one. */
   stored: boolean
+  /** Added from the repository's example file (its path): left empty, it isn't saved. */
+  suggested?: string
 }
 
 /** Checks the rows of the variables; returns a message for people or null. */

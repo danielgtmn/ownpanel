@@ -843,3 +843,30 @@
 .dockerfile-search p {
   margin: 0;
 }
+
+.variables-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.variables-notice {
+  font-size: 0.875rem;
+}
+
+.variables-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.variables-actions > * {
+  width: auto;
+}
+
+.build-variable .build-variable-from {
+  grid-column: 1 / -1;
+  margin: -0.25rem 0 0;
+  font-size: 0.8125rem;
+}
