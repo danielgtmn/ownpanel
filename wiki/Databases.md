@@ -61,9 +61,9 @@ The activity log records every change (`database.create`, `database.link`, `data
 
 Every backup of the sites (`ownpaneld backup` and backup targets with the part **sites**) holds each database as its **dump**: the database's own export, made while it runs, never a copy of its files. See [[Backup and Restore|Backup-and-Restore#databases]] for the format.
 
-**Restore from a backup** on the database's page lists the backups of every target that hold a complete dump of this database (made after it was added: a new database with the name of a deleted one never gets the deleted one's content) and restores the one you choose. The linked apps stop while it runs and start again afterwards; everything saved since the backup is gone.
+**Restore from a backup** on the database's page lists the backups of every target that hold a complete dump of this database (made after it was added: a new database with the name of a deleted one never gets the deleted one's content) and restores the one you choose. The linked apps stop while it runs and start again afterwards; everything saved since the backup is gone. The database keeps its current password.
 
-A whole-server restore leaves the databases out: they come back one by one from their page once the server and its apps run again.
+A whole-server restore leaves the databases out: they come back one by one from their page once the server and its apps run again. A database whose program the server no longer has (a new machine) is set up again by itself, as **creating**, empty and with its password; then restore it from its backups.
 
 ## In programs
 

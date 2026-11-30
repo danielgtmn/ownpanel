@@ -5,7 +5,7 @@ description: PostgreSQL databases as a resource of the panel next to sites, run 
 resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/panel/databases.go
 tags: [apps, databases, postgres, backup]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:30:00Z }
 stale_after: 2027-01-31
 sources:
   - id: issue-237
@@ -67,10 +67,17 @@ batched queries (no joins). Link changes are stored inside
   it) and returned once. In the background the engine's pinned image is
   fetched as a build of a ready-made image (`build.Spec.From`), handed to the
   app service for `<name>/v<major>`, run with `Engine` set and awaited until
-  its readiness check passes; then `ready`, or `failed` with the reason.[^databases-go]
+  its readiness check passes; then `ready`, or `failed` with the reason.
+  Every store change of a creation names the database's id
+  (`DatabaseChange.ID`), and it checks the id again under the database's
+  lock before it runs it: a database deleted (and made again with the same
+  name) meanwhile is left alone.[^databases-go]
 * **Reconcile:** `reconcileApps` runs databases first (an app that uses a
   database the service does not run is refused), runs a ready database the
-  service lost, and resumes creations a restart interrupted. Databases are
+  service lost, and resumes creations a restart interrupted. When the
+  service answers that it holds no image for a ready database (lost state,
+  a server restored onto another machine), the database goes back to
+  `creating` with the same id, so its data key and backups stay its own. Databases are
   never taken for apps of deleted sites: not their versions, kept images
   or data.[^databases-go]
 * **Link:** `LinkDatabase(actor, db, site, vars)` (vars: `url`, `host`,
@@ -78,13 +85,20 @@ batched queries (no joins). Link changes are stored inside
   through `applyAppSettings`: the live version starts again with `Uses` and
   the variables, without downtime. Variables holding the password are
   secrets of the spec; others plain. A site cannot set a variable a link
-  sets. `DatabaseConnection` gives the connection without the password
+  sets. The link takes the database's lock (`appLock(<db>)`, before the
+  site's) and reads the database again under it, so a password reset in
+  flight cannot leave the app with the old password. `DatabaseConnection` gives the connection without the password
   (templates, #243, use `CreateDatabase` and `LinkDatabase`).[^databases-go] [^issue-241]
 * **New password:** changed inside through the engine's fixed `SetPassword`
   command (`PUT /databases/{app}/password` of the app service: one
   `ALTER ROLE` statement on standard input, password restricted to
-  `[A-Za-z0-9_-]{24,128}`), stored, the database runs again with it, then
-  the linked apps restart with `force`.[^dbengine-go] [^wiki-security]
+  `[A-Za-z0-9_-]{24,128}`, preceded by fixed `SET`s that keep it out of
+  PostgreSQL's log), under the database's lock and refused while a restore
+  runs. It is stored first and then changed inside; if that fails, the
+  stored password is put back (undoing it inside would need a login with
+  the new password, which the container's `PGPASSWORD` does not have).
+  Then the database runs again with it and the linked apps restart with
+  `force`.[^dbengine-go] [^wiki-security]
 * **Delete:** needs `delete_data`; with links also `unlink` (the system
   unlinks them first). The version, its image and its data go.
 
@@ -92,11 +106,14 @@ batched queries (no joins). Link changes are stored inside
 
 Part `databases` (with the sites): per database `dump/NNNNNNNN` pieces of
 at most 8 MB, `engine-<engine>`, `format-1`, `key-<key>`, and `size-<bytes>`
-last, written only when the dump ended without error (stored format, frozen
-once released). The data of apps leaves databases out. A restore is offered
+last, written only when the dump ended with `io.EOF` of its source (stored
+format, frozen once released). `io.ErrUnexpectedEOF`, what the HTTP client
+returns when the app service cuts a dump that broke off, is an error.
+Dumps are made with `pg_dumpall --no-role-passwords`. The data of apps leaves databases out. A restore is offered
 only from backups with the database's key and engine; the panel stops the
 linked apps, reads the dump into the database, sets the current password
-again (a dump carries the old one) and starts the apps. A whole-server
+again on every path (also when the restore failed; a failure to set it is
+in the error or `Problems`) and starts the apps. A whole-server
 restore leaves the part out.[^backup-databases-go] [^databasebackups-go]
 
 # Not yet

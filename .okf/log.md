@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-11-30
+* **Update**: review fixes for databases (#241) — a dump cut with `io.ErrUnexpectedEOF` is never complete, dumps without role passwords, the password set again on every restore path, password reset stored first and refused during a restore, link and reset under the database's lock, creation changes by id, a lost image fetched again with the same id — [Databases](/subsystems/databases.md), [Backup](/subsystems/backup.md), [Apps runtime](/subsystems/apps-runtime.md).
 * **Creation**: databases in the panel (#241) — store rows and links in one namespace with sites, creation from the engine's pinned image, links through `applyAppSettings`, password reset through a fixed engine command, the `databases` backup part and per-database restore — [Databases](/subsystems/databases.md), [Backup](/subsystems/backup.md).
 * **Update**: the first ten app templates (Umami, Miniflux, n8n, Directus, Vaultwarden, Uptime Kuma, Grafana, Memos, Mealie, NocoDB), an optional `user` for images that would switch users, `LicenseRef-…` licenses; Gitea, Forgejo and Linkding left out (#243) — [Templates in folders](/decisions/templates-in-folders.md).
 * **Add**: app templates as folders compiled into the binary (#243) — `templates/<id>/{template.json,icon.svg,README.md}`, validated with the panel's own rules — [Templates in folders](/decisions/templates-in-folders.md).

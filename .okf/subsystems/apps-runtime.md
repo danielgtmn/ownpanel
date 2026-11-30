@@ -5,7 +5,7 @@ description: Sites that run as a server process; each app version runs isolated 
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/apps
 tags: [apps, podman, isolation]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:30:00Z }
 stale_after: 2027-01-31
 sources:
   - id: issue-32
@@ -294,7 +294,8 @@ Part of epic #237; the panel's side is #241.
   in HTTP trailers, stderr never passed on). `GET|PUT /apps/{app}/dump`
   stream dump (≤ `apps.DumpLimit`) and restore (≤ data limit); the version
   name `dump` is reserved. `PUT /databases/{app}/password` runs the engine's
-  fixed `SetPassword` command with one `ALTER ROLE` statement on stdin
+  fixed `SetPassword` command with fixed `SET`s (no statement logging) and one
+  `ALTER ROLE` statement on stdin
   (password `[A-Za-z0-9_-]{24,128}`, #241). Agent protocol 7.[^worker-db-go]
 * Known gap: the socket is reachable by unconfined local users through
   the 0711/0755 folders (they meet the password check); see

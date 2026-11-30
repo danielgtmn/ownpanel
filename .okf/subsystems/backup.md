@@ -4,7 +4,7 @@ title: Backups and restore
 description: Local archives plus encrypted, deduplicated offsite snapshots to S3-compatible storage or SFTP, run by a root worker with an unprivileged child, with restore of a server, a site version or one mailbox.
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/backup
 tags: [backup, restore, encryption, storage-format]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:30:00Z }
 sources:
   - id: manifest-go
     resource: https://github.com/danielgtmn/ownpanel/blob/main/internal/backup/repo/manifest.go
@@ -80,7 +80,7 @@ through the panel or `ownpaneld restore-app-data`.[^wiki-backup]
 The part `databases` (with the sites) holds each database as its dump,
 never its files: `databases/<name>/dump/NNNNNNNN` pieces of at most 8 MB,
 `engine-`, `format-1`, `key-` and `size-<bytes>` last (only when the dump
-ended without error). The data of apps leaves databases out; a
+ended with `io.EOF` of its source; a cut stream is an error). The data of apps leaves databases out; a
 whole-server restore leaves the part out; one database is restored from
 the panel ([Databases](/subsystems/databases.md)).[^wiki-backup]
 
