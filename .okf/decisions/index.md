@@ -10,3 +10,4 @@
 * [Own Sieve interpreter for mail filters](own-sieve-interpreter.md) - Mail filters and out-of-office use a Sieve interpreter written for ownpanel, because the available Go library lacked needed extensions and limits.
 * [Preview links carry a key](preview-link-secrecy.md) - A preview address alone is not secret because certificate transparency publishes host names, so every preview link also carries a 160-bit key.
 * [Rootless Podman for builds and apps](rootless-podman-builds.md) - Untrusted build and app code runs in rootless Podman under dedicated users, controlled through narrow sockets the panel cannot use to pass paths, mounts or options.
+* [App templates as folders compiled into the binary](templates-in-folders.md) - App templates are one folder each under templates/ (template.json, icon.svg, README.md), embedded into ownpaneld and validated all or nothing, instead of a downloadable catalog.

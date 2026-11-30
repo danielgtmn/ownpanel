@@ -38,6 +38,7 @@ internal/sandbox/     what the build and app services need from the server (quot
 internal/webui/       serves the embedded web app
 internal/timeouts/    time limits of the HTTP server (Caddy has its own in caddy/)
 web/                  React app (see web/AGENTS.md)
+templates/            app templates, one folder each (see templates/README.md)
 deploy/               systemd units, Caddy bootstrap, the root update worker, the root setup of builds and apps
 install.sh update.sh  install, upgrade, update and uninstall on a server
 scripts/              dev.sh, smoke.sh, package.sh, commit-type.sh

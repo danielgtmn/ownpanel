@@ -44,7 +44,7 @@ const appVariablesPurpose = "ownpanel app variables"
 
 // Limits of an app's variables (within those of apps.Spec).
 const (
-	MaxAppVariables      = 50
+	MaxAppVariables      = apps.MaxPanelVariables
 	MaxAppVariableBytes  = apps.MaxEnvValueBytes
 	MaxAppVariablesBytes = 128 << 10
 )
@@ -150,17 +150,9 @@ func (e appEnv) sameRun(o appEnv) bool {
 	return true
 }
 
-// deniedAppEnv are names an app's variable cannot have: PORT is the
-// port setting; HOSTNAME and HOME are set by the container
-// runtime; PATH and the dynamic linker's variables would change which
-// program of the image starts, invisibly; OWNPANEL_* is the panel's.
-var (
-	deniedAppEnv         = map[string]bool{"PORT": true, "HOSTNAME": true, "HOME": true, "PATH": true, "GCONV_PATH": true}
-	deniedAppEnvPrefixes = []string{"LD_", "OWNPANEL_"}
-)
-
 // appVariableName checks a variable's name: upper-case letters, digits
-// and _, not starting with a digit, not one kept for others.
+// and _, not starting with a digit, not one kept for others
+// (apps.ValidEnvName, apps.ReservedEnv).
 func appVariableName(name string) error {
 	if name == "" {
 		return errorf(Invalid, "every variable needs a name")
@@ -168,25 +160,19 @@ func appVariableName(name string) error {
 	if len(name) > apps.MaxEnvNameBytes {
 		return errorf(Invalid, "the name of a variable is longer than %d characters", apps.MaxEnvNameBytes)
 	}
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		switch {
-		case c >= 'A' && c <= 'Z', c == '_':
-		case c >= '0' && c <= '9' && i > 0:
-		default:
-			return errorf(Invalid, "%s: a variable's name uses upper-case letters, digits and _ only, not starting with a digit", plainText(name, 64))
-		}
+	if !apps.ValidEnvName(name) {
+		return errorf(Invalid, "%s: a variable's name uses upper-case letters, digits and _ only, not starting with a digit", plainText(name, 64))
 	}
 	if name == "PORT" {
 		return errorf(Invalid, "PORT is set by the panel: set the port the app listens on in its settings instead")
 	}
-	if deniedAppEnv[name] {
-		return errorf(Invalid, "%s is set by the server for every app and cannot be changed", name)
-	}
-	for _, p := range deniedAppEnvPrefixes {
-		if strings.HasPrefix(name, p) {
-			return errorf(Invalid, "%s: names starting with %s are kept for the server", name, p)
+	if apps.ReservedEnv(name) {
+		for _, p := range []string{"LD_", "OWNPANEL_"} {
+			if strings.HasPrefix(name, p) {
+				return errorf(Invalid, "%s: names starting with %s are kept for the server", name, p)
+			}
 		}
+		return errorf(Invalid, "%s is set by the server for every app and cannot be changed", name)
 	}
 	return nil
 }

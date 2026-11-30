@@ -1,0 +1,18 @@
+{
+  "id": "umami",
+  "name": "Umami",
+  "summary": "Simple, privacy-friendly web analytics without cookies",
+  "category": "analytics",
+  "website": "https://umami.is",
+  "license": "MIT",
+  "image": "ghcr.io/umami-software/umami:postgresql-v2.20",
+  "port": 3000,
+  "health": { "path": "/api/heartbeat", "start_seconds": 180 },
+  "memory_mb": 512,
+  "databases": [ { "name": "db", "engine": "postgres", "major": "17" } ],
+  "env": {
+    "APP_SECRET": { "generate": 32, "secret": true },
+    "DISABLE_TELEMETRY": { "value": "1" }
+  },
+  "links": { "db": { "DATABASE_URL": "url" } }
+}
