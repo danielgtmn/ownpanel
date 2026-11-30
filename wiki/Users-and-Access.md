@@ -31,7 +31,7 @@ When nobody who could do that can sign in (the only admin lost the password), se
 sudo ownpaneld set-password -data /var/lib/ownpanel -user root
 ```
 
-It prints a new random password for that person (with `-password-stdin` it reads one from the first line of standard input instead and prints nothing of it), ends all of their sessions and notes it in the activity log ("password set on the server"). Sign in with it and choose your own under **Change password**. The panel may keep running; run as root, the command works as the owner of the data directory, so it leaves no files behind the panel cannot open. Two-factor sign-in stays on: sign in with a backup code if the phone is gone too.
+It prints a new random password for that person (with `-password-stdin` it reads one from the first line of standard input instead and prints nothing of it; typed into a terminal it shows while you type, so better pipe it in), ends all of their sessions and notes it in the activity log ("password set on the server"). Sign in with it and choose your own under **Change password**. The panel may keep running; run as root, the command works as the owner of the panel database, so it leaves no files behind the panel cannot open. Two-factor sign-in stays on: sign in with a backup code if the phone is gone too.
 
 ## Setup code
 

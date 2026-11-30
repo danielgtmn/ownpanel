@@ -27,7 +27,7 @@ const setPasswordUsage = `Usage: ownpaneld set-password -data <dir> -user <name>
 Sets a new password for a person of the panel and ends all of their
 sessions: the way back in when nobody who could set one can sign in (the
 panel sends no e-mail, so there is no reset link). Run it on the server as
-root (or as the owner of the data directory); the panel may keep running.
+root (or as the owner of the panel database); the panel may keep running.
 Without -password-stdin a new random password is printed.
 
 `
@@ -53,15 +53,22 @@ func runSetPassword(args []string) error {
 		fs.Usage()
 		return errors.New("set-password needs -user <name>")
 	}
-	fi, err := os.Stat(*dataDir)
+	// Absolute, since the child runs in /.
+	dir, err := filepath.Abs(*dataDir)
 	if err != nil {
 		return fmt.Errorf("set-password: %w", err)
 	}
-	if !fi.IsDir() {
-		return fmt.Errorf("set-password: -data %s is not a directory", *dataDir)
+	if fi, err := os.Stat(dir); err != nil {
+		return fmt.Errorf("set-password: %w", err)
+	} else if !fi.IsDir() {
+		return fmt.Errorf("set-password: -data %s is not a directory", dir)
 	}
-	if _, err := os.Stat(filepath.Join(*dataDir, backup.DBFile)); err != nil {
-		return fmt.Errorf("set-password: no panel database in %s: %w", *dataDir, err)
+	db, err := os.Stat(filepath.Join(dir, backup.DBFile))
+	if err != nil {
+		return fmt.Errorf("set-password: no panel database in %s: %w", dir, err)
+	}
+	if !db.Mode().IsRegular() {
+		return fmt.Errorf("set-password: %s is not a file", filepath.Join(dir, backup.DBFile))
 	}
 
 	password := ""
@@ -73,14 +80,15 @@ func runSetPassword(args []string) error {
 		return err
 	}
 
-	// Root never opens the database itself: files SQLite makes next to it
-	// (-wal, -shm) would belong to root, and the panel could not open them.
-	// The owner of the data directory does the work.
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && os.Geteuid() == 0 && st.Uid != 0 {
-		if err := setPasswordAsOwner(*dataDir, *user, password, st.Uid, st.Gid); err != nil {
+	// Root never opens a database it does not own: files SQLite makes next
+	// to it (-wal, -shm) would belong to root, and the panel could not open
+	// them. The owner of the database does the work. A database root owns
+	// (a panel run as root) is opened here.
+	if st, ok := db.Sys().(*syscall.Stat_t); ok && os.Geteuid() == 0 && st.Uid != 0 {
+		if err := setPasswordAsOwner(dir, *user, password, st.Uid, st.Gid); err != nil {
 			return err
 		}
-	} else if err := setPassword(*dataDir, *user, password); err != nil {
+	} else if err := setPassword(dir, *user, password); err != nil {
 		return err
 	}
 	name := strings.TrimSpace(*user)
@@ -97,7 +105,7 @@ const setPasswordChildCommand = "set-password-as-owner"
 
 func setPasswordAsOwner(dataDir, user, password string, uid, gid uint32) error {
 	if gid == 0 {
-		return errors.New("set-password: the data directory belongs to the root group; refusing to run as it")
+		return errors.New("set-password: the panel database belongs to the root group; refusing to run as it")
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -113,7 +121,7 @@ func setPasswordAsOwner(dataDir, user, password string, uid, gid uint32) error {
 	cmd.Stdout, cmd.Stderr = os.Stderr, &cleanWriter{w: os.Stderr}
 	cmd.SysProcAttr = childAttr(&syscall.Credential{Uid: uid, Gid: gid, Groups: []uint32{}})
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("set-password: as the owner of %s: %w", dataDir, err)
+		return fmt.Errorf("set-password: as the owner of the database in %s: %w", dataDir, err)
 	}
 	return nil
 }

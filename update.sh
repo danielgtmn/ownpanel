@@ -296,6 +296,7 @@ rollback() {
     systemctl disable --now ownpanel-backup.path ownpanel-backup.timer 2>/dev/null || true
     rm -f -- "${UNITS:?}/ownpanel-backup.service" "${UNITS:?}/ownpanel-backup.path" "${UNITS:?}/ownpanel-backup.timer"
   fi
+  rollback_mail
   systemctl daemon-reload
   systemctl start ownpanel-caddy ownpaneld || true
   # A version with e-mail gets its mail service back, enabled as before
@@ -314,6 +315,17 @@ rollback() {
   report failed "" "The update to $target failed and $old_version could not be started again. Restore the backup in $BACKUP_DIR. $1"
   printf 'Error: the rollback failed too; restore the backup in %s\n' "$BACKUP_DIR" >&2
   exit "$EXIT_BROKEN"
+}
+
+# rollback_mail: going back to a version without e-mail (the version
+# before had no mail unit to keep as .previous) leaves no mail unit behind.
+# Otherwise a failed downgrade to a release with e-mail would leave that
+# release's unit installed and enabled next to a binary without "mail".
+rollback_mail() {
+  if [ ! -f "$UNITS/ownpanel-mail.service.previous" ] && [ -f "$UNITS/ownpanel-mail.service" ]; then
+    systemctl disable --now ownpanel-mail 2>/dev/null || true
+    rm -f -- "${UNITS:?}/ownpanel-mail.service"
+  fi
 }
 
 # after_install_mail drops what is left of the mail service's unit (see

@@ -11,8 +11,10 @@ trap 'rm -rf "$work"' EXIT
 # The functions under test, taken from the scripts as they are.
 eval "$(sed -n '/^retire_mail() {/,/^}/p' install.sh)"
 eval "$(sed -n '/^after_install_mail() {/,/^}/p' update.sh)"
+eval "$(sed -n '/^rollback_mail() {/,/^}/p' update.sh)"
 declare -F retire_mail >/dev/null || { echo "FAIL  retire_mail not found in install.sh"; exit 1; }
 declare -F after_install_mail >/dev/null || { echo "FAIL  after_install_mail not found in update.sh"; exit 1; }
+declare -F rollback_mail >/dev/null || { echo "FAIL  rollback_mail not found in update.sh"; exit 1; }
 
 MAIL_UNIT=ownpanel-mail.service
 calls="$work/calls"
@@ -65,6 +67,22 @@ check "downgrade: unit kept" test -f "$UNITS/$MAIL_UNIT"
 check "downgrade: boot link kept" test -e "$UNITS/multi-user.target.wants/$MAIL_UNIT"
 check "downgrade: systemctl not called" test ! -s "$calls"
 check "downgrade: no notice" test "$mail_retired" = 0
+
+# A failed downgrade from a version without e-mail: the older release
+# installed its mail unit, but the version rolled back to had none (no
+# .previous), so the rollback removes it instead of enabling it next to a
+# binary without "mail".
+setup 0
+rollback_mail
+check "failed downgrade: mail unit removed" test ! -e "$UNITS/$MAIL_UNIT"
+check "failed downgrade: disabled" grep -q "disable --now ownpanel-mail" "$calls"
+
+# A failed update from a version with e-mail: its unit came back from
+# .previous and stays for the rollback to start.
+setup 1
+rollback_mail
+check "failed update: mail unit kept" test -f "$UNITS/$MAIL_UNIT"
+check "failed update: systemctl not called" test ! -s "$calls"
 
 # A release without even the placeholder counts as one without e-mail.
 setup 0

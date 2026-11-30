@@ -97,7 +97,7 @@ Sets a new password for a person and ends all of their sessions, for when nobody
 |---|---|---|
 | `-data` | `/var/lib/ownpanel` | The data directory of the daemon. |
 | `-user` | none | The person's name. |
-| `-password-stdin` | off | Read the new password from the first line of standard input; without it a new random password is printed. |
+| `-password-stdin` | off | Read the new password from the first line of standard input; without it a new random password is printed. Typed into a terminal, the password shows as you type it; pipe it in instead (for example from a password manager) if someone could see the screen. |
 
 ## `ownpaneld restore`
 

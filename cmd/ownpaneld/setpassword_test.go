@@ -70,6 +70,14 @@ func TestSetPasswordCommand(t *testing.T) {
 		t.Fatal("the given password does not sign in")
 	}
 
+	// A relative data directory works too.
+	cmd = exec.Command(os.Args[0], "set-password", "-data", filepath.Base(dir), "-user", "root", "-password-stdin")
+	cmd.Dir = filepath.Dir(dir)
+	cmd.Stdin = strings.NewReader("relative-password-1\n")
+	if out, err := cmd.CombinedOutput(); err != nil || !signsIn(t, dir, "root", "relative-password-1") {
+		t.Fatalf("relative -data: %v: %s", err, out)
+	}
+
 	// Refused: an unknown person, a short password, no database.
 	for _, c := range []struct {
 		args  []string
