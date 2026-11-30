@@ -1189,7 +1189,7 @@ add_subids() {
 # build_defaults: the settings of a new build environment, from the disk and
 # memory of this server. Sets bd_* or returns 1 with builds_detail set.
 build_defaults() {
-  local total_kb avail_kb mem_kb disk_g max_g ws_g
+  local total_kb avail_kb mem_kb disk_g max_g ws_g res_g
   total_kb=$(df -Pk "$BUILD_BASE" | awk 'NR == 2 { print $2 }')
   avail_kb=$(df -Pk "$BUILD_BASE" | awk 'NR == 2 { print $4 }')
   mem_kb=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
@@ -1212,13 +1212,59 @@ build_defaults() {
   fi
   bd_slots=1
   if [ "$mem_kb" -ge $((6 * 1024 * 1024)) ]; then bd_slots=2; fi
-  ws_g=4
-  # Images 3 GB, waiting sources 1 GB, results 1 GB, a cache 1 GB.
-  while [ $((bd_slots * ws_g + 6)) -gt "$disk_g" ]; do
-    if [ "$bd_slots" -gt 1 ]; then bd_slots=$((bd_slots - 1)); elif [ "$ws_g" -gt 2 ]; then ws_g=2; else break; fi
+  # A slot holds an app's image unpacked and Podman's compressed archive of
+  # it (6 GB: an image of the largest size, 4 GB); the results area holds
+  # the image uncompressed until it is handed over. Besides: images 3 GB,
+  # waiting sources 1 GB, a cache 1 GB. The first of these that fits
+  # (slots, workspace GB, results GB); the last one always does.
+  local layout slots_n
+  for layout in "$bd_slots 6 4" "$bd_slots 4 4" "$bd_slots 4 2" "1 6 4" "1 4 4" "1 4 2" "1 4 1" "1 2 1"; do
+    read -r slots_n ws_g res_g <<<"$layout"
+    [ $((slots_n * ws_g + res_g + 5)) -le "$disk_g" ] && break
   done
+  bd_slots=$slots_n
   bd_disk=${disk_g}G
   bd_workspace=${ws_g}G
+  bd_results=${res_g}G
+}
+
+# size_g <size> [down]: a size of build.env (…T, …G or …M) in whole GB,
+# rounded up (down with "down").
+size_g() {
+  [[ $1 =~ ^[0-9]+[TGM]$ ]] || return 1
+  case $1 in
+    *T) echo $((${1%T} * 1024)) ;;
+    *G) echo "${1%G}" ;;
+    *M) if [ "${2:-}" = down ]; then echo $((${1%M} / 1024)); else echo $(((${1%M} + 1023) / 1024)); fi ;;
+  esac
+}
+
+# build_env_value <key>: its value in $BUILD_ENV.
+build_env_value() {
+  sed -n "s/^$1=//p" "$BUILD_ENV" | tail -n 1
+}
+
+# grow_build_results: settings from before app images could take 4 GB keep
+# a results area of 1 GB, which holds no larger image. It grows to 4 GB, or
+# 2 GB, when the build disk has the room (the slots, images, sources, one
+# cache and the results must fit on it together, see ownpanel-build-setup).
+grow_build_results() {
+  local disk slots ws images sources cache res
+  [ "$(build_env_value OWNPANEL_BUILD_RESULTS_SIZE)" = 1G ] || return 0
+  disk=$(size_g "$(build_env_value OWNPANEL_BUILD_DISK_SIZE)" down) || return 0
+  ws=$(size_g "$(build_env_value OWNPANEL_BUILD_WORKSPACE_SIZE)") || return 0
+  images=$(size_g "$(build_env_value OWNPANEL_BUILD_IMAGES_SIZE)") || return 0
+  sources=$(size_g "$(build_env_value OWNPANEL_BUILD_SOURCES_SIZE)") || return 0
+  cache=$(size_g "$(build_env_value OWNPANEL_BUILD_CACHE_SIZE)") || return 0
+  slots=$(build_env_value OWNPANEL_BUILD_SLOTS)
+  [[ $slots =~ ^[0-9]{1,2}$ ]] || return 0
+  for res in 4 2; do
+    if [ $((slots * ws + images + sources + cache + res)) -le "$disk" ]; then
+      set_build_env_value OWNPANEL_BUILD_RESULTS_SIZE "${res}G"
+      say "Builds: the area for finished images grows to ${res} GB (app images may take up to 4 GB)."
+      return 0
+    fi
+  done
 }
 
 build_env_content() {
@@ -1235,7 +1281,7 @@ OWNPANEL_BUILD_CACHE_SIZE=1G
 OWNPANEL_BUILD_CACHES=100
 OWNPANEL_BUILD_IMAGES_SIZE=3G
 OWNPANEL_BUILD_SOURCES_SIZE=1G
-OWNPANEL_BUILD_RESULTS_SIZE=1G
+OWNPANEL_BUILD_RESULTS_SIZE=$bd_results
 EOF
 }
 
@@ -1291,6 +1337,7 @@ setup_builds() {
   else
     set_build_env_value OWNPANEL_BUILDS on
     if [ -n "$opt_build_disk" ]; then set_build_env_value OWNPANEL_BUILD_DISK_SIZE "$opt_build_disk"; fi
+    grow_build_results
   fi
 
   install -m 0755 "$src/deploy/ownpanel-build-setup" "$LIB/"

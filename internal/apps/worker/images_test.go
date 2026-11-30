@@ -260,7 +260,7 @@ func TestLoadReportsFullImagesArea(t *testing.T) {
 	e.rt.mu.Lock()
 	e.rt.loadErr = &sandbox.PodmanError{Command: "load", Msg: "Error: payload does not match any of the supported image formats:",
 		Detail: "Error: payload does not match any of the supported image formats:\n * oci: writing blob: storing blob to file \"/x/images/tmp/container_images_storage1/8\": write /x/images/tmp/container_images_storage1/8: disk quota exceeded\n * docker-archive: loading tar component manifest.json: file does not exist",
-		Err: errors.New("exit status 125")}
+		Err:    errors.New("exit status 125")}
 	e.rt.mu.Unlock()
 	archive, id := archiveOf(t, "acme-full", 1)
 	if _, err := e.w.LoadVersionImage(ctx, "acme", "v1", bytes.NewReader(archive)); !isStatus(err, statusNoSpace) {
