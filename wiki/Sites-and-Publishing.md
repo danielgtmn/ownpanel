@@ -50,7 +50,7 @@ Below are tabs, and the tab is part of the page's address (`#/sites/<name>/domai
 - **Versions:** the kept versions, and older versions in backups when backup targets are set up.
 - **Domains:** the domains and where they point, the main address and the site's redirects.
 - **Builds:** the runs of the site (only with a repository, and for apps).
-- **Output:** what the app prints, and its other versions on the server (apps only).
+- **Output:** what the app prints, and its other versions on the server (apps only). A version that didn't start is stopped, but what it printed last (up to 64 KB) is kept for the last such version of the site: **Show output** next to it under **Versions** (or `GET /api/sites/{name}/app/log?version=…`) shows it until another version fails, the site is deleted or the version is removed.
 - **Settings:** the source, the build settings (websites with a repository), how an app starts, its variables and stored data, leaving the site out of backups, and deleting it.
 
 ## Archives

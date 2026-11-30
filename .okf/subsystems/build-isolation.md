@@ -4,7 +4,7 @@ title: Build isolation
 description: Untrusted build code runs in rootless Podman under the ownpanel-build user, behind a narrow socket, a packet filter, a quota disk and a seccomp profile.
 resource: https://github.com/danielgtmn/ownpanel/tree/main/internal/build
 tags: [builds, podman, isolation, security]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T04:30:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T23:55:00Z }
 sources:
   - id: wiki-install
     resource: https://github.com/danielgtmn/ownpanel/blob/main/wiki/Installation.md
@@ -96,7 +96,15 @@ tree's Dockerfile or a preset (Astro with the Node adapter, Next.js).[^pr-176]
   uncompressed layers, so the 4 GB limit (`build.MaxImageBytes`,
   `MaxImageArchiveBytes`, equal to `apps.MaxImageArchiveBytes`) is also
   the unpacked size. The archive is checked (layout, SHA-256 of every
-  file, diff IDs) on both sides and sent once. A slot holds the image
+  file, diff IDs) on both sides and sent once. `podman save --format
+  oci-archive` converts a Docker-format configuration (v2s2, most images on
+  Docker Hub), so the archive's config digest differs from Podman's image
+  ID: the build service then reads Podman's configuration of the built
+  image (`ImageResult.ImageConfig`, its digest must be the ID) and
+  `appimage.SameConfig` requires the archive's to say the same in OCI
+  terms (diff IDs, run settings, history, times as instants; no field
+  beyond the OCI spec). The archive's digest is the build's `ImageID`,
+  which the app service loads and `HandOver` compares. A slot holds the image
   unpacked plus Podman's compressed archive (about 1.4×, so the default
   workspace is 6 GB), and the results area (default 4 GB) holds the
   uncompressed archive until the hand-over; `install.sh` scales both down
