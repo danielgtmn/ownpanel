@@ -18,9 +18,14 @@ import (
 
 // Engine is one database engine.
 type Engine struct {
-	// Name is how the panel names the engine ("postgres").
-	Name     string
-	Versions []Version
+	// Name is how the panel names the engine ("postgres"), Label the
+	// product's name as people know it ("PostgreSQL").
+	Name  string
+	Label string
+	// Superuser is who apps connect as (the superuser the image makes,
+	// with the password of Password), Database the database they use.
+	Superuser, Database string
+	Versions            []Version
 	// User is the "uid:gid" the server runs as in its container (--user).
 	// The socket folder belongs to that id of the database's range.
 	User string
@@ -100,7 +105,10 @@ type Version struct {
 // the socket: the image's default would trust every local connection) and
 // keeps its files in /data/pgdata.
 var Postgres = Engine{
-	Name: "postgres",
+	Name:      "postgres",
+	Label:     "PostgreSQL",
+	Superuser: "postgres",
+	Database:  "postgres",
 	Versions: []Version{
 		{Major: "17", Image: "docker.io/library/postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9"},
 	},
@@ -224,7 +232,11 @@ func (e Engine) PasswordInput(pw string) ([]byte, bool) {
 // exposed they connect over the socket with TLS, like the apps
 // (SocketTLS).
 var MongoDB = Engine{
-	Name: "mongodb",
+	Name:      "mongodb",
+	Label:     "MongoDB",
+	Superuser: "root",
+	// Apps keep their collections here; the users are in admin.
+	Database: "app",
 	Versions: []Version{
 		{Major: "8.0", Image: "docker.io/library/mongo:8.0@sha256:479e85ced54ffb8a40dade1dcde2da2a9ae858515b9415e9cc54bfb8f0575d01"},
 	},

@@ -222,6 +222,18 @@ func TestMongoDBPasswordAndRestore(t *testing.T) {
 	}
 }
 
+func TestEnginesNameTheirUsers(t *testing.T) {
+	for _, n := range Names() {
+		e, _ := Get(n)
+		if e.Label == "" || e.Superuser == "" || e.Database == "" {
+			t.Errorf("%s: label %q, superuser %q, database %q", n, e.Label, e.Superuser, e.Database)
+		}
+	}
+	if u := MongoDB.URL("/s", MongoDB.Database, MongoDB.Superuser, "pw"); !strings.HasPrefix(u, "mongodb://root:pw@") || !strings.Contains(u, "/app?authSource=admin") {
+		t.Errorf("mongodb url %s", u)
+	}
+}
+
 func TestCacheSize(t *testing.T) {
 	for mem, want := range map[int64]string{256 << 20: "0.25", 1 << 30: "0.25", 1536 << 20: "0.25", 2 << 30: "0.5", 3 << 30: "1", 8 << 30: "3.5", 1792 << 20: "0.375"} {
 		if got := cacheSizeGB(mem); got != want {
