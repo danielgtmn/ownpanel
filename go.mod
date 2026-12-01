@@ -7,7 +7,7 @@ require (
 	github.com/danielgtmn/depot v0.2.0
 	github.com/danielgtmn/panzerschrank v0.1.0
 	github.com/danielgtmn/sesam/v2 v2.3.0
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.9.0
 	golang.org/x/crypto v0.59.0
 	golang.org/x/net v0.63.0
 	golang.org/x/sys v0.50.0
